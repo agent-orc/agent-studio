@@ -2,12 +2,14 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using AgentRunner;
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
 
 namespace AgentRunner.Tests;
 
+[Collection(ProcessEnvironmentCollection.Name)]
 public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "remote-runner-reattach", Guid.NewGuid().ToString("N"));
@@ -180,8 +182,27 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
         var logs = new List<string>();
         var runner = new RemoteTaskRunner(options, client, logs.Add, store);
 
-        var exitCode = await runner.ReattachAsync(slot, _deadline.Token);
-        Assert.True(exitCode == (missingSession && !optionalOverflow ? 1 : 0), $"Runner exit {exitCode}\n{string.Join("\n", logs)}\n{server.LogBodies}");
+        // A real first turn leaves a task home for the same-session extension to reopen.
+        var contextRoot = Path.Combine(_root, "contexts");
+        using (var context = TaskCleanContextStore.Acquire(cli, lease.TaskKey,
+            userHome: _root, rootOverride: contextRoot, runnerManaged: true))
+        {
+            Assert.False(context.Reused);
+        }
+
+        var previousRoot = Environment.GetEnvironmentVariable(TaskCleanContextStore.RootOverrideEnvironmentVariable);
+        int exitCode;
+        try
+        {
+            Environment.SetEnvironmentVariable(TaskCleanContextStore.RootOverrideEnvironmentVariable, contextRoot);
+            exitCode = await runner.ReattachAsync(slot, _deadline.Token);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(TaskCleanContextStore.RootOverrideEnvironmentVariable, previousRoot);
+        }
+        Assert.True(exitCode == (missingSession && !optionalOverflow ? 1 : 0),
+            $"Runner exit {exitCode}\n{string.Join("\n", logs)}\n{server.LogBodies}\nCompletion reason: {server.CompletionReason}");
         var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
         var delivered = Assert.Single(Directory.GetFiles(results, "skill-delivery-*-delivered.json"));
         var evidence = JsonSerializer.Deserialize<RunSkillDeliveryEvidence>(await File.ReadAllTextAsync(delivered), json)!;
@@ -770,6 +791,7 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
         public List<CliOutputLine> OutputLines { get; } = [];
         public string? ReleaseOutcome { get; private set; }
         public string? CompletionOutcome { get; private set; }
+        public string? CompletionReason { get; private set; }
         public string? SkillDeliveryFailure { get; private set; }
         public StringBuilder CompletionBodies { get; } = new();
         public StringBuilder ReleaseBodies { get; } = new();
@@ -803,6 +825,8 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
                     {
                         using var completion = JsonDocument.Parse(body);
                         CompletionOutcome = completion.RootElement.GetProperty("outcome").GetString();
+                        if (completion.RootElement.TryGetProperty("reason", out var reason))
+                            CompletionReason = reason.GetString();
                         if (completion.RootElement.TryGetProperty("outcomeDecision", out var decision)
                             && decision.ValueKind == JsonValueKind.Object
                             && decision.TryGetProperty("rawFacts", out var facts)

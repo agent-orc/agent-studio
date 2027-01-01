@@ -11,6 +11,20 @@ namespace AgentRunner.Tests;
 public sealed class RunnerCapabilityProbeTests
 {
     [Theory]
+    [InlineData(true, 0, 8_000)]
+    [InlineData(true, 50, 7_950)]
+    [InlineData(true, 7_999, 1)]
+    [InlineData(true, 8_000, 0)]
+    [InlineData(true, 8_010, 0)]
+    [InlineData(false, 50, 1_000)]
+    public void Version_output_wait_uses_the_remaining_budget_only_for_first_line_capture(
+        bool firstLineOnly, long elapsedMilliseconds, int expectedMilliseconds)
+    {
+        Assert.Equal(expectedMilliseconds,
+            RunnerCapabilityProbe.VersionOutputWaitMilliseconds(firstLineOnly, 8_000, elapsedMilliseconds));
+    }
+
+    [Theory]
     [InlineData(false, "read")]
     [InlineData(true, "read")]
     [InlineData(false, "namespace-denied")]

@@ -28,7 +28,10 @@ async function startApp() {
       if (line) resolve(JSON.parse(line).port);
     });
     let diagnostics = '';
-    app.stderr.on('data', chunk => { diagnostics += chunk; });
+    app.stderr.on('data', chunk => {
+      diagnostics += chunk;
+      process.stderr.write(chunk);
+    });
     app.once('exit', code => reject(new Error('Service exited before listening: ' + code + '\n' + diagnostics)));
     app.once('error', reject);
   });
