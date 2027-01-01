@@ -44,6 +44,28 @@ public class TokenPricingEndpointsTests
         Assert.Equal(1, row.Calls);
         Assert.Equal(42, row.TotalTokens);
     }
+
+    [Fact]
+    public void Workspace_receipt_missing_cache_split_appears_in_footer_and_week_list()
+    {
+        // A catalogued OpenAI model (has a real price) whose legacy receipt predates
+        // cache-split provenance: the footer and the drill-down list must agree that
+        // it is unpriced, the same way ReceiptTokenPricing.EstimateRecorded treats it
+        // everywhere else in this area.
+        var now = new DateTime(2026, 11, 16, 12, 0, 0, DateTimeKind.Utc);
+        var calendar = UsageCockpitProjection.Calendar(now, "Etc/UTC", DayOfWeek.Monday);
+        var receiptAt = DateTime.SpecifyKind(new DateTime(2026, 11, 16, 0, 30, 0), DateTimeKind.Unspecified);
+        var receipt = new OrchestratorLogEntry { Ts = receiptAt, JobId = "legacy-openai", TokenUsage =
+            new OrchestratorTokenUsage { Model = "gpt-6-sol", InputTokens = 1000, OutputTokens = 100 } };
+        var sources = new[] { new UsageCostInput(null, "Unattributed one-shot jobs", [receipt],
+            new ProjectTokenDataFreshness { Status = "complete" }) };
+
+        Assert.Equal(1, UsageCockpitProjection.Cost(TokenTestServices.Pricing(), calendar, sources, now).UnpricedWeekRuns);
+        var row = Assert.Single(TokenPricingEndpoints.SelectUnpricedModels(TokenTestServices.Pricing(), calendar, sources));
+        Assert.Equal("gpt-6-sol", row.Model);
+        Assert.Equal(1, row.Calls);
+        Assert.Equal(1100, row.TotalTokens);
+    }
     [Fact]
     public void CalculateItems_LabelsIdsAndBareAliasesUseTheSameCatalogPrices()
     {

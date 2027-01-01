@@ -98,6 +98,18 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
             "static-web", variant, 100, 1);
 
         await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        var overrides = variant.Members.ToDictionary(pair => pair.Key, pair => pair.Value with
+        {
+            Skills = pair.Value.Skills.Select(skill => skill with { Required = true }).ToArray(),
+        });
+        using var invalid = await owner.PostAsJsonAsync("/api/bench/runs", request with
+        { Variant = variant with { Members = overrides } });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Contains("skills[0].required", await invalid.Content.ReadAsStringAsync());
+        Assert.Empty(store.List());
+        Assert.Equal(initialMembers, activationStore.Instances(workspace.Id).Count);
+
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         using var refused = await owner.PostAsJsonAsync("/api/bench/runs", request with
         { Kit = request.Kit with { Checksum = new string('0', 64) } });
         Assert.Equal(HttpStatusCode.Created, refused.StatusCode);

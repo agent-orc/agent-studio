@@ -1009,6 +1009,8 @@ public partial class ProjectRunner
     private QuotaAdmissionPlan PlanQuotaAdmission(TaskInfo info)
     {
         var call = CodingSelectionCalls.For(info, ProjectName, _activeRuns.Count, DateTime.UtcNow, _modelQualification);
+        if (call.CheckCardRoute && _localRunClaims?.ClaudeRefusal(CliTypes.Normalize(info.CliType)) is not null)
+            call = call with { CheckCardRoute = false };
         var pins = call.Request.Pins;
         var plan = _modelSelection?.Select(call).Admission
            ?? QuotaAdmissionPlanner.Plan(
@@ -3036,7 +3038,7 @@ public partial class ProjectRunner
             // Session ids are CLI-owned. A cross-CLI fallback, and the later
             // return to primary, must start a fresh session even when both CLIs
             // happen to use UUID-shaped ids.
-            var awaitingSession = CodingSelectionCalls.AwaitingRoundSession(info);
+            var awaitingSession = admissionPlan.ReturnedToCardRoute || CodingSelectionCalls.AwaitingRoundSession(info);
             var sessionNameForPlan = awaitingSession ? null : info.SessionName;
             IReadOnlyList<string>? sessionChainForPlan = awaitingSession ? [] : info.SessionChain;
             try
@@ -3730,7 +3732,8 @@ public partial class ProjectRunner
                 isWorktreeRun, activeRunForSpawn?.WorktreeReused == true, runWorkingDir, sessionBirthCwd);
             var effSessionToResume = canResumeSession ? plan.SessionToResume : null;
             var effResumeFlag = canResumeSession && plan.ResumeFlag;
-            var admittedSessionReason = plan.EventReason;
+            var admittedSessionReason = admissionPlan.ReturnedToCardRoute
+                ? CodingRoutePolicy.CardRouteAvailable : plan.EventReason;
             if (isWorktreeRun && !canResumeSession && plan.ResumeFlag)
             {
                 var why = !string.IsNullOrWhiteSpace(sessionBirthCwd)

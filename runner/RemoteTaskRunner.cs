@@ -2725,6 +2725,10 @@ public sealed partial class RemoteTaskRunner
     {
         var envelope = WorkerResourceEnvelope.FromOptions(_options);
         var observation = WorkerCgroup.ObserveWorker(slot.WorkerDirectory, slot.ProcessId);
+        // Preserve the kernel reading if the daemon exits after cleanup but
+        // before the task server acknowledges the final log batch.
+        if (slot.ProcessId is > 0 && observation.Usage?.Method == "cgroup")
+            WorkerProcessAccounting.Save(slot.WorkerDirectory, slot.ProcessId.Value, observation);
         // AGT-2868: the release kills whatever the run left behind in its own
         // cgroup, so the count has to be taken before the line is composed.
         var leftovers = ReleaseWorkerCgroup(slot);

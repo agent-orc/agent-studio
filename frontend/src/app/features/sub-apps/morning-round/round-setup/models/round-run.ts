@@ -118,15 +118,6 @@ export function reportsText(run: RoundRun): string {
   return `${run.members.filter(member => member.state === 'written').length} of ${run.members.length}`;
 }
 
-/** The day so far against the limit. */
-export function tokenBudget(used: number, limit: number): { readonly percent: number; readonly over: boolean; readonly words: string } {
-  const over = used > limit;
-  return {
-    over, percent: limit > 0 ? Math.min(100, used / limit * 100) : over ? 100 : 0,
-    words: over ? `${tokenText(used - limit)} above the limit` : `${tokenText(limit - used)} left for another run`,
-  };
-}
-
 export function membersText(count: number): string {
   return `${counted(count, 'member writes', 'members write')} at the start.`;
 }

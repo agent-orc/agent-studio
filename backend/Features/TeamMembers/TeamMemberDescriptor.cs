@@ -221,7 +221,7 @@ public static class TeamMemberDescriptorDigest
 public static partial class TeamMemberDescriptorValidator
 {
     public const int MaxCharterLength = 600;
-    public const int MaxTokensPerWeek = 1_200_000;
+    public const int MaxTokensPerWeek = 5_000_000;
 
     private static readonly string[] Aspects =
     [
@@ -242,7 +242,9 @@ public static partial class TeamMemberDescriptorValidator
     [GeneratedRegex("^[a-z][a-z0-9-]*-v[0-9]+$")] private static partial Regex Template();
     [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*([<>]=?[0-9]+[hdm]?)?:(100|[1-9]?[0-9])$")] private static partial Regex Floor();
 
-    public static IReadOnlyList<string> Validate(TeamMemberDescriptorV1 d)
+    public static IReadOnlyList<string> Validate(TeamMemberDescriptorV1 d) => Validate(d, fromPolicy: false);
+
+    internal static IReadOnlyList<string> Validate(TeamMemberDescriptorV1 d, bool fromPolicy)
     {
         var errors = new List<string>();
         void Check(bool ok, string message) { if (!ok) errors.Add(message); }
@@ -267,7 +269,7 @@ public static partial class TeamMemberDescriptorValidator
         Check(d.MaxPerPlace is null or >= 1, "maxPerPlace must be a positive integer.");
         Check(d.ProjectPlacementScope is null || d.ProjectPlacementScope == "destination" && d.AllowsPlace(TeamMemberPlaces.Project),
             "projectPlacementScope must be destination and requires the project place.");
-        RoleSkillValidator.Validate(d.Skills, errors);
+        RoleSkillValidator.Validate(d.Skills, errors, fromPolicy);
         ValidateScope(d.Scope, errors);
         ValidateAttributes(d.Kind, d.Attributes, errors);
         Check(d.Operations is { Count: > 0 } && d.Operations.Distinct().Count() == d.Operations.Count

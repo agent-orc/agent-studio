@@ -1,0 +1,140 @@
+using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
+
+namespace AgentStudio.Projects;
+
+/// <summary>One fingerprint's waste, summed over the window, with enough evidence to find the cards.</summary>
+public sealed record ToolUseWeeklyWasteGroup(
+    string Fingerprint, string Class, int WastedCalls, double WastedSeconds,
+    IReadOnlyList<string> RunIds, IReadOnlyList<string> CardKeys);
+
+/// <summary>AGT-5153 decision D5: the outlier thresholds, each with the window's observed share.</summary>
+public sealed record ToolUseWeeklyThreshold(string Id, double Share, double Threshold, bool Crossed);
+
+public sealed record ToolUseWeeklyCoverage(
+    int Attempts, IReadOnlyDictionary<string, int> AttemptsByCli, int FramesSkipped, int RedactionsApplied, int ParserVersion);
+
+/// <summary>
+/// The bounded weekly view a team member session reads (AGT-5769, Do item
+/// 5): totals per tool class, the top 20 wasted-call and wasted-second
+/// fingerprint groups, the median result size, coverage, and the D5
+/// threshold block. Never holds output text or a raw command line.
+/// </summary>
+public sealed record ToolUseWeeklyView(
+    string Project,
+    string Window,
+    DateTime Since,
+    DateTime Until,
+    IReadOnlyDictionary<string, int> CallTotalsByClass,
+    IReadOnlyList<ToolUseWeeklyWasteGroup> TopByWastedCalls,
+    IReadOnlyList<ToolUseWeeklyWasteGroup> TopByWastedSeconds,
+    double? MedianContextBytes,
+    ToolUseWeeklyCoverage Coverage,
+    IReadOnlyList<ToolUseWeeklyThreshold> Thresholds);
+
+/// <summary>Pure aggregation of stored digests into the bounded weekly view.</summary>
+public static class ToolUseWeeklyFold
+{
+    public const int TopGroupCount = 20;
+    public const int MaxViewBytes = 10 * 1024;
+    public const int MaxEvidencePerGroup = 5;
+
+    public const string TimeoutRerunShareId = "timeout-rerun-share";
+    public const string RepeatedStatusShareId = "repeated-status-share";
+    public const string FailedCallShareId = "failed-call-share";
+    public const string CheckWallTimeShareId = "check-wall-time-share";
+
+    public const double TimeoutRerunThreshold = 0.10;
+    public const double RepeatedStatusThreshold = 0.30;
+    public const double FailedCallThreshold = 0.15;
+    public const double CheckWallTimeThreshold = 0.85;
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public static ToolUseWeeklyView Fold(string project, string window, DateTime since, DateTime until,
+        IReadOnlyList<ToolUseDigest> digests)
+    {
+        var totals = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var call in digests.SelectMany(d => d.Calls))
+            totals[call.Class] = totals.GetValueOrDefault(call.Class) + call.Count;
+
+        var groups = digests
+            .SelectMany(d => d.Waste.Select(w => (Digest: d, Waste: w)))
+            .GroupBy(x => (x.Waste.Fingerprint, x.Waste.Class))
+            .Select(g => new ToolUseWeeklyWasteGroup(
+                g.Key.Fingerprint, g.Key.Class,
+                g.Sum(x => x.Waste.WastedCalls),
+                Math.Round(g.Sum(x => x.Waste.WastedSeconds), 1),
+                g.Select(x => x.Digest.AttemptId).Distinct(StringComparer.Ordinal).Take(MaxEvidencePerGroup).ToList(),
+                g.Select(x => x.Digest.TaskKey).Distinct(StringComparer.Ordinal).Take(MaxEvidencePerGroup).ToList()))
+            .ToList();
+
+        var totalCalls = totals.Values.Sum();
+        var failedCalls = digests.SelectMany(d => d.FailedCalls).Sum(f => f.Count);
+        var checkCalls = digests.Sum(d => d.CheckCalls);
+        var reruns = digests.SelectMany(d => d.TimeoutReruns).Sum(r => r.Reruns);
+        // Older digests summed concurrent checks. Bound each attempt before mixing it with other runs.
+        var checkWallSeconds = digests.Sum(d => Math.Min(d.CheckWallSeconds, d.WallSecondsByClass.Values.Sum()));
+        var totalWallSeconds = digests.Sum(d => d.WallSecondsByClass.Values.Sum());
+        var statusTotal = StatusCommandSummary.Sum(digests.Select(d => d.StatusCommands).OfType<StatusCommandSummary>());
+
+        var thresholds = new List<ToolUseWeeklyThreshold>
+        {
+            Threshold(TimeoutRerunShareId, Share(reruns, checkCalls), TimeoutRerunThreshold),
+            Threshold(RepeatedStatusShareId, statusTotal.RepeatedStatusShare, RepeatedStatusThreshold),
+            Threshold(FailedCallShareId, Share(failedCalls, totalCalls), FailedCallThreshold),
+            Threshold(CheckWallTimeShareId, Share(checkWallSeconds, totalWallSeconds), CheckWallTimeThreshold),
+        };
+
+        var coverage = new ToolUseWeeklyCoverage(
+            digests.Count,
+            digests.GroupBy(d => d.Coverage.Cli ?? "unknown", StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase),
+            digests.Sum(d => d.Coverage.FramesSkipped),
+            digests.Sum(d => d.Coverage.RedactionsApplied),
+            digests.Count == 0 ? ToolUseDigestBuilder.Version : digests.Max(d => d.Coverage.ParserVersion));
+
+        var medianContext = MedianOfMedians(digests.Select(d => d.MedianOutputBytes).OfType<double>().ToList());
+
+        var view = new ToolUseWeeklyView(project, window, since, until, totals,
+            Top(groups, g => g.WastedCalls), Top(groups, g => g.WastedSeconds),
+            medianContext, coverage, thresholds);
+        return Bound(view);
+    }
+
+    /// <summary>Drops the lowest-ranked groups from both top lists until the serialized view fits <see cref="MaxViewBytes"/>.</summary>
+    private static ToolUseWeeklyView Bound(ToolUseWeeklyView view)
+    {
+        var current = view;
+        while (Size(current) > MaxViewBytes && (current.TopByWastedCalls.Count > 0 || current.TopByWastedSeconds.Count > 0))
+        {
+            current = current with
+            {
+                TopByWastedCalls = current.TopByWastedCalls.Count > 0
+                    ? current.TopByWastedCalls.Take(current.TopByWastedCalls.Count - 1).ToList() : current.TopByWastedCalls,
+                TopByWastedSeconds = current.TopByWastedSeconds.Count > 0
+                    ? current.TopByWastedSeconds.Take(current.TopByWastedSeconds.Count - 1).ToList() : current.TopByWastedSeconds,
+            };
+        }
+        return current;
+    }
+
+    private static int Size(ToolUseWeeklyView view) => JsonSerializer.SerializeToUtf8Bytes(view, Json).Length;
+
+    private static List<ToolUseWeeklyWasteGroup> Top(IReadOnlyList<ToolUseWeeklyWasteGroup> groups, Func<ToolUseWeeklyWasteGroup, double> rank)
+        => groups.OrderByDescending(rank).ThenBy(g => g.Fingerprint, StringComparer.Ordinal).Take(TopGroupCount).ToList();
+
+    private static ToolUseWeeklyThreshold Threshold(string id, double share, double threshold)
+        => new(id, Math.Round(share, 4), threshold, share >= threshold);
+
+    private static double Share(double part, double whole) => whole <= 0 ? 0 : part / whole;
+
+    /// <summary>
+    /// Median of each attempt's own median result size. An honest
+    /// approximation of the window's median, not a recomputation over every
+    /// call: the digest never retains a call's individual byte size.
+    /// </summary>
+    private static double? MedianOfMedians(IReadOnlyList<double> perAttemptMedians)
+        => perAttemptMedians.Count == 0 ? null
+            : Math.Round(CycleTimeStatistics.Median(perAttemptMedians.OrderBy(v => v).ToList()), 1);
+}

@@ -6,7 +6,7 @@ import { ProjectLookupService } from '../../../services/project-lookup.service';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
 import { TeamMemberTeamViewComponent } from './team-member-team-view';
-import type { TeamMemberEntry } from './team-member-team.model';
+import type { TeamMemberEntry, TeamMemberItem } from './team-member-team.model';
 
 describe('TeamMemberTeamViewComponent', () => {
   it('retains the report deep link and updates the section when navigating to and from Memory', () => {
@@ -170,6 +170,35 @@ describe('TeamMemberTeamViewComponent', () => {
     expect([view.manage.verifying(), view.manage.chosenDuration()]).toEqual([null, null]);
     expect(view.manage.renewal()).toEqual({ workspaceId: 'team', grants, skipped: [] });
     expect(load).toHaveBeenCalledOnce();
+    http.verify();
+  });
+
+  it('does not let a refused decision restore a stale snapshot over the workspace now shown (AGT-5751)', async () => {
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: {} },
+      { provide: OrchestratorPanelStateService, useValue: {} },
+    ] });
+    const view = TestBed.createComponent(TeamMemberTeamViewComponent).componentInstance;
+    const http = TestBed.inject(HttpTestingController);
+    const itemOne: TeamMemberItem = { id: 'item-1', teamMemberId: 'm', roleId: 'r', kind: 'task', title: 'One',
+      body: '', importance: 1, state: 'open', createdAtUtc: '2027-01-01T00:00:00Z', impact: 1, urgency: 1, confidence: 1, floor: 1 };
+    view.workspaceId.set('one');
+    view.items.set([itemOne]);
+
+    const decision = view.decide(itemOne, 'accepted');
+    const request = http.expectOne('/api/workspaces/one/team-members/items/item-1/decision');
+
+    // The operator switches to another workspace before the decision resolves; its own
+    // items replace the list, as they would after the workspace-change effect loads them.
+    view.workspaceId.set('two');
+    const itemTwo: TeamMemberItem = { ...itemOne, id: 'item-2', title: 'Two' };
+    view.items.set([itemTwo]);
+
+    request.flush({}, { status: 500, statusText: 'Server Error' });
+    await decision;
+
+    expect(view.items()).toEqual([itemTwo]);
     http.verify();
   });
 

@@ -1,0 +1,219 @@
+using System.Diagnostics;
+using System.Text.Json;
+using AgentStudio.Clients;
+using AgentStudio.Infrastructure.Persistence;
+using AgentStudio.Operator;
+using AgentStudio.Projects;
+using AgentStudio.TaskServer.Contracts;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace AgentStudio.Tests;
+
+public sealed class DailyUseTests(ITestOutputHelper output) : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "daily-use-" + Guid.NewGuid().ToString("N"));
+    private static readonly DateTime Start = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private string Daily => Path.Combine(_root, "daily-use");
+    private RunTimeStore Attempts => new(Path.Combine(_root, "run-time"));
+    private DailyUseStore Restart() => new(Daily, new AtomicJsonFileWriter());
+    private HostTelemetryStore Telemetry(TimeProvider clock) => new(
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build(),
+        NullLogger<HostTelemetryStore>.Instance, clock);
+
+    private static HostTelemetrySample Point(DateTime at, double cpu)
+        => new(at, cpu, 4, 3, 2, 8L << 30, 16L << 30, 0, 0, 0, 0, 8, 1);
+
+    private static RunTimeBreakdown Run(string id, string host, string kind = "coding") => new()
+    {
+        AttemptId = id, Host = host, Kind = kind, TaskKey = "AGT-1", WatchPath = "/project",
+        StartedAt = Start, ComputedAt = Start, WallSeconds = 120, CpuSeconds = 240,
+        MemoryPeakBytes = 1L << 30, MeasurementMethod = "cgroup",
+    };
+
+    private static readonly IReadOnlyList<ServerMachine> Machines = ServerMachines.Join(
+        [new ServerSource("node-a", "Builder", ServerSources.Coding, Start) { RunnerId = "one", Keys = ["kernel:shared"] },
+         new ServerSource("node-b", "Builder", ServerSources.Coding, Start) { RunnerId = "two", Keys = ["kernel:shared"] }],
+        new Dictionary<string, string>());
+
+    [Fact]
+    public void Twenty_days_survive_compaction_replay_and_a_late_run()
+    {
+        var clock = new FakeTimeProvider(Start);
+        var telemetry = Telemetry(clock);
+        var runs = Attempts;
+        var store = Restart();
+        var collector = new DailyUseCollector(telemetry, runs, store);
+        for (var i = 0; i < 20; i++)
+        {
+            telemetry.Append("one", Point(clock.GetUtcNow().UtcDateTime, i));
+            clock.Advance(TimeSpan.FromDays(1));
+            collector.Refresh(clock.GetUtcNow().UtcDateTime, Machines);
+        }
+        Assert.DoesNotContain(telemetry.History("one"), sample => sample.Timestamp == Start);
+        Assert.Equal(20, Restart().Snapshot().Count);
+        var late = Run("first", "two");
+        runs.Append(late);
+        var restarted = new DailyUseCollector(Telemetry(clock), Attempts, Restart());
+        restarted.Refresh(Start.AddDays(20), Machines);
+        var first = Path.Combine(Daily, "2026-01-01.json");
+        var saved = File.ReadAllText(first);
+        restarted.Refresh(Start.AddDays(20), Machines);
+        Assert.Equal(saved, File.ReadAllText(first));
+        var row = Assert.Single(Restart().Snapshot()[DateOnly.FromDateTime(Start)].Rows);
+        Assert.Equal(0d, row.Host!.CpuMean);
+        Assert.Equal(1, Assert.Single(row.Runs).Total);
+
+        runs.Append(late with { CpuSeconds = 120, ComputedAt = Start.AddDays(21) });
+        restarted.Refresh(Start.AddDays(21), Machines);
+        Assert.Equal(1, Assert.Single(Assert.Single(Restart().Snapshot()[DateOnly.FromDateTime(Start)].Rows).Runs).Cores!.Median);
+    }
+
+    [Fact]
+    public void Backfill_joins_runners_skips_gaps_and_retries_an_interrupted_publication()
+    {
+        var clock = new FakeTimeProvider(Start);
+        var telemetry = Telemetry(clock);
+        for (var i = 0; i < 72; i++)
+        {
+            var time = clock.GetUtcNow().UtcDateTime;
+            telemetry.Append("one", Point(time, i));
+            telemetry.Append("two", Point(time, 90));
+            clock.Advance(TimeSpan.FromMinutes(5));
+        }
+        var runs = Attempts;
+        runs.AppendMany([Run("a", "one"), Run("b", "two") with
+            { CpuSeconds = 120, MemoryPeakBytes = 3L << 30, MeasurementMethod = "process-tree" },
+            Run("c", "node-b", "review"), Run("d", "one") with
+            { CpuSeconds = null, MemoryPeakBytes = null, MeasurementMethod = null },
+            Run("e", "orphan") with { StartedAt = Start.AddDays(2) }]);
+        var now = Start.AddDays(3);
+        var interrupted = new DailyUseStore(Daily, new FailSecond());
+        Assert.Throws<IOException>(() => new DailyUseCollector(telemetry, runs, interrupted).Refresh(now, Machines));
+        Assert.Single(Restart().Snapshot());
+        new DailyUseCollector(telemetry, runs, Restart()).Refresh(now, Machines);
+        var complete = new DailyUseStore(Path.Combine(_root, "complete"), new AtomicJsonFileWriter());
+        new DailyUseCollector(telemetry, runs, complete).Refresh(now, Machines);
+        var days = Restart().Snapshot();
+        Assert.Equal(JsonSerializer.Serialize(complete.Snapshot().OrderBy(pair => pair.Key)),
+            JsonSerializer.Serialize(days.OrderBy(pair => pair.Key)));
+        Assert.False(days.ContainsKey(new(2026, 1, 2)));
+        Assert.Equal("orphan", Assert.Single(days[new(2026, 1, 3)].Rows).Machine.Name);
+        var row = Assert.Single(days[new(2026, 1, 1)].Rows);
+        Assert.Equal(6, row.Host!.Hours);
+        Assert.Equal(35.5, row.Host.CpuMean);
+        Assert.Equal(68, row.Host.CpuP95);
+        Assert.Equal(71, row.Host.CpuMax);
+        Assert.Equal(2, row.Host.SlotsMax);
+        var coding = row.Runs.Single(run => run.Kind == "coding");
+        Assert.Equal((3, 2, 1, 1), (coding.Total, coding.Measured, coding.Cgroup, coding.ProcessTree));
+        Assert.Equal(new DailyRunValues(2, 1.5, 2, 2), coding.Cores);
+        Assert.Equal(new DailyRunValues(2, 2L << 30, 3L << 30, 3L << 30), coding.PeakBytes);
+        Assert.Equal(1, row.Runs.Single(run => run.Kind == "review").Total);
+    }
+
+    [Fact]
+    public void Slot_peak_counts_only_coding_runners_busy_at_the_same_time()
+    {
+        var next = Start.AddMinutes(1);
+        var host = DailyUse.Host([
+            new("one", true, Point(Start, 22)),
+            new("two", true, Point(Start, 22) with { ActiveSlots = 0 }),
+            new("one", true, Point(next, 22) with { ActiveSlots = 0 }),
+            new("two", true, Point(next, 22)),
+            new("review", false, Point(next, 22) with { ActiveSlots = 4 }),
+        ]);
+        Assert.Equal(1, host.SlotsMean);
+        Assert.Equal(1, host.SlotsMax);
+    }
+
+    [Fact]
+    public void Repeated_samples_count_once_and_review_only_hosts_have_no_coding_slots()
+    {
+        var coding = new DailyUse.Reading("one", true, Point(Start, 22));
+        var review = new DailyUse.Reading("two", false, Point(Start, 22));
+        Assert.Equal(1, DailyUse.Host([coding, coding]).SlotsMax);
+        Assert.Equal(0, DailyUse.Host([review]).SlotsMax);
+    }
+
+    private sealed class FailSecond : IAtomicJsonFileWriter
+    {
+        private int _calls;
+        public void Write(string path, string content)
+        {
+            if (++_calls == 2) throw new IOException("test interruption");
+            new AtomicJsonFileWriter().Write(path, content);
+        }
+    }
+
+    [Fact]
+    public void Read_handles_old_records_and_filters_completed_days_without_touching_inputs()
+    {
+        var clock = new FakeTimeProvider(Start);
+        var telemetry = Telemetry(clock);
+        var runs = Attempts;
+        var store = Restart();
+        telemetry.Append("one", Point(Start, 22));
+        runs.AppendMany([Run("a", "node-b") with { RunnerId = null },
+            Run("b", "other", "review") with { RunnerId = "two" }, Run("next", "one") with { StartedAt = Start.AddDays(1) }]);
+        new DailyUseCollector(telemetry, runs, store).Refresh(Start.AddDays(1), Machines);
+        var now = new DateTimeOffset(Start.AddDays(1));
+        var restarted = Restart();
+        Directory.Move(Path.Combine(_root, "telemetry"), Path.Combine(_root, "offline"));
+        Directory.Move(runs.Root, Path.Combine(_root, "archive"));
+        var result = Assert.IsType<Ok<DailyUseResponse>>(DailyUseEndpoint.Read(restarted, now, "node-a", "review", "all")).Value!;
+        var day = Assert.Single(result.Days);
+        Assert.Equal("review", Assert.Single(day.Runs).Kind);
+        Assert.Equal(22, day.Host!.CpuMean);
+        var response = JsonSerializer.SerializeToElement(result, JsonSerializerOptions.Web);
+        var host = response.GetProperty("days")[0].GetProperty("host");
+        Assert.Equal(0.08, host.GetProperty("hours").GetDouble());
+        Assert.Equal(4, host.GetProperty("load1").GetDouble());
+        Assert.Equal(1, host.GetProperty("slotsMean").GetDouble());
+        Assert.Equal(1, host.GetProperty("slotsMax").GetInt32());
+        Assert.Equal(400, ((IStatusCodeHttpResult)DailyUseEndpoint.Read(restarted, now, null, "integration", "all")).StatusCode);
+        Assert.Equal(400, ((IStatusCodeHttpResult)DailyUseEndpoint.Read(restarted, now, null, null, "7d")).StatusCode);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Year_for_four_machines_reads_only_daily_records()
+    {
+        var store = Restart();
+        var report = DailyUse.Attempts("coding", [Run("x", "one"), Run("y", "two") with { CpuSeconds = 178, MemoryPeakBytes = 1372987354, MeasurementMethod = "process-tree" }]);
+        var host = DailyUse.Host([new("one", true, Point(Start, 22))]);
+        for (var offset = 0; offset < 365; offset++)
+        {
+            var day = DateOnly.FromDateTime(Start.AddDays(offset));
+            store.Save(day, new(new(12456, Start.Ticks), Enumerable.Range(1, 4).Select(n =>
+                new DailyUseRow(day, new($"runner-{n}", $"Machine {n}"), host, [report, report with { Kind = "review" }])).ToArray()));
+        }
+        // The restarted reader has only its daily directory. Neither source store exists.
+        var now = new DateTimeOffset(Start.AddYears(1));
+        var timer = Stopwatch.StartNew();
+        var reader = Restart();
+        reader.Snapshot(); // DailyUseWorker.StartAsync pays the one-time load, before any HTTP request.
+        output.WriteLine($"Startup: {timer.Elapsed.TotalMilliseconds:F1} ms");
+        timer.Restart();
+        var response = Assert.IsType<Ok<DailyUseResponse>>(DailyUseEndpoint.Read(reader, now, null, null, "1y")).Value!;
+        var payload = JsonSerializer.SerializeToUtf8Bytes(response, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        timer.Stop();
+        output.WriteLine($"Year: {timer.Elapsed.TotalMilliseconds:F1} ms, {payload.Length} response bytes, {Directory.GetFiles(Daily).Sum(file => new FileInfo(file).Length)} stored bytes");
+        Assert.Equal(1460, response.Days.Length);
+        Assert.True(timer.Elapsed < TimeSpan.FromMilliseconds(200), timer.Elapsed.ToString());
+        var filtered = Assert.IsType<Ok<DailyUseResponse>>(DailyUseEndpoint.Read(reader, now, "runner-2", "review", "90d")).Value!;
+        Assert.Equal(90, filtered.Days.Length);
+        Assert.All(filtered.Days, day => Assert.Equal("review", Assert.Single(day.Runs).Kind));
+        Assert.Equal(30, Assert.IsType<Ok<DailyUseResponse>>(DailyUseEndpoint.Read(reader, now, "runner-1", null, null)).Value!.Days.Length);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root)) Directory.Delete(_root, true);
+    }
+}

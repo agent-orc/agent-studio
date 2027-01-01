@@ -1,0 +1,114 @@
+@use '../../../../../../../styles/mixins' as m;
+:host { display: grid; gap: var(--studio-spacing-4); grid-template-columns: minmax(0, 1fr); }
+.panel { @include m.deck-panel(0); background: var(--studio-bg-surface); overflow: clip; }
+button:not(.studio-button, .value, .toggle) {
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+button:hover { background: var(--studio-bg-hover); }
+button:focus-visible, .scroll:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+.toggle, .name { @include m.disclosure-control; color: var(--studio-fg-strong); font-weight: 600; }
+.toggle, header, .suggestion {
+  padding: var(--studio-spacing-4) var(--studio-spacing-5);
+  display: flex;
+  gap: var(--studio-spacing-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+button.toggle {
+  width: 100%;
+  min-height: 54px;
+  background: var(--studio-bg-surface);
+  font-size: var(--studio-font-size-lg);
+}
+.suggestion div { margin-inline-end: auto; }
+.toggle span { margin-inline: auto var(--studio-spacing-0); font-weight: 400; }
+.suggestion { border-top: 1px solid var(--studio-border); }
+.suggestion div { flex: 1 1 330px; }
+.suggestion select { @include m.form-control('md'); max-width: 100%; }
+header { justify-content: space-between; }
+h3 { margin: 0; font-weight: 600; font-size: var(--studio-font-size-lg); }
+p, small { color: var(--studio-fg); font-size: var(--studio-font-size-md); margin: 0; font-weight: 400; }
+p { flex-basis: 100%; line-height: 1.5; }
+small { display: block; margin-top: var(--studio-spacing-1); }
+.scroll { overflow: auto; }
+table { width: 100%; min-width: 940px; border-spacing: 0; font-size: var(--studio-font-size-md); }
+th, td {
+  border-top: 1px solid var(--studio-border);
+  padding: var(--studio-spacing-1);
+  text-align: center;
+  line-height: 1.3;
+}
+th:first-child {
+  text-align: start;
+  position: sticky;
+  left: 0;
+  width: 19%;
+  min-width: 154px;
+  max-width: 220px;
+  padding-inline-start: var(--studio-spacing-4);
+  background: var(--studio-bg-surface);
+}
+thead th { vertical-align: bottom; color: var(--studio-fg); font-weight: 400; }
+thead button { min-height: var(--studio-action-height-sm); text-decoration: underline dotted; text-underline-offset: .24em; text-align: center; }
+.baseline, .baseline th { background: var(--studio-bg-elevated); }
+.baseline button { font-weight: 600; text-align: center; }
+tbody td:last-child { padding-inline-end: var(--studio-spacing-4); text-align: end; }
+thead th:last-child { padding-inline-end: var(--studio-spacing-4); }
+th:first-child { z-index: 1; }
+th, td { min-width: 70px; max-width: 165px; }
+.baseline td { overflow-wrap: anywhere; }
+.name { overflow-wrap: anywhere; padding: 0; }
+.name + small { padding-inline-start: var(--studio-spacing-4); line-height: 1.2; margin-block: 0 var(--studio-spacing-1); }
+
+td button.value {
+  max-width: 100%;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--studio-accent) 22%, var(--studio-bg-surface));
+  color: var(--studio-fg-strong);
+  border-radius: var(--studio-action-radius-sm);
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  font-weight: 600;
+  text-align: center;
+}
+.dot { font-size: var(--studio-font-size-2xl); color: var(--studio-fg-muted); font-weight: 700; line-height: 1; }
+.sr { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.details {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--studio-spacing-2);
+  align-items: center;
+  width: min(100%, 540px);
+  text-align: start;
+  padding: var(--studio-spacing-3);
+}
+.detail { background: var(--studio-bg-selected); }
+.details button { justify-self: start; }
+a { color: var(--studio-fg-strong); }
+@media (width <= 760px) {
+  .toggle, header, .suggestion { padding: var(--studio-spacing-4); }
+  .details {
+    position: sticky;
+    left: 0;
+    width: 80vw;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .value, .name, .baseline button, thead button { min-height: var(--studio-target-coarse-min); }
+}
+
+
+td .value:focus-visible { outline-offset: 1px; }
+td button.value:hover { background: var(--studio-nav-active-bg-hover); }
+.scroll { scroll-padding-inline-start: 165px; }
+
+.suggestion .studio-button { margin: 0; }
+.panel .studio-button--secondary { border: 1px solid var(--studio-border-strong); background: var(--studio-bg-surface); }

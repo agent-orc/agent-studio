@@ -9,7 +9,7 @@ internal sealed partial class DecisionDeskReadModel
     private DecisionDeskDetail? ReadSettledNative(HttpContext context, DecisionDeskQuery query, ProjectRecord project)
     {
         var card = scanner.FindJob(query.SubjectKey, project.StorageLocation);
-        if (card is not { Fixture: false, State: TaskStates.Completed, Decision: { } decision }
+        if (card is not { Fixture: false, Decision: { } decision } || card.State is not (TaskStates.Completed or TaskStates.Archive)
             || !TaskKinds.IsDecision(card.Kind) || DecisionStatuses.IsOpen(decision.Status)
             || !string.Equals(OperatorDecisionFacts.CardKey(card), query.SubjectKey, StringComparison.OrdinalIgnoreCase)
             || query.OccurrenceId != OperatorDecisionFacts.DecisionCardOccurrence(card, Math.Max(0, decision.History.Count - 1)))

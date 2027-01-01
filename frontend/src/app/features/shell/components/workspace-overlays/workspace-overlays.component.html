@@ -14,7 +14,7 @@
             }
           </optgroup>
           @if (group.id === 'projects') {
-            <optgroup label="Project settings">
+            <optgroup label="One project">
               @for (project of projects(); track project.id) { <option [value]="'project:' + project.name">{{ project.name }}</option> }
             </optgroup>
           }
@@ -31,7 +31,7 @@
                   (click)="overlays.select(key)">{{ sectionLabels[key] }}</button>
         }
         @if (group.id === 'projects') {
-          <label>Project settings
+          <label>One project
             <select #projectPicker (change)="openProjectSettings.emit(projectPicker.value)">
               <option value="" disabled selected>Choose a project</option>
               @for (project of projects(); track project.id) { <option [value]="project.name">{{ project.name }}</option> }
@@ -47,7 +47,7 @@
         [attr.data-testid]="panelTestid()" [attr.data-section]="overlays.section()">
     @if (allProjects()) {
       @defer (on immediate) {
-        <app-all-projects [watchPaths]="watchPaths()" />
+        <app-all-projects [watchPaths]="watchPaths()" [locations]="locations()" (loadLocations)="loadLocations()" />
       }
     }
     @if (overlays.section() === 'models') {

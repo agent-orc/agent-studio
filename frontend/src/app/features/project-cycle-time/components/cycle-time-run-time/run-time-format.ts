@@ -6,10 +6,23 @@ import {
   type RunTimeDay,
 } from '../../models/project-run-time.model';
 
+export function peakMemory(bytes: number | null): string {
+  if (bytes === null || !Number.isFinite(bytes)) return '–';
+  if (bytes > 0 && bytes < 1024 ** 2) return '<1 MiB';
+  return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`;
+}
+
 /** `36.5 %`; null and non-finite values render as an en dash. */
 export function formatShare(share: number | null | undefined): string {
   if (share === null || share === undefined || !Number.isFinite(share)) return '–';
   return `${(share * 100).toFixed(1)} %`;
+}
+
+const seconds = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+
+export function formatCpuTime(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '–';
+  return value > 0 && value < 0.01 ? '<0.01 s' : `${seconds.format(value)} s`;
 }
 
 /** Hours with one decimal (`954.2 h`), or minutes below one hour (`42 min`). */

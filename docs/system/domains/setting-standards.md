@@ -34,9 +34,13 @@ The installation entry also records pending runtime actions with the settings th
 
 ## Settings in Studio
 
-Open Settings to compare projects across workspaces. Overview uses the shell's loaded project directory and one standards read. A blank cell means the project has no stored value of its own. An explicit project value stays visible even when it equals the standard. Select a project name to see all its own values or select a value to open the control for that project.
+Open Settings to compare projects across workspaces. Overview uses the shell's loaded project directory and one standards read. A dot means that the project follows the standard. A filled value identifies a stored project choice, including an explicit value equal to the standard. Choose Different to see only projects with their own values. Select a project name for all its values or select a value to edit it for that project. On a phone, scroll the table sideways to compare more settings. The names stay in view.
 
-Standards groups the catalogue in the order a card goes through Studio. Edit one or more values and choose Preview. Studio shows the effective changes returned by the server, the projects that keep their own values and any Owner or second factor requirement. Save applies the previewed version. If another person saved first, Studio keeps the draft and refreshes the preview for another review. Changes lists recent batches. Change back previews the old values of the whole batch and Save submits the revert.
+Expand Suggested changes and choose an action to preview its effect. When several projects can return to a standard, choose a project for each preview. Dismiss hides that suggestion in the current browser until the facts change. Use Find a setting or press `/` to look up a current name, a former name, an explanation or a workspace page.
+
+Standards groups settings in the order a card goes through Studio. Select a setting name or the count on its right to see who sets a value and who follows the standard. More settings contains the remaining controls. Batch controls share a single stored record. Read updates aloud controls both the daily update and the morning round. Mixed means the two saved switches differ. Editing another setting preserves the two choices.
+
+Edit one or more values and choose Preview. Studio shows the effective changes returned by the server, the projects that keep their own values and any Owner or second factor requirement. Save applies the previewed version. If another person saved first, Studio keeps the draft and refreshes the preview for another review. Changes lists recent batches. Change back previews the old values of the whole batch. Confirm Change back in the dialog to submit the revert.
 
 ## Reads
 

@@ -279,6 +279,53 @@ public sealed class TeamDecisionCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_late_missing_verdict_cannot_reopen_a_finished_flow()
+    {
+        var id = Create();
+        var slow = new FakeRunner();
+        var request = Request(id) with { Retry = new(new Dictionary<string, string> { [Member] = "Alex" }) };
+        var late = _coordinator.DecideAsync(request, () => (Plan(TeamDecisionRight.Alone), "v1"),
+            slow, () => Revision, null, CancellationToken.None);
+        Assert.False(late.IsCompleted);
+
+        var fast = new FakeRunner();
+        fast.Answer(Member, "release", "Release it.", "not-sensitive");
+        await Decide(id, Plan(TeamDecisionRight.Alone), fast);
+        slow.Hold(Member).SetException(new HttpRequestException("Connection lost."));
+        await late;
+
+        var record = _store.Read(id)!;
+        Assert.Equal("release", record.Choice);
+        Assert.DoesNotContain(record.Timeline, step => step.TeamDecision?.Missing is not null);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Concurrent_replies_keep_only_the_first_terminal_step_for_a_revision(bool staleFirst)
+    {
+        var id = Create();
+        var slow = new FakeRunner();
+        var applied = 0;
+        var current = Revision;
+        var late = Decide(id, Plan(TeamDecisionRight.Alone), slow,
+            revision: () => current, effect: _ => ++applied > 0);
+        Assert.False(late.IsCompleted);
+        var fast = new FakeRunner();
+        fast.Answer(Member, "release", "Release it.", "not-sensitive");
+        await Decide(id, Plan(TeamDecisionRight.Alone), fast,
+            revision: () => staleFirst ? "rev-2" : Revision, effect: _ => ++applied > 0);
+        if (!staleFirst) current = "rev-2";
+        slow.Hold(Member).SetResult(Verdict(Member, "release", "Release it.", "not-sensitive"));
+        await late;
+
+        var final = Assert.Single(_store.Read(id)!.Timeline, step =>
+            step.TeamDecision?.Role is TeamDecisionCoordinator.StaleRevision or TeamDecisionCoordinator.Outcome);
+        Assert.Equal(staleFirst ? TeamDecisionCoordinator.StaleRevision : TeamDecisionCoordinator.Outcome, final.TeamDecision!.Role);
+        Assert.Equal(staleFirst ? 0 : 1, applied);
+    }
+
+    [Fact]
     public async Task A_stale_target_revision_is_refused_at_start_and_before_the_effect()
     {
         var runner = new FakeRunner();

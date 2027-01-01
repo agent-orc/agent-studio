@@ -345,44 +345,82 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
     /// </param>
     public async Task<ProviderProcessLease> AcquireAsync(string provider, bool heavy,
         Action<string>? waiting, CancellationToken cancellationToken,
-        Func<string, CancellationToken, Task>? renewWait = null, TimeSpan? maximumWait = null)
+        Func<string, CancellationToken, Task>? renewWait = null, TimeSpan? maximumWait = null,
+        bool reviewAspect = false)
     {
         if (provider == "codex" && !heavy) return new(EntryOne, null);
         if (provider is not ("codex" or "claude")) return new(null, null);
-        string? reported = null;
-        var nextRenewal = DateTimeOffset.MinValue;
-        var started = _clock.GetTimestamp();
+        FileStream? priority = null;
+        try
+        {
+            string? reported = null;
+            var nextRenewal = DateTimeOffset.MinValue;
+            var started = _clock.GetTimestamp();
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (provider == "codex" && reviewAspect && priority is null)
+                    priority = await RegisterReviewAsync(cancellationToken);
+                var lease = provider == "codex" ? TryCodex(reviewAspect) : TryClaude(heavy);
+                if (lease is not null) return lease;
+                var reason = provider == "codex"
+                    ? CodexHomes().Any(entry => IsSignedIn(entry.Home)) ? CodexBusy : "codex-sign-in-required"
+                    : heavy ? ClaudeBusy : "claude-chat-cap";
+                if (reason != reported)
+                {
+                    waiting?.Invoke(reason);
+                    reported = reason;
+                    nextRenewal = DateTimeOffset.MinValue;
+                }
+                if (maximumWait is { } limit && _clock.GetElapsedTime(started) >= limit)
+                    throw new ProviderProcessWaitExpiredException(reason, limit);
+                if (renewWait is not null && _clock.GetUtcNow() >= nextRenewal)
+                {
+                    await renewWait(reason, cancellationToken);
+                    nextRenewal = _clock.GetUtcNow().AddSeconds(5);
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(250), _clock, cancellationToken);
+            }
+        }
+        finally { priority?.Dispose(); }
+    }
+
+    private string AdmissionPath => Path.Combine(PoolDirectory, ".admission.lock");
+    private string ReviewWaitPath => Path.Combine(PoolDirectory, ".review-wait.lock");
+
+    // Publish priority before competing for admission, even when another worker
+    // holds the gate. Multiple reviews can hold this handle until they get a place.
+    private async Task<FileStream> RegisterReviewAsync(CancellationToken cancellationToken)
+    {
+        CreatePrivateDirectory(PoolDirectory);
+        if (new FileInfo(ReviewWaitPath).LinkTarget is not null)
+            throw new IOException("Provider process reservation file is linked.");
         while (true)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var lease = provider == "codex" ? TryCodex() : TryClaude(heavy);
-            if (lease is not null) return lease;
-            var reason = provider == "codex"
-                ? CodexHomes().Any(entry => IsSignedIn(entry.Home)) ? CodexBusy : "codex-sign-in-required"
-                : heavy ? ClaudeBusy : "claude-chat-cap";
-            if (reason != reported)
+            using var gate = TryLock(AdmissionPath);
+            try
             {
-                waiting?.Invoke(reason);
-                reported = reason;
-                nextRenewal = DateTimeOffset.MinValue;
+                return File.Open(ReviewWaitPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
             }
-            if (maximumWait is { } limit && _clock.GetElapsedTime(started) >= limit)
-                throw new ProviderProcessWaitExpiredException(reason, limit);
-            if (renewWait is not null && _clock.GetUtcNow() >= nextRenewal)
+            catch (IOException) when (gate is null)
             {
-                await renewWait(reason, cancellationToken);
-                nextRenewal = _clock.GetUtcNow().AddSeconds(5);
+                // A card can briefly hold the exclusive check under the gate.
+                await Task.Delay(TimeSpan.FromMilliseconds(10), cancellationToken);
             }
-            await Task.Delay(TimeSpan.FromMilliseconds(250), _clock, cancellationToken);
         }
     }
 
-    private ProviderProcessLease? TryCodex()
+    private ProviderProcessLease? TryCodex(bool reviewAspect)
     {
         if (!Directory.Exists(codexHome) && !Directory.Exists(PoolDirectory)) return null;
         CreatePrivateDirectory(PoolDirectory);
-        using var gate = TryLock(Path.Combine(PoolDirectory, ".admission.lock"));
+        using var gate = TryLock(AdmissionPath);
         if (gate is null) return null;
+        if (!reviewAspect && File.Exists(ReviewWaitPath))
+        {
+            using var turn = TryLock(ReviewWaitPath);
+            if (turn is null) return null;
+        }
         // CodexHomes is ordered by entry number. Stable sorting breaks ties in that order.
         foreach (var (id, home) in CodexHomes().Where(entry => IsSignedIn(entry.Home))
                      .OrderBy(entry => CountUsed(entry.Home)))

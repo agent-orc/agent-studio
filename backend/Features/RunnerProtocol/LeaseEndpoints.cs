@@ -1093,6 +1093,7 @@ public static partial class LeaseEndpoints
                                 claimProject: replayedProject?.Id, claimTask: replayedTask.TaskKey,
                                 claimLease: replay.Lease.LeaseId, claimAcquiredAt: replay.Lease.AcquiredAt);
                         var replayIntent = mutations.ReadStashedPendingIntent(replayedTask.FolderPath);
+                        var replayPlan = ReadPersistedQuotaPlan(replayedTask, replayIntent, replay.Lease.AttemptId);
                         var replayRunSpec = AddStashedFollowUp(
                             AddPersistedPromptEnrichment(
                                 BuildRunSpec(
@@ -1101,8 +1102,7 @@ public static partial class LeaseEndpoints
                                     prompts,
                                     timeline,
                                     dossierMaintenance,
-                                    admittedRoute ?? ResolveRunRoute(replayedTask,
-                                        ReadPersistedQuotaPlan(replayedTask, replayIntent, replay.Lease.AttemptId)),
+                                    admittedRoute ?? ResolveRunRoute(replayedTask, replayPlan),
                                     decisionReceipts, orchestratorDefaults),
                                 replayedTask, replay.Lease.AttemptId),
                             replayIntent,
@@ -1126,7 +1126,8 @@ public static partial class LeaseEndpoints
                             TaskKind: replayedTask.Kind,
                             // A replay must describe the same run as the original
                             // claim, including the persisted enrichment framing.
-                            RunSpec: replayRunSpec)));
+                            RunSpec: replayRunSpec,
+                            FreshRunReason: replayPlan?.ReturnedToCardRoute == true ? CodingRoutePolicy.CardRouteAvailable : null)));
                     }
                 }
 
@@ -1458,10 +1459,21 @@ public static partial class LeaseEndpoints
                         // MS-5 selection remains the admission boundary; health
                         // marks supply host facts and a pending switch supplies the
                         // route for this fresh attempt.
+                        bool SignInAvailable(string provider)
+                        {
+                            if (UsesProviderFederation(task.ProjectName, provider)) return FederationCapable(provider);
+                            if (capabilityRegistry.IsProviderUnauthorized(req.RunnerId.Trim(), provider)) return false;
+                            if (provider == CliTypes.Codex)
+                                return codexSignIns.Refuse(req.RunnerId.Trim(), (id, name) =>
+                                    ProjectExecutionPolicy.IsAssignedRemote(taskProjectSettings, id, name)) is null;
+                            return HostSignInUse(task.ProjectName, provider) is not { } use || leases.ClaudeRefusal(use) is null;
+                        }
+
                         var claim = coding with
                         {
                             ExecutionPath = "remote-coding-claim",
                             Request = coding.Request with { Host = new AgentStudio.TaskServer.Contracts.SelectionHost(req.RunnerName) },
+                            CheckCardRoute = coding.CheckCardRoute && SignInAvailable(CliTypes.Normalize(task.CliType)),
                             HostAdmission = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
                                 ? (FederationCapable(provider) ? AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
                                     : AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable)
@@ -1470,6 +1482,12 @@ public static partial class LeaseEndpoints
                         };
                         var selection = modelSelection.Select(claim);
                         var quotaPlan = selection.Admission;
+                        if (quotaPlan.ReturnedToCardRoute)
+                        {
+                            requestedCli = quotaPlan.CliType;
+                            requestedModel = quotaPlan.Model;
+                            requestedThinking = quotaPlan.ThinkingLevel;
+                        }
                         var unauthorizedOnHost = !UsesProviderFederation(task.ProjectName, CliTypes.Normalize(requestedCli))
                             && capabilityRegistry.IsProviderUnauthorized(
                             req.RunnerId.Trim(), CliTypes.Normalize(requestedCli));
@@ -2338,9 +2356,11 @@ public static partial class LeaseEndpoints
                         ContinuationBaseRef: continuationBase?.Ref,
                         ContinuationBaseSha: continuationBase?.CommitSha,
                         ContinuationBaseReason: continuationBase?.Reason,
-                        PreviousSession: CodingSelectionCalls.PreviousSession(candidate, claimedFolderPath),
+                        PreviousSession: candidateQuotaPlan?.ReturnedToCardRoute == true
+                            ? null : CodingSelectionCalls.PreviousSession(candidate, claimedFolderPath),
                         MechanicalDelta: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeDelta(claimedFolderPath),
-                        FreshRunReason: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeFreshReason(claimedFolderPath)), admission.ReasonCode));
+                        FreshRunReason: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeFreshReason(claimedFolderPath)
+                            ?? (candidateQuotaPlan?.ReturnedToCardRoute == true ? CodingRoutePolicy.CardRouteAvailable : null)), admission.ReasonCode));
                 }
             }
             catch (Exception ex) when (HostDiskWriteFailure.IsDiskFull(ex))
@@ -4539,7 +4559,10 @@ public static partial class LeaseEndpoints
         if (!string.IsNullOrWhiteSpace(attemptId) && TaskSessionLog.ReadSessionEventsInFolder(task.FolderPath)
             .LastOrDefault(row => row.RunAttemptId == attemptId && row.Kind == "start") is { ExecutionCli.Length: > 0 } started)
             return new QuotaAdmissionPlan(QuotaAdmissionOutcome.LaunchPrimary, started.ExecutionCli,
-                started.Model, started.ThinkingLevel, false, "Replayed the admitted run route.", null, null);
+                started.Model, started.ThinkingLevel, false, "Replayed the admitted run route.", null, null)
+            {
+                ReturnedToCardRoute = CodingRoutePolicy.IsCardRouteReturn(started.RouteChange),
+            };
 
         // A restart can leave the old sidecar beside a newly published intent.
         if (intent?.UseCardRoute == true) return null;

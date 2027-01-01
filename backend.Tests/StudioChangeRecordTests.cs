@@ -265,6 +265,23 @@ public sealed class StudioChangeRecordTests : IDisposable
     }
 
     [Fact]
+    public void A_run_that_changes_more_than_one_queue_batch_records_every_change_once()
+    {
+        var store = Store(out _);
+        var rules = Enumerable.Range(1, 201)
+            .Select(index => new StudioDecisionVersion(StudioVersionKinds.Rule, $"rules/{index}.md", "r1")).ToArray();
+        store.StartRun("first", rules, At);
+        store.StartRun("second", rules.Select(rule => rule with { Version = "r2" }), At.AddMinutes(1));
+
+        var changes = store.Changes(At, At.AddHours(1));
+        Assert.Equal(rules.Length, changes.Count);
+        var restarted = Store(out _);
+        restarted.DrainChanges();
+        Assert.Equal(changes.Select(entry => entry.DecisionId),
+            restarted.Changes(At, At.AddHours(1)).Select(entry => entry.DecisionId));
+    }
+
+    [Fact]
     public void A_change_queued_inside_a_decision_transaction_is_written_after_it_commits()
     {
         var store = Store(out _);

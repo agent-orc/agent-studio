@@ -74,6 +74,9 @@ public sealed record TeamMemberOccurrenceReceipt(
 internal sealed record FleetDiagnosisPublication(TeamMemberReportRecordV1 Report, TeamMemberGroundsV1 Grounds,
     IReadOnlyList<TeamMemberItemDraftV1> Drafts);
 
+internal sealed record PendingSkillFindings(string SessionId, string OccurrenceKey, string TeamMemberId,
+    string RoleId, DateTime ClaimedAtUtc, IReadOnlyList<TeamMemberItemDraftV1> Drafts);
+
 public sealed record TeamMemberNoCallAttempt(DateTime AtUtc, string Reason);
 
 internal sealed record TeamMemberReportPublication(TeamMemberActivationV1 Activation, TeamMemberOccurrenceResponseV1 Response)
@@ -94,16 +97,16 @@ internal sealed record TeamMemberReportPublication(TeamMemberActivationV1 Activa
 public sealed record TeamMemberBudgetWeek(DateTime StartUtc, DateTime EndUtc, long PoolTokens,
     long UsedTokens, int UsedSessions, IReadOnlyDictionary<string, TeamMemberBudgetTeamMember> TeamMembers)
 {
-    /// <summary>
-    /// Goal sessions of this week. They count in UsedTokens but in no session count of a member; the
-    /// sessions of the morning round do the same and are listed by its own route.
-    /// </summary>
+    /// <summary>Goal sessions count towards workspace tokens and have their own weekly breakdown.</summary>
     public IReadOnlyList<TeamMemberBudgetGoal> Goals { get; init; } = [];
 }
 public sealed record TeamMemberBudgetGoal(string InstanceId, string TeamMemberId, string Project, string Key,
     int Sessions, long Tokens);
 public sealed record TeamMemberBudgetTeamMember(long AllowanceTokens, int AllowanceSessions,
-    long UsedTokens, int UsedSessions);
+    long UsedTokens, int UsedSessions)
+{
+    internal long TokensLeft => Math.Max(0, AllowanceTokens - UsedTokens);
+}
 
 /// <summary>Typed facts assembled by the Watcher. The policy never asks a model.</summary>
 public sealed record TeamMemberAdmissionFacts(string QuotaStatus, bool MeterComplete,
@@ -117,6 +120,7 @@ public sealed record TeamMemberAdmissionFacts(string QuotaStatus, bool MeterComp
 /// </summary>
 public sealed partial class TeamMemberSchedulingService
 {
+    internal const long DefaultWeeklyPool = 6_000_000;
     /// <summary>Owner "Run now" trigger; it needs no descriptor opt-in and its window ends at the request.</summary>
     public const string ManualRunTrigger = "manual.run";
 
@@ -132,6 +136,8 @@ public sealed partial class TeamMemberSchedulingService
         public IReadOnlyDictionary<string, LogChain> Logs { get; init; } = new Dictionary<string, LogChain>();
         public IReadOnlyList<InstallationAssignment> Assignments { get; init; } = [];
         public IReadOnlyList<PendingAssignment> AssignmentDrafts { get; init; } = [];
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<PendingSkillFindings>? SkillFindings { get; init; }
     }
 
     internal T AssignmentLedger<T>(Func<AssignmentLedgerState, (AssignmentLedgerState Next, T Result)> operation)
@@ -429,6 +435,8 @@ public sealed partial class TeamMemberSchedulingService
                         if (retryReason is null)
                             updated = updated with { State = TeamMemberOccurrenceStates.Admitted, Reason = null,
                                 HostId = retryAdmission.IdleHostIds.First(), CreatedAtUtc = now };
+                        else if (retryReason == RoundOccurrence.WeeklyBudgetUsedUp)
+                            updated = EndUnstarted(updated, retryReason, retryReason, now);
                         else if (retryWaitingOnly)
                             continue;
                         else
@@ -467,6 +475,8 @@ public sealed partial class TeamMemberSchedulingService
                             .Where(t => refs.Contains(t.Ref)).Select(t => (DateTime?)t.At)
                             .Min() ?? windowEnd,
                     };
+                    if (reason == RoundOccurrence.WeeklyBudgetUsedUp)
+                        receipt = EndUnstarted(receipt, reason, reason, now);
                     receipts.Add(receipt);
                     changed.Add(receipt);
                 }
@@ -814,6 +824,33 @@ public sealed partial class TeamMemberSchedulingService
         }
     }
 
+    internal void StageSkillFindings(string workspaceId, PendingSkillFindings findings)
+    {
+        lock (_gate)
+        {
+            var state = Load(workspaceId);
+            if (state.SkillFindings?.Any(row => row.SessionId == findings.SessionId) == true) return;
+            Save(workspaceId, state with { SkillFindings = [.. state.SkillFindings ?? [], findings] });
+        }
+    }
+
+    internal IReadOnlyList<PendingSkillFindings> PendingSkillFindingsFor(string workspaceId)
+    {
+        lock (_gate) return Load(workspaceId).SkillFindings ?? [];
+    }
+
+    internal void MarkSkillFindingsPublished(string workspaceId, string sessionId)
+    {
+        lock (_gate)
+        {
+            var state = Load(workspaceId);
+            if (state.SkillFindings is not { } pending) return;
+            var remaining = pending.Where(row => row.SessionId != sessionId).ToArray();
+            if (remaining.Length == pending.Count) return;
+            Save(workspaceId, state with { SkillFindings = remaining.Length == 0 ? null : remaining });
+        }
+    }
+
     private static bool Owns(TeamMemberActivationV1 activation, TeamMemberOccurrenceReceipt receipt)
         => activation.InstanceId is { } id ? receipt.InstanceId == id : receipt.TeamMemberId == activation.TeamMemberId;
 
@@ -833,7 +870,8 @@ public sealed partial class TeamMemberSchedulingService
             return "allowances-exceed-pool";
         if (round is not null)
         {
-            if (RoundOccurrence.PassesLimit(round, receipts)) return RoundOccurrence.LimitReason;
+            if (!round.OverLimit && (allowance is null || allowance.TokensLeft < RoundOccurrence.ExpectedTokens(round)))
+                return RoundOccurrence.WeeklyBudgetUsedUp;
         }
         else if (goal is not null)
         {
@@ -853,15 +891,18 @@ public sealed partial class TeamMemberSchedulingService
         return null;
     }
 
+    /// <summary>A configured workspace limit provides a tenth of its tokens to the team.</summary>
+    internal static long DefaultPool(long? workspaceLimit)
+        => workspaceLimit is { } limit ? Math.Max(0, limit / 10) : DefaultWeeklyPool;
+
     private static TeamMemberBudgetWeek BudgetLocked(State state, DateTime now, long? workspaceLimit,
         IReadOnlyList<TeamMemberActivationV1> activations)
     {
         var start = WeekStart(now);
         var end = start.AddDays(7);
         var week = state.Receipts.Where(r => r.CreatedAtUtc >= start && r.CreatedAtUtc < end).ToList();
-        var pool = state.PoolOverride ?? (workspaceLimit is { } limit
-            ? Math.Max(0, limit / 10) : 1_200_000);
-        var members = week.Where(r => !GoalOccurrence.IsGoal(r.WakeCause) && !RoundOccurrence.IsRound(r.WakeCause)).ToList();
+        var pool = state.PoolOverride ?? DefaultPool(workspaceLimit);
+        var members = week.Where(r => !GoalOccurrence.IsGoal(r.WakeCause)).ToList();
         var byTeamMember = activations.ToDictionary(a => a.InstanceId ?? a.TeamMemberId, a =>
         {
             var rows = members.Where(r => Owns(a, r)).ToList();
@@ -883,9 +924,9 @@ public sealed partial class TeamMemberSchedulingService
 
     internal static DateTime WeekStart(DateTime now) => now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
 
-    // A run that failed before the model returned any token used no session (AGT-5407).
+    // The round only spends tokens. A failed call with no usage takes no weekly session either.
     internal static bool UsesSession(TeamMemberOccurrenceReceipt receipt)
-        => receipt.State != TeamMemberOccurrenceStates.Waiting &&
+        => !RoundOccurrence.IsRound(receipt.WakeCause) && receipt.State != TeamMemberOccurrenceStates.Waiting &&
            !(receipt.State == TeamMemberOccurrenceStates.Failed && receipt.InputTokens == 0 && receipt.OutputTokens == 0
              && receipt.BudgetTokens == 0) &&
            (receipt.RoleId != FleetOperatorPolicy.RoleId || receipt.ReservedTokens > 0 || receipt.ClaimedAtUtc is not null);

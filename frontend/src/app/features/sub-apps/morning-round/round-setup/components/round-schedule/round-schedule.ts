@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import type { RoundSchedule } from '../../../../../../models/morning-round-settings.model';
-import { membersText, tokenBudget, tokenText } from '../../models/round-run';
+import { membersText } from '../../models/round-run';
 import { loaded } from '../../models/setup-part';
 import { personLabel } from '../../models/setup-person';
 import { RoundSetupService } from '../../services/round-setup.service';
@@ -9,7 +9,7 @@ import { SetupPartNoteComponent } from '../setup-part-note/setup-part-note';
 
 const CHIEF = 'chief-of-staff';
 
-/** When the round starts by itself, and how much of the day's tokens is used. Every change is saved at once. */
+/** When the round starts by itself, and what each member has left this week. Every change is saved at once. */
 @Component({
   selector: 'app-round-schedule',
   imports: [SegmentedControlComponent, SetupPartNoteComponent],
@@ -21,13 +21,12 @@ export class RoundScheduleComponent {
   protected readonly setup = inject(RoundSetupService);
 
   protected readonly settings = computed(() => loaded(this.setup.settings()));
-  protected readonly used = computed(() => {
-    const settings = this.settings();
-    return settings && {
-      ...tokenBudget(settings.tokensUsedToday, settings.tokenLimit),
-      sum: `${tokenText(settings.tokensUsedToday)} of ${tokenText(settings.tokenLimit)} tokens used today`,
-    };
-  });
+  protected readonly balances = computed(() => (this.settings()?.memberBudgets ?? []).map(row => ({
+    id: row.instanceId,
+    who: this.setup.people().find(person => person.memberId === row.instanceId)?.name ?? this.setup.label(row.roleId),
+    left: row.tokensLeft.toLocaleString('en-US'),
+  })));
+
   /** Who writes when, by the staffed roles; null while the team is not known. */
   protected readonly order = computed(() => {
     const staffed = this.setup.people().filter(person => person.name);

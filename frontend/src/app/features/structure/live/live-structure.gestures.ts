@@ -97,12 +97,16 @@ export function attachLiveGestures(canvas: HTMLCanvasElement, camera: LiveCamera
     handlers.changed();
   };
   const leave = (): void => handlers.leave();
+  // Pointerup already selected the node. Its sheet can put the handle
+  // directly under the finger before the browser dispatches a second click.
+  const endTouch = (event: TouchEvent): void => { if (event.cancelable) event.preventDefault(); };
 
   canvas.addEventListener('pointerdown', down);
   canvas.addEventListener('pointermove', move);
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('pointerleave', leave);
+  canvas.addEventListener('touchend', endTouch, { passive: false });
   canvas.addEventListener('wheel', wheel, { passive: false });
   return () => {
     canvas.removeEventListener('pointerdown', down);
@@ -110,6 +114,7 @@ export function attachLiveGestures(canvas: HTMLCanvasElement, camera: LiveCamera
     canvas.removeEventListener('pointerup', up);
     canvas.removeEventListener('pointercancel', up);
     canvas.removeEventListener('pointerleave', leave);
+    canvas.removeEventListener('touchend', endTouch);
     canvas.removeEventListener('wheel', wheel);
   };
 }

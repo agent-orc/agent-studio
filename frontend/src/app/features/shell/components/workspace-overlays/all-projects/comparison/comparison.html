@@ -1,0 +1,97 @@
+@let total = projects().length;
+@if (suggestions().length) {
+  <section class="panel">
+    <button class="toggle" data-testid="settings-suggestions" type="button" [attr.aria-expanded]="suggested()" (click)="suggested.set(!suggested())">
+      <app-disclosure-marker [open]="suggested()" /> Suggested changes <span>{{ suggestions().length }}</span>
+    </button>
+    @if (suggested()) {
+      @for (item of suggestions(); track item.id) {
+        <div class="suggestion">
+          <div><strong>{{ item.title }}</strong><p>{{ item.hint }}</p></div>
+          <button type="button" class="studio-button studio-button--ghost" (click)="dismiss(item)">Dismiss</button>
+          @if (item.id !== 'acceptanceRailMayAccept' && item.names.length > 1) {
+            <select #target aria-label="Project to preview">
+              @for (name of item.names; track name) { <option [value]="name">{{ name }}</option> }
+            </select>
+            <button type="button" class="studio-button studio-button--secondary" [appPendingButton]="review.previewing() === item.id"
+                    pendingLabel="Checking…" [disabled]="review.busy()" (click)="preview(item, target.value)">{{ item.action }}</button>
+          } @else {
+            <button type="button" class="studio-button studio-button--secondary" [appPendingButton]="review.previewing() === item.id"
+                    pendingLabel="Checking…" [disabled]="review.busy()" (click)="preview(item, item.names[0])">{{ item.action }}</button>
+          }
+        </div>
+      }
+    }
+  </section>
+}
+<section class="panel" data-testid="project-comparison">
+  <header>
+    <h3>Where projects differ</h3>
+    <sui-segmented-control [options]="options()" [value]="filter()" ariaLabel="Projects shown" (valueChange)="filter.set($event)" />
+    <p>A dot means: as the standard. A value means: different. The number under each name counts the projects that differ.</p>
+    @if (description()) { <p role="status" id="column-hint"><strong>{{ names[description()] }}</strong> · {{ info[description()].hint }}</p> }
+  </header>
+  <div class="scroll" tabindex="0" role="region" aria-label="Compare projects">
+    <table aria-label="Project settings">
+      <thead>
+        <tr><th scope="col">Project</th>
+          @for (column of columns(); track column.id) {
+            <th scope="col">
+              <button type="button" [attr.aria-describedby]="description() === column.id ? 'column-hint' : null" [cacTooltip]="info[column.id].hint"
+                      (click)="describe(column)">{{ names[column.id] }}</button>
+              <small>{{ column.count }} of {{ total }}</small>
+            </th>
+          }
+          <th scope="col">Different</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="baseline" data-testid="settings-baseline">
+          <th scope="row"><button type="button" (click)="navigate.emit('')">Standards</button><small>All {{ total }} projects</small></th>
+          @for (column of columns(); track column.id) {
+            <td><button type="button" [attr.aria-label]="info[column.id].label + ', ' + short(column.standard)"
+                        (click)="navigate.emit(column.id)">{{ short(column.standard) }}</button></td>
+          }
+          <td></td>
+        </tr>
+        @for (row of visible(); track row.id) {
+          <tr>
+            <th scope="row">
+              <button class="name" data-testid="project-values" type="button" [attr.aria-expanded]="expanded() === row.id" (click)="toggle(row.id)">
+                <app-disclosure-marker [open]="expanded() === row.id" />{{ row.name }}
+              </button><small>{{ row.workspace }}</small>
+            </th>
+            @for (column of columns(); track column.id) {
+              @if (row.differences.has(column.id)) {
+                @let value = row.values.get(column.id);
+                @let detail = formatted(column.id, value, column.standard);
+                <td>
+                  <button class="value" data-testid="own-value" type="button" [attr.aria-label]="row.name + ', ' + info[column.id].label + ', ' + detail"
+                          [cacTooltip]="info[column.id].label + ' · ' + detail"  (click)="edit.emit({name: row.name, id: column.id})">{{ short(value) }}</button>
+                </td>
+              } @else { <td><span aria-hidden="true" class="dot">·</span><span class="sr">As standard</span></td> }
+            }
+            <td><strong>{{ row.differences.size || '' }}</strong></td>
+          </tr>
+          @if (expanded() === row.id) {
+            <tr class="detail">
+              <td [attr.colspan]="columns().length + 2">
+                <div class="details">
+                  @for (entry of row.values; track entry[0]) {
+                    @let id = entry[0];
+                    @let ownValue = formatted(id, entry[1], review.byId().get(id)?.standard);
+                    <span>{{ info[id].label }}</span>
+                    <button type="button" class="value" data-testid="project-detail-value"
+                            [attr.aria-label]="row.name + ', ' + info[id].label + ', ' + ownValue"
+                            (click)="edit.emit({name: row.name, id})">{{ ownValue }}</button>
+                  } @empty { <span>All values inherited</span> }
+                  <a [href]="href(row.name)">Project settings</a>
+                </div>
+              </td>
+            </tr>
+          }
+        } @empty { <tr><td [attr.colspan]="columns().length + 2">No projects to show.</td></tr> }
+      </tbody>
+    </table>
+  </div>
+</section>

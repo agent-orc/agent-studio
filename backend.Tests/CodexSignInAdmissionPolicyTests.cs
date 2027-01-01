@@ -86,6 +86,17 @@ public sealed class CodexSignInAdmissionPolicyTests
         Expect(false, CodexSignInAdmissionPolicy.BusyReason, [Busy, partial, Free, full], After, After);
     }
 
+    [Fact]
+    public void A_report_includes_running_aspects_but_not_cards_claimed_after_it()
+    {
+        var entries = new[] { new CodexSignInEntry(true, false, 4, 6) };
+        var facts = new CodexSignInFacts(entries, Report, [Before], [new(Before, 3)]);
+        Assert.True(CodexSignInAdmissionPolicy.Decide(facts).Admit);
+        Assert.False(CodexSignInAdmissionPolicy.Decide(facts with { Reviews = [new(Before, 5)] }).Admit);
+        Assert.False(CodexSignInAdmissionPolicy.Decide(facts with { ActiveSince = [After, After] }).Admit);
+        Assert.False(CodexSignInAdmissionPolicy.Decide(facts with { Reviews = [new(After, 2)] }).Admit);
+    }
+
     private static readonly DateTime Before = Report.AddMinutes(-5);
     private static readonly DateTime After = Report.AddSeconds(20);
 

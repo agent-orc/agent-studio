@@ -12,14 +12,20 @@ public sealed record CodexSignInEntry(bool Valid, bool Busy, int? PlacesInUse = 
         : ReportsPlaces ? PlacesInUse!.Value : 0;
 }
 
+/// <summary>A review lease can hold several places when its agent aspects overlap.</summary>
+public sealed record CodexReviewReservation(DateTime AcquiredAt, int Places);
+
 /// <summary>
 /// The Codex sign-ins of one host at a claim. <paramref name="Entries"/> is empty
 /// when the runner does not report its sign-ins. <paramref name="ActiveSince"/>
-/// holds the lease time of every coding run and review on that host that uses a
-/// Codex sign-in, over all runner identities of the host.
+/// holds coding lease times across runner identities. Review places include
+/// parallel Codex steps that are waiting for admission or already executing.
 /// </summary>
 public sealed record CodexSignInFacts(IReadOnlyList<CodexSignInEntry> Entries, DateTime ReportedAt,
-    IReadOnlyList<DateTime> ActiveSince);
+    IReadOnlyList<DateTime> ActiveSince, IReadOnlyList<CodexReviewReservation>? Reviews = null)
+{
+    public long ReviewPlaces => Reviews?.Sum(review => (long)review.Places) ?? 0;
+}
 
 public sealed record CodexSignInDecision(bool Admit, string Reason);
 
@@ -43,7 +49,9 @@ public static class CodexSignInAdmissionPolicy
         if (valid == 0) return new(false, RequiredReason);
         var busy = facts.Entries.Where(entry => entry.Valid).Sum(entry => entry.Occupied);
         var leasedAfterReport = facts.ActiveSince.Count(since => since > facts.ReportedAt);
-        var inUse = Math.Max(facts.ActiveSince.Count, busy + leasedAfterReport);
+        var reviewsAfterReport = facts.Reviews?.Where(review => review.AcquiredAt > facts.ReportedAt)
+            .Sum(review => (long)review.Places) ?? 0;
+        var inUse = Math.Max(facts.ActiveSince.Count + facts.ReviewPlaces, busy + leasedAfterReport + reviewsAfterReport);
         return inUse < valid ? new(true, FreeReason) : new(false, BusyReason);
     }
 }

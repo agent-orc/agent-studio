@@ -1,0 +1,413 @@
+{
+  "backend.Tests/AcceptanceIntegrationRoundTripTests.RestartRecovery.cs": {
+    "protect": "Push recovery after restart with automatic push disabled, exact remote SHA and marker release.",
+    "retire": "The waiting batch grant and its blocked then released assertions at 139 to 151. Test a surviving integration waiter instead.",
+    "sha256": "48c86e07d1ffd6bc23a05fea9af487c7818b2583634ca8fce79b4094b34a77f0"
+  },
+  "backend.Tests/Architecture/Fixtures/elapsed-assertion-baseline.txt": {
+    "protect": "Elapsed assertion guard and the narrow runner limit.",
+    "retire": "Repoint the old base-check path at the extracted runner. Drop obsolete pilot entries only.",
+    "sha256": "f249258bf2a4670399d258f7258b5b1fc60f9a539811606f677fc053d3eec1b6"
+  },
+  "backend.Tests/Architecture/Fixtures/serial-collections.txt": {
+    "protect": "Serial collection isolation and startup measurement constraints.",
+    "retire": "Replace the pilot startup cost member at 69 when its fixture moves.",
+    "sha256": "2cb23ccc60ebd917460ba74650a9528a31aaf627a26060d3c9b4ce2188efb824"
+  },
+  "backend.Tests/Architecture/Fixtures/state-file-writer-baseline.txt": {
+    "protect": "Atomic writer limits for leases, ledger and surviving state.",
+    "retire": "Rebase moved paths and remove only retired lease and ownership writers after verifying callers.",
+    "sha256": "2bb2036eeb754b9fa2dd85db9d72ec7db2e1f959e36a44a06e60121724ee4904"
+  },
+  "backend.Tests/BatchGateProbeClassifierTests.cs": {
+    "protect": "All parsed report, missing report, wrong SHA, infrastructure and repeat failure checks, especially 82, 89 and 96. Move the entire suite to the shared classifier.",
+    "retire": "Remove the pilot classifier binding only after shared equivalents pass. Preserve every verdict assertion.",
+    "sha256": "708db0cd8f8558b86d20c4663e64e39152abe711c14ce3be5ef3250898c6aae3"
+  },
+  "backend.Tests/BetaReleasePolicyTests.cs": {
+    "protect": "Release eligibility for green, red, unfinished and unreadable full checks under ordinary gate names.",
+    "retire": "Replace the three live batch check fixtures at 42 to 44.",
+    "sha256": "43c92910d97f2c2aef3409112f58b65818b4d0bcecbbcaa946a1a007e7faed64"
+  },
+  "backend.Tests/CheckoutIntegrityScheduleTests.cs": {
+    "protect": "Checkout integrity, repair retry and quarantine scheduling use shared ref leases.",
+    "sha256": "fb577263ffd7d3d3c69b448abfc3a5a4a5aeaf841ecf65a3f893db281097f98d"
+  },
+  "backend.Tests/CodingCapacityWaitProjectionTests.cs": {
+    "protect": "Per-task ledger time, queue capacity and stale plan projection.",
+    "sha256": "23524dfebbd2eed6fcbbe020f4dae73d4ad7ff980be5e5ef90671c680b5c0437"
+  },
+  "backend.Tests/DecisionCardServiceTests.cs": {
+    "protect": "A concurrent integration record must survive migration. Its opaque ID exercises preservation.",
+    "sha256": "e44f339a329565142364eab468b6a844148a21312f360e296a4b6a82ac281a37"
+  },
+  "backend.Tests/DeliveryFailureEvidenceTests.cs": {
+    "protect": "Failed publication proof and delivery cleanup on ordinary cards.",
+    "sha256": "ae507ad194e11d8be0b66a4816efb02cd37a801ae46a50b9c21345baaddb7f92"
+  },
+  "backend.Tests/DiskProbeBootstrap.cs": {
+    "protect": "Disk admission for the test process. The pilot appears in a comment.",
+    "sha256": "beb1f6ce5cbd768cc61ae035ec01f0014ac3603b3e2ea8de163f367c0f246b21"
+  },
+  "backend.Tests/DocsOnlyDeliveryPolicyTests.cs": {
+    "protect": "Documentation-only path classification uses a sample HTML path.",
+    "sha256": "5b4b70a76df1b01fcd9d7ebe6105a8138eb67b8ddbb5c85c7ad3a8c5eb442305"
+  },
+  "backend.Tests/DotNetReferenceSelectionTests.cs": {
+    "protect": "Empty selection emits no command, reports skipped candidates and explains the surviving full-suite fallback.",
+    "retire": "Replace both promises that the batch gate runs the full suite at 857 and 861.",
+    "sha256": "5b62c41afaaa3e03c41e60e096f9ef27321a6bdf1525291cac25ef8b24054dfd"
+  },
+  "backend.Tests/FallbackGateEvidenceTests.cs": {
+    "protect": "Compact evidence size, queue, SHA, budget and failed names. Keep fallback reads and test provisional admission evidence separately.",
+    "retire": "Remove the pilot baseline policy dependency at 48 to 49 after extracting the shared parser.",
+    "sha256": "4a8642be185c6afc9b2b9d98dc50e7185e03c024c55757da9baef08a490a2e8f"
+  },
+  "backend.Tests/Fixtures/dispatch/source-findings-DP.json": {
+    "protect": "Archived prose in the source finding fixture.",
+    "sha256": "7af78171d639ab89bb60229e8979a90c19f404f0c1004cf65f12a241db4218c7"
+  },
+  "backend.Tests/GateEnvironmentRetryServiceTests.cs": {
+    "protect": "Environment retries, cooldown, ladder and replay. Reservation injection serves ordinary integration.",
+    "sha256": "50591e43b661221bf9b485f8d932a22670e6f2f33a4a052fcbabc92a322ccb92"
+  },
+  "backend.Tests/GateFailureRouterTests.cs": {
+    "protect": "Shared failure fingerprints and bulk card moves.",
+    "sha256": "d6f2ea2f80de9a6241a54cbf36a99d2c912d03311b143aa4af6e52c961e1399f"
+  },
+  "backend.Tests/GateShardVerdictPolicyTests.cs": {
+    "protect": "Shard merging, exact tested SHA after sibling cancellation, incompatible SHAs and both red classifications on the shared policy.",
+    "retire": "Replace the two isolation classifier calls at 147 and 163 after parity. Keep shard failure and infrastructure verdicts.",
+    "sha256": "cc8d1c2e89d645247ef382305ad8814a753dedaac94d22bf3f6abd63b610c9d6"
+  },
+  "backend.Tests/GitStateIndexSupersededRunTests.cs": {
+    "protect": "Superseded index reads under changing branch tips.",
+    "sha256": "6a1eb1d3957c7ae570623941579fe6de8d624fca2e920368651164ebe3385998"
+  },
+  "backend.Tests/GlobalSearchDossierTests.cs": {
+    "protect": "Dossier search indexes a sample title and summary.",
+    "sha256": "44adc632af1f40b43e4ae474462a54ea3ae2e0b2403944ae5b3f7a96cbfa3fe7"
+  },
+  "backend.Tests/InstanceDeployTests.cs": {
+    "protect": "Git merge ranges and first-parent attribution for old merge titles.",
+    "sha256": "85ac1b6ee9d2323190613cbd071acc3210dce96f05db3a6f007cf100cdacbb5b"
+  },
+  "backend.Tests/IntegrationConflictOwnershipTests.cs": {
+    "protect": "Conflict ownership, handoff and ordinary integration leases.",
+    "sha256": "3556c0cf64bfd0a099f07ccd2b0efd8f4229cd28399675f8e82aedc9be83f3eb"
+  },
+  "backend.Tests/IntegrationGateReceiptsTests.cs": {
+    "protect": "Per-card receipts, reuse, unknown fields and archive tests for amortization, repeat probes and counting published members once at 177, 196 and 226.",
+    "retire": "Remove live metric construction from ordinary receipt tests. Retain the historical retry and member assertions against restored records.",
+    "sha256": "0000e32626fec4879677734ccd2ab6e0ece0afd4a89612b3c9a66a69ace5c0cc"
+  },
+  "backend.Tests/IntegrationPushBackstopPolicyTests.cs": {
+    "protect": "Only the exact approved push can recover a delivery.",
+    "sha256": "c4b6df2d1c008025f2ed4cfaa7f6e69a2156c3af5f00d49e16e76a1310f3c791"
+  },
+  "backend.Tests/IntegrationVerificationPolicyTests.cs": {
+    "protect": "Per-card verification, ancestry and acceptance. Port the published mapping and gate pair at 389 to 445 including all eight negative rows to archive fixtures.",
+    "retire": "Remove the live writer dependency. Keep the matching and rejection tests for old deliveries permanently.",
+    "sha256": "44f9d03657066dde06639e709ff5068b909433e9b90f3ea00fb21f6286afcbe8"
+  },
+  "backend.Tests/InterruptedIntegrationGateRecoveryTests.cs": {
+    "protect": "Interrupted integration and compile-only guard receipts. The backend verification pilot is separate.",
+    "sha256": "c2ad730b667d80f5244f93d19371c2be10c637a32fca180e41e08ddc12dbe9d5"
+  },
+  "backend.Tests/LocalStateStartupTests.cs": {
+    "protect": "Root normalization and one-time state migration, newer data precedence and legacy batch state imported intact at 107 to 121.",
+    "retire": "Replace the live store path assertion at 42 with an archive root assertion. Keep the legacy source path for migration.",
+    "sha256": "0bc85ca636744a41391e3d44a2767d1dd2a881a1ea39e388f432a485bb4f792f"
+  },
+  "backend.Tests/MergeIntoDevelopRunnerTests.DevelopGate.cs": {
+    "protect": "Ordinary gate queue and run limits, project fairness and release after completion.",
+    "retire": "Replace the batch reservation budget label at 477. Keep the next ordinary grant at 478 to 479.",
+    "sha256": "f1ae66b51067c5ff016d5a1d2d2bbe2d6c19186274108f0edfb3c6fa43194a79"
+  },
+  "backend.Tests/MergeIntoDevelopRunnerTests.IntegrationQueueCap.cs": {
+    "protect": "Both ordinary integration queue limits survive under the shared service.",
+    "sha256": "7acd3c2e9679dd123f626bcf903f16dfc589647a54c367ce33a7e588f5b6906d"
+  },
+  "backend.Tests/MergeIntoDevelopRunnerTests.Publication.cs": {
+    "protect": "Pending push restart, superseded SHA, origin reconciliation, rejected remote, disabled push and independent project publication.",
+    "retire": "Replace batch acquisitions at 61, 87, 516, 666 and 895 with ordinary contention and keep marker assertions.",
+    "sha256": "12b683ad0d28ce2245f1de93999b683871f27212dbc20de9234776a21233efcf"
+  },
+  "backend.Tests/MergeIntoDevelopRunnerTests.StackedIntegration.cs": {
+    "protect": "Stacked per-card integration and speculative invalidation use an ordinary reservation.",
+    "sha256": "7f1826d09e505a67a39caef015f9666e317da9137632c3b7666a56cfac7b76e9"
+  },
+  "backend.Tests/MonolithOrchestrationEndpointTests.cs": {
+    "protect": "Integration wait reporting, deduplicated alerts, cancellation and alarm aging with per-card contenders.",
+    "retire": "Retire the batch-one reservation, named wait reason and cancellation at 763 to 780.",
+    "sha256": "de4b25889d012ed220e7e4165a1a238ced4014837b8eaec911daf1b4a1463e59"
+  },
+  "backend.Tests/MonolithTransitionProjectionTests.cs": {
+    "protect": "Finding and concern rounds to Ready, escalation to Escalated, human review, acceptance with integration and degradation with follow-up to HumanReview, infrastructure retry and halt to null. Keep coding completion, untyped failure and all three lifetime budget rows.",
+    "retire": "Remove only the DeferToBatch to null row at line 16. Keep the projection theory and its other eight rows.",
+    "sha256": "f0035cbaa275b203c4e3fe894ed0510718e87248e633979a8529d7b20859cd3d"
+  },
+  "backend.Tests/NetworkedModelDiscoveryTests.cs": {
+    "protect": "Replay sixty advisory ticks with a surviving model role. Require one discovery read, null suggestions and no warnings or exceptions.",
+    "retire": "Replace the batch-plan-advisor lookup at 72 and the pilot replay fixture.",
+    "sha256": "b34550994be66058a438cc12b2173b2cd97b9f672907504f3b890902775161f9"
+  },
+  "backend.Tests/OrchestrationRolloutTests.cs": {
+    "protect": "Gate result shadow dispatch, target lane confirmation, withdrawal, unresolved comparisons, exact-once counters and engine cutover.",
+    "retire": "Replace the batch success dispatch messages at 306, 334 and 358 with ordinary gate intent. Keep the general gate stage.",
+    "sha256": "68c8106baa015b3c00aed3b127e97109c1aa34e55ccb2626acbd936d34e3f2de"
+  },
+  "backend.Tests/OrchestratorApi.Tests.csproj": {
+    "protect": "Keep test discovery and all ordinary fixture copying. Check surviving replay consumers before changing the project.",
+    "retire": "Remove only the batch-policy fixture glob at 55 once the formation fixture has drained.",
+    "sha256": "da62718d8c94380afd9fe28d7025609a2bbf74cab851f4ec687e1ae70a359de4"
+  },
+  "backend.Tests/PipelineBaselineMetricsTests.cs": {
+    "protect": "Per-card lead time, missing data, review, integration and full-suite attribution. Move published member share, red and green runs, candidate, isolation, fallback and base totals to historical inputs.",
+    "retire": "Move live batch inputs to archive fixtures at 166 to 184 and 285 to 308. Keep archive totals and all ordinary suite counts.",
+    "sha256": "7a17fb6a3a48da5baddacac5e1d0398d5eaa1260b29d9e788d0f9eb9082281b9"
+  },
+  "backend.Tests/PlatformCommitReplayTests.cs": {
+    "protect": "Platform commit replay and ref fencing.",
+    "sha256": "5a70da3415242f513119dd140e9cb0462c529dfb834b4ed7e03e6419b04b8394"
+  },
+  "backend.Tests/PostMergeFullCheckPriorityTests.cs": {
+    "protect": "Shared full-check priority. The gate authority is a queue double.",
+    "sha256": "86d4838dcb9f79e8a73312fb0878225dc08d064ed762988ffea734d3ab98f8b6"
+  },
+  "backend.Tests/PostMergeIncidentServiceTests.MissedFaults.cs": {
+    "protect": "Missed faults with a no-gates authority double.",
+    "sha256": "745be769ea2cfc75a7344ab7568f906b41ec9f85b6f045fd61dbc8d6f3477665"
+  },
+  "backend.Tests/PostMergeIncidentServiceTests.QuarantineChecks.cs": {
+    "protect": "Held quarantine, strict project exclusion and ordinary check host claims.",
+    "sha256": "895b2a5c5767b13288b2429dfd84231d697a69f8f5e65577f78d1dcf5eb19c1f"
+  },
+  "backend.Tests/PostMergeTrainTests.cs": {
+    "protect": "Post-merge train queue cap, coverage and exact receipt rules.",
+    "sha256": "dce7f6ef5f6d2b4d539b98ff893b8751c7628d56efbf21c5dc7a296b412c31c3"
+  },
+  "backend.Tests/RefMutationLeaseServiceTests.cs": {
+    "protect": "Shared ref mutation ownership, exclusion and recovery.",
+    "sha256": "f191203f8d39960c188dbee5fd72ce3d6343b0036f01a470a997d3523890812e"
+  },
+  "backend.Tests/ReleaseCandidateGateTests.cs": {
+    "protect": "Release modes, exact commit, red or missing checks and pre-main proof. Keep historical publication SHA match, mismatch and absence at 129 to 136 through the archive.",
+    "retire": "Replace stale refusal guidance at 102 and remove the live batch evidence lookup. Archive proof alone must never authorize a new release.",
+    "sha256": "4e8c996a980bad1e19d98aa4158f35039105235b2303a3a147bb55c7fb72b126"
+  },
+  "backend.Tests/RemoteBuildTestGateRunnerTests.cs": {
+    "protect": "Remote build and test placement and queue recovery.",
+    "sha256": "cbbec95804064e313fdad6be0818efe38fb77f086cf5a06574f2a6f3ed229136"
+  },
+  "backend.Tests/RemoteGateOrphanRecoveryTests.cs": {
+    "protect": "Remote orphan cancellation, restart and run ledger recovery.",
+    "sha256": "17b3507cb52713161e979c43aaed3535009b9e41fc365352bce0064ec66ba76a"
+  },
+  "backend.Tests/ReviewFollowUpPolicyTests.cs": {
+    "protect": "Actionable concerns wait for a fix. Advisory and exhausted rounds proceed. Keep severity, parser and budget checks.",
+    "retire": "Drop deferred admission and the batch decision flag at 146 to 161.",
+    "sha256": "d8a392542b30e502e02b338cc68336e5918631e80aba1b6dd4636aae80359f66"
+  },
+  "backend.Tests/ReviewPlaneGateLogicTests.cs": {
+    "protect": "Recheck admissibility on dequeue. Keep the blocker, invalidated review, still-owed delivery, supersession error and FIFO. Exercise missing attempt IDs with ordinary requests.",
+    "retire": "Remove admitted and withdrawn batch members from the queue and final sequence at 338 to 382.",
+    "sha256": "1a9a6bb7699807edba1fde2fc01245247b3d1a01fc1d5720a38d5ae60b44b5e5"
+  },
+  "backend.Tests/ReviewSettlementReissueRaceTests.cs": {
+    "protect": "Keep refusal after lane exit or a new run lease, the current delivery and merge order. Test the lane rule without a review attempt on an ordinary delivery.",
+    "retire": "Drop the batch member seed, enqueue, merge and order entry at 317 to 354.",
+    "sha256": "5448c1ffa92a8e5a3a48d40d398a5be95d71f75a2d942adfabd1e8215bf45ab1"
+  },
+  "backend.Tests/ServerCheckoutIntegrationRecoveryTests.cs": {
+    "protect": "Remote checkout recovery and ordinary reservation setup.",
+    "sha256": "59aec6a509507f3b8620000ea55c2274b68d9ae40e9d78f0644103e49dcfb619"
+  },
+  "backend.Tests/ServingGenerationTests.cs": {
+    "protect": "Serving generation transfer and rollback with shared ref leases.",
+    "sha256": "b06f24235f6b3653dfa983a6f8365274f2bd13682e3e178a45fe5ab0ebed84cd"
+  },
+  "backend.Tests/TagMaintenanceTests.cs": {
+    "protect": "Tag slug fallback and title formatting for arbitrary user input.",
+    "sha256": "26b69f32589f31e90c567418c12079f06f752d4a55b1219d05baf90481838539"
+  },
+  "backend.Tests/TaskProvenanceServiceTests.cs": {
+    "protect": "Git commit set membership means ancestry of the attributed commits on task, integration and release refs.",
+    "sha256": "9aba76a0dda807d05a648da2f655590ef2be97e72aef0876a374f49858837a82"
+  },
+  "backend.Tests/TeamMemberEndpointsTests.Steering.cs": {
+    "protect": "Steering permissions and gate ledger attribution.",
+    "sha256": "303858e97f6560b6b835e843ea559197ca872a0fa57b0526f4ae7459916012d2"
+  },
+  "backend.Tests/TeamMemberEndpointsTests.SteeringCards.cs": {
+    "protect": "Steering cards use an incident label as input. Preserve historical causes.",
+    "sha256": "bc76e10d44c32c6daa8aecca9c21c968e209b819114bd9742b840e21d54c7871"
+  },
+  "backend.Tests/TeamMemberEndpointsTests.SteeringOutcomes.cs": {
+    "protect": "Experiment outcomes, host cohorts, denominators and gate ledger attribution.",
+    "sha256": "0b56adacae7819cf305584c980937f306c6eba1f8eb68626d76873b10256d322"
+  },
+  "backend.Tests/WorkbenchDecisionServiceTests.cs": {
+    "protect": "Decision staleness and scope with ref mutation protection.",
+    "sha256": "1614070b50abf51a74e0638345f4c000e403a6ece73284201f61e04e1f692dee"
+  },
+  "deploy/networked/tests/test_host_adapter.py": {
+    "protect": "Deploy drain, running review, pending push and adapter extraction of push data. Keep fail-closed handling of incomplete ordinary gate state.",
+    "retire": "Remove the flight timing windows, formed-batch fallback and in-batch member and flight-start projections at 1261 to 1301.",
+    "sha256": "be330cd694c1411be2504ef2b7a17f2f1479654b446e9eac80eae3d807b397f0"
+  },
+  "frontend/e2e/board/archive-all-async.spec.ts": {
+    "protect": "Archive-all uses an asynchronous bulk move job.",
+    "sha256": "ee9ad26c25e7e877fce7b4c5082306407b312d700cbaad68ea0811bded6e04e7"
+  },
+  "frontend/e2e/helpers/ui-foundation-access.ts": {
+    "protect": "Operator permissions and access setup, including runner and review model access.",
+    "retire": "Remove gate operation from the live role description at 17 with its catalogue entry.",
+    "sha256": "38cbd8e0ea1b08c1fbde7a20cd8b795e5e647e0eb53b8bac91ddf0b71c15b73c"
+  },
+  "frontend/e2e/settings/access-area.spec.ts": {
+    "protect": "Access settings and IAM operator batches exercise identity and permission flows.",
+    "sha256": "6c70faedbd5e59b78430f86ee2d57df86553941689f1e616484a2b2b113ca4ae"
+  },
+  "frontend/e2e/settings/access-pilot.fixture.ts": {
+    "protect": "Access setup, identities, factor and token lifecycle mocks and role binding.",
+    "retire": "Remove gate operation from the operator agent description at 21. Keep the access pilot.",
+    "sha256": "b097594a744228842b3c272ce3cf5c596f49aa4c15c7badc85d567e4928c026c"
+  },
+  "frontend/e2e/studio-shell/decision-desk-batch.spec.ts": {
+    "protect": "Decision desk bulk submission, stale selection and recovery use the move API.",
+    "sha256": "31ebd9062f8bc99ad26cd3fef3699e7f5339a72d699358f0c609f69ddaedf61e"
+  },
+  "frontend/e2e/studio-shell/decision-owner-acceptance.spec.ts": {
+    "protect": "Owner selection and individual refusal during bulk acceptance.",
+    "sha256": "211f82b2d6ea1d94385cb9441e0a34e6801c6b81aad7bf13b854348fbe781cf3"
+  },
+  "frontend/e2e/task-detail/concept-accept-refusal.spec.ts": {
+    "protect": "Written override reason is free text. Preserve the submitted string verbatim.",
+    "sha256": "838b0f776921c1a16bdaaa55e2b07f04fa841ad3a3b4865a0196c800c12b4300"
+  },
+  "frontend/src/app/components/task-live-status/task-live-next.spec.ts": {
+    "protect": "Review verdict, stalled operator decision, Ready exclusion, delivery integration, waiting operator, null-queue Review fallback and HumanReview exclusion. Split the final test by assertion.",
+    "retire": "Remove explicit Batch verdict priority at 23 to 26 and only the batch gate reason to Batch verdict pair at 31 to 32. Keep the rest of the fallback test.",
+    "sha256": "30cc0b36cbf7c82ce3a32c2f065cc99a99878a4d59bfa5643d306b3f7c9943b4"
+  },
+  "frontend/src/app/features/board/state/board-mutations.service.spec.ts": {
+    "protect": "Ordinary moves, bulk job progress, stale lane refusal, optimistic rollback and acceptance recovery.",
+    "retire": "Remove active-batch-member refusal, withdrawal confirmation and retry flag at 404 to 440.",
+    "sha256": "36823ffc7e89d52d85e999ba82df81f1cac1e8d71e4761cc98c68fbeaeafa737"
+  },
+  "frontend/src/app/features/flow-health/state/flow-health.derive.spec.ts": {
+    "protect": "Keep queue waits, gate capacity, targets and restored member counts, size, lifetime and solo metrics.",
+    "retire": "Remove the live batchingEnabled switch and gate-off grouping copy at 116 to 122. Keep empty historical data distinct from zero.",
+    "sha256": "1fd0db7237f2290d8233db95e1ac8789e84ea34af9849fdfedf915fcd66e2416"
+  },
+  "frontend/src/app/features/operator-attention/decision-desk/decision-owner-confirm/decision-owner-confirm.spec.ts": {
+    "protect": "Owner confirmation and bulk outcome reconciliation.",
+    "sha256": "0328570ce825cb770d9380dea07f336d4d1ccea73adc1df7937e3b0f5990825a"
+  },
+  "frontend/src/app/features/operator-attention/decision-desk/decision-queue.spec.ts": {
+    "protect": "Decision grouping chooses eligible review records for a bulk move.",
+    "sha256": "e772e6cf87aa89123460df2cd742b8e6249947e2638433f0c95b5d80d5b9bce5"
+  },
+  "frontend/src/app/features/project-detail/components/project-beta-release/project-beta-release.spec.ts": {
+    "protect": "Keep missing-condition list, refusal and release controls with a surviving red full check.",
+    "retire": "Replace the batch gate status expected at 61 together with TS269.",
+    "sha256": "1a9ef13e6d06e2a3a51d5590b557bdfdc5e52cd2fa1264fbfeeb86fb89e1d632"
+  },
+  "frontend/src/app/features/project-detail/components/project-deploy-area/project-deploy-area.spec.ts": {
+    "protect": "Keep release refusal text, next step and exact-commit guidance for per-card checks.",
+    "retire": "Replace the live pre-main or batch instruction in the response and expected text at 255 to 261.",
+    "sha256": "b70aee43e1683efad0154e22f3308d0726769242984294cdaf67677cf9d10555"
+  },
+  "frontend/src/app/features/project-detail/testing/beta-release-fixtures.ts": {
+    "protect": "Keep the beta release fixture and red check with the surviving source used by TS267.",
+    "retire": "Replace the live batch gate failure label at 17.",
+    "sha256": "ed0dfddf013256bf3727b9225b56dd6ebd104765dec1f74d0a907384b309bc3e"
+  },
+  "frontend/src/app/features/task-detail/components/acceptance-refusal/acceptance-refusal.component.spec.ts": {
+    "protect": "Override reason is operator input. Preserve exact SHA text round-trip.",
+    "sha256": "360e952dcf25c695b75d11c3af5d3ea6b182ee535abcf5b4da97a0589f266256"
+  },
+  "frontend/src/app/services/task.service.spec.ts": {
+    "protect": "Bulk move HTTP request, progress handle and steering intent.",
+    "sha256": "f4c6fde986685459edec6eaaf110f2d9371842b99fc8ee6ee02d557af4758657"
+  },
+  "orchestrator-engine.Tests/DiskProbeBootstrap.cs": {
+    "protect": "Shared disk space guard. Pilot only in the bootstrap comment.",
+    "sha256": "f698f350835fd9fcce488482ee46b108f6ff43ed35f272220970c0bcb86a9867"
+  },
+  "runner.Tests/DeployHostCommandTests.cs": {
+    "protect": "Host deploy argument and identity checks.",
+    "sha256": "c759ad0d7857419a9813f8de26d1e81a50bf72a1658ba5c1705d7dfc25930039"
+  },
+  "runner.Tests/DiskProbeBootstrap.cs": {
+    "protect": "Shared disk admission. Pilot only in the bootstrap comment.",
+    "sha256": "f5342062bec1d872b324bbef3f457b9d14d358d829a4b878865e89321c53db7e"
+  },
+  "runner.Tests/FederatedDeployHostTests.cs": {
+    "protect": "Federated host deployment, identity and release proof.",
+    "sha256": "f298f625ae1f660916bcf18feea7d5078a0f65b72be6f288d86c66406019332b"
+  },
+  "runner.Tests/HostAgentSupervisorTests.cs": {
+    "protect": "Host role startup, drain, migration and restart.",
+    "sha256": "5c8ebfb7e1369d575339c4f20b9f9459fd73aa36cf3cef5b7a94eed52bf7fef1"
+  },
+  "runner.Tests/PostMergeFailedTestNamesTests.cs": {
+    "protect": "Failed test name parsing for post-merge reports.",
+    "sha256": "fb14f45abfb22109b792ee24a814f567b27ef1f66d85dd192ac32395c2eec66b"
+  },
+  "runner.Tests/PostMergeHostSchedulerTests.cs": {
+    "protect": "Post-merge host scheduling, credential reuse and executor placement.",
+    "sha256": "85ef9ce1f25c8f6cc4a9e86a6d0a2f8e20d056c512ece5e0a324fad17fbf5478"
+  },
+  "runner.Tests/PostMergeRunIntegrationTests.cs": {
+    "protect": "Post-merge execution, quarantine outcomes, checkpoint handling and instrumentation.",
+    "sha256": "c0c1f8cc86191826f9bced4a83ebdb7b96554ed7193e3b8c59f18e0bf17fd5bd"
+  },
+  "runner.Tests/RemoteReviewWorkspaceTests.Attribution.cs": {
+    "protect": "Crash attribution reads a simulated historical stack frame.",
+    "sha256": "5983ad1a40566ee05e851320546c9313b739f0c157b989c25735bfa517c49cb7"
+  },
+  "runner.Tests/RunnerCapabilityProbeTests.cs": {
+    "protect": "Host capability and shared executor probes.",
+    "sha256": "6d66d44c2fc5cd9194c1823e9b9c14374d5b2fd0828cde99f213e60599bfeac9"
+  },
+  "runner.Tests/RunnerServiceUnitTests.cs": {
+    "protect": "Role-specific service units, process limits and isolation.",
+    "sha256": "cb67f47fbc4bf36411770915a553ae0ace23cb333ee382644040f925e779e2b3"
+  },
+  "runner.Tests/WorkContainers/AttemptContainmentTests.cs": {
+    "protect": "Attempt isolation, identity, permissions and workspace safety.",
+    "sha256": "35bf0bf9c5fe317c9fbb6bc9520c176ae2cd7186861e17f9d3b2668b61d6cb29"
+  },
+  "runner.Tests/WorkContainers/WorkContainerPolicyTests.cs": {
+    "protect": "Container policy and resource admission.",
+    "sha256": "5413095afaad83d541021fa60fc20400a5a69d1b3101c01bbd2d7c2c5f0c792c"
+  },
+  "runner.Tests/WorkContainers/WorkContainerProofTests.cs": {
+    "protect": "Container startup proof and gate role limits.",
+    "sha256": "e4e8866de29f92f7c59a5d77be75db55ecc3706a3923b025e6f45e935b4b579d"
+  },
+  "runner.Tests/ZonePolicyCapabilityTests.cs": {
+    "protect": "Zone policy capability reporting for all daemon roles.",
+    "sha256": "6dfb564031dfee7009bbba7ea46e8fb39bff394dcf5bc964129a43333a07c063"
+  },
+  "scripts/monolith-networked-backup-restore.plan.test.sh": {
+    "protect": "Keep restore verification for changed membership, duplicate publication and duplicate coding or review attempts on the exported archive.",
+    "retire": "Replace the live batch directory setup at 29 to 49 and 68 to 76 with immutable archive data. Keep tamper rejection.",
+    "sha256": "5b5aee649dd1fe558c161d3b2a2dd724b42e0ab1561733caddf901318d1e9447"
+  },
+  "task-server.Tests/DiskProbeBootstrap.cs": {
+    "protect": "Shared disk space guard. The pilot reference is commentary.",
+    "sha256": "9712a88e001225f2af40ddc87613371cf8859ddb76abbb343438dacb5730d080"
+  },
+  "task-server.Tests/StudioTaskLifecycleExtrasTests.cs": {
+    "protect": "Studio multi-task move endpoint and result lookup.",
+    "sha256": "205ceb2a301966e2f412851d346976d551e5e12644fbd9d6bf671b3ee62853b9"
+  },
+  "testdata/project-test-selection.project.yml": {
+    "protect": "Review, integration, affected-window filters and shared project selection. Prove the replacement machine-bound checks are discovered.",
+    "retire": "Remove the pilot startup class selectors at 138 only after transferring startup cost coverage.",
+    "sha256": "b1594acb1612c4b2e43abdc37d9c85bf6592a8b4e580686861eab70f813181e6"
+  }
+}

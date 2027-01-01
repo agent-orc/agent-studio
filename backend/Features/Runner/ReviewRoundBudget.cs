@@ -20,8 +20,15 @@ public static class ReviewRoundBudgetStore
         {
             try
             {
-                return JsonSerializer.Deserialize<ReviewRoundBudgetLedger>(File.ReadAllText(path), Json)
-                       ?? throw new JsonException("Review round budget was empty.");
+                var ledger = JsonSerializer.Deserialize<ReviewRoundBudgetLedger>(File.ReadAllText(path), Json);
+                if (ledger?.Rounds is null)
+                    throw new JsonException("Review round budget was incomplete.");
+                var rounds = ledger.Rounds.Where(round =>
+                    round is not null && !string.IsNullOrWhiteSpace(round.AttemptId)
+                    && round.BlockingAspects is not null && round.DegradedAspects is not null).ToArray();
+                if (rounds.Length == ledger.Rounds.Count) return ledger;
+                System.Diagnostics.Trace.TraceWarning("Skipped incomplete review rounds at {0}.", path);
+                return ledger with { Rounds = rounds };
             }
             catch (JsonException ex)
             {

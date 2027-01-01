@@ -17,9 +17,21 @@ internal static class ProjectsRegistration
         registrations.AddSingleton(sp => new AgentStudio.Projects.RunTimeStore(
             AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
                 hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "run-time")));
+        // AGT-5769: the tool-use digest is computed beside the run-time breakdown, in its own store.
+        // RunTimeRecorder picks up both this store and SecretValueScrubber (registered in
+        // SecretsRegistration) through its optional constructor parameters.
+        registrations.AddSingleton(sp => new AgentStudio.Projects.ToolUseDigestStore(
+            AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
+                hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "tool-use-digest")));
         registrations.AddSingleton<AgentStudio.Projects.RunTimeRecorder>();
         registrationOrder.Add(280, () => registrations.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>()));
         registrations.AddSingleton<AgentStudio.Projects.ProjectRunTimeService>();
+        registrations.AddSingleton(sp => new DailyUseStore(
+            AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
+                hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "daily-use"),
+            sp.GetRequiredService<AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter>()));
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(281, () => registrations.AddHostedService<DailyUseWorker>());
         registrations.AddSingleton<ProjectVisualEvidenceService>();
         registrations.AddSingleton<ProjectDeploymentSummaryService>();
         registrations.AddSingleton<ProjectEnvironmentService>();

@@ -116,7 +116,7 @@ public sealed partial class TeamMemberSchedulingTests : IDisposable
     }
 
     [Fact]
-    public void Activated_starter_teamMembers_fit_pool_per_instance_and_all_defaults_are_refused()
+    public void Activated_starter_teamMembers_fit_the_default_pool_and_respect_a_workspace_limit()
     {
         var descriptors = new TeamMemberCatalogue().Entries.Select(e => e.Descriptor).ToArray();
         TeamMemberActivationV1 Activate(TeamMemberDescriptorV1 d) => Warden() with
@@ -129,7 +129,7 @@ public sealed partial class TeamMemberSchedulingTests : IDisposable
             .Select(Activate).ToArray();
         var store = new TeamMemberSchedulingService(_root);
         var allowed = store.Budget("main", Now, null, selected);
-        Assert.Equal(310_000, allowed.TeamMembers.Values.Sum(p => p.AllowanceTokens));
+        Assert.Equal(550_000, allowed.TeamMembers.Values.Sum(p => p.AllowanceTokens));
         Assert.True(allowed.TeamMembers.Values.Sum(p => p.AllowanceTokens) <= allowed.PoolTokens);
 
         var all = descriptors.Select(Activate).ToArray();
@@ -137,7 +137,12 @@ public sealed partial class TeamMemberSchedulingTests : IDisposable
             a => (IReadOnlyList<TeamMemberTrigger>)[new(Now,
                 FleetOperatorPolicy.Is(a) ? FleetOperatorPolicy.DiagnosisTrigger : TeamMemberSchedulingService.ManualRunTrigger,
                 "fixture:" + a.TeamMemberId)]);
-        var refused = store.Sweep("main", Now, null, all, triggers, _ => Open);
+        Assert.Equal(TeamMemberSchedulingService.DefaultWeeklyPool, allowed.PoolTokens);
+        Assert.True(store.Budget("main", Now, null, all).TeamMembers.Values.Sum(p => p.AllowanceTokens) <= allowed.PoolTokens);
+        Assert.Equal(1_000_000, store.Budget("main", Now, 10_000_000, selected).PoolTokens);
+        store.SetBudget("override", 900_000, 2, 550_000);
+        Assert.Equal(900_000, store.Budget("override", Now, 10_000_000, selected).PoolTokens);
+        var refused = store.Sweep("main", Now, 10_000_000, all, triggers, _ => Open);
         // The Card steward and the Chronicler run outside the base rhythm.
         Assert.Equal(all.Length - 2, refused.Count);
         Assert.DoesNotContain(refused, receipt => receipt.RoleId is CardStewardRole.Id or ChroniclerRole.Id);
@@ -343,6 +348,29 @@ public sealed partial class TeamMemberSchedulingTests : IDisposable
             Events(new TeamMemberTrigger(requested, TeamMemberSchedulingService.ManualRunTrigger, "run-now:a")), _ => Open)
             .Where(r => r.TriggerRefs.Contains("run-now:a")));
         Assert.Equal((TeamMemberOccurrenceStates.Admitted, requested), (receipt.State, receipt.WindowEndUtc));
+    }
+
+    [Fact]
+    public void A_second_run_now_while_the_first_is_still_open_waits_instead_of_opening_a_second_session()
+    {
+        var store = new TeamMemberSchedulingService(_root);
+        var activation = Warden() with { ActivatedAt = Now };
+        var instance = activation.InstanceId ?? activation.TeamMemberId;
+        var firstRequest = store.RequestRun("main", instance, Now);
+        var admitted = Assert.Single(store.Sweep("main", Now, null, [activation], Events(), _ => Open));
+        Assert.Equal((TeamMemberOccurrenceStates.Admitted, firstRequest.Ref),
+            (admitted.State, Assert.Single(admitted.TriggerRefs)));
+
+        // A second "Run now" arrives for the same member before the first session is claimed or finished.
+        var secondRequest = store.RequestRun("main", instance, Now.AddMinutes(1));
+        var waiting = Assert.Single(store.Sweep("main", Now.AddMinutes(1), null, [activation], Events(), _ => Open));
+        Assert.Equal((TeamMemberOccurrenceStates.Waiting, "team-member-occurrence-open", secondRequest.Ref),
+            (waiting.State, waiting.Reason, Assert.Single(waiting.TriggerRefs)));
+
+        // The first occurrence is untouched: it stays the only open session for the member.
+        var receipts = store.Receipts("main");
+        Assert.Equal(2, receipts.Count);
+        Assert.Equal(TeamMemberOccurrenceStates.Admitted, Assert.Single(receipts, r => r.Key == admitted.Key).State);
     }
 
     private static IReadOnlyDictionary<string, IReadOnlyList<TeamMemberTrigger>> Events(params TeamMemberTrigger[] events)

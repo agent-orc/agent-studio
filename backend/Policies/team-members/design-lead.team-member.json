@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "design-lead",
-  "revision": "2026.12.7",
+  "revision": "2026.12.8",
   "places": ["workspace", "project"],
   "title": "Design lead",
   "aspect": "design",
@@ -61,7 +61,7 @@
     "deploy.rolled-back"
   ],
   "budget": {
-    "tokensPerWeek": 120000,
+    "tokensPerWeek": 600000,
     "sessionsPerWeek": 3,
     "investigationsPerWeek": 1,
     "proposalsPerWeek": 3,

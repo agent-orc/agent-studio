@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "cost-controller",
-  "revision": "2026.12.6",
+  "revision": "2026.12.7",
   "places": ["installation", "workspace", "project"],
   "title": "Cost controller",
   "aspect": "cost",
@@ -50,7 +50,7 @@
     "quota.fallback-active"
   ],
   "budget": {
-    "tokensPerWeek": 60000,
+    "tokensPerWeek": 300000,
     "sessionsPerWeek": 7,
     "proposalsPerWeek": 2,
     "draftCardsPerWeek": 0,

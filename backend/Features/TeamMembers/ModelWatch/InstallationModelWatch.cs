@@ -72,7 +72,7 @@ public sealed class InstallationModelWatch(
             Scope = new TeamMemberScopeV1(["*"], ["decisions.journal", "magazine.issues"]),
             Operations = [OperatorOperationIds.Observe, OperatorOperationIds.TeamMemberReportPublish],
             Budget = chief.Budget with { TokensPerWeek = 80_000 },
-        }]);
+        }], fromPolicy: true);
     }
 
     internal void RequireInstallationStore()
