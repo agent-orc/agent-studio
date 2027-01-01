@@ -4,7 +4,8 @@ using Microsoft.Extensions.Options;
 namespace AgentStudio.TaskServer;
 
 /// <summary>Body of the backend-only sync call that refreshes <see cref="CodexRunsPerSignInCache"/>.</summary>
-public sealed record CodexRunsPerSignInCacheUpdateRequest(int? Global, IReadOnlyDictionary<string, int> HostOverrides);
+public sealed record CodexRunsPerSignInCacheUpdateRequest(
+    int? Global, IReadOnlyDictionary<string, int> HostOverrides, long? Version = null);
 
 /// <summary>
 /// AGT-5789: the Studio-set codex-runs-per-sign-in policy, mirrored into the standalone Task
@@ -22,8 +23,7 @@ public sealed class CodexRunsPerSignInCache
 {
     private readonly object _gate = new();
     private readonly string? _path;
-    private int? _global;
-    private Dictionary<string, int>? _hostOverrides;
+    private CodexRunsPerSignInCacheUpdateRequest? _policy;
 
     public CodexRunsPerSignInCache(IOptions<TaskServerOptions>? options = null)
     {
@@ -33,31 +33,36 @@ public sealed class CodexRunsPerSignInCache
         {
             var persisted = JsonSerializer.Deserialize<CodexRunsPerSignInCacheUpdateRequest>(File.ReadAllText(_path));
             if (persisted?.HostOverrides is null) return;
-            _global = persisted.Global;
-            _hostOverrides = new(persisted.HostOverrides, StringComparer.OrdinalIgnoreCase);
+            _policy = Normalize(persisted);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
     }
 
-    public void Update(int? global, IReadOnlyDictionary<string, int> hostOverrides)
+    private static CodexRunsPerSignInCacheUpdateRequest Normalize(CodexRunsPerSignInCacheUpdateRequest policy)
+        => policy with { HostOverrides = new Dictionary<string, int>(policy.HostOverrides, StringComparer.OrdinalIgnoreCase) };
+
+    public void Update(CodexRunsPerSignInCacheUpdateRequest request)
     {
-        var normalized = new Dictionary<string, int>(hostOverrides, StringComparer.OrdinalIgnoreCase);
         lock (_gate)
         {
-            Persist(global, normalized);
-            _global = global;
-            _hostOverrides = normalized;
+            // Legacy snapshots have no version. Once Studio sends a revision, a delayed
+            // unversioned push or a replay cannot replace it.
+            if (_policy?.Version is long current && (request.Version is not long incoming || incoming <= current))
+                return;
+            var next = Normalize(request);
+            Persist(next);
+            _policy = next;
         }
     }
 
-    private void Persist(int? global, IReadOnlyDictionary<string, int> hostOverrides)
+    private void Persist(CodexRunsPerSignInCacheUpdateRequest policy)
     {
         if (_path is null) return;
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(new CodexRunsPerSignInCacheUpdateRequest(global, hostOverrides)));
+            File.WriteAllText(temporary, JsonSerializer.Serialize(policy));
             File.Move(temporary, _path, overwrite: true);
         }
         finally { File.Delete(temporary); }
@@ -68,8 +73,8 @@ public sealed class CodexRunsPerSignInCache
     {
         lock (_gate)
         {
-            if (_hostOverrides is null) return (null, true);
-            return (_hostOverrides.TryGetValue(hostId, out var hostLimit) ? hostLimit : _global, false);
+            if (_policy is null) return (null, true);
+            return (_policy.HostOverrides.TryGetValue(hostId, out var hostLimit) ? hostLimit : _policy.Global, false);
         }
     }
 }

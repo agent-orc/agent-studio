@@ -347,7 +347,9 @@ writes one `codex-runs-per-sign-in-set` entry with the actor, `previous` and
 the new values to the control-plane audit log, and a change without that
 entry is taken back. Lowering the limit ends no run: a host's reservation
 always counts all six physical places, so a new start only waits until usage
-there drops below the new limit.
+there drops below the new limit. The host's `placesInUse` counts all reported
+runs on valid sign-ins, including runs above a lowered limit. For example,
+five runs under a new limit of three still count as five.
 
 ## Now
 

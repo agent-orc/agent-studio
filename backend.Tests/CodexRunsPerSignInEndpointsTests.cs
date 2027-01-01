@@ -159,6 +159,19 @@ public sealed class CodexRunsPerSignInEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task The_quota_view_counts_all_runs_still_draining_after_a_limit_reduction()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await AdvertiseCodexHostAsync(factory, http, KnownHost, "busy", placesInUse: 5, placeLimit: 3);
+
+        var host = Assert.Single((await GetViewAsync(http)).Hosts);
+        Assert.Equal(3, host.LimitInForce);
+        Assert.Equal(5, host.PlacesInUse);
+    }
+
+    [Fact]
     public async Task An_unknown_host_is_refused_and_changes_nothing()
     {
         using var factory = BuildFactory();

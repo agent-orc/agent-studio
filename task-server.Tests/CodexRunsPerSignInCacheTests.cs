@@ -24,7 +24,7 @@ public sealed class CodexRunsPerSignInCacheTests : IDisposable
     {
         var cache = new CodexRunsPerSignInCache();
         Assert.True(cache.ResolveForHost("any-host").Pending);
-        cache.Update(null, new Dictionary<string, int>());
+        cache.Update(new(null, new Dictionary<string, int>(), 1));
         var reset = cache.ResolveForHost("any-host");
         Assert.False(reset.Pending);
         Assert.Null(reset.Limit);
@@ -34,7 +34,7 @@ public sealed class CodexRunsPerSignInCacheTests : IDisposable
     public void An_update_resolves_a_host_override_then_the_global_value()
     {
         var cache = NewCache();
-        cache.Update(5, new Dictionary<string, int> { ["forge-1"] = 2 });
+        cache.Update(new(5, new Dictionary<string, int> { ["forge-1"] = 2 }, 1));
 
         Assert.Equal(2, cache.ResolveForHost("forge-1").Limit);
         Assert.Equal(5, cache.ResolveForHost("other-host").Limit);
@@ -45,7 +45,7 @@ public sealed class CodexRunsPerSignInCacheTests : IDisposable
     {
         var options = NewOptions();
         var before = new CodexRunsPerSignInCache(options);
-        before.Update(1, new Dictionary<string, int>());
+        before.Update(new(1, new Dictionary<string, int>(), 1));
         Assert.Equal(1, before.ResolveForHost("forge-1").Limit);
 
         // A fresh process (a restart) constructs a new, empty in-memory cache before the
@@ -60,8 +60,8 @@ public sealed class CodexRunsPerSignInCacheTests : IDisposable
     {
         var options = NewOptions();
         var before = new CodexRunsPerSignInCache(options);
-        before.Update(4, new Dictionary<string, int>());
-        before.Update(null, new Dictionary<string, int>());
+        before.Update(new(4, new Dictionary<string, int>(), 1));
+        before.Update(new(null, new Dictionary<string, int>(), 2));
 
         var afterRestart = new CodexRunsPerSignInCache(options);
         Assert.False(afterRestart.ResolveForHost("forge-1").Pending);
@@ -69,17 +69,33 @@ public sealed class CodexRunsPerSignInCacheTests : IDisposable
     }
 
     [Fact]
+    public void A_legacy_snapshot_accepts_version_zero_then_ignores_unversioned_pushes()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "codex-runs-per-sign-in-cache.json"),
+            """{"Global":4,"HostOverrides":{"forge-1":2}}""");
+        var cache = NewCache();
+        Assert.Equal(2, cache.ResolveForHost("FORGE-1").Limit);
+
+        cache.Update(new(null, new Dictionary<string, int>(), 0));
+        cache.Update(new(5, new Dictionary<string, int>()));
+        var reset = NewCache().ResolveForHost("forge-1");
+        Assert.False(reset.Pending);
+        Assert.Null(reset.Limit);
+    }
+
+    [Fact]
     public void Failed_persistence_keeps_the_last_confirmed_limit_until_retry()
     {
         var cache = NewCache();
-        cache.Update(2, new Dictionary<string, int>());
+        cache.Update(new(2, new Dictionary<string, int>(), 1));
         Directory.Delete(_root, recursive: true);
         File.WriteAllText(_root, "blocked");
-        Assert.ThrowsAny<IOException>(() => cache.Update(null, new Dictionary<string, int>()));
+        Assert.ThrowsAny<IOException>(() => cache.Update(new(null, new Dictionary<string, int>(), 2)));
         Assert.Equal(2, cache.ResolveForHost("forge-1").Limit);
 
         File.Delete(_root);
-        cache.Update(null, new Dictionary<string, int>());
+        cache.Update(new(null, new Dictionary<string, int>(), 2));
         var reset = NewCache().ResolveForHost("forge-1");
         Assert.False(reset.Pending);
         Assert.Null(reset.Limit);

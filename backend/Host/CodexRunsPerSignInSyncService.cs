@@ -36,7 +36,7 @@ public sealed class CodexRunsPerSignInSyncService(
             var setting = policy.Get().CodexRunsPerSignIn;
             var client = clients.CreateClient(TaskServerPlaneProxy.ClientName);
             using var response = await client.PutAsJsonAsync("/api/v1/codex-runs-per-sign-in-cache",
-                new CodexRunsPerSignInCacheUpdateRequest(setting.Limit, setting.HostOverrides), ct);
+                new CodexRunsPerSignInCacheUpdateRequest(setting.Limit, setting.HostOverrides, setting.Version), ct);
             response.EnsureSuccessStatusCode();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }

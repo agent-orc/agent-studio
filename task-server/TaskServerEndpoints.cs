@@ -31,7 +31,7 @@ public static class TaskServerEndpoints
         // because backend (the store of record) already validated and versioned the values it sends.
         api.MapPut("/codex-runs-per-sign-in-cache", (CodexRunsPerSignInCacheUpdateRequest request, CodexRunsPerSignInCache cache) =>
         {
-            cache.Update(request.Global, request.HostOverrides);
+            cache.Update(request);
             return Results.Ok();
         }).RequireTaskServerScope(TaskServerScopes.TasksWrite);
         api.MapPost("/one-shot-jobs", async (HttpContext context, OneShotJobRequest request, TaskServerStore store,

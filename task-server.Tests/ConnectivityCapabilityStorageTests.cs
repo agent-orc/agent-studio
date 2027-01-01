@@ -69,9 +69,9 @@ public sealed class ConnectivityCapabilityStorageTests
         }
 
         await Poll(1, true, null);
-        cache.Update(5, new Dictionary<string, int> { ["host-a"] = 2 });
+        cache.Update(new(5, new Dictionary<string, int> { ["host-a"] = 2 }, 1));
         await Poll(2, false, 2);
-        cache.Update(null, new Dictionary<string, int>());
+        cache.Update(new(null, new Dictionary<string, int>(), 2));
         await Poll(3, false, null);
     }
 

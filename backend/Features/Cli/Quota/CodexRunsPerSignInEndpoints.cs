@@ -196,10 +196,9 @@ public static class CodexRunsPerSignInEndpoints
 
     private static int EntryOccupancy(CodexSignInEntry entry)
     {
-        var reportsPlaces = entry.PlaceLimit is >= 1 and <= ProviderProcessAdmission.MaximumCodexLimit && entry.PlacesInUse >= 0;
-        var capacity = reportsPlaces ? entry.PlaceLimit!.Value : 1;
-        if (entry.Busy || (reportsPlaces && entry.PlacesInUse!.Value >= capacity)) return capacity;
-        return reportsPlaces ? entry.PlacesInUse!.Value : 0;
+        if (entry.PlaceLimit is >= 1 and <= ProviderProcessAdmission.MaximumCodexLimit && entry.PlacesInUse is >= 0)
+            return entry.PlacesInUse.Value;
+        return entry.Busy ? 1 : 0;
     }
 
     private static bool CanChange(HttpContext context) =>
