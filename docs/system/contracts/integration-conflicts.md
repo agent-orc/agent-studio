@@ -113,6 +113,11 @@ id changes, explicit integration retries and process restarts cannot erase the
 failed collision. Integration can run again only when the delivery SHA changes,
 or when a changed target tip includes commits or a tree change on the conflicting
 paths. Missing delivery identity or unknown Git evidence retains the collision.
+The one other release is an operator move that takes back the queued round. It
+deletes the receipt only when Git proves that this delivery is already on the
+integration branch and no agent run has started since the round was queued
+(`IntegrationConflictPolicy.QueuedRoundMove`). See
+[Take back a queued integration round](../../operations/setup/studio-op.md#take-back-a-queued-integration-round).
 
 Receipt reads catch filesystem and JSON failures, including missing required
 fields. A missing receipt is normal. An unreadable receipt is logged and leaves

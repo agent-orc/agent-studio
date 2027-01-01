@@ -254,4 +254,8 @@ public static class TimelineActors
         return value.Equals("human", StringComparison.OrdinalIgnoreCase)
             || value.StartsWith("human:", StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>A person, or an account or session that moves cards through the operator API.</summary>
+    public static bool IsOperator(string? actor)
+        => IsHuman(actor) || IsServiceAccount(actor) || IsOperatorAgent(actor) || IsTeamMember(actor);
 }

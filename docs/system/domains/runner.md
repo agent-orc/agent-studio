@@ -4274,7 +4274,9 @@ therefore move to Ready while its claim remains live. Board and detail
 execution projections continue to show that live lease outside Progress.
 Manual operator moves with a live remote claim instead require an explicit
 `runIntent` value: `revoke` fences and stops the old attempt; `steer` is admitted
-only when a queued follow-up exists. An edited authored brief changes the
+only when a queued follow-up exists. Without a live claim, `revoke` can also
+[take back a queued integration round](../../operations/setup/studio-op.md#take-back-a-queued-integration-round)
+whose delivery is already integrated. An edited authored brief changes the
 claim's brief version. A later result against that older version is parked for
 the three operator choices described in the
 [fencing contract](../../concepts/platform-architecture/fencing-leases-and-authority.md).

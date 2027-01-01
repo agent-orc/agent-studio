@@ -194,6 +194,12 @@ public static class TimelineEventKinds
     public const string IntegrationQuarantineWait = "integration_quarantine_wait";
 
     public const string IntegrationConflictOwnerReleased = "integration_conflict_owner_released";
+    /// <summary>
+    /// AGT-5876: an operator move took back a queued integration round whose
+    /// delivery is already on the integration branch. Details name the
+    /// integration commit in <c>integrationSha</c>.
+    /// </summary>
+    public const string IntegrationRoundTakenBack = "integration_round_taken_back";
 
     /// <summary>
     /// Human acceptance started the transactional delivery integration while
