@@ -380,7 +380,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         bool failAppliedReceipt = false, bool failPendingIntent = false, bool failEffectCheckpoint = false)
     {
         Directory.CreateDirectory(Repository);
-        var host = new TestHostFactory().WithWebHostBuilder(builder =>
+        var host = new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

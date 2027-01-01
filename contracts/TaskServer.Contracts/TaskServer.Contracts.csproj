@@ -14,7 +14,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="OrchestratorApi" />
     <InternalsVisibleTo Include="OrchestratorApi.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Isolated.Tests" />
   </ItemGroup>
 
 </Project>

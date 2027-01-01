@@ -628,7 +628,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     private WebApplicationFactory<Program> BuildFactory() =>
-        new TestHostFactory()
+        new TestHostFactory { SharedStateRoot = Path.Combine(_workspace, "state") }
             .WithWebHostBuilder(b =>
             {
                 b.UseEnvironment("Test");
@@ -638,7 +638,6 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
                     // These requests own claim and completion state. Background
                     // reconciliation must not race their assertions or teardown.
                     TestHostFactory.RemoveBackgroundHostedServices(services);
-                    services.AddSingleton(new AgentStudio.Runner.OverlapPredictionLedger(Path.Combine(_workspace, "overlap-predictions")));
                 });
                 b.ConfigureAppConfiguration((_, cfg) =>
                 {

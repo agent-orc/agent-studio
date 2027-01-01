@@ -283,7 +283,7 @@ public sealed class PersistedBoardReadTests : IDisposable
     private WebApplicationFactory<Program> Host(ScanGate gate, bool hostedServices = false, StartupCalls? calls = null)
     {
         _gates.Add(gate);
-        return new TestHostFactory().WithWebHostBuilder(builder =>
+        return new TestHostFactory { SharedStateRoot = Path.Combine(_workspace, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             if (hostedServices) builder.UseSetting("Startup:HostedServices", "true");

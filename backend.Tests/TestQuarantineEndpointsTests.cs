@@ -38,7 +38,6 @@ public sealed class TestQuarantineEndpointsTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
                 services.Replace(ServiceDescriptor.Singleton(sp => new PostMergeIncidentService(
                     sp.GetRequiredService<PostMergeRunStore>(), sp.GetRequiredService<TaskMutationService>(),
@@ -145,7 +144,6 @@ public sealed class TestQuarantineEndpointsTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
             });
         });
@@ -273,7 +271,6 @@ public sealed class TestQuarantineEndpointsTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
             });
         });
@@ -321,7 +318,8 @@ public sealed class TestQuarantineEndpointsTests : IDisposable
 
         _clock.Advance(TimeSpan.FromMinutes(5));
         (await client.PostAsJsonAsync(lift, new { reason = " The repair is integrated. " })).EnsureSuccessStatusCode();
-        var state = new TestQuarantineStore(Path.Combine(_root, "test-quarantines")).Read(project.Id);
+        var runs = factory.Services.GetRequiredService<PostMergeRunStore>();
+        var state = new TestQuarantineStore(Path.Combine(runs.Root, "..", "test-quarantines")).Read(project.Id);
         foreach (var stored in new[] { Assert.Single(state.Entries), state.Audit.Last().After })
         {
             Assert.Equal("The repair is integrated.", stored.LiftReason);

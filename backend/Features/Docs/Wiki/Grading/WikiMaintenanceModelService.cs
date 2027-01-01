@@ -21,6 +21,7 @@ namespace AgentStudio.Docs;
 /// </summary>
 public sealed class WikiMaintenanceModelService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     public const string FileName = "wiki-maintenance-model.json";
 
     /// <summary>Platform strong default when no workspace value is stored: the
@@ -125,7 +126,7 @@ public sealed class WikiMaintenanceModelService
         if (!string.IsNullOrWhiteSpace(taskRepo))
             return Path.Combine(taskRepo, FileName);
 
-        return LocalStateRoot.Combine("agent-taskboard", FileName);
+        return _localState.Combine("agent-taskboard", FileName);
     }
 }
 

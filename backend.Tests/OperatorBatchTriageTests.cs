@@ -231,7 +231,6 @@ public sealed class OperatorBatchTriageTests : IDisposable
 
     private readonly string _workspace = Path.Combine(Path.GetTempPath(), "operator-batch-triage-" + Guid.NewGuid().ToString("N"));
     private DateTimeOffset _clock = new(2026, 11, 4, 9, 0, 0, TimeSpan.Zero);
-    private string? _reservationRoot;
 
     private const string StateRoute = "/api/projects/alpha/batch-gate/state";
     private const string TriageRoute = "/api/operator/batch-triage";
@@ -431,9 +430,8 @@ public sealed class OperatorBatchTriageTests : IDisposable
     public async Task Measure_batch_read_routes()
     {
         var ledgerRoot = Path.Combine(_workspace, "gate-run-ledger");
-        var storeRoot = Path.Combine(_workspace, "batch-gates");
         var ledger = new GateRunLedger(ledgerRoot, new FixtureTimeProvider(() => _clock));
-        using var factory = BuildFactory(new BatchGateStore(storeRoot), ledger);
+        using var factory = BuildFactory(ledger: ledger);
         var store = factory.Services.GetRequiredService<BatchGateStore>();
         var formed = Manifest("alpha", ["alpha-fixture"]) with { BatchId = "fixture-open" };
         CloseFixtureBatch(store, formed);
@@ -475,7 +473,7 @@ public sealed class OperatorBatchTriageTests : IDisposable
                 if (output is not null)
                 {
                     File.WriteAllText(marker + "-end", "");
-                    var metrics = new[] { storeRoot, ledgerRoot }.Select(root =>
+                    var metrics = new[] { store.StorageRoot, ledgerRoot }.Select(root =>
                     {
                         var files = new DirectoryInfo(root).GetFiles("*", SearchOption.AllDirectories);
                         return $"{files.Length} files / {files.Sum(file => file.Length)} bytes";
@@ -804,8 +802,8 @@ public sealed class OperatorBatchTriageTests : IDisposable
             }));
             builder.ConfigureTestServices(services =>
             {
-                services.RemoveAll<BatchGateStore>();
-                services.AddSingleton(batchStore ?? new BatchGateStore(Path.Combine(_workspace, "batch-gates")));
+                if (batchStore is not null)
+                    services.Replace(ServiceDescriptor.Singleton(batchStore));
                 if (ledger is not null)
                 {
                     services.RemoveAll<GateRunLedger>();
@@ -827,8 +825,6 @@ public sealed class OperatorBatchTriageTests : IDisposable
             // AGT-3965: batch triage needs the pre-merge batch gate, which only strict keeps.
             settings.SetTestingStrategy(project, TestingStrategies.Strict);
         }
-        var environment = factory.Services.GetRequiredService<IWebHostEnvironment>();
-        _reservationRoot = BatchGateStorageRoot.ForInstance(environment.ContentRootPath, _workspace, "batch-push-reservations");
         var security = factory.Services.GetRequiredService<AccessSecurityStore>();
         security.Bootstrap(new BootstrapRequest("first.owner", Password, null));
         return factory;
@@ -851,7 +847,7 @@ public sealed class OperatorBatchTriageTests : IDisposable
 
     public void Dispose()
     {
-        foreach (var folder in new[] { _workspace, _workspace + "-keys", _reservationRoot })
+        foreach (var folder in new[] { _workspace, _workspace + "-keys" })
         {
             try
             {

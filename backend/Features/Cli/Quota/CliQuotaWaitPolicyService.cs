@@ -11,6 +11,7 @@ namespace AgentStudio.Cli;
 /// </summary>
 public sealed class CliQuotaWaitPolicyService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     public const bool DefaultEnabled = false;
     public const int DefaultThresholdMinutes = 30;
     public const int MinThresholdMinutes = 1;
@@ -111,7 +112,7 @@ public sealed class CliQuotaWaitPolicyService
     {
         var taskRepo = _config["TaskRepository"];
         if (!string.IsNullOrWhiteSpace(taskRepo)) return Path.Combine(taskRepo, FileName);
-        return LocalStateRoot.Combine("agent-taskboard", FileName);
+        return _localState.Combine("agent-taskboard", FileName);
     }
 }
 
