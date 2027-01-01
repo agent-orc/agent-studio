@@ -3,7 +3,7 @@ import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { installOrchestratorChatBootstrap } from '../helpers/orchestrator-chat-bootstrap';
-import { emptyCopy } from '../helpers/mobile-phone';
+import { emptyCopy, expectFixedHeadingFits } from '../helpers/mobile-phone';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { setTheme } from '../helpers/theme';
 
@@ -211,6 +211,13 @@ async function expectFits(page: Page): Promise<void> {
 }
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce', timezoneId: 'Europe/Berlin' });
+
+test('a 120-character word fits the team heading at both phone widths', async ({ page }) => {
+  await mockBackend(page, 'ended');
+  await open(page);
+  await page.getByTestId('team-renew').tap();
+  await expectFixedHeadingFits(page.getByRole('dialog', { name: 'Second factor' }).getByRole('heading', { level: 2 }));
+});
 
 test('People shows each member with the present work or the last result, the permission and what the team did', async ({ page }) => {
   const backend = await mockBackend(page);

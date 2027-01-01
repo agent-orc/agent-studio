@@ -406,6 +406,7 @@ $six: calc(var(--studio-spacing-1) * 1.5);
   }
 
   .m-question {
+    overflow-wrap: anywhere;
     font-size: var(--studio-mobile-question);
     line-height: 1.25;
     font-weight: 700;
