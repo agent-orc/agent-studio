@@ -292,8 +292,10 @@ and the brief has the sections Goal, Do, Not in this card and Acceptance whose
 lines already meet every rule, it takes the lines from the brief without a model.
 Otherwise the prompt `card-short-brief.md` writes the whole short brief. An answer
 that breaks a rule is refused, counts as a failed call and leaves the stored file
-as it was. The next call names the reason. After three refused answers the worker
-leaves this brief alone until the brief changes or the server restarts.
+as it was. The next call names the reason. An answer that cannot be stored also
+counts as a try, and a failed write lengthens the pause like a failed call. After
+three such tries the worker leaves this brief alone until the brief changes or the
+server restarts, and `gaveUp` is true.
 
 Open cards get a short brief in the rounds, also after a change of the brief or
 of the reader language. A finished card gets one when a person opens its Brief

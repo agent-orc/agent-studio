@@ -90,6 +90,7 @@ test.describe('F52: prompt-pane sub-header padding, title wrap, meta-row polish'
       // --- 2. Title multiline wrap ---
       const fileCard = page.getByTestId('file-card-prompt.md');
       await expect(fileCard).toBeVisible();
+      await fileCard.getByRole('button', { name: /^Toggle document/ }).click();
 
       const h1 = fileCard.locator('.markdown-body h1').first();
       await expect(h1).toBeVisible();
