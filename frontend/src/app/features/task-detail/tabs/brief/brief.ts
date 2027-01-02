@@ -60,6 +60,8 @@ export class TaskBriefTabComponent {
       ? 'The brief changed. A short version could not be written.' : 'The brief changed. The short version follows.';
     return answer.waiting ? 'The short version is being written.' : null;
   });
+  /** The answers of the last review; null until the team read has them. */
+  protected readonly conditions = computed(() => this.card().team.value()?.conditions.items ?? null);
   protected readonly check = computed(() => {
     const record = this.task().briefCheck;
     const state = record ? describeBriefCheck(record) : null;

@@ -60,6 +60,13 @@ export class TaskPicturesTabComponent {
     const [scene, shown] = [this.pictures().scene(), this.pictures().shown()];
     return scene && shown ? pictureLabel(scene, shown) : '';
   });
+  /** The acceptance conditions the shown picture proves (AGT-5870). */
+  protected readonly proves = computed<readonly string[]>(() => {
+    const path = this.pictures().shown()?.path;
+    return (this.card().team.value()?.conditions.items ?? [])
+      .filter(({ kind, reference, state }) => kind === 'picture' && state !== 'open' && !!path && reference?.replace(/^(\.?\/)+/, '') === path)
+      .map(({ text }) => text);
+  });
   protected readonly small = computed(() => this.pictures().scenes().map(scene => {
     const picture = pickPicture(scene.pictures, { stage: 'after', device: 'desktop', theme: 'light' })!;
     return { scene, url: picture.sizeBytes <= MAX_SMALL_BYTES ? picture.url : null, unseen: scene.pictures.some(item => item.seen === 'no') };

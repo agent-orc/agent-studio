@@ -621,6 +621,8 @@ public static class RoutePermissionCatalog
             "park", "unpark",
             // AGT-5029: the operator mark "run alone in this project".
             "exclusive",
+            // AGT-5870: whoever may accept a card may answer an objection of its review.
+            "conditions/check",
             // AGT-5565: the quick mark; the handler also requires the deploy right for the target.
             "quick",
             // AGT-5422: the loss a card should reduce and its target. AGT-5598: the lesson of its check.

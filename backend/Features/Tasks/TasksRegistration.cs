@@ -54,6 +54,8 @@ internal static class TasksRegistration
         registrations.AddSingleton<CardDeliveryReader>();
         registrations.AddSingleton<CardConnectionsReader>();
         registrations.AddSingleton<CardFiguresReader>();
+        registrations.AddSingleton<CardConditionStore>();
+        registrations.AddSingleton<CardTeamReader>();
         registrations.AddSingleton<TaskProvenanceService>();
         // AGT-5318: provenance and branch reclaim of a lane move run after the
         // answer, from durable files, in move order.
@@ -172,7 +174,7 @@ internal static class TasksRegistration
             sp.GetRequiredService<AgentStudio.TeamMembers.TeamDecisionCoordinator>(),
             sp.GetRequiredService<AcceptanceVerdictRunner>(), sp.GetService<AttemptAuthorityService>(),
             sp.GetRequiredService<AgentStudio.Security.AccessSecurityStore>(), sp.GetRequiredService<TimelineLog>(),
-            sp.GetRequiredService<PipelineExecutionLog>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<CardConditionStore>(), sp.GetRequiredService<PipelineExecutionLog>(), sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<ILogger<AcceptanceTeamDecisions>>()));
         registrations.AddSingleton<AcceptanceRailHostedService>();
         if (!publicDemoExecutionProfile)

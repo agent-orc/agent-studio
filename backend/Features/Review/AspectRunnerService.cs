@@ -379,6 +379,7 @@ public sealed partial class AspectRunnerService
             EvidenceChecked = finding.EvidenceChecked,
             Missing = finding.Missing,
             ReviewClassification = downgraded ? finding.Classification : document.ReviewClassification,
+            Conditions = document.Conditions,
         };
 
         if (downgraded || verdict.Missing != document.Missing)
@@ -568,7 +569,8 @@ public sealed partial class AspectRunnerService
                 }
                 if (finding is not null)
                 {
-                    verdict = BuildVerdict(def, response, ReviewContentClaimCheck.Apply(finding, inputs)) with
+                    verdict = BuildVerdict(def, response,
+                        ReviewConditionCheck.Apply(ReviewContentClaimCheck.Apply(finding, inputs), inputs)) with
                     {
                         Pictures = visualEvidence?.Judged(inputs.JobFolderPath, secondPassJudged),
                     };
@@ -790,6 +792,7 @@ public sealed partial class AspectRunnerService
             ["acceptance_scope"] = string.IsNullOrWhiteSpace(inputs.AcceptanceScope)
                 ? RequirementAcceptanceScope.Describe(null, inputs.TaskBody)
                 : inputs.AcceptanceScope,
+            ["acceptance_conditions"] = ReviewConditionCheck.Numbered(inputs),
             ["recent_log"] = inputs.RecentLog,
             ["diff_summary"] = inputs.DiffSummary,
             ["status_summary"] = inputs.StatusSummary,
@@ -1034,6 +1037,7 @@ public sealed partial class AspectRunnerService
             Expected = marker?.Expected,
             ExpectedIn = marker?.ExpectedIn,
         };
+        finding = ReviewConditionPolicy.ReadReply(finding, response, prompt);
         finding = CodeQualityReviewPolicy.Normalize(finding, prompt);
         finding = NormalizeLocalCitation(finding, changedPaths);
         if (finding.Classification == ReviewDiffEvidencePolicy.ConcernClassification)
@@ -1059,6 +1063,7 @@ public sealed partial class AspectRunnerService
             EvidenceChecked = finding.EvidenceChecked,
             Missing = finding.Missing,
             ReviewClassification = stored ? finding.Classification : null,
+            Conditions = finding.Conditions,
         };
     }
 

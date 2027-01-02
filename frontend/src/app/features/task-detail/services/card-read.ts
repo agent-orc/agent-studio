@@ -12,7 +12,7 @@ const WARMING_ATTEMPTS = 30;
 export interface CardRead<T> {
   readonly value: Signal<T | null>;
   readonly loadState: Signal<'idle' | 'ready' | 'error'>;
-  /** Asks again at once, for a Retry after an error. */
+  /** Asks again at once, for a Retry or for a value the person just changed. The shown value stays until the answer. */
   refresh(): void;
 }
 
@@ -33,7 +33,6 @@ export function cardRead<TAnswer, T>(
     const state = info().state;
     return state === TaskState.Completed || state === TaskState.Archive ? state : Math.floor(clock() / REPEAT_MS);
   });
-  const asked = signal(0);
   let shownUrl: string | null = null;
   let request: Subscription | null = null;
   const ask = (from: string, attempt = 0): Observable<TAnswer> => http.get<TAnswer>(from, { observe: 'response' }).pipe(
@@ -43,7 +42,6 @@ export function cardRead<TAnswer, T>(
   effect(() => {
     const next = url();
     beat();
-    asked();
     untracked(() => {
       if (next !== shownUrl) {
         request?.unsubscribe();
@@ -51,13 +49,16 @@ export function cardRead<TAnswer, T>(
         value.set(null);
         loadState.set('idle');
       } else if (request && !request.closed) return;
-      if (next === null) return;
-      request = ask(next).subscribe({
-        next: answer => { value.set(pick(answer)); loadState.set('ready'); },
-        error: () => loadState.set('error'),
-      });
+      read();
     });
   });
+  const read = (): void => {
+    if (shownUrl === null) return;
+    request = ask(shownUrl).subscribe({
+      next: answer => { value.set(pick(answer)); loadState.set('ready'); },
+      error: () => loadState.set('error'),
+    });
+  };
   inject(DestroyRef).onDestroy(() => request?.unsubscribe());
-  return { value: value.asReadonly(), loadState: loadState.asReadonly(), refresh: () => asked.update(count => count + 1) };
+  return { value: value.asReadonly(), loadState: loadState.asReadonly(), refresh: () => { request?.unsubscribe(); read(); } };
 }

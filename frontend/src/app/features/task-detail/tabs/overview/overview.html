@@ -22,6 +22,12 @@
   @if (inWork()) { <app-task-live-status [task]="card().liveRunInfo()" variant="detail" /> }
 </app-card-now>
 <app-card-figures [info]="card().detail().info" [tiles]="tiles()" (openPane)="card().selectPane($event)" />
+@if (card().team.value(); as team) {
+  <app-team-says [info]="card().detail().info" [team]="team" (openTeam)="card().selectPane('team')" />
+  <app-accepted-when [info]="card().detail().info" [team]="team" (checked)="card().team.refresh()" />
+} @else if (card().team.loadState() === 'error') {
+  <p class="team-failed" role="status" data-testid="card-team-failed">What the team says could not be loaded.</p>
+}
 <app-archived-task-notice [taskId]="card().detail().info.id" [lane]="card().detail().info.state"
     [archiveState]="card().detail().info.archiveState ?? null" (restored)="card().fileSaved.emit()" />
 @if (hasResult()) {

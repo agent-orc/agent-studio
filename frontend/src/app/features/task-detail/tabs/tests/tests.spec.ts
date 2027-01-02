@@ -19,7 +19,7 @@ function render(testEvidence: TaskTestRunEvidence | null): HTMLElement {
   const fixture = TestBed.createComponent(TaskTestsTabComponent);
   const info = { id: 'DEMO-7', key: 'DEMO-7', taskKey: 'demo::DEMO-7', projectName: 'Demo', watchPath: '/demo',
     state: '5-human-review', commits: [], testEvidence } as unknown as TaskInfo;
-  fixture.componentRef.setInput('card', { detail: signal({ info, reviewEvidence: [] }) } as unknown as TaskDetailComponent);
+  fixture.componentRef.setInput('card', { detail: signal({ info, reviewEvidence: [] }), team: { value: signal(null) } } as unknown as TaskDetailComponent);
   fixture.detectChanges();
   return fixture.nativeElement as HTMLElement;
 }

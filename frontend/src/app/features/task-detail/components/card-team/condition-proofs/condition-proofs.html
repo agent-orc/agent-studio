@@ -1,0 +1,30 @@
+<section class="tests-panel" aria-labelledby="condition-proofs-title" data-testid="condition-proofs">
+  <header class="tests-panel__head">
+    <h2 class="tests-panel__title" id="condition-proofs-title">What proves each condition
+      @if (items().length) { <span class="note">{{ note() }}</span> }
+    </h2>
+  </header>
+  @if (items().length) {
+    <div class="scroll">
+      <table>
+        <thead><tr><th scope="col">Condition</th><th scope="col">Proof</th><th scope="col">State</th></tr></thead>
+        <tbody>
+          @for (item of items(); track item.number) {
+            @let word = state(item.state);
+            <tr [attr.data-testid]="'condition-proof-' + item.number">
+              <th scope="row">{{ item.text }}</th>
+              <td>{{ proof(item) }}
+                @if (item.reference; as reference) { <code class="reference">{{ reference }}</code> }
+              </td>
+              <td class="state"><app-status-indicator [tone]="word.tone" [label]="word.label" [compact]="true" testId="condition-state" />
+                @if (item.check) { <span class="note">Checked again</span> }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="empty" data-testid="condition-proofs-empty">The brief names no condition.</p>
+  }
+</section>

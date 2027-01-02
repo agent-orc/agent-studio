@@ -40,7 +40,7 @@ describe('TaskBriefTabComponent', () => {
     const fixture = TestBed.createComponent(TaskBriefTabComponent);
     const info = { id: 'AGT-9001', taskKey: 'k', watchPath: '/p', state: '6-completed', briefCheck: null } as unknown as TaskInfo;
     fixture.componentRef.setInput('card', {
-      detail: () => ({ info, promptMarkdown: prompt() }), routeDetailTab,
+      detail: () => ({ info, promptMarkdown: prompt() }), routeDetailTab, team: { value: signal(null) },
       refinements: signal([order('a', 'prompt-history', 'First order'), order('b', 'orchestrator-history', 'Steering'), order('c', 'run-log', 'Second order')]),
     } as unknown as TaskDetailComponent);
     fixture.detectChanges();

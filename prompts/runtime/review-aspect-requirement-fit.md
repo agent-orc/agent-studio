@@ -138,6 +138,37 @@ A `block` states its reason in `classification`:
 
 `concerns` needs a concrete gap too: `missing` names it in one sentence. Without a gap the status is `pass`.
 
+### Conditions
+
+Before the verdict, answer each acceptance condition once. Studio numbered them
+from the brief:
+
+{{acceptance_conditions}}
+
+Write one line per condition, in this order and with these numbers. Start the
+line with `REVIEW_CONDITION`, a space and one JSON object:
+
+```
+REVIEW_CONDITION {"number":1,"state":"proven","proof":"<what shows it>","kind":"test","reference":"path/to/CartTests.cs::Keeps_its_items"}
+```
+
+- `state`: `proven` when the delivery shows that the condition holds, `partly`
+  when it shows a part of it, `open` when nothing shows it.
+- `proof`: one phrase of at most 120 characters. For `partly` and `open` it
+  says what is still missing.
+- `kind` and `reference` name the one thing that shows it best:
+  `test` with the file, `::` and the name of the test as written in the file,
+  `file` or `picture` with its path in the repository or under `results/`,
+  `command` with the command that ran. Use `none` for both only with `partly`
+  or `open`.
+
+Studio looks up every reference in the reviewed commit and in `results/`. A
+proof that does not exist, a `proven` without a proof, or a list with another
+number of lines makes the condition `open`. Write no line when the brief lists
+no conditions. The list does not change the verdict: grade by the rules above.
+
+### Verdict line
+
 Then emit exactly one verdict sentinel on its own line:
 
 ```
@@ -150,7 +181,7 @@ Then end with `[[TASK_DONE]]` on its own line.
 
 - Do not modify any file.
 - Do not run shell commands or tools, except to open a delivered file and
-  search it for text you are about to call missing.
+  search it for text you are about to call missing or a test you name as proof.
 - Do not comment on code quality, tests, or documentation - those run as
   separate aspects.
 - Do not invent project facts.

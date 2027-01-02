@@ -1,1 +1,14 @@
+@let info = card().detail().info;
+@if (card().team.value(); as team) {
+  <app-card-statements [statements]="team.statements" (ask)="chat.ask($event)" />
+  <app-review-checks [rounds]="team.rounds" [selected]="round()?.attemptId ?? null" (chosen)="chosen.set($event)" />
+  @if (round(); as shown) {
+    <app-review-round [info]="info" [team]="team" [round]="shown" (checked)="card().team.refresh()" />
+  }
+} @else if (card().team.loadState() === 'error') {
+  <div class="failed" role="alert" data-testid="card-team-failed">
+    <p>What the team says could not be loaded.</p>
+    <button type="button" class="studio-button" (click)="card().team.refresh()">Retry</button>
+  </div>
+} @else { <app-loading-surface kind="list" label="Loading what the team says…" /> }
 <app-task-prompt-section [card]="card()" heading="Review findings" />

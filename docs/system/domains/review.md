@@ -2249,6 +2249,9 @@ form) supply three more fields, which the
 classification=<missing-content|wrong-behavior|security|failed-command|other, or none>; expected=["<exact text of the brief>"]; expected_in=<path>
 ```
 
+`requirement-fit` also answers each acceptance condition, see
+[Statements and conditions of a card](#statements-and-conditions-of-a-card-agt-5870).
+
 `contracts/TaskServer.Contracts/AspectVerdictMarker.cs` is the parser contract
 shared by the runner and backend. It accepts wrapped markers and reads status,
 summary, evidence checked, missing, classification, `expected`, and
@@ -3334,6 +3337,81 @@ not unique.
   the measured commit does not contain the integrated change. For a card that is not
   integrated it is true when another commit than the card's last one was measured.
 - `totals`: the sums of the rows above.
+
+## Statements and conditions of a card (AGT-5870)
+
+### The answer for each acceptance condition
+
+`requirement-fit`, also in its documentation-only form, answers each acceptance
+condition of the brief in the same reply as its verdict. A review makes as many
+model calls as before. The prompt lists the conditions with their numbers, and
+the reply has one line per condition:
+
+```text
+REVIEW_CONDITION {"number":1,"state":"proven","proof":"<up to 120 characters>","kind":"test","reference":"path/to/CartTests.cs::Keeps_its_items"}
+```
+
+`state` is `proven`, `partly` or `open`. `kind` is `test` (`path::name`), `file`,
+`picture` or `command`. The runner reads the lines into
+`ReviewVerdictDto.Conditions`. Studio checks them in `ReviewConditionCheck` when
+it admits the report, and for the local review after the reply:
+
+- The number of answers equals the number of conditions. Otherwise every
+  condition is `open`.
+- The file, the picture or the declared test exists in the reviewed commit, or
+  the file or picture exists in `results/`. The command is among the commands
+  that ran or in the report of the agent.
+- `proven` has a proof.
+
+A condition that fails a check becomes `open`, and `Reason` says why. The
+original proof text stays. The list never changes the verdict. Null means that
+the review did not know the list, and Studio shows "Not recorded". An empty list
+means that the review was asked and gave no answer. A verdict that a later review
+carries over keeps its conditions while the brief has the same conditions. A
+replay of an accepted report returns the stored answers without a new check. The
+standalone Task Server has no repository, so it stores the list as it arrives.
+
+### The later check
+
+`POST /api/tasks/{id}/conditions/check` with `{ attemptId, number, reason }`
+answers one objection. It needs the right to accept the card. The reply is the
+list of conditions. 400: the reason is empty or longer than 500 characters. 403:
+the caller may not accept. 409: another review answered the conditions since, or
+the condition needs no check. A repeated call changes nothing. When the team
+accepts a card alone, the same record is written for each open condition with the
+name and the reason of the member. Who may accept does not change.
+
+The check is a `condition_checked` row in the timeline of the card, with who,
+when and why. The answer of the review stays as it was. A new answer of a review
+starts without the check, and a carried one keeps it.
+
+### The read
+
+`GET /api/tasks/{id}/team?project=<project>` has everything behind the Team tab.
+`CardTeamReader` builds it from stored facts, without a Git process or a model
+call. It follows the read rights of the card. A Product session gets no statement
+about the cost. An unknown card answers 404.
+
+- `statements`: one for each of these roles that a member of the project holds.
+  Each has `state` (`fits`, `objection`, `does-not-fit`, `waits`), a headline of at
+  most 90 characters, the text, the source with its time and a `revision`.
+  `portraitUrl` is null when the team file has no picture.
+
+  | Role | Built from | Fits when |
+  | --- | --- | --- |
+  | Quality lead | Requirements, Code, Tests and Look of the latest review with a verdict, and the conditions | No aspect blocks. Remarks and open conditions count as objections |
+  | Review lead | The acceptance verdict of the member on this delivery, else the result of the latest round | The verdict is accept, or the round passed |
+  | Release manager | Merge, full check and deploys | The change is on the integration branch and its full check is green, or it is live |
+  | Cost controller | The cost of the card and the median of the finished cards of its project in 30 days | The cost is at most three times the median |
+
+- `recommendation`: the verdict of the review lead, given after the latest
+  review. Null without one.
+- `conditions`: the list with the later checks. `recorded` is false before the
+  first review and when the review is older than the list.
+- `rounds`: every settled review attempt, oldest first, with the result, the
+  time, the machine and the summary of each aspect. The numbers are the same as
+  on the Tests tab.
+- `mayCheck`: the caller may answer an objection.
 
 ## Quality Studio change ranges on cards
 

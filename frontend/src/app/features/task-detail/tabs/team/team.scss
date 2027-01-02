@@ -1,1 +1,10 @@
 :host { display: contents; }
+
+.failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+
+  p { margin: 0; color: var(--studio-fg-muted); }
+}

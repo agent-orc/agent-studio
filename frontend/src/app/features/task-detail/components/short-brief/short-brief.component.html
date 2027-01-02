@@ -14,7 +14,11 @@
     <h2 class="short-brief__title" id="short-brief-accepted-title">Accepted when</h2>
     @if (brief().accepted.length > 0) {
       <ul class="short-brief__list">
-        @for (line of brief().accepted; track $index) { <li>{{ line }}</li> }
+        @for (item of accepted(); track $index) {
+          <li><span class="short-brief__condition"><span>{{ item.line }}</span>
+            @if (item.state; as state) { <app-status-indicator class="short-brief__state" [tone]="state.tone" [label]="state.label" [compact]="true" testId="condition-state" /> }
+          </span></li>
+        }
       </ul>
     } @else { <p class="short-brief__note">The brief names no condition.</p> }
   </section>

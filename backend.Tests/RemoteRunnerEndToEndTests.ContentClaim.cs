@@ -22,7 +22,7 @@ public sealed partial class RemoteRunnerEndToEndTests
     {
         const string reviewer = "review-content-claim";
         const string instance = "review-content-claim-host:5491";
-        SeedTask(TaskStates.AutoReview, TaskKey, "Content claim", "Document `usage.key` and `usage.other`.",
+        SeedTask(TaskStates.AutoReview, TaskKey, "Content claim", "Document `usage.key` and `usage.other`.\n\n## Acceptance\n\n- The key is documented.\n- A test reads it.\n",
             cliType: "codex", model: "gpt-6-sol");
         await SeedOriginAsync();
         var repository = Path.Combine(_workspace, "origin-seed");
@@ -33,7 +33,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var factory = BuildFactory(repositoryPath: repository);
         using var http = factory.CreateClient();
         SeedReviewAttempt(factory.Services, includeResultEnvelope: true,
-            plan: AgentAspectPlan("documentation-impact"), resultSha: sha);
+            plan: AgentAspectPlan("documentation-impact", "requirement-fit"), resultSha: sha);
         await RegisterReviewExecutorAsync(http, reviewer, instance);
         using var client = new RClient(http, reviewer, usesDurableTaskServer: true);
         var claim = await client.ClaimReviewAsync(
@@ -50,6 +50,14 @@ public sealed partial class RemoteRunnerEndToEndTests
                 new Contract.ReviewVerdictDto("documentation-impact", "block",
                     Contract.ReviewContentClaimPolicy.MissingContent, "The document does not list the key.",
                     "usage.md:1", "the key") { Expected = [item], ExpectedIn = "usage.md" },
+                new Contract.ReviewVerdictDto("requirement-fit", "pass", "", "The key is documented.", "usage.md:3")
+                {
+                    Conditions =
+                    [
+                        new(1, "proven", "The document counts tokens.", "file", "usage.md"),
+                        new(2, "proven", "The test reads the key.", "test", "tests/UsageTests.cs::Reads_the_key"),
+                    ],
+                },
             ],
         };
 
@@ -60,8 +68,11 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(outcome, replay.Outcome);
         Assert.Equal(response.FailureClassification, replay.FailureClassification);
         var task = factory.Services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
-        var verdict = Assert.Single(RemoteReviewSettlementJournal.Read(task.FolderPath, claim.Attempt.AttemptId)
-            .Entry!.Report.Verdicts);
+        var verdicts = RemoteReviewSettlementJournal.Read(task.FolderPath, claim.Attempt.AttemptId).Entry!.Report.Verdicts;
+        // AGT-5870: the same admission looks up the proofs of the acceptance conditions.
+        Assert.Equal([("proven", "The key is documented.", null), ("open", "A test reads it.", "The delivery has no tests/UsageTests.cs.")],
+            verdicts.Single(item => item.Aspect == "requirement-fit").Conditions!.Select(item => (item.State, item.Text, item.Reason)));
+        var verdict = verdicts.Single(item => item.Aspect == "documentation-impact");
         Assert.Equal(status, verdict.Status);
         Assert.Equal(classification, verdict.Classification);
         Assert.Contains(status == "block"

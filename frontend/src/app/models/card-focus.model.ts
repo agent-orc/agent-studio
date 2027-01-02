@@ -1,4 +1,5 @@
 import type { TaskDetailPane } from '../core/navigation/task-detail-pane';
+import type { CardStatement } from './card-team.model';
 
 /**
  * The part of a card a chat message is about (AGT-5860). Mirrors the backend
@@ -33,5 +34,7 @@ export interface CardChatView {
   roleId: string;
   /** Suggested questions of the tab whose data exists, best first. */
   questions: readonly string[];
+  /** What an empty conversation begins with: the first objection, then the review lead (AGT-5870). */
+  opening: readonly CardStatement[];
   askAboutWholeCard: () => void;
 }

@@ -3559,7 +3559,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             verdict.ReviewClassification ?? verdict.ConcernTagId ?? "local-aspect",
             verdict.Summary,
             EvidenceChecked: verdict.EvidenceChecked,
-            Missing: verdict.Missing)).ToArray();
+            Missing: verdict.Missing) { Conditions = verdict.Conditions }).ToArray();
         ReviewConcernRoundStore.RecordFinding(
             folderPath,
             ConfiguredMaxConcernRounds(entry.Name),
@@ -3601,7 +3601,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             verdict.ReviewClassification ?? verdict.ConcernTagId ?? "local-aspect",
             verdict.Summary,
             EvidenceChecked: verdict.EvidenceChecked,
-            Missing: verdict.Missing)).ToArray();
+            Missing: verdict.Missing) { Conditions = verdict.Conditions }).ToArray();
         if (!ReviewConcernRoundStore.TryConsume(
                 current.FolderPath,
                 maximum,
@@ -3954,6 +3954,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                     EvidenceChecked = verdict.EvidenceChecked,
                     Missing = verdict.Missing,
                     ReviewClassification = verdict.Classification,
+                    Conditions = verdict.Conditions,
                 })
             .ToArray();
         return new LocalScopedReviewPlan(

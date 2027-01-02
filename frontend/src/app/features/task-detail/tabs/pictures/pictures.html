@@ -44,6 +44,7 @@
               } @else { {{ taken(shown) }} }
             </dd></div>
           @if (source(shown); as source) { <div class="fact"><dt>Shows</dt><dd data-testid="picture-source">{{ source }}</dd></div> }
+          @for (condition of proves(); track $index) { <div class="fact"><dt>Proves</dt><dd data-testid="picture-proves">{{ condition }}</dd></div> }
         </dl>
         <button type="button" class="button comment" data-testid="picture-comment" (click)="comment()">Comment on it</button>
       </div>

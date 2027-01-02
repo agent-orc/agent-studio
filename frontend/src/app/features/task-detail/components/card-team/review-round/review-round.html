@@ -1,0 +1,33 @@
+@let current = round();
+<section class="team-panel" aria-labelledby="review-round-title" data-testid="review-round">
+  <header class="team-panel__head">
+    <h2 class="team-panel__title" id="review-round-title">Round {{ current.number }} in words</h2>
+    <app-status-indicator [tone]="state(current.result).tone" [label]="state(current.result).label" testId="review-round-result" />
+    <span class="team-panel__note">{{ current.finishedAt | date: 'd MMM, HH:mm' }}, machine <span [appTooltip]="machine().tooltip">{{ machine().label }}</span></span>
+  </header>
+  @if (current.summary; as summary) { <p class="team-panel__sentence">{{ summary }}</p> }
+  @if (current.aspects.length) {
+    <dl class="aspects">
+      @for (aspect of current.aspects; track aspect.aspect) {
+        <div class="aspect" [attr.data-testid]="'review-aspect-' + aspect.aspect">
+          <dt>{{ label(aspect) }}
+            @if (aspect.state; as result) {
+              <app-status-indicator [tone]="state(result).tone" [label]="state(result).label" [compact]="true" />
+            } @else { <span class="team-panel__note">Did not apply</span> }
+          </dt>
+          <dd>{{ aspect.summary || missing }}
+            @if (aspect.carriedOver) { <span class="team-panel__note">Taken over from an earlier round.</span> }
+          </dd>
+        </div>
+      }
+    </dl>
+  } @else if (!current.summary) { <p class="team-panel__sentence">This round recorded no text.</p> }
+  @if (objections().length) {
+    <div class="objections">
+      @for (item of objections(); track item.number) {
+        <app-condition-objection [info]="info()" [conditions]="team().conditions" [condition]="item" [named]="true"
+          [mayCheck]="team().mayCheck" (checked)="checked.emit()" />
+      }
+    </div>
+  }
+</section>

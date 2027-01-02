@@ -1,0 +1,50 @@
+<section class="team-panel" aria-labelledby="review-checks-title" data-testid="review-checks">
+  <header class="team-panel__head">
+    <h2 class="team-panel__title" id="review-checks-title">What each review checked</h2>
+    @if (rounds().length) {
+      <ul class="legend" aria-label="Symbols">
+        @for (state of legend; track state.label) {
+          <li><app-studio-icon class="symbol" aria-hidden="true" [attr.data-tone]="state.tone" [name]="icons[state.tone]" [size]="13" [strokeWidth]="2.25" />{{ state.label }}</li>
+        }
+      </ul>
+    }
+    @if (hidden()) {
+      <button type="button" class="team-panel__link" data-testid="review-checks-all" (click)="all.set(true)">Show all</button>
+    }
+  </header>
+  @if (rounds().length) {
+    <div #scroller class="scroll" tabindex="0" role="region" aria-labelledby="review-checks-title">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Check</th>
+            @for (round of shown(); track round.attemptId) {
+              <th scope="col" class="round">
+                <button type="button" class="round__button" [attr.aria-pressed]="round.attemptId === selected()"
+                        [attr.data-testid]="'review-round-' + round.number" (click)="chosen.emit(round.attemptId)">
+                  Round {{ round.number }}<span class="round__time">{{ round.finishedAt | date: 'd MMM, HH:mm' }}</span>
+                </button>
+              </th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of rows(); track row.topic) {
+            <tr [attr.data-testid]="'review-check-' + row.topic">
+              <th scope="row">{{ row.label }}</th>
+              @for (cell of row.cells; track cell.attemptId) {
+                <td class="cell">
+                  @if (cell.state; as state) {
+                    <span role="img" [attr.aria-label]="state.label"><app-studio-icon class="symbol" [attr.data-tone]="state.tone" [name]="icons[state.tone]" [size]="15" [strokeWidth]="2.25" /></span>
+                  } @else { <span role="img" aria-label="Not checked">{{ missing }}</span> }
+                </td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="team-panel__sentence" data-testid="review-checks-empty">No review has checked this card yet.</p>
+  }
+</section>

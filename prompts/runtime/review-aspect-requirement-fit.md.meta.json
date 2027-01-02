@@ -1,13 +1,13 @@
 {
   "owner": "quality-lead",
-  "lastReviewedAt": "2026-08-27T00:00:00+00:00",
-  "reviewedBy": "AGT-2687-structural-review",
+  "lastReviewedAt": "2027-01-02T00:00:00+00:00",
+  "reviewedBy": "AGT-5870",
   "status": "needs-review",
   "findings": [
     {
       "code": "live-probe-pending",
       "severity": "warning",
-      "message": "The bounded-slice requirement-fit behavior needs the next stable-driven billable prompt probe.",
+      "message": "The bounded-slice requirement-fit behavior and the list of acceptance conditions need the next stable-driven billable prompt probe.",
       "projectName": null,
       "stepId": "aspect-requirement-fit"
     }

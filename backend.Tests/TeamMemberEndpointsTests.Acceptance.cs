@@ -290,14 +290,14 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
 
     private async Task<(ProjectRecord Project, TeamMemberActivationV1 Holder, TeamMemberActivationV1 Giver, string Folder)> HoldCardAsync(
         WebApplicationFactory<Program> factory, HttpClient owner, string? mode, string[]? ownerKept = null,
-        bool unintegrated = false, bool legacyLaneEntry = false)
+        bool unintegrated = false, bool legacyLaneEntry = false, string giverRole = "quality-lead")
     {
         var services = factory.Services;
         var project = RegisterAlpha(factory);
         var scope = new TeamScope(project.WorkspaceId, project.Id);
         var collection = $"/api/workspaces/{scope.WorkspaceId}/team-members/instances";
         var holder = await CreateNoteTeamMember(owner, collection, new("design-lead", new(TeamMemberPlaces.Project, project.Id)));
-        var giver = await CreateNoteTeamMember(owner, collection, new("quality-lead", new(TeamMemberPlaces.Project, project.Id)));
+        var giver = await CreateNoteTeamMember(owner, collection, new(giverRole, new(TeamMemberPlaces.Project, project.Id)));
         // Ordinary team members become active after their probation.
         _clock.Advance(TimeSpan.FromDays(30));
         var team = new TeamDefinition(1, [holder.InstanceId!, giver.InstanceId!],
@@ -332,7 +332,7 @@ public abstract partial class TeamMemberEndpointsTests
                 new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
     }
 
-    private protected sealed class AcceptanceAnswers(string first, string second) : ICliOneShot
+    private protected sealed class AcceptanceAnswers(string first, string second, Action? answering = null) : ICliOneShot
     {
         internal const string FirstReason = "The first reviewer evaluated the release plan.";
         internal const string SecondReason = "The second reviewer checked the acceptance gap.";
@@ -346,6 +346,7 @@ public abstract partial class TeamMemberEndpointsTests
             if (Prompts.Count >= 2) _both.TrySetResult();
             await _both.Task.WaitAsync(ct);
             var isFirst = request.Prompt.StartsWith("You are deciding held-card acceptance as Design lead.", StringComparison.Ordinal);
+            if (isFirst) answering?.Invoke();
             var answer = JsonSerializer.Serialize(new
             {
                 outcome = isFirst ? first : second,

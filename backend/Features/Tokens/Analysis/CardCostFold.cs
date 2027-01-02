@@ -8,6 +8,9 @@ public sealed record CardCostRow(OrchestratorLogEntry Entry, TaskTokenCall Call,
 /// <summary>A card the cost can be compared with.</summary>
 public sealed record CardCostCandidate(string JobId, string Key, string Title, decimal CostUsd);
 
+/// <param name="Cards">How many cards with a cost the median is taken from.</param>
+public sealed record CardCostMedian(decimal CostUsd, int Cards);
+
 /// <summary>Pure shape of <see cref="CardCostResponse"/>: parts, records, reviews and neighbours.</summary>
 public static class CardCostFold
 {
@@ -51,6 +54,14 @@ public static class CardCostFold
             .Take(ComparedCards - 1).ToList();
         return nearest.Count == 0 ? []
             : nearest.Append(card).OrderByDescending(other => other.CostUsd).ThenBy(other => other.Key, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>The median of the costs above zero, or null when there is none.</summary>
+    public static CardCostMedian? Median(IEnumerable<decimal> costs)
+    {
+        var sorted = costs.Where(cost => cost > 0).Order().ToArray();
+        return sorted.Length == 0 ? null
+            : new((sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2, sorted.Length);
     }
 
     public static decimal? Per100Lines(decimal cost, int? lines) => lines > 0 ? cost * 100m / lines.Value : null;

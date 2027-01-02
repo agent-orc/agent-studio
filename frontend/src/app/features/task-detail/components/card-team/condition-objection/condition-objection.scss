@@ -1,0 +1,43 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../card-team' as team;
+
+:host { display: block; min-width: 0; }
+
+@include m.action-buttons;
+
+.btn { margin: 0; }
+
+.objection {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-3);
+  border-radius: var(--studio-deck-panel-radius);
+  background: var(--studio-card-muted-bg);
+  color: var(--studio-fg);
+  overflow-wrap: anywhere;
+
+  p { margin: 0; }
+}
+
+.objection__title { color: var(--studio-fg-strong); font-weight: 600; }
+.objection__condition { color: var(--studio-fg-muted); }
+.objection__answer { @include team.link; justify-self: start; }
+
+.answer { display: grid; gap: var(--studio-spacing-2); max-width: 36rem; margin-top: var(--studio-spacing-1); }
+.answer label { color: var(--studio-fg-strong); }
+.answer__actions { display: flex; flex-wrap: wrap; gap: var(--studio-spacing-2); }
+.answer__problem { color: var(--studio-error); }
+
+.answer__field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--studio-spacing-2);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-deck-panel-radius);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg);
+  font: inherit;
+  resize: vertical;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+}

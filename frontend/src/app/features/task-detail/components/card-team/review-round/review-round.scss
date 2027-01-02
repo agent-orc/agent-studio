@@ -1,0 +1,29 @@
+@use '../card-team' as team;
+@use '../../card-insights/card-insights' as ci;
+
+@include team.base;
+
+.aspects { margin: 0; }
+
+.aspect {
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  gap: var(--studio-spacing-1) var(--studio-spacing-4);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border);
+
+  dt { display: grid; align-content: start; gap: var(--studio-spacing-1); color: var(--studio-fg-strong); font-weight: 500; }
+  dd { max-width: 88ch; margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+}
+
+.objections {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4) var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border);
+}
+
+@container (max-width: #{ci.$phone}) {
+  .aspect { grid-template-columns: minmax(0, 1fr); }
+  .aspect dt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+}

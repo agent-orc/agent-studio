@@ -296,6 +296,39 @@ public class AspectRunnerTests : IDisposable
         Assert.Equal("concerns", saved?.Status);
     }
 
+    /// <summary>AGT-5870: the conditions come with the answer of the aspect, so a review makes one call per aspect as before.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_conditions_cost_no_further_model_call(bool listed)
+    {
+        File.WriteAllText(Path.Combine(_jobFolder, "prompt.md"), "# Task\n\n## Acceptance\n\n- The report exists.\n- It is short.\n");
+        Directory.CreateDirectory(Path.Combine(_jobFolder, "results"));
+        File.WriteAllText(Path.Combine(_jobFolder, "results", "status.md"), "Done.");
+        var prompts = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var runner = BuildRunner(_ => "", BeginAspectPipeline());
+        runner.CliRunner = (aspect, _, _, prompt, _, _) =>
+        {
+            prompts.Add(prompt);
+            return Task.FromResult((listed && aspect == "requirement-fit"
+                ? "REVIEW_CONDITION {\"number\":1,\"state\":\"proven\",\"proof\":\"The report is there.\",\"kind\":\"file\",\"reference\":\"results/status.md\"}\n"
+                    + "REVIEW_CONDITION {\"number\":2,\"state\":\"proven\",\"proof\":\"One page.\",\"kind\":\"file\",\"reference\":\"results/gone.md\"}\n" : "")
+                + "[[ASPECT_VERDICT: status=pass; summary=Done; evidence_checked=results/status.md; missing=none]]");
+        };
+
+        var report = await runner.RunAsync(BuildInputs(), ["requirement-fit", "documentation-impact"], "claude", "claude-haiku-4-5",
+            TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Equal(2, prompts.Count);
+        Assert.Contains(prompts, prompt => prompt.Contains("1. The report exists.\n2. It is short.", StringComparison.Ordinal));
+        Assert.Equal(AspectStatus.Pass, report.Overall);
+        var conditions = report.Verdicts.Single(verdict => verdict.Aspect == "requirement-fit").Conditions!;
+        Assert.Equal(listed ? ["proven", "open"] : ["open", "open"], conditions.Select(item => item.State));
+        Assert.Null(report.Verdicts.Single(verdict => verdict.Aspect == "documentation-impact").Conditions);
+        var stored = AspectVerdictParsing.TryParseJson(File.ReadAllText(Path.Combine(_jobFolder, "aspect-requirement-fit.json")))!;
+        Assert.Equal(conditions, stored.Conditions);
+    }
+
     private const string ContentBlockWithoutItems =
         "[[ASPECT_VERDICT: status=block; summary=The document does not list the key; evidence_checked=usage.md:1; missing=the key]]";
 
@@ -321,12 +354,7 @@ public class AspectRunnerTests : IDisposable
     public async Task Local_content_block_is_repeated_once_and_checked_in_the_delivery(
         string item, AspectStatus status, string? classification)
     {
-        var repository = Path.Combine(_jobFolder, "repository");
-        Directory.CreateDirectory(repository);
-        File.WriteAllText(Path.Combine(repository, "usage.md"), "# Usage\n\n**usage.key** counts tokens.\n");
-        Git("init");
-        Git("add", "usage.md");
-        Git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "delivery");
+        var (repository, sha) = DeliveryWith("usage.md", "# Usage\n\n**usage.key** counts tokens.\n");
         File.WriteAllText(Path.Combine(_jobFolder, "prompt.md"), "Document `usage.key` and `usage.other`.");
         var calls = 0;
         var runner = BuildRunner(_ => ++calls == 1 ? ContentBlockWithoutItems
@@ -337,7 +365,7 @@ public class AspectRunnerTests : IDisposable
         var report = await runner.RunAsync(BuildInputs() with
             {
                 RepositoryPath = repository,
-                ReviewedResultSha = Git("rev-parse", "HEAD").Trim(),
+                ReviewedResultSha = sha,
             },
             ["documentation-impact"], "claude", "claude-haiku-4-5", TimeSpan.FromSeconds(30), CancellationToken.None);
 
@@ -350,6 +378,38 @@ public class AspectRunnerTests : IDisposable
             Assert.Contains("\"usage.key\" is in usage.md at line 3.", verdict.Summary);
         if (status == AspectStatus.Block)
             Assert.Equal("\"usage.other\"", verdict.Missing);
+    }
+
+    /// <summary>AGT-5870: a test is a proof only when the reviewed commit declares it.</summary>
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData("tests/ReportTests.cs::Report_exists", "proven", null)]
+    [InlineData("tests/ReportTests.cs::Report_is_short", "open", "tests/ReportTests.cs has no test with this name.")]
+    [InlineData("tests/Gone.cs::Report_exists", "open", "The delivery has no tests/Gone.cs.")]
+    public async Task A_condition_is_proven_only_by_a_test_the_reviewed_commit_has(string reference, string state, string? reason)
+    {
+        var (repository, sha) = DeliveryWith("tests/ReportTests.cs",
+            "public class ReportTests\n{\n    [Fact]\n    public void Report_exists() { }\n}\n");
+        File.WriteAllText(Path.Combine(_jobFolder, "prompt.md"), "# Task\n\n## Acceptance\n\n- The report exists.\n");
+        var runner = BuildRunner(_ => "REVIEW_CONDITION {\"number\":1,\"state\":\"proven\",\"proof\":\"The test reads the report.\",\"kind\":\"test\",\"reference\":\""
+            + reference + "\"}\n[[ASPECT_VERDICT: status=pass; summary=Done; evidence_checked=tests; missing=none]]", BeginAspectPipeline());
+
+        var report = await runner.RunAsync(BuildInputs() with { RepositoryPath = repository, ReviewedResultSha = sha },
+            ["requirement-fit"], "claude", "claude-haiku-4-5", TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        var condition = Assert.Single(Assert.Single(report.Verdicts).Conditions!);
+        Assert.Equal((state, reason), (condition.State, condition.Reason));
+    }
+
+    private (string Repository, string Sha) DeliveryWith(string path, string text)
+    {
+        var repository = Path.Combine(_jobFolder, "repository");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(repository, path))!);
+        File.WriteAllText(Path.Combine(repository, path), text);
+        Git("init");
+        Git("add", path);
+        Git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "delivery");
+        return (repository, Git("rev-parse", "HEAD").Trim());
 
         string Git(params string[] arguments)
         {
@@ -407,7 +467,9 @@ public class AspectRunnerTests : IDisposable
 
         var resumed = await runner.RunAsync(BuildInputs(),
             ["requirement-fit"], "claude", "claude-haiku-4-5", TimeSpan.FromSeconds(5), CancellationToken.None);
-        Assert.Equal(verdict with { Body = verdict.Body.Trim() }, Assert.Single(resumed.Verdicts));
+        var restored = Assert.Single(resumed.Verdicts);
+        Assert.Equal(verdict.Conditions, restored.Conditions);
+        Assert.Equal(verdict with { Body = verdict.Body.Trim(), Conditions = restored.Conditions }, restored);
         Assert.Equal(1, calls);
 
         string? ReadOptionalString(string name)

@@ -1,0 +1,20 @@
+@use '../../card-tests/card-tests-panel' as tests;
+@use '../../card-insights/card-insights' as ci;
+
+@include tests.panel;
+
+table { min-width: 620px; table-layout: fixed; }
+th, td { overflow-wrap: anywhere; }
+tbody th, td { vertical-align: top; }
+tbody th { font-weight: 500; white-space: normal; }
+thead th:nth-child(1) { width: 42%; }
+thead th:nth-child(3) { width: 9.5rem; }
+.reference { display: block; margin-top: var(--studio-spacing-1); color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+.state .note { display: block; }
+
+/* On a phone the state stays in view: the three columns share the width and long references wrap. */
+@container (max-width: #{ci.$phone}) {
+  table { min-width: 0; }
+  thead th:nth-child(1) { width: 36%; }
+  thead th:nth-child(3) { width: 6.75rem; }
+}

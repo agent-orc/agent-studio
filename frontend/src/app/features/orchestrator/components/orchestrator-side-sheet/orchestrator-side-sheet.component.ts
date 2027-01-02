@@ -57,6 +57,7 @@ import { OrchestratorChatOpinionAskComponent } from '../orchestrator-chat-opinio
 import { teamEditorHref } from '../../chat-opinion';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
 import { OrchestratorChatProposalsComponent } from '../orchestrator-chat-proposals/orchestrator-chat-proposals.component';
+import { CardChatOpeningComponent } from '../card-chat-opening/card-chat-opening';
 import { OrchestratorPanelStateService } from '../../state/orchestrator-panel-state.service';
 import { OrchestratorChatActivityService } from '../../state/orchestrator-chat-activity.service';
 import { OrchestratorChatSessionsStore } from '../../state/orchestrator-chat-sessions.store';
@@ -98,9 +99,8 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
 @Component({
   selector: 'app-orchestrator-side-sheet',
   standalone: true,
-  imports: [GraphMentionsDirective, OrchestratorChatAttachmentsDirective, OrchestratorChatRecipientDirective,
-    ChatComponent, AssignmentPanelComponent,
-    ConversationViewComponent,
+  imports: [CardChatOpeningComponent, GraphMentionsDirective, OrchestratorChatAttachmentsDirective, OrchestratorChatRecipientDirective,
+    ChatComponent, AssignmentPanelComponent, ConversationViewComponent,
     ConversationScrollFocusDirective,
     SidesheetComponent,
     OrchestratorContextHeaderComponent,
@@ -459,7 +459,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   private readonly timeline = new OrchestratorThreadTimeline();
   protected readonly card = new CardChat({
     embedded: this.embedded, pageContext: this.pageContext, effectiveJobKey: this.effectiveJobKey,
-    contextKey: this.contextKey, turns: this.turns, queued: this.queuedFollowUps, sending: this.sending,
+    contextKey: this.contextKey, turns: this.turns, queued: this.queuedFollowUps, sending: this.sending, loading: this.loading,
     toAgent: () => this.chatRecipient()?.agent() === true,
     submit: event => void this.onSubmit(event), followUp: item => void this.onFollowUp(item),
   }, this.timeline);

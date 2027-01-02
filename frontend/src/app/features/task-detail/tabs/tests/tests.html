@@ -1,4 +1,5 @@
 <app-card-tests [task]="card().detail().info" />
+@if (card().team.value(); as team) { <app-condition-proofs [team]="team" /> }
 @if (evidence()) {
   <section class="pane detail__padded" aria-labelledby="test-evidence-title">
     <h2 class="detail__section-title title" id="test-evidence-title">Evidence and reports</h2>

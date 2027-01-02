@@ -4,6 +4,7 @@ import { batchMemberFor } from '../../../models/batch-gate.model';
 import { isDecisionCard, isDecisionOpen } from '../../../models/decision-card-presentation';
 import { TaskState, type TaskDetail, type TaskInfo } from '../../../models/task.model';
 import { BatchGateService } from '../../../services/batch-gate.service';
+import type { CardStatement, CardTeamView } from '../../../models/card-team.model';
 import { visibleTestEvidence } from '../../test-evidence';
 import { CardChatFocusService } from './card-chat-focus.service';
 import type { CardQuestionFacts } from './card-questions.model';
@@ -17,6 +18,7 @@ interface CardChatSource {
   gitCommitCount: Signal<number>;
   pipeline: Signal<{ execution: { attempt?: number } | null } | null>;
   pictures: Signal<number>;
+  team: Signal<CardTeamView | null>;
 }
 
 /**
@@ -33,7 +35,7 @@ export function publishCardToChat(page: CardChatSource): void {
     const batch = batches.state(info.projectName)();
     const card = {
       taskKey: info.displayKey ?? info.key ?? info.taskKey, taskId: info.id, watchPath: info.watchPath,
-      running: page.effectiveRunActive(), tab: page.activePane(),
+      running: page.effectiveRunActive(), tab: page.activePane(), opening: openingStatements(page.team()?.statements ?? []),
       facts: questionFacts(detail, {
         escalated: page.isEscalated(), commits: page.gitCommitCount(), pictures: page.pictures(),
         attempt: page.pipeline()?.execution?.attempt ?? 0,
@@ -43,6 +45,13 @@ export function publishCardToChat(page: CardChatSource): void {
     untracked(() => focus.showCard(card));
   });
   inject(DestroyRef).onDestroy(() => focus.showCard(null));
+}
+
+/** The first member that objects, then the review lead; each once. */
+export function openingStatements(statements: readonly CardStatement[]): readonly CardStatement[] {
+  const objection = statements.find(item => item.state === 'objection' || item.state === 'does-not-fit');
+  return statements.filter(item => item === objection || item.roleId === 'review-lead')
+    .sort((a, b) => Number(b === objection) - Number(a === objection));
 }
 
 interface PageFacts {

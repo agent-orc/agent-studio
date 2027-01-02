@@ -25,7 +25,7 @@ public sealed partial class RemoteReviewWorkspace
                 summary = $"Remote aspect '{command.Aspect}' returned {status}.";
             if (!string.IsNullOrWhiteSpace(marker.Detail))
                 summary += $" Detail: {marker.Detail}";
-            return ReviewFindingIdentity.ReadReply(new ReviewVerdictDto(
+            return ReviewConditionPolicy.ReadReply(ReviewFindingIdentity.ReadReply(new ReviewVerdictDto(
                 command.Aspect,
                 status,
                 AspectVerdictMarkerParser.ClassificationWithMalformed(
@@ -40,7 +40,7 @@ public sealed partial class RemoteReviewWorkspace
                 PreviousRecheck = marker.PreviousRecheck,
                 Expected = marker.Expected,
                 ExpectedIn = marker.ExpectedIn,
-            }, result.StdOut);
+            }, result.StdOut), result.StdOut, command.Prompt);
         }
         if (marker is null && !result.Success)
             return ReviewCommandVerdictPolicy.FromExitCode(command.Aspect, command.StepId, result.ExitCode);

@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { cardFigures, emptyCardFigures } from '../../src/app/features/task-detail/components/card-figures/testing/card-figures-fixtures';
+import { unreviewedCardTeam } from '../../src/app/features/task-detail/components/card-team/testing/card-team-fixtures';
 import { TASK_ID, TASK_REF } from '../helpers/delivery-tab-fixture';
 import { mockOverviewTab, mockWatchdogEvidence, NEXT_TITLE, WATCHDOG_STOP, type OverviewFixture } from '../helpers/overview-tab-fixture';
 import { dismissDevErrorDialog, setSettledTheme } from '../helpers/theme';
@@ -58,7 +59,7 @@ for (const [width, theme] of [[1440, 'light'], [390, 'light'], [1440, 'dark'], [
 test('asks for the figures once and for no diff and no log', async ({ page }) => {
   const requests = await open(page);
   await page.waitForLoadState('networkidle');
-  expect(requests.filter(path => path.endsWith('/figures'))).toHaveLength(1);
+  for (const read of ['/figures', '/team']) expect(requests.filter(path => path.endsWith(read)), read).toHaveLength(1);
   expect(requests.filter(path => /diff|output|log|\/tests$|details\/delivery/.test(path))).toEqual([]);
 });
 
@@ -151,7 +152,7 @@ for (const id of ['code', 'tests', 'coverage', 'delivery', 'cost', 'time'] as co
 }
 
 test('a card before its first run says what it waits for and why it has no figures', async ({ page }) => {
-  await open(page, { info: { state: '2-ready', commit: null, commits: [], integration: null },
+  await open(page, { info: { state: '2-ready', commit: null, commits: [], integration: null }, team: unreviewedCardTeam(),
     figures: { ...emptyCardFigures(), time: { seconds: 1920, open: true, totals: [{ phase: 'waiting', seconds: 1920 }] } } });
   await expect(headline(page)).toHaveText('Waits for a free place');
   await expect(page.getByTestId('card-now-run')).toBeEnabled();

@@ -18,6 +18,7 @@ export default defineConfig({
     name: 'mocked-api',
     testMatch: [
       '**/task-detail/overview-tab.spec.ts',
+      '**/task-detail/team-tab.spec.ts',
       '**/add-task/gpt6-model-picker.spec.ts',
       '**/system/ui-foundation.spec.ts',
       '**/system/panel-layout.spec.ts',

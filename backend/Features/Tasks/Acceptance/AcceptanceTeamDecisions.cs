@@ -30,6 +30,7 @@ public sealed class AcceptanceTeamDecisions
     private readonly AttemptAuthorityService? authority;
     private readonly AccessSecurityStore security;
     private readonly TimelineLog timeline;
+    private readonly CardConditionStore conditions;
     private readonly PipelineExecutionLog pipeline;
     private readonly TimeProvider clock;
     private readonly ILogger<AcceptanceTeamDecisions> logger;
@@ -38,7 +39,7 @@ public sealed class AcceptanceTeamDecisions
         TaskTransitionService transitions, AcceptanceReadinessService readiness, TaskRunnerService rounds,
         ProjectRegistry projects, TeamDefinitionReader teams, TeamMemberActivationStore activations,
         StudioDecisionStore records, TeamDecisionCoordinator coordinator, ITeamVerdictRunner runner,
-        AttemptAuthorityService? authority, AccessSecurityStore security, TimelineLog timeline, PipelineExecutionLog pipeline, TimeProvider clock, ILogger<AcceptanceTeamDecisions> logger)
+        AttemptAuthorityService? authority, AccessSecurityStore security, TimelineLog timeline, CardConditionStore conditions, PipelineExecutionLog pipeline, TimeProvider clock, ILogger<AcceptanceTeamDecisions> logger)
     {
         this.scanner = scanner;
         this.integration = integration;
@@ -54,6 +55,7 @@ public sealed class AcceptanceTeamDecisions
         this.authority = authority;
         this.security = security;
         this.timeline = timeline;
+        this.conditions = conditions;
         this.pipeline = pipeline;
         this.clock = clock;
         this.logger = logger;
@@ -314,6 +316,8 @@ public sealed class AcceptanceTeamDecisions
 
     private void Finish(StudioDecisionRecord record, TaskInfo card, string kind, string? choice, string reason, string actor)
     {
+        // Before the receipt below, which ends the repetition of this step after a stop.
+        if (kind == "acceptance-applied" && choice == Accept && !AnswerObjections(record, card, actor)) return;
         if (!timeline.Append(card.FolderPath, new TimelineEvent
         {
             Ts = Now(), Kind = TimelineEventKinds.AcceptanceRailActed, Actor = actor, Summary = reason,
@@ -324,6 +328,18 @@ public sealed class AcceptanceTeamDecisions
         IReadOnlyList<StudioDecisionDecider> deciders = kind == "acceptance-human-outcome"
             ? [new(StudioDecisionDecider.ActorKind(actor), actor, choice!, Now())] : [];
         records.Append(record.Id, kind, new(kind, Now(), StudioDecisionStatuses.Decided, choice, reason, deciders));
+    }
+
+    /// <summary>AGT-5870: a member that accepts the card answers the conditions its review left open, with the reason it gave.</summary>
+    private bool AnswerObjections(StudioDecisionRecord record, TaskInfo card, string actor)
+    {
+        var verdict = Verdicts(record).First(step => step.TeamDecision!.Role == TeamDecisionCoordinator.First);
+        var open = conditions.Read(card);
+        if (open.Unresolved == 0) return true;
+        var project = projects.FindByStorageLocation(card.WatchPath);
+        var member = project is null ? null : activations.FindInstance(project.WorkspaceId, verdict.TeamDecision!.MemberId!);
+        return open.Items.Where(item => item.Objects).All(item => conditions.Check(card, open.AttemptId!, item, actor,
+            member is null ? verdict.TeamDecision!.MemberId! : CardTeamReader.NameOf(member), verdict.Reasons ?? "", Now()));
     }
 
     private bool RecordVerdicts(StudioDecisionRecord record, TaskInfo card)

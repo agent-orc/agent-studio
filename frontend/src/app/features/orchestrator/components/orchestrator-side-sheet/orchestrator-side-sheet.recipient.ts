@@ -3,6 +3,7 @@ import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { catchError, debounceTime, map, of, switchMap } from 'rxjs';
 import { ChatComponent } from 'coding-agent-chat/composer';
 import { PublicDemoModeService } from '../../../../services/public-demo-mode.service';
+import { CardChatService } from '../../../../services/card-chat.service';
 import { TaskService } from '../../../../services/task.service';
 import { OrchestratorComposerModelService } from '../../state/orchestrator-composer-model.service';
 import { draftMentions, recipientChip, recipientMentionCandidates } from '../../chat-recipient';
@@ -59,6 +60,7 @@ export class OrchestratorChatRecipientDirective {
   private readonly publicDemo = inject(PublicDemoModeService);
   private readonly composerModel = inject(OrchestratorComposerModelService);
   private readonly cardChoices = inject(CardRecipientStore);
+  private readonly cardChat = inject(CardChatService);
   private readonly draft = signal('');
   private readonly choice = signal<RecipientChoice | null>(null);
   private sending: RecipientChoice | null = null;
@@ -121,6 +123,16 @@ export class OrchestratorChatRecipientDirective {
         this.choice.set(null);
         this.preview.set(null);
         this.draft.set(this.chat.draftText);
+      });
+    });
+
+    // AGT-5870: "Ask" on the card page names the recipient like a choice in the list.
+    effect(() => {
+      const card = this.recipientCard();
+      if (!card || !this.cardChat.asked()) return;
+      untracked(() => {
+        const memberId = this.cardChat.takeAsked(card.taskKey);
+        if (memberId) this.chooseForCard(memberId);
       });
     });
 

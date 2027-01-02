@@ -74,6 +74,8 @@ public sealed class ContributorAccessTests : IDisposable
         { "GET", "/api/tasks/card/RESULTS/run.log", null, false, false },
         { "GET", "/API/TASKS/card/Results/run.log", null, false, false },
         { "GET", "/api/tasks/card/results/tests.trx", null, false, false },
+        { "POST", "/api/tasks/card/conditions/check", TaskStates.HumanReview, false, true },
+        { "POST", "/api/tasks/card/conditions/check", TaskStates.AutoReview, false, false },
         { "GET", "/api/tasks/card/results/events.jsonl", null, false, false },
         { "GET", "/api/tasks/card/results/report", null, false, false },
         { "GET", "/api/tasks/card/files/prompt.md", null, false, true },
@@ -285,6 +287,9 @@ public sealed class ContributorAccessTests : IDisposable
             Assert.Equal("none", body.GetProperty("delivery").GetProperty("state").GetString());
         }
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(HttpMethod.Get, $"/api/tasks/{taskKey}/figures", outsider.SessionToken));
+        // AGT-5870: Product reads what the team says; who may not read the card reads none of it.
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(HttpMethod.Get, $"/api/tasks/{taskKey}/team", product.SessionToken));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(HttpMethod.Get, $"/api/tasks/{taskKey}/team", outsider.SessionToken));
         using (var anonymous = await http.GetAsync($"/api/tasks/{taskKey}/files/prompt.md"))
             Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         foreach (var route in new[]

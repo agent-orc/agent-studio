@@ -645,6 +645,7 @@
 /api/tasks/{jobId}/steering-feedback	free	-	-	-
 /api/tasks/{jobId}/step-prompts	free	-	-	-
 /api/tasks/{jobId}/stop/{commandId}	free	-	-	-
+/api/tasks/{jobId}/team	free	-	-	-
 /api/tasks/{jobId}/tests	reachable	measured-zero	-	-
 /api/tasks/{jobId}/timeline	free	-	-	-
 /api/tasks/{primaryId}/merge/candidates	free	-	-	-

@@ -1,6 +1,7 @@
 import { Injectable, computed, inject, linkedSignal, signal } from '@angular/core';
 import type { TaskDetailPane } from '../../../core/navigation/task-detail-pane';
 import type { CardChatView, CardFocus, CardSelection } from '../../../models/card-focus.model';
+import type { CardStatement } from '../../../models/card-team.model';
 import { CardChatService } from '../../../services/card-chat.service';
 import { TAB_ROLES, cardQuestions, type CardQuestionFacts } from './card-questions.model';
 
@@ -12,6 +13,7 @@ export interface OpenCard {
   running: boolean;
   tab: TaskDetailPane;
   facts: CardQuestionFacts;
+  opening: readonly CardStatement[];
 }
 
 interface Choice {

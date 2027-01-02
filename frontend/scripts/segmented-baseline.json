@@ -1,5 +1,11 @@
 {
   "documented": {
+    "src/app/features/task-detail/components/card-team/review-checks/review-checks.html": {
+      "reason": "AGT-5870: each column head of the table shows its review round below. The choice belongs to the columns of a wide table, not to a compact preference.",
+      "controls": [
+        "testid:'review-round-' + round.number:pressed"
+      ]
+    },
     "src/app/features/task-detail/components/task-header/task-header.component.html": {
       "reason": "AGT-5860: the Chat button is one on/off toggle that shows whether the chat beside the card is open, not a choice between options.",
       "controls": [
