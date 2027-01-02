@@ -8,7 +8,8 @@ import { routeSegmentOf } from '../../../../core/navigation/url-hash.util';
 import { CardFocusService } from '../../../../services/card-focus.service';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { GitPaneService } from '../../services/git-pane.service';
-import { fileMark, filterFiles, previewKindOf, type CodeArea } from './code-files.model';
+import { CodeStructureService } from './code-structure/code-structure.service';
+import { fileMark, filterFiles, firstFileToOpen, previewKindOf, type CodeArea } from './code-files.model';
 import { parseFileDiff, rowIndexOf, wholeFileRows, type CodeRow } from './code-rows.model';
 import { buildCodeTree, filesInTreeOrder } from './code-tree.model';
 
@@ -27,6 +28,7 @@ const MODE_LABELS: Readonly<Record<CodeMode, string>> = {
 export class CodeBrowserState {
   private readonly git = inject(GitPaneService);
   private readonly cardFocus = inject(CardFocusService);
+  private readonly structure = inject(CodeStructureService);
 
   private readonly taskSource = signal<() => string>(() => '');
   /** Key of the card the browser shows. */
@@ -45,9 +47,19 @@ export class CodeBrowserState {
   readonly view = computed(() => this.location().view);
 
   readonly files = this.git.files;
+  /** The part the list is limited to, or null for every file. */
+  readonly part = computed(() => this.view() === 'files' ? this.location().part : null);
+  readonly partName = computed(() => this.structure.view()?.parts.find(part => part.id === this.part())?.name ?? null);
+  /** The files of the chosen part. An unknown part limits nothing; while it is read, the list stays empty. */
+  readonly listedFiles = computed(() => {
+    const structure = this.structure.view();
+    if (!this.part() || this.structure.failed() || (structure && !this.partName())) return this.files();
+    const paths = new Set(structure?.files.filter(file => file.part === this.part()).map(file => file.path));
+    return this.files().filter(file => paths.has(file.path));
+  });
   readonly path = this.git.selectedDiffPath;
   readonly file = computed(() => this.files().find(file => file.path === this.path()) ?? null);
-  readonly foundFiles = computed(() => filterFiles(this.files(), this.query(), this.area()));
+  readonly foundFiles = computed(() => filterFiles(this.listedFiles(), this.query(), this.area()));
   readonly tree = computed(() => buildCodeTree(this.foundFiles()));
 
   /** The files "Previous file" and "Next file" walk: the found ones while the open file is among them. */
@@ -172,7 +184,25 @@ export class CodeBrowserState {
   }
 
   show(view: TaskCodeLocation['view']): void {
-    this.update(view === 'commits' ? { ...EMPTY_CODE_LOCATION, view } : { ...EMPTY_CODE_LOCATION, path: this.path() });
+    this.update(view === 'files' ? { ...EMPTY_CODE_LOCATION, path: this.path() } : { ...EMPTY_CODE_LOCATION, view });
+  }
+
+  /** Shows the files of one part, or of every part, and opens the one with the most added lines. */
+  openPart(part: string | null): void {
+    this.resetFilters();
+    this.update({ ...EMPTY_CODE_LOCATION, part });
+    this.update({ path: part ? firstFileToOpen(this.listedFiles()) : this.path() });
+  }
+
+  /** Opens a file of the card, at a line of its newest version when one is given. */
+  openAt(path: string, line: number | null = null): void {
+    this.resetFilters();
+    this.update({ ...EMPTY_CODE_LOCATION, path, line: line === null ? null : { side: 'new', number: line } });
+  }
+
+  private resetFilters(): void {
+    this.query.set('');
+    this.area.set(null);
   }
 
   open(path: string): void {

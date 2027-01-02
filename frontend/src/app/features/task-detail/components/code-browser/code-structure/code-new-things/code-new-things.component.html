@@ -1,0 +1,32 @@
+<section class="tests-panel" aria-labelledby="code-new-title" data-testid="code-new">
+  <header class="tests-panel__head">
+    <h2 class="tests-panel__title" id="code-new-title">New in this change @if (unread(); as note) { <span class="note">{{ note }}</span> }</h2>
+  </header>
+  @if (groups().length) {
+    <div class="scroll" tabindex="0" role="region" aria-labelledby="code-new-title">
+      <table id="code-new-entries">
+        <thead class="visually-hidden"><tr><th scope="col">Name</th><th scope="col">File</th></tr></thead>
+        @for (group of groups(); track group.kind) {
+          <tbody>
+            <tr class="group" data-testid="code-new-group"><th scope="rowgroup" colspan="2">{{ group.label }} <span class="note">{{ group.count }}</span></th></tr>
+            @for (thing of group.things; track thing.name) {
+              <tr data-testid="code-new-entry">
+                <td><button type="button" class="link" (click)="state.openAt(thing.path, thing.line)">{{ thing.name }}</button></td>
+                <td class="place">{{ thing.file.name }}<span class="folder">{{ thing.file.folder }}</span></td>
+              </tr>
+            }
+          </tbody>
+        }
+      </table>
+    </div>
+    @if (view().created.length > firstRows) {
+      <div class="more">
+        <button type="button" [attr.aria-expanded]="all()" aria-controls="code-new-entries" data-testid="code-new-more" (click)="all.set(!all())">
+          <app-disclosure-marker [open]="all()" />{{ all() ? 'Show the first ' + firstRows : 'Show all ' + view().created.length }}
+        </button>
+      </div>
+    }
+  } @else {
+    <p class="empty" data-testid="code-new-empty">This change adds no address, part of the interface, setting or public type.</p>
+  }
+</section>

@@ -9,7 +9,14 @@
 }
 @if (state.view() === 'commits') {
   <app-code-commits />
+} @else if (state.view() === 'structure') {
+  <app-code-structure />
 } @else {
+  @if (state.partName(); as part) {
+    <p class="code-note" data-testid="code-part-note">Files of {{ part }}
+      <button type="button" class="code-button" data-testid="code-part-all" (click)="state.openPart(null)">Show all files</button>
+    </p>
+  }
   @if (shownCommit(); as commit) {
     <p class="code-note" data-testid="code-commit-note">Files of commit <span class="code-note__sha">{{ commit }}</span>
       <button type="button" class="code-button" data-testid="code-show-all" (click)="state.showCommit(null)">Show the whole change</button>
@@ -31,7 +38,7 @@
       </div>
     } @else {
       @if (listOpen()) {
-        <app-code-file-tree id="code-file-list" class="code-panel__tree" [files]="state.files()" [nodes]="state.tree()"
+        <app-code-file-tree id="code-file-list" class="code-panel__tree" [files]="state.listedFiles()" [nodes]="state.tree()"
           [selected]="state.path()" [(query)]="state.query" [(area)]="state.area" (openFile)="openFile($event)" />
       }
       <app-code-file-view class="code-panel__file" [(listOpen)]="listOpen" />

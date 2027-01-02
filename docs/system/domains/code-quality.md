@@ -1,6 +1,6 @@
 # Code Quality Domain Map
 
-Version: 2027-01-01
+Version: 2027-01-02
 Status: System-of-record map for code-quality measurement changes.
 
 Use this when a change touches the `tools/code-quality-metrics` measuring
@@ -92,6 +92,49 @@ exclusion is in state `noSupportedCode`.
   repaired file scores higher. Ties count half. Files with no changes participate.
   A score of 50 is chance. A higher score means the metric
   tracks which files needed a fix.
+
+## Structure of a card (AGT-5862)
+
+`GET /api/tasks/{id}/code-structure` is the read behind the Structure view of
+the Code tab. The optional query values `project` and `watchPath` choose the
+project when a key is not unique. An unknown card answers 404. `CardStructureReader`
+joins the [change of the card](tasks.md#the-change-of-a-card-agt-5861) with the
+latest stored measurement and its coverage. It starts no Git process, no
+measurement and no model call. While the producer still has to store a Git
+fact, the reply is 202 with `state: "warming"`, and the client asks again.
+
+- `delivery`: `ready`, `none` for a card without a commit, or `unavailable` when
+  the repository no longer has its commits. `headSha` is the commit the lines
+  refer to.
+- `measurement` and `coverage`: `commit`, `at` and `olderThanChange` of both reports,
+  or null. `olderThanChange` is true when the measured commit does not contain
+  the integrated change. For a card that is not integrated it is true when
+  another commit than the card's last one was measured.
+- `parts`: the changed product files, grouped by top folder and feature with the
+  rules above. C# belongs to the area `server`, every other product file to
+  `interface`. `added` and `removed` are the lines of the card. `coveredLines` and
+  `lines` are sums over its changed files with coverage, or null without any.
+  Two parts with one name in an area also name their top folder.
+- `links`: `uses` is the number of `Uses` entries from product files of `from` to
+  product files of `to` in the measurement. It counts all files of both parts,
+  not only the changed ones.
+- `files`: every changed product file with its part, most lines without a test
+  first. A value that was not measured is null. Nothing measured is reported for
+  a deleted file. `isCode` is false for templates and styles.
+- `otherFiles`: the number of changed files outside these parts, such as tests and documents.
+- `created`: names read from the added lines, with `kind`, `name`, `path` and the `line`
+  at `headSha`. `address` is a `MapGet`, `MapPost`, `MapPut`, `MapDelete` or `MapPatch`
+  call, `selector` a component selector, `setting` a configuration key or environment
+  variable that C# reads, and `type` a public C# or exported TypeScript type. Comment
+  lines, test files and names that the change also removed do not count. `…` stands
+  for the start of an address or key that the added lines do not show. A setting or
+  selector is listed when the change adds a line with it, also when unchanged code
+  already uses that name. A partial type counts only in the file with its own name.
+- `unreadFiles`: product files whose stored patch is cut off. They are not searched for
+  new names.
+
+The reply is kept in memory by the change, its last commit and the stored
+reports. A new measurement or coverage run makes the next read build it again.
 
 ## Code city
 

@@ -1,0 +1,18 @@
+<ul class="parts" data-testid="code-part-list">
+  @for (row of rows(); track row.id) {
+    <li>
+      <button type="button" class="part" data-testid="code-part" [attr.data-part]="row.id" (click)="state.openPart(row.id)">
+        <span class="part__name">{{ row.name }}</span>
+        <span class="part__area">{{ row.area }}</span>
+        <span class="part__fact">{{ row.change }}</span>
+        @if (row.tested) {
+          <span class="part__tested">{{ row.tested }}</span>
+          @if (row.share !== null) {
+            <span class="part__track" aria-hidden="true"><span class="part__bar" [style.width.%]="row.share"></span></span>
+          }
+        }
+        @for (use of row.uses; track use) { <span class="part__use">{{ use }}</span> }
+      </button>
+    </li>
+  }
+</ul>

@@ -587,6 +587,7 @@
 /api/tasks/{jobId}/claude/session-info	free	-	-	-
 /api/tasks/{jobId}/code-review/list	free	-	-	-
 /api/tasks/{jobId}/code-review/{fileName}	free	-	-	-
+/api/tasks/{jobId}/code-structure	reachable	measured-zero	-	-
 /api/tasks/{jobId}/commit	free	-	-	-
 /api/tasks/{jobId}/commit/diff	free	-	-	-
 /api/tasks/{jobId}/commits	free	-	-	-

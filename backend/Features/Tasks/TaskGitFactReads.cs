@@ -127,6 +127,34 @@ internal static class TaskGitFactReads
         return parts.ToString();
     }
 
+    /// <summary>
+    /// The lines the same change added, for the paths <paramref name="wanted"/> selects. A change without one base is followed through its commits, oldest first. Null and queued
+    /// work while an object is not written yet.
+    /// </summary>
+    internal static AgentStudio.Review.CardAddedLines? ChangeLines(GitCardFactReader reader, GitPublishedFacts facts,
+        GitCardChange change, Func<string, bool> wanted, ICollection<GitFactWork> misses)
+    {
+        if (ChangeObject(reader, facts, change, misses) is not { } manifest) return null;
+        var lines = new AgentStudio.Review.CardAddedLines();
+        if (change.IsNet)
+            Apply(manifest.ObjectId, manifest.Files.Select(file =>
+                new GitCommitFileFact(file.Status, file.Path, file.OldPath, file.Added, file.Removed, file.Binary)));
+        else
+            foreach (var commit in GitCardFactJoins.Facts(change.Commits, facts, misses))
+                Apply(GitDiffObjectKey.Commit(facts.RepoId, commit).ObjectId, commit.Files);
+        return misses.Count > 0 ? null : lines;
+
+        void Apply(string objectId, IEnumerable<GitCommitFileFact> files)
+        {
+            var patches = reader.DiffPatches(facts, objectId, null).ToLookup(patch => patch.Path, StringComparer.Ordinal);
+            foreach (var file in files.Where(file => wanted(file.Path))) lines.ApplyPatches(file, patches[file.Path].ToList());
+        }
+    }
+
+    /// <summary>The identity of the stored diff of a change; the same commits give the same one.</summary>
+    internal static string ChangeId(GitPublishedFacts facts, GitCardChange change)
+        => change.DiffKey(facts.RepoId, facts.Catalog).ObjectId;
+
     private static GitDiffObjectManifest? ChangeObject(GitCardFactReader reader, GitPublishedFacts facts,
         GitCardChange change, ICollection<GitFactWork> misses)
     {

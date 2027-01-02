@@ -1,0 +1,16 @@
+@use '../../../../../../../styles/mixins' as m;
+@use '../../code-controls' as controls;
+
+:host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--studio-spacing-4);
+  min-width: 0;
+}
+.message {
+  @include m.deck-panel;
+  margin: var(--studio-spacing-0);
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+}
+.code-button { @include controls.button; margin-left: var(--studio-spacing-2); }
