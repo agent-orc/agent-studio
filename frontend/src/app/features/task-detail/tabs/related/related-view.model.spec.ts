@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CardConnection, CardConnections } from '../../../../models/card-connections.model';
-import { connectionMap, hiddenNote, linkedBy, noFilesReason, repairLabel } from './related-view.model';
+import { connectionMap, hiddenNote, linkedBy, namedCards, noFilesReason, repairLabel } from './related-view.model';
 
 const cards = (count: number, extra: Partial<CardConnection> = {}): CardConnection[] =>
   Array.from({ length: count }, (_, index) => ({ key: `AGT-${index + 1}`, title: 'A card', lane: '2-ready', ...extra }));
@@ -32,6 +32,13 @@ describe('related view model', () => {
     expect(linkedBy(data, new Set(['AGT-1'])).map(card => `${card.key} ${card.word}`))
       .toEqual(['AGT-9 Brought it to develop', 'AGT-2 Blocked by this card']);
     expect(linkedBy(null, new Set())).toEqual([]);
+  });
+
+  it('lists a card that only its own raisedFollowUps links to this one', () => {
+    // The read calls both directions "followUpOf"; only the references of this card tell them apart.
+    const data = connections({ others: [{ key: 'AGT-4', title: 'Origin', relation: 'followUpOf' }] });
+    expect(linkedBy(data, namedCards({ followUpOf: [] }))).toEqual([{ key: 'AGT-4', title: 'Origin', word: 'This card follows it' }]);
+    expect(linkedBy(data, namedCards({ followUpOf: ['agt-4'] }))).toEqual([]);
   });
 
   it('says what a repair card did and how many cards are left out', () => {

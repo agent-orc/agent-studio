@@ -9,5 +9,6 @@ internal static class TokensRegistration
         registrations.AddSingleton<ModelInvocationPublisher>();
         registrationOrder.Add(730, () => registrations.AddHostedService(sp => sp.GetRequiredService<ModelInvocationPublisher>()));
         registrations.AddSingleton<TokenAnalysisService>();
+        registrations.AddSingleton<CardCostService>();
     }
 }

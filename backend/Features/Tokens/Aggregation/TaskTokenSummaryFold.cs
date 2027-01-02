@@ -112,6 +112,8 @@ public static class TaskTokenSummaryFold
                 ModelMismatch = usage.ModelMismatch,
                 EstimatedApiCostUsd = cost.Total,
                 ModelPriced = cost.ModelKnown,
+                CountsOnlyAdded = usage.CountsOnlyAdded,
+                Continued = usage.Continued,
             });
         }
 

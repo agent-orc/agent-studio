@@ -1,0 +1,32 @@
+<section class="cc" aria-labelledby="card-cost-title" data-testid="card-cost-panel">
+  <header class="cc__head"><h2 class="cc__title" id="card-cost-title">This card</h2></header>
+  @if (view(); as shown) {
+    <div class="cc__body">
+      <p class="cc__sum" data-testid="card-cost-sum">{{ shown.sum }}</p>
+      @if (shown.parts.length > 0) {
+        <div class="cc__bar" aria-hidden="true">
+          @for (part of shown.parts; track part.part) {
+            <span class="cc__part" [attr.data-part]="part.part" [style.flex-grow]="part.share"></span>
+          }
+        </div>
+        <ul class="cc__legend">
+          @for (part of shown.parts; track part.part) {
+            <li data-testid="card-cost-part">
+              <span class="cc__key" [attr.data-part]="part.part" aria-hidden="true"></span>
+              <span>{{ part.label }}</span>
+              <span class="cc__value">{{ part.cost }}</span>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+    @if (!shown.complete) {
+      <p class="cc__sentence" data-testid="card-cost-incomplete">A model of this card has no list price, so the sum is without its tokens.</p>
+    }
+    @if (shown.subscription) {
+      <p class="cc__sentence" data-testid="card-cost-subscription">What the tokens would cost at list prices. Your subscription does not charge it.</p>
+    }
+  } @else {
+    <p class="cc__sentence" data-testid="card-cost-empty">{{ empty() }}</p>
+  }
+</section>

@@ -36,7 +36,9 @@ public sealed record TokenAnalysisItem(
     long? DurationMs,
     string? Result,
     string Source,
-    string? CostBasis = null)
+    string? CostBasis = null,
+    /// <summary>Cost the record held once more from an earlier run of its conversation; null when nothing was taken off.</summary>
+    decimal? RemovedUsd = null)
 {
     public long Total => Input + Output + CacheRead + CacheWrite;
 }
@@ -73,7 +75,7 @@ public static class TokenAnalysisFold
         var attempts = Attempts(job.Log);
         var slots = CoreSlots(pricing, attempts);
         var ledger = job.Ledger
-            .Where(entry => entry.TokenUsage is { } usage && UsageTotal(usage) > 0)
+            .Where(entry => entry.TokenUsage is { } usage && (UsageTotal(usage) > 0 || usage.Continued?.Recorded is not null))
             .OrderBy(entry => entry.Ts)
             .ToList();
 
@@ -402,7 +404,24 @@ public static class TokenAnalysisFold
             Cli(usage.CliType, entry.ParticipantId, usage.Model),
             TokenUsageHost.Resolve(usage.Host, entry.ParticipantId),
             usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens, usage.CacheCreationTokens,
-            usage.ReasoningTokens, cost, priced, null, null, SourceLedger);
+            usage.ReasoningTokens, cost, priced, null, null, SourceLedger, RemovedUsd: Removed(pricing, usage, at, cost));
+    }
+
+    private static decimal? Removed(ITokenPricing pricing, OrchestratorTokenUsage usage, DateTime at, decimal counted)
+        => usage.Continued?.Recorded is not { } recorded ? null
+            : Math.Max(0m, pricing.EstimateRecorded(usage.Model, recorded.InputTokens, recorded.OutputTokens,
+                recorded.CacheReadTokens, recorded.CacheCreationTokens, at, usage.InputIncludesCached,
+                usage.UsageNormalization).Total - counted);
+
+    /// <summary>What counting continued conversations once took off, over the cards' items in range.</summary>
+    public static ContinuedConversationEffect ContinuedEffect(
+        IEnumerable<(string Card, TokenAnalysisItem Item)> items, decimal countedCostUsd)
+    {
+        var reduced = items.Where(row => row.Item.RemovedUsd is not null).ToList();
+        var removed = reduced.Sum(row => row.Item.RemovedUsd!.Value);
+        var before = countedCostUsd + removed;
+        return new ContinuedConversationEffect(reduced.Select(row => row.Card).Distinct(StringComparer.Ordinal).Count(),
+            reduced.Count, removed, before > 0 ? (double)(removed / before) : null);
     }
 
     /// <summary>

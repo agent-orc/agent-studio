@@ -69,6 +69,7 @@ import type { MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { isTaskDetailPane, subTabsOfPane, type TaskDetailPane } from '../../core/navigation/task-detail-pane';
 import { availableTaskPanes, buildTaskPaneTabs, changedFileCount, resolveTaskPane } from './state/task-panes.model';
 import type { TaskToolbar } from './state/task-toolbar.model';
+import { publishCardToChat } from './state/card-chat-publisher';
 import { formatStepDuration } from './components/prompt-pane/overview-pane/overview-pane-formatters';
 import { taskPhoneLayout } from './state/phone-layout';
 import { freshestRunInfo, isTaskRunActive } from '../../services/run-activity.util';
@@ -131,6 +132,7 @@ export class TaskDetailComponent implements OnDestroy {
   private readonly injector = inject(Injector);
   private readonly overview = viewChild(TaskOverviewTabComponent);
   private readonly cost = viewChild(TaskCostTabComponent);
+  readonly chatOpen = input(false);
   readonly chatToggle = output<void>();
   readonly phone = taskPhoneLayout();
   private jobService = inject(TaskService);
@@ -315,7 +317,7 @@ export class TaskDetailComponent implements OnDestroy {
   // the run-list view in the protocol pane and the per-run commits
   // drill-down. Polled at 5 s; the activity log poll is the source of
   // sub-second tail updates.
-  private readonly runTimelinePoll = inject(RunTimelinePollService);
+  readonly runTimelinePoll = inject(RunTimelinePollService);
   readonly refinements = computed(() => this.runTimelinePoll.timeline()?.refinements ?? []);
 
   // Git view state lives in GitPaneService (provided locally on this
@@ -349,6 +351,7 @@ export class TaskDetailComponent implements OnDestroy {
   });
   private readonly cliPoll = inject(CliOutputPollService);
   readonly cliOutput = this.cliPoll.output;
+  readonly trimmedOutputLines = this.cliPoll.trimmedLines;
   readonly isRunning = this.cliPoll.isRunning;
   /** AGT-2378: `detail()` is fetched once on open, so its runtime overlay ages
    *  out; read run liveness through the live board entry instead. The board
@@ -686,11 +689,14 @@ export class TaskDetailComponent implements OnDestroy {
     this.runTimelinePoll.syncTo(['brief', 'activity', 'cost'].includes(this.activePane()) ? this.detail().info : null);
   });
 
-  // Clear the previous task's event ledger on navigation. The Timeline tab or
+  // Clear the previous task's event ledger on navigation. The Activity tab or
   // escalation summary starts the first read when displayed.
-  private readonly taskTimelinePoll = inject(TaskTimelinePollService);
+  readonly taskTimelinePoll = inject(TaskTimelinePollService);
   private readonly taskTimelineEffect = effect(() =>
     this.taskTimelinePoll.prepareTask(this.detail()?.info.taskKey ?? null));
+  private readonly activityHistoryEffect = effect(() => {
+    if (this.activePane() === 'activity') this.taskTimelinePoll.syncTo(this.detail().info);
+  });
 
   private readonly agentWorkSummaryPoll = inject(AgentWorkSummaryPollService);
   private readonly agentWorkSummaryEffect = effect(() => {
@@ -706,6 +712,10 @@ export class TaskDetailComponent implements OnDestroy {
 
   private readonly taskPipelinePoll = inject(TaskPipelinePollService);
   readonly pipeline = this.taskPipelinePoll.pipeline;
+  private readonly cardToChat = publishCardToChat({
+    detail: this.detail, activePane: this.activePane, effectiveRunActive: this.effectiveRunActive, isEscalated: this.isEscalated,
+    gitCommitCount: this.gitCommitCount, pipeline: this.pipeline, pictures: computed(() => this.screenshots().length),
+  });
   readonly runDuration = computed(() => {
     if (this.effectiveRunActive() && this.elapsedTime()) return this.elapsedTime();
     const execution = this.pipeline()?.execution;

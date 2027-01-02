@@ -68,7 +68,7 @@ test.describe('Card tabs', () => {
 
       await expect(paneTab(page, 'overview')).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
       await openPane(page, 'activity');
-      await expect(page.getByTestId('pane-protocol-header')).toContainText('Live protocol');
+      await expect(page.getByTestId('pane-protocol-header')).toContainText('Log');
     } finally {
       await cleanReadyFixture(job.id, watchPath);
     }

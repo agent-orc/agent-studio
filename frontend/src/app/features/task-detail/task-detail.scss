@@ -290,7 +290,6 @@
       height: auto;
       flex: 0 0 auto;
     }
-    .detail__content app-task-cost-tab > app-overview-pane,
     .detail__content app-task-tests-tab > app-quality-panel {
       @include m.deck-panel;
       display: block;

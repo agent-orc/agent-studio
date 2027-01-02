@@ -199,7 +199,10 @@ export interface CycleTimeTransitionSummary {
 export interface ProjectCycleTimeTaskResponse {
   project: string;
   capturedAt: string;
-  task: TaskCycleTimeRow;
+  /** Null for a card that is not finished. */
+  task: TaskCycleTimeRow | null;
+  taskKey?: string;
+  state?: string;
 }
 
 export type CycleTimeAggregateKind = 'stage' | 'rollup' | 'count' | 'flow';

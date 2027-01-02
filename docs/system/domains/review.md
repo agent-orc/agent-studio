@@ -3455,6 +3455,25 @@ images. A passing verdict creates no decision. The `design.rule.change`
 decision covers the delivery diff for files under `docs/quality/design/`,
 including nested files. Hard rules continue to block through lint.
 
+The rule diff starts at the merge base that the review report names, the same
+base as its list of reviewed paths. A follow-up round therefore shows the
+rule changes of every round of the card, including rounds before the current
+one. Two reports need another base. If the integration branch already
+contains the delivery, the reported merge base is the delivery itself, and
+Studio uses the delivery range it gave the reviewer. If a report carries no
+merge base, Studio uses the base of the coding run. The local aspect review
+compares with the integration branch.
+
+If the reviewed paths name a rule file, the comparison can end in two other ways:
+
+- The diff is empty. The delivery holds no net rule change, for example
+  because a later round reverted it. Studio creates no decision, logs a
+  warning with the card ID, the result SHA and the base SHA, and accepts the
+  report.
+- Git cannot read the diff, for example because a commit is missing. In
+  active mode Studio refuses the report, so that no rule change passes unseen.
+  In Shadow mode it logs a warning and accepts the report without a decision.
+
 The delivery's project team supplies the holder for each kind. An absent
 holder leaves an open `owner-only` decision. In active mode, `accept` or
 `waive` resolves the visual aspect as passed. A waiver requires a cited

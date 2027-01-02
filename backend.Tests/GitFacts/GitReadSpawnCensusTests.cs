@@ -166,14 +166,15 @@ public static class GitReadSpawnScenarios
                 foreach (var resource in new[] { "commits/files", "commits/diff", "commits", "commit", "commit/diff" })
                     await host.Get(host.TaskUrl(card, resource));
             }),
-        Scenario("R5 tests of a card: review, archived, escalated; cold, warm", "R5",
-            [Tasks + "/tests"],
+        Scenario("R5 tests and structure of a card: review, archived, escalated; cold, warm", "R5",
+            [Tasks + "/tests", Tasks + "/code-structure"],
             async host =>
             {
                 for (var pass = 0; pass < 2; pass++)
                 foreach (var card in new[] { GitFactsBoardFixture.IntegratedReview, host.Board.PlainCard(TaskStates.Archive),
                     GitFactsBoardFixture.EscalatedWithFiles })
-                    await host.Get(host.TaskUrl(card, "tests"));
+                foreach (var resource in new[] { "tests", "code-structure" })
+                    await host.Get(host.TaskUrl(card, resource));
             }),
         Scenario("R5 single commit views", "R5",
             [Tasks + "/commits/{sha}/files", Tasks + "/commits/{sha}/diff", Tasks + "/commits/{sha}/file"],

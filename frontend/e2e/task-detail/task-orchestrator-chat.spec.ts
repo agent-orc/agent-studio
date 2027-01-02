@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Request, type Route, type TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
+import { openPane } from '../helpers/task-panes';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
@@ -111,6 +112,8 @@ async function installRoutes(
       return json(route, { contextKey: CONTEXT_KEY, proposal });
     }
 
+    if (/\/orchestrator-chat\/recipient$/.test(pathname)) return json(route, { recipient: null, reason: 'studio', candidates: [], unavailable: [] });
+    if (/\/orchestrator-chat\/follow-ups$/.test(pathname)) return json(route, { items: [], runningTurnId: null });
     if (/\/api\/runner\/task:[^/]+\/[^/]+\/orchestrator-chat$/.test(pathname)) {
       if (request.method() === 'GET') return json(route, { project: PROJECT, turns });
 
@@ -190,6 +193,13 @@ async function installRoutes(
     if (/\/api\/projects\/[^/]+\/dossier-item-references$/.test(pathname)) {
       return json(route, { prefixes: {}, dossiers: [] });
     }
+    if (/\/milestones$/.test(pathname)) return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+    if (/\/workbenches\/[^/]+$/.test(pathname)) {
+      const id = pathname.split('/').at(-1);
+      return json(route, { workbench: { id, title: 'Export retention options', key: 'AS-W31', entryPath: `docs/workbenches/${id}/index.html`,
+        valid: true, error: null, sourceTaskKeys: [], relatedTaskKeys: [] },
+        html: '<h1>Export retention options</h1>', branch: 'main', revision: '1234567890abcdef', workingTreeModified: false, fingerprint: 'a'.repeat(64) });
+    }
     if (/\/api\/projects\/[^/]+\/workbenches$/.test(pathname)) {
       return json(route, { items: [] });
     }
@@ -226,37 +236,26 @@ test('Task detail uses the Orchestrator side sheet for task context without a Ch
     if (/\/(?:start|stop|continue)$/.test(pathname)) taskAgentMutations.push(pathname);
   });
 
-  await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto(`/?job=${TASK_ID}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
-
-  const activityTab = page.getByTestId('inspector-tab-activity');
-  await expect(activityTab).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('inspector-tab-chat')).toHaveCount(0);
-  await expect(page.getByTestId('inspector-tab-task')).toBeVisible();
-  await expect(page.getByTestId('inspector-tab-protocol')).toBeVisible();
-  await dismissDevErrorDialog(page);
-  await expect(page.getByTestId('activity-chat-compose')).toBeVisible();
-
   const transcriptRequest = page.waitForRequest(request =>
     request.method() === 'GET'
     && /\/api\/runner\/task:[^/]+\/[^/]+\/orchestrator-chat$/.test(
       decodeURIComponent(new URL(request.url()).pathname),
     ),
   );
-  await page.getByTestId('orch-side-sheet-toggle').click();
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(`/?job=${TASK_ID}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+
+  await openPane(page, 'activity');
+  await dismissDevErrorDialog(page);
+  await expect(page.getByTestId('activity-chat-compose')).toBeVisible();
+
   const openedRequest = await transcriptRequest;
   expect(decodeURIComponent(openedRequest.url())).toContain(CONTEXT_KEY);
 
   const sideSheet = page.getByTestId('orch-side-sheet');
   await expect(sideSheet).toBeVisible();
-  await expect(sideSheet.getByTestId('orch-panel-context-type')).toHaveText('Task');
-  await expect(sideSheet.getByTestId('orch-panel-context-name')).toContainText(TASK_KEY);
-  await expect(sideSheet.getByTestId('orch-task-context-note')).toContainText(
-    `Questions automatically refer to ${TASK_KEY}.`,
-  );
-  await expect(sideSheet.getByTestId('orch-task-context-note')).toContainText(
-    'Answers only propose actions; the task agent continues only after you approve.',
-  );
+  await expect(sideSheet.getByTestId('orch-panel-card')).toContainText(TASK_KEY);
+  await expect(sideSheet.getByTestId('orch-task-context-note')).toHaveCount(0);
   await expect(page.getByTestId('activity-chat-compose')).toBeVisible();
 
   await sideSheet.getByTestId('chat-input').fill('What is the current verification status?');
@@ -269,7 +268,7 @@ test('Task detail uses the Orchestrator side sheet for task context without a Ch
     currentPage: 'task-detail',
     currentTaskId: TASK_ID,
     currentTaskKey: TASK_KEY,
-    observedSurface: 'Agent Studio Orchestrator chat',
+    observedSurface: 'Task',
   });
   expect(requestBody['contextEnvelope']).toMatchObject({
     scope: { kind: 'task', contextKey: CONTEXT_KEY, projectId: PROJECT, taskKey: TASK_KEY },
@@ -332,11 +331,10 @@ test('Chat proposals: continue waits for Approve, a Backlog draft runs on one cl
 
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto(`/?job=${TASK_ID}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
-  await expect(page.getByTestId('inspector-tab-activity')).toBeVisible({ timeout: 15_000 });
+  await openPane(page, 'activity');
   await dismissDevErrorDialog(page);
   await expect(page.getByTestId('activity-chat-compose')).toBeVisible();
   await dismissDevErrorDialog(page);
-  await page.getByTestId('orch-side-sheet-toggle').click();
 
   const sheet = page.getByTestId('orch-side-sheet');
   const proposals = sheet.getByTestId('orch-chat-proposals');
@@ -454,9 +452,8 @@ test('Chat documents: a Draft opens inline, Undo removes it, Publish and Move wa
 
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto(`/?job=${TASK_ID}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
-  await expect(page.getByTestId('inspector-tab-activity')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('detail-panes')).toBeVisible({ timeout: 15_000 });
   await dismissDevErrorDialog(page);
-  await page.getByTestId('orch-side-sheet-toggle').click();
   const sheet = page.getByTestId('orch-side-sheet');
   const click = (testId: string) => sheet.getByTestId(testId).click();
 

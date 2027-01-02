@@ -602,6 +602,7 @@ public partial class OrchestratorChatService
     private readonly ChatMemberGrounds? _memberGrounds;
     private readonly ChatMemberProposals? _memberProposals;
     private readonly ChatHandovers? _handovers;
+    private readonly OrchestratorContextFocusResolver? _focus;
     private readonly ChatArtifactStore? _artifacts;
     /// <summary>Holds each conversation's model switch (AGT-5166).</summary>
     private readonly OrchestratorSessionRegistry? _sessions;
@@ -640,9 +641,11 @@ public partial class OrchestratorChatService
         ChatMemberProposals? memberProposals = null,
         ChatArtifactStore? artifacts = null,
         OrchestratorSessionRegistry? sessions = null,
-        ChatHandovers? handovers = null)
+        ChatHandovers? handovers = null,
+        OrchestratorContextFocusResolver? focus = null)
     {
         _pricing = pricing;
+        _focus = focus;
         _handovers = handovers;
         _sessions = sessions;
         _artifacts = artifacts;
@@ -846,8 +849,21 @@ public partial class OrchestratorChatService
         ValidateRequestedChatModel(req);
         // The full resolver repeats this snapshot under the execution gate and
         // also validates repository paths before the user turn is persisted.
-        _ = OrchestratorContextEnvelopePolicy.Snapshot(projectName, context, req, capturedAt);
+        _ = ResolveFocus(OrchestratorContextEnvelopePolicy.Snapshot(projectName, context, req, capturedAt), watchPath: null);
     }
+
+    /// <summary>The checked focus of a message (AGT-5860), or null when it is about the whole scope.</summary>
+    private ResolvedContextFocus? ResolveFocus(OrchestratorContextEnvelope envelope, string? watchPath)
+    {
+        if (envelope.Focus is null) return null;
+        if (_focus is null)
+            throw OrchestratorContextFocusPolicy.Refused("unavailable", "Studio cannot check the part of the card this question names.");
+        return _focus.Resolve(envelope, watchPath);
+    }
+
+    /// <summary>The focus text a steered message takes along, because the running turn's prompt has another focus or none.</summary>
+    internal string? FocusText(OrchestratorContextKey context, string watchPath, SendOrchestratorChatRequest req)
+        => ResolveFocus(OrchestratorContextEnvelopePolicy.Snapshot(context.ProjectId!, context, req, DateTime.UtcNow), watchPath)?.Content;
 
     /// <summary>
     /// Store a follow-up the running turn's CLI read (TM-12) as a user turn, so
@@ -1819,6 +1835,9 @@ public partial class OrchestratorChatService
                     "operator-log", "unavailable", "The operator log could not be read."));
             }
         }
+        if (ResolveFocus(envelope, watchPath) is { } focus)
+            explicitBlocks.Add(ResolvedContextBlock.Included(focus.SourceId, "card-focus", focus.Content, focus.Revision,
+                "current", isExplicit: true));
         ResolveExplicitContext(explicitBlocks, projectName, watchPath, envelope);
         if (req.Attachments is { Count: > 0 })
         {

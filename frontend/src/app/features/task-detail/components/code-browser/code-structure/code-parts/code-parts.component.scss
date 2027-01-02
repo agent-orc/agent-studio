@@ -1,0 +1,33 @@
+@use '../../../card-tests/card-tests-panel' as tests;
+
+@include tests.panel;
+
+.tests-panel { position: relative; }
+.body { border-top: 1px solid var(--studio-border); }
+.map { display: block; font-size: var(--studio-font-size-sm); }
+.area { fill: var(--studio-fg-muted); font-weight: 600; }
+
+.part { cursor: pointer; outline: none; }
+.part__box { fill: var(--studio-card-bg); stroke: var(--studio-border-strong); }
+.part:hover .part__box { fill: var(--studio-bg-hover); }
+.part:focus-visible .part__box { stroke: var(--studio-accent); stroke-width: 2; }
+.part__name { fill: var(--studio-fg-strong); font-size: var(--studio-font-size-md); font-weight: 600; }
+.part__fact { fill: var(--studio-fg-muted); }
+.part__track { fill: var(--studio-chart-track); }
+.part__bar { fill: var(--studio-chart-data); }
+
+.arrow__line { fill: none; stroke: var(--studio-fg-muted); stroke-width: 1.25; }
+.arrow__head { fill: var(--studio-fg-muted); }
+.arrow__ground { fill: var(--studio-card-bg); }
+.arrow__number { fill: var(--studio-fg-strong); font-weight: 600; text-anchor: middle; }
+.arrow--quiet { opacity: 0.2; }
+
+.hints {
+  margin: 0;
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip: rect(0 0 0 0); }
+@media (forced-colors: active) { .part__bar, .part__track { forced-color-adjust: none; } }

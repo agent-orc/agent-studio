@@ -19,7 +19,7 @@
     @if (closable()) {
       <button type="button"
               class="sidesheet__close"
-              aria-label="Close"
+              [attr.aria-label]="closeLabel()"
               data-testid="sidesheet-close"
               (click)="closeRequest.emit()">
         <app-studio-icon name="close" [size]="14"></app-studio-icon>

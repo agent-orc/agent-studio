@@ -66,8 +66,8 @@ export class CycleTimeTaskTransitionsComponent {
     this.api.loadTask(project, key).subscribe({
       next: response => {
         if (seq !== this.requestSeq) return;
-        this.transitions.set(response.task.transitions ?? []);
-        this.segments.set(response.task.segments ?? []);
+        this.transitions.set(response.task?.transitions ?? []);
+        this.segments.set(response.task?.segments ?? []);
         this.loading.set(false);
       },
       error: (err: HttpErrorResponse) => {

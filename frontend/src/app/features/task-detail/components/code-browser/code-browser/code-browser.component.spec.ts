@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TaskInfo } from '../../../../../models/task.model';
 import { CardFocusService } from '../../../../../services/card-focus.service';
 import type { GitFileChange } from '../../../../git';
+import { CardFocusService as CardChatFocusService } from '../../../state/card-focus.service';
 import { GitPaneService } from '../../../services/git-pane.service';
 import { CodeBrowserComponent } from './code-browser.component';
 
@@ -114,9 +115,49 @@ describe('CodeBrowserComponent', () => {
     expect(TestBed.inject(CardFocusService).focus()).toBeNull();
   });
 
+  it('tells the chat beside the card which file or line the person chose', () => {
+    const chat = TestBed.inject(CardChatFocusService);
+    chat.showCard({ taskKey: 'AGT-1', tab: 'code' } as Parameters<CardChatFocusService['showCard']>[0]);
+    open('');
+    answer('/commits/diff', { diff: DIFF });
+    expect(chat.focus()).toEqual({ kind: 'tab', tab: 'code' });
+
+    const { state } = fixture.componentInstance;
+    state.open('src/card.ts');
+    TestBed.tick();
+    expect(chat.focus()).toMatchObject({ kind: 'file', tab: 'code', path: 'src/card.ts' });
+    state.selectLine({ side: 'new', number: 2 });
+    TestBed.tick();
+    expect(chat.focus()).toEqual({ kind: 'line', tab: 'code', path: 'src/card.ts', line: 2, commit: SHA });
+    state.selectLine({ side: 'old', number: 2 });
+    TestBed.tick();
+    expect(chat.focus()).toMatchObject({ kind: 'file', path: 'src/card.ts' });
+
+    chat.askAboutWholeCard();
+    state.open('src/card.ts');
+    expect(chat.focus()).toMatchObject({ kind: 'file', path: 'src/card.ts' });
+  });
+
   it('names the card whose repair brought the files to develop', () => {
     open('', { landed: { sha: 'c'.repeat(40), branch: 'develop', repairKey: 'AGT-5631' } });
     expect(text('code-landed')).toBe('On develop through AGT-5631');
+  });
+
+  it('limits the list to the files of the part in the address, and drops an unknown part', async () => {
+    const structure = { delivery: 'ready', parts: [{ id: 'server/src/Git', name: 'Git' }],
+      files: [{ path: 'src/fresh.ts', part: 'server/src/Git' }, { path: 'src/card.ts', part: 'server/src/Other' }] };
+    open('/files/src/fresh.ts?part=server%2Fsrc%2FGit');
+    http.expectOne(request => request.url.endsWith('/code-structure')).flush(structure);
+    await new Promise(resolve => setTimeout(resolve));
+    fixture.detectChanges();
+    expect(text('code-part-note')).toContain('Files of Git');
+    expect(all('git-tree-file').map(row => row.dataset['path'])).toEqual(['src/fresh.ts']);
+    click('code-part-all');
+    expect(all('git-tree-file')).toHaveLength(6);
+    fixture.componentInstance.state.openPart('server/src/Gone');
+    fixture.detectChanges();
+    expect(all('git-tree-file')).toHaveLength(6);
+    expect(all('code-part-note')).toHaveLength(0);
   });
 
   it('lists the commits with their kind, and one opens its files', () => {

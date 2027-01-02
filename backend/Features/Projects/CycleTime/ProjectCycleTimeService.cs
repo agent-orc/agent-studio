@@ -76,11 +76,21 @@ public sealed record ProjectCycleTimeResponse(
     public IntegrationLaneSection? IntegrationLane { get; init; }
 }
 
-/// <summary>Per-task response of <c>GET /api/projects/{project}/cycle-time/tasks/{taskKey}</c>.</summary>
+/// <summary>
+/// Per-task response of <c>GET /api/projects/{project}/cycle-time/tasks/{taskKey}</c>.
+/// <see cref="Task"/> is the completed-task row and null while the card is open;
+/// <see cref="Phases"/> covers open and completed cards and is null when the card
+/// was never in Ready.
+/// </summary>
 public sealed record ProjectCycleTimeTaskResponse(
     string Project,
     DateTime CapturedAt,
-    TaskCycleTime Task);
+    TaskCycleTime? Task)
+{
+    public string TaskKey { get; init; } = "";
+    public string State { get; init; } = "";
+    public CardPhaseTimes? Phases { get; init; }
+}
 
 /// <summary>
 /// Read model for <c>GET /api/projects/{project}/cycle-time</c>. Enumerates the
@@ -200,8 +210,9 @@ public sealed class ProjectCycleTimeService
 
     /// <summary>
     /// One task with its full transition list, independent of any window. Null
-    /// when the project is unknown; a result without <c>Task</c> when the task is
-    /// unknown or not analysable (<see cref="TaskCycleAnalysis.ExclusionReason"/>).
+    /// when the project is unknown; no response when the task is unknown or is
+    /// completed without a completion time (<see cref="TaskCycleAnalysis.ExclusionReason"/>).
+    /// An open card answers with its phases and without a row.
     /// </summary>
     public (ProjectCycleTimeTaskResponse? Response, string? ExclusionReason)? BuildTask(string projectHandle, string taskKey, DateTime? nowUtc = null)
     {
@@ -213,6 +224,9 @@ public sealed class ProjectCycleTimeService
             || string.Equals(t.Id, key, StringComparison.OrdinalIgnoreCase)
             || string.Equals(t.TaskKey, key, StringComparison.OrdinalIgnoreCase));
         if (task is null) return (null, "unknown-task");
+        var now = (nowUtc ?? DateTime.UtcNow).ToUniversalTime();
+        if (task.State is not (TaskStates.Completed or TaskStates.Archive))
+            return (TaskResponse(entry.Name, now, task, row: null), null);
         var tokens = _tokens?.WorkspacePerJob(entry.Name, entry.Path);
         var byKey = _scanner.ScanAllAutomationJobsWithArchive()
             .Where(t => !string.IsNullOrWhiteSpace(t.Key))
@@ -220,8 +234,42 @@ public sealed class ProjectCycleTimeService
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         var analysis = AnalyzeTask(task, tokens, GateEvidence(entry.Name), byKey, ReviewGates(entry.Path));
         if (analysis.Row is null) return (null, analysis.ExclusionReason ?? TaskCycleAnalysis.ExcludedNotCompleted);
-        var now = (nowUtc ?? DateTime.UtcNow).ToUniversalTime();
-        return (new ProjectCycleTimeTaskResponse(entry.Name, now, analysis.Row), null);
+        return (TaskResponse(entry.Name, now, task, analysis.Row), null);
+    }
+
+    private ProjectCycleTimeTaskResponse TaskResponse(string project, DateTime now, TaskInfo task, TaskCycleTime? row)
+        => new(project, now, row)
+        {
+            TaskKey = !string.IsNullOrWhiteSpace(task.Key) ? task.Key! : task.TaskKey,
+            State = task.State,
+            Phases = Phases(task, row?.CompletedAt, now),
+        };
+
+    private CardPhaseTimes? Phases(TaskInfo task, DateTime? completedAt, DateTime now)
+    {
+        if (string.IsNullOrWhiteSpace(task.FolderPath)) return null;
+        IReadOnlyList<TimelineEvent> events;
+        List<CardActivity> runs;
+        try
+        {
+            events = _timeline.ReadAll(task.FolderPath);
+            runs = TaskSessionLog.ReadSessionEventsInFolder(task.FolderPath)
+                .Select(run => new CardActivity(run.Ts, run.FinishedAt)).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "card-phases-read-failed task={TaskId}", task.Id);
+            return null;
+        }
+        var ends = new Dictionary<string, DateTime?>(StringComparer.Ordinal);
+        if (_attemptAuthority is not null)
+        {
+            var key = !string.IsNullOrWhiteSpace(task.Key) ? task.Key! : task.TaskKey;
+            foreach (var attempt in _attemptAuthority.GetTaskProjection(key, includeArchived: false).ReviewAttempts)
+                ends[attempt.AttemptId] = attempt.TerminalAt;
+        }
+        return CardPhaseTimesBuilder.Build(events, runs, CardPhaseTimesBuilder.Reviews(events, ends),
+            task.CreatedAt, completedAt, now);
     }
 
     private List<TaskInfo> ProjectTasks(WatchPathEntry entry) =>

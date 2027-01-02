@@ -69,7 +69,7 @@ interface TaskTotal {
 })
 export class PipelineTokenUsageComponent {
   readonly summary = input<PipelineModelUsageSummary | null>(null);
-  /** False when the single run's pipeline footer already represents the task total. */
+  /** False where the card cost stands beside it: this sum counts a continued conversation again (AGT-5866). */
   readonly showTaskTotal = input(true);
   /** Card identity for the token analysis drill-down link (AGT-3267); no link without it. */
   readonly analysisProject = input<string | null>(null);

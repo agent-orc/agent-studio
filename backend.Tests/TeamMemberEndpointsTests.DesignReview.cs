@@ -2,12 +2,15 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.DecisionRecords;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.StudioData;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 using AgentStudio.TeamMembers;
 using AgentStudio.TestSupport;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -244,6 +247,159 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.Equal(state == TaskStates.HumanReview, rows.Any(row => row.Id == replacement.Id));
         var history = await owner.GetFromJsonAsync<StudioDecisionRecord[]>("/api/decision-records?place=card&key=" + card.Key);
         Assert.Contains(history!, record => record.Id == original.Id && record.Status == StudioDecisionStatuses.Open);
+    }
+
+    /// <summary>
+    /// The second delivery leaves the rule file alone. <paramref name="contained"/>: the integration branch
+    /// already holds the delivery, so the executor reports the delivery itself as merge base.
+    /// </summary>
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Follow_up_review_report_is_accepted_with_the_complete_rule_change(bool contained)
+    {
+        using var round = await StartFollowUpReviewAsync(revertRule: false, runStartsAtMergeBase: contained);
+
+        using var response = await round.ReportAsync(contained ? round.Result : round.MergeBase);
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var record = round.Decision()!;
+        Assert.False(record.Timeline[0].DesignGrounds!.Shadow);
+        Assert.Contains("+A delivered rule change.", record.Timeline[0].DesignGrounds!.Diff);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Review_report_without_a_net_rule_change_is_accepted_without_a_decision()
+    {
+        using var round = await StartFollowUpReviewAsync(revertRule: true);
+
+        using var response = await round.ReportAsync(round.MergeBase);
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        Assert.Null(round.Decision());
+        Assert.Contains(round.Logs.Lines, line => line.Contains("No net design rule change", StringComparison.Ordinal)
+            && line.Contains(round.Card.Id, StringComparison.Ordinal)
+            && line.Contains(round.Result, StringComparison.Ordinal)
+            && line.Contains(round.MergeBase, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData("Active")]
+    [InlineData("Shadow")]
+    public async Task Review_report_with_an_unreadable_rule_diff_is_refused_outside_shadow_mode(string mode)
+    {
+        using var round = await StartFollowUpReviewAsync(revertRule: false, mode: mode);
+
+        using var response = await round.ReportAsync(new string('d', 40));
+
+        var body = await response.Content.ReadAsStringAsync();
+        if (mode == "Shadow")
+            Assert.True(response.IsSuccessStatusCode, body);
+        else
+        {
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+            Assert.Contains(round.Logs.Lines, line => line.Contains("The delivered design rule diff is unavailable.", StringComparison.Ordinal));
+        }
+        Assert.Null(round.Decision());
+    }
+
+    /// <summary>A card in review whose first delivery changed a rule file and whose second changed another file.</summary>
+    private async Task<FollowUpReview> StartFollowUpReviewAsync(
+        bool revertRule, bool runStartsAtMergeBase = false, string mode = "Active")
+    {
+        var logs = new CapturedLogs();
+        var factory = BuildFactory(bootstrapOwner: false, configureServices: services =>
+        {
+            services.AddSingleton<ILoggerProvider>(logs);
+            services.RemoveAll<AttemptAuthorityService>();
+            services.AddSingleton(provider => new AttemptAuthorityService(
+                provider.GetRequiredService<IConfiguration>(),
+                provider.GetRequiredService<ILogger<AttemptAuthorityService>>(),
+                () => _clock.GetUtcNow().UtcDateTime,
+                provider.GetRequiredService<IAtomicJsonFileWriter>()));
+        }).WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["Security:Profile"] = "local" })));
+        const string cardId = "alpha-card";
+        var lanes = Path.Combine(_workspace, "projects", "alpha");
+        var folder = Path.Combine(lanes, TaskStates.AutoReview, cardId);
+        Directory.Move(Path.Combine(lanes, TaskStates.Backlog, cardId), folder);
+        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id = cardId, key = cardId, title = "Alpha card", state = TaskStates.AutoReview, order = 1, agent = "codex", kind = "task",
+        }));
+
+        var services = factory.Services;
+        services.GetRequiredService<IConfiguration>()["DesignReviewDecisions:Mode"] = mode;
+        var repo = SetNotesRepository(services.GetRequiredService<ProjectRegistry>(), RegisterAlpha(factory)).RepositoryPath!;
+        var rules = Path.Combine(repo, DesignReviewReferences.RulesPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(rules)!);
+        string Commit(string message)
+        {
+            GitNotes(repo, "add .");
+            GitNotes(repo, "commit -qm " + message);
+            return GitNotes(repo, "rev-parse HEAD");
+        }
+        File.WriteAllText(rules, "# Rules\n");
+        var mergeBase = Commit("base");
+        File.AppendAllText(rules, "\nA delivered rule change.\n");
+        var first = Commit("first-delivery");
+        File.WriteAllText(Path.Combine(repo, "other.txt"), "Second delivery.\n");
+        if (revertRule) File.WriteAllText(rules, "# Rules\n");
+        var result = Commit("second-delivery");
+
+        var card = services.GetRequiredService<TaskScannerService>().FindJob(cardId, lanes)!;
+        var authority = services.GetRequiredService<AttemptAuthorityService>();
+        const string repositoryUrl = "https://example.invalid/alpha.git";
+        var repositoryId = RepositoryIdentityContract.FromUrl(repositoryUrl)!;
+        var resultRef = "refs/heads/agent-studio/results/follow-up";
+        var run = authority.AcquireRun(card.TaskKey, repositoryId, null, "coder", "coding-host", 120, "run").RunAttempt!;
+        Assert.True(authority.SettleRun(new SettleRunAttemptRequest
+        {
+            Write = new AttemptWriteReference(run.AttemptId, run.LastFence, run.AuthorityEpoch, "settle"),
+            Outcome = "done",
+            ResultSha = result,
+            ResultEnvelope = new ImmutableResultEnvelope(repositoryId, run.AttemptId, runStartsAtMergeBase ? mergeBase : first,
+                result, resultRef, null, new string('a', 64), RepositoryUrl: repositoryUrl),
+        }).Accepted);
+        var created = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(card.TaskKey, repositoryId, result,
+            run.AttemptId, "requirements", "policy", [], "review", RepositoryUrl: repositoryUrl, ResultRef: resultRef));
+        Assert.True(created.Accepted, created.Message);
+        var http = factory.CreateClient(new() { BaseAddress = new Uri("https://studio.test") });
+        await RemoteRunnerEndToEndTests.RegisterReviewExecutorAsync(http, "reviewer", "reviewer:1");
+        var review = authority.ClaimReview(created.ReviewAttempt!.AttemptId, "reviewer", "review-host", 300, "claim", "reviewer:1").ReviewAttempt!;
+        return new FollowUpReview(factory, http, logs, card, review, mergeBase, result);
+    }
+
+    private sealed record FollowUpReview(WebApplicationFactory<Program> Factory, HttpClient Http, CapturedLogs Logs, TaskInfo Card,
+        AgentStudio.Shared.ReviewAttemptDto Review, string MergeBase, string Result) : IDisposable
+    {
+        public Task<HttpResponseMessage> ReportAsync(string mergeBase)
+        {
+            var lease = Review.Lease!;
+            string[] paths = [DesignReviewReferences.RulesPath, "other.txt"];
+            var contained = mergeBase == Result;
+            return Http.PostAsJsonAsync($"/api/v1/reviews/attempts/{Review.AttemptId}/report", new ReviewReportRequest(
+                lease.ExecutorId, lease.ClientId!, lease.LeaseId, lease.Fence, "report", "Pass", null, "Review passed.",
+                new ReviewWorkspaceProofDto(Review.Subject.RepositoryId, Result, Result, new string('b', 40), false, false,
+                    new string('c', 64), "resource", MergeBaseSha: mergeBase, ChangedPaths: contained ? [] : paths)
+                {
+                    DeliveryChangedPaths = contained ? paths : null,
+                },
+                new ReviewEnvironmentDto(lease.HostId, lease.ExecutorId, lease.ClientId!, "linux", "x64", "10.0",
+                    new Dictionary<string, string>(), new Dictionary<string, string>()),
+                [], [], [new ReviewVerdictDto("code-quality", "pass", "Verified", "Code quality passed.")], lease.AuthorityEpoch));
+        }
+
+        public StudioDecisionRecord? Decision() => Factory.Services.GetRequiredService<DesignReviewDecisions>().Read(Card, DesignReviewDecisions.RuleChange, Result);
+
+        public void Dispose()
+        {
+            Http.Dispose();
+            Factory.Dispose();
+        }
     }
 }
 

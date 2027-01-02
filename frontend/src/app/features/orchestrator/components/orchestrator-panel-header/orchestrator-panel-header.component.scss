@@ -178,3 +178,30 @@
 :host(.is-embedded) .panel-head__chats {
   max-width: 100%;
 }
+
+.panel-head__chat {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-weight: 600;
+}
+
+.panel-head__card {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+:host(.is-card) {
+  .panel-head__identity { gap: var(--studio-spacing-2); }
+
+  .panel-head__chats {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .panel-head__execution-copy,
+  .panel-head__open-chats span {
+    display: none;
+  }
+}

@@ -50,6 +50,8 @@ export class SidesheetComponent {
   readonly width = input<number | null>(null);
   /** Hides the close button when set to `false`. */
   readonly closable = input(true);
+  /** Accessible name of the close button. */
+  readonly closeLabel = input('Close');
   /** data-testid passthrough for stable element selection. */
   readonly testid = input<string | null>(null);
 

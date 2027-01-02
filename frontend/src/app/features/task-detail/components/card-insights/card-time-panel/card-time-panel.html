@@ -1,0 +1,43 @@
+<section class="ct" aria-labelledby="card-time-title" data-testid="card-time-panel">
+  <header class="ct__head">
+    <h2 class="ct__title" id="card-time-title">Where the time went</h2>
+    @if (view(); as shown) { <span class="ct__note" data-testid="card-time-span">{{ shown.note }}</span> }
+  </header>
+  @if (view(); as shown) {
+    <div class="ct__chart">
+      @for (row of shown.rows; track row.phase) {
+        <div class="ct__row" [attr.data-phase]="row.phase" data-testid="card-time-row">
+          <span class="ct__label">{{ row.label }}</span>
+          <span class="ct__track" aria-hidden="true">
+            @for (bar of row.bars; track bar.from) {
+              <span class="ct__bar" [class.ct__bar--work]="row.work" [class.ct__bar--short]="bar.shortened"
+                    [style.left.%]="bar.left" [style.width.%]="bar.width" [cacTooltip]="bar.text"></span>
+            }
+          </span>
+          <span class="ct__total" data-testid="card-time-total">{{ row.total }}</span>
+        </div>
+      }
+      <div class="ct__axis" aria-hidden="true"><div class="ct__ticks">
+        <span class="ct__tick ct__tick--start" data-chart-label>{{ shown.start }}</span>
+        @for (day of shown.days; track day.label) {
+          <span class="ct__tick ct__tick--day" data-chart-label [style.left.%]="day.left">{{ day.label }}</span>
+        }
+        <span class="ct__tick ct__tick--end" data-chart-label>{{ shown.end }}</span>
+      </div></div>
+    </div>
+    @if (shown.shortened > 0) {
+      <p class="ct__sentence" data-testid="card-time-shortened">
+        <span class="ct__mark" aria-hidden="true"></span>
+        {{ shown.shortened === 1 ? 'One pause' : shown.shortened + ' pauses' }} of more than eight hours {{ shown.shortened === 1 ? 'is' : 'are' }} drawn shorter. The sums are complete.
+      </p>
+    }
+  } @else {
+    <p class="ct__sentence" data-testid="card-time-empty">
+      @switch (loadState()) {
+        @case ('idle') { Loading the times of this card… }
+        @case ('error') { The times of this card could not be read. }
+        @default { This card has not started: it was never in Ready, so no time is counted yet. }
+      }
+    </p>
+  }
+</section>

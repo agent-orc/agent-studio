@@ -196,13 +196,6 @@ export class OverviewPaneComponent {
   pipelineTotalScope(): string { return `Run #${this.pipelineAttempt()} incl. pre/post/review steps`; }
   pipelineTotalScopeTooltip(): string { return `This total includes the core agent run and every pre, post, and review step in Run #${this.pipelineAttempt()} only.`; }
 
-  showAllRunsTaskTotal(): boolean {
-    const pipeline = this.pipelineTotal();
-    const task = this.pipelinePoll.pipeline()?.tokensByModel;
-    if (pipeline == null || task == null || task.runs.length !== 1) return true;
-    return pipeline.totalTokens !== task.totalTokens || Math.abs(pipeline.totalCostUsd - task.totalCostUsd) > 0.000000001;
-  }
-
   readonly owner = computed(() => {
     const ownerId = this.job().ownerClientId;
     return this.clients.resolve(ownerId);
