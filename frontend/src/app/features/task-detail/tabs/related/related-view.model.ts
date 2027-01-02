@@ -1,4 +1,5 @@
 import type { CardConnection, CardConnections, CardRelation } from '../../../../models/card-connections.model';
+import type { TaskReferences } from '../../../../models/task.model';
 
 /** Cards shown on one side of the drawing before the box "3 more". */
 const SHOWN = 4;
@@ -57,7 +58,12 @@ export function noFilesReason(data: CardConnections): string {
   return rule === 'stops' ? 'The record of the stops names no other card.' : 'No other card changed the same files between the start and the merge.';
 }
 
-const INCOMING: readonly CardRelation[] = ['blocks', 'supersededBy', 'followUp', 'related'];
+/** Relations another card can record. `followUpOf` is one when that card names this one in its `raisedFollowUps`. */
+const INCOMING: readonly CardRelation[] = ['blocks', 'supersededBy', 'followUp', 'followUpOf', 'related'];
+
+/** The cards this card names with a relation that another card can record as well. */
+export const namedCards = (own: Partial<TaskReferences> | null | undefined): ReadonlySet<string> =>
+  new Set([...(own?.relatedTo ?? []), ...(own?.raisedFollowUps ?? []), ...(own?.followUpOf ?? [])].map(key => key.toUpperCase()));
 
 /** Cards that name this one, or repair it, without the ones the card itself names: the list below the drawing has those. */
 export function linkedBy(data: CardConnections | null, named: ReadonlySet<string>): { key: string; title?: string | null; word: string }[] {

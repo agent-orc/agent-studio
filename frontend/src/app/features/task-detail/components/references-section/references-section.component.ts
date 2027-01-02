@@ -193,13 +193,10 @@ export class ReferencesSectionComponent {
     return map;
   });
 
-  /** Total reference count across all kinds (drives the collapsed badge). */
-  readonly totalCount = computed(() => {
-    const r = this.localRefs();
-    return r.dependsOn.length + r.relatedTo.length + r.blockedBy.length
-      + r.supersedes.length + (r.followUpOf?.length ?? 0)
-      + (r.raisedFollowUps?.length ?? 0) + (r.workbenches?.length ?? 0);
-  });
+  /** The number beside the title: every chip the rows below show (DR-14). */
+  readonly totalCount = computed(() =>
+    this.kinds.reduce((sum, kind) => sum + this.refsFor(kind).length, 0)
+      + this.blocking().length + this.linkedBy().length + this.wikiPages().length);
 
   /** Autocomplete candidates for the selected key namespace. */
   candidateKeys(kind: TaskReferenceKind): string[] {
