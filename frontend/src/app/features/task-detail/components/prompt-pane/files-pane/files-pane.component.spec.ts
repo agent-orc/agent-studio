@@ -238,6 +238,25 @@ describe('FilesPaneComponent (smoke)', () => {
     TestBed.inject(HttpTestingController).verify();
   });
 
+  it('shows only the header of the prompt below the full brief until it is opened or edited', async () => {
+    await TestBed.configureTestingModule({
+      imports: [FilesPaneComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(FilesPaneComponent);
+    fixture.componentRef.setInput('briefFirst', true);
+    fixture.componentRef.setInput('jobId', 'demo-job');
+    fixture.componentRef.setInput('promptContent', '# Brief\n\nReaders see their loans.');
+    fixture.detectChanges();
+
+    const card = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('[data-testid="file-card-prompt.md"]')!;
+    expect(card.textContent).not.toContain('Readers see their loans.');
+    expect(card.querySelector('[data-testid="file-card-prompt-edit"]')?.textContent).toContain('Edit prompt.md');
+    card.querySelector<HTMLElement>('.file-card__head')!.click();
+    fixture.detectChanges();
+    expect(card.textContent).toContain('Readers see their loans.');
+  });
+
   it('renders a structured card for an aspect-*.json artefact instead of raw JSON', async () => {
     await TestBed.configureTestingModule({
       imports: [FilesPaneComponent],

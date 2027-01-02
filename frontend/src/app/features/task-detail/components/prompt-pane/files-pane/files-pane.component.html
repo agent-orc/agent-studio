@@ -133,7 +133,7 @@
               }
             }
           </div>
-        } @else {
+        } @else if (!briefFirst() || !isPromptFile(file.name)) {
           <div class="file-card__preview">
             @if (isLoading(file.name)) {
               <div class="file-card__state"><app-status-indicator tone="running" label="Loading preview..." [compact]="true" testId="file-card-loading" /></div>

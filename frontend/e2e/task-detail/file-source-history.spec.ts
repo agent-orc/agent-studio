@@ -328,7 +328,7 @@ test.describe('File source history viewer', () => {
 
     const promptCard = page.getByTestId('file-card-prompt.md');
     await expect(promptCard).toBeVisible();
-    await promptCard.getByTestId('file-card-expand-prompt.md').click();
+    await promptCard.getByRole('button', { name: /^Toggle document/ }).click();
     await expect(promptCard.getByTestId('file-card-details-prompt.md')).toBeVisible();
     await expect(promptCard).toContainText('The current task prompt.');
     await expect(promptCard.getByTestId('file-source-history-timeline')).toHaveCount(0);

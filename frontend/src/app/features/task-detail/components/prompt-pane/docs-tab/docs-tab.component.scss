@@ -56,16 +56,6 @@
   line-height: 1;
 }
 
-/* Spacer so the tabs stay flush-left and the maximize/hide buttons
-
-// flip per theme — no separate dark/light override block is needed.
-
-/*
- * Blog-style timeline of task extensions written by Extend mode. Each
- * entry sits under the editable prompt and is read-only: editing the
- * original task remains the way to amend the spec, while extensions are
- * append-only history.
- */
 /*
  * Compact title-revision timeline rendered above the editable prompt.
  * One row per recorded rename ("old → new" + UTC timestamp). The

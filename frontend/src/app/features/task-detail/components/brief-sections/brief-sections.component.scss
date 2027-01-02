@@ -6,7 +6,14 @@
 .brief-sections__title { @include brief.title; }
 .brief-sections__note { @include brief.note; margin: var(--studio-spacing-0); }
 .brief-sections__title .brief-sections__note { margin-inline-start: var(--studio-spacing-2); }
-.brief-sections__text { display: block; min-width: 0; }
+
+// The text area spans the panel, so a table reaches both edges and a wide one scrolls inside the panel.
+.brief-sections__text {
+  display: block;
+  min-width: 0;
+  margin-inline: calc(-1 * var(--studio-deck-panel-inset));
+  overflow-x: auto;
+}
 
 :host ::ng-deep .brief-sections__text .markdown-body {
   max-width: none;
@@ -18,5 +25,13 @@
   // A digit of this font is wider than an average letter: 64 digits hold at most 80 characters.
   > :is(p, ul, ol, blockquote, h3, h4, h5, h6) { max-width: 64ch; }
 
-  table { width: 100%; }
+  > :not(table) { margin-inline: var(--studio-deck-panel-inset); }
+
+  > table {
+    border-inline: 0;
+    border-radius: var(--studio-radius-none);
+
+    :is(th, td):first-child { padding-inline-start: var(--studio-deck-panel-inset); }
+    :is(th, td):last-child { padding-inline-end: var(--studio-deck-panel-inset); }
+  }
 }

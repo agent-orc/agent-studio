@@ -86,6 +86,91 @@ public sealed class ShortBriefWorkerTests(TaskMutationServiceTests.Host host) : 
     }
 
     [Fact]
+    public async Task A_failed_write_counts_as_a_try_so_an_open_tab_starts_at_most_three_calls()
+    {
+        var card = CreateCard(ForModel, TaskStates.Archive);
+        // A folder in the place of the file makes every write fail.
+        var file = Directory.CreateDirectory(Path.Combine(card.FolderPath, ShortBrief.FileName));
+        var prompts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var run = await Run.StartAsync(host, (request, call) =>
+        {
+            if (IsBrief(request) && request.JobId == card.Id) prompts.Enqueue(request.Prompt);
+            return Answer(request, call);
+        });
+        Assert.Equal(CardShortVersionWorker.NormalPause, await run.Clock.NextPauseAsync());
+
+        for (var ask = 0; ask < 10; ask++) await AskAsync();
+
+        Assert.Equal(ShortBriefRequests.Tries, prompts.Count);
+        Assert.True(View(card, run).GaveUp);
+        // The answers were good, so no call tells the model about a refusal.
+        Assert.Single(prompts.Distinct());
+        var pauses = new List<TimeSpan>();
+        do pauses.Add(await run.Clock.NextPauseAsync()); while (pauses[^1] < TimeSpan.FromMinutes(16));
+        Assert.Equal([4, 8, 16], pauses.Select(pause => (int)pause.TotalMinutes).Distinct());
+
+        // A changed brief starts again, and now the write works.
+        file.Delete();
+        File.WriteAllText(Path.Combine(card.FolderPath, "prompt.md"), ForModel + "- It stays.\n");
+        await AskAsync();
+        Assert.Equal(["It opens", "It closes", "It stays"], View(card, run).Brief!.Accepted);
+
+        // What the open tab does: it asks when it may, and time passes until the worker served it.
+        async Task AskAsync()
+        {
+            if (View(card, run).CanRequest) run.Requests.Add(card);
+            await WaitUntil(() =>
+            {
+                if (!run.Requests.IsWaiting(card.TaskKey)) return true;
+                run.Clock.Advance(TimeSpan.FromHours(1));
+                return false;
+            });
+        }
+    }
+
+    [Fact]
+    public async Task An_answer_for_a_brief_that_changed_during_the_call_counts_as_a_try_and_keeps_the_pause()
+    {
+        var card = CreateCard(ForModel);
+        var file = Path.Combine(card.FolderPath, "prompt.md");
+        await using var run = await Run.StartAsync(host, (request, call) =>
+        {
+            if (IsBrief(request) && request.JobId == card.Id) File.WriteAllText(file, ForModel + "- It stays.\n");
+            return Answer(request, call);
+        });
+        for (var round = 1; round <= ShortBriefRequests.Tries; round++)
+        {
+            var pause = await run.Clock.NextPauseAsync();
+            Assert.Equal(CardShortVersionWorker.NormalPause, pause);
+            Assert.Equal(round, BriefCalls(run).Count(call => call.JobId == card.Id));
+            Assert.Null(ShortBrief.Read(card.FolderPath));
+            File.WriteAllText(file, ForModel);
+            Assert.Equal(round == ShortBriefRequests.Tries, View(card, run).GaveUp);
+            run.Clock.Advance(pause);
+        }
+        await run.Clock.NextPauseAsync();
+        Assert.Equal(ShortBriefRequests.Tries, BriefCalls(run).Count(call => call.JobId == card.Id));
+    }
+
+    [Fact]
+    public void Tries_count_per_brief_and_only_a_refusal_is_told_to_the_model()
+    {
+        var card = CreateCard(ForModel);
+        var requests = new ShortBriefRequests();
+        requests.CountTry(card, "first", "Too long.");
+        Assert.Equal("Too long.", requests.LastRefusal(card, "first"));
+        Assert.Null(requests.LastRefusal(card, "second"));
+        requests.CountTry(card, "first", null);
+        Assert.Null(requests.LastRefusal(card, "first"));
+        Assert.False(requests.GaveUp(card, "first"));
+        requests.CountTry(card, "first", null);
+        Assert.True(requests.GaveUp(card, "first"));
+        Assert.False(requests.GaveUp(card, "second"));
+        requests.CountTry(card, "second", null);
+        Assert.False(requests.GaveUp(card, "second"));
+    }
+
+    [Fact]
     public async Task Two_open_pages_of_a_finished_card_share_one_call()
     {
         var card = CreateCard(ForModel, TaskStates.Archive);
