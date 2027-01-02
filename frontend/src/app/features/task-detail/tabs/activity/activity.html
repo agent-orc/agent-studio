@@ -1,27 +1,41 @@
-<app-protocol-pane
-  [detail]="card().detail()"
-  [activeInspectorTab]="'activity'"
-  [pageSection]="true"
-  [isRunning]="card().effectiveRunActive()"
-  [isActiveJob]="card().isActiveJob()"
-  [reviewAttemptFocus]="card().reviewAttemptFocus()"
-  [followupPrompt]="card().followupPrompt()"
-  [canSendChat]="card().canSendChat()"
-  [chatSendLabel]="card().chatSendLabel()"
-  [sending]="card().continuing()"
-  [pauseBeforeSend]="card().isRunning()"
-  [savedFollowUp]="card().savedFollowUp()"
-  [chatError]="card().chatError()"
-  [queuedFollowUp]="card().showQueuedFollowUp()"
-  [pendingFollowUp]="card().showPendingFollowUp()"
-  [mutationsBlocked]="card().mutationsBlocked()"
-  [regenerating]="card().regeneratingSummary()"
-  [runOutcome]="card().runOutcomePresentation()"
-  (followupPromptChange)="card().followupPrompt.set($event)"
-  (openLogOverlay)="card().showLogOverlay.set(true)"
-  (sendChat)="card().sendChatMessage()"
-  (decisionApplied)="card().fileSaved.emit()"
-  (regenerateSummary)="card().regenerateProtocol()"
-  (evidenceMutated)="card().fileSaved.emit()"
-  (followupCreatedFromEvidence)="card().fileSaved.emit()" />
-<app-task-prompt-section [card]="card()" heading="Pipeline and timeline" />
+@if (card().effectiveRunActive()) { <ng-container [ngTemplateOutlet]="log" /> }
+<app-card-time-panel [times]="phaseTimes.value()" [loadState]="phaseTimes.loadState()" />
+<app-card-attempts-panel [runs]="card().runTimelinePoll.runs()" (openLog)="openLog($event)" />
+<app-card-events-panel [timeline]="card().taskTimelinePoll.events()" [loadState]="card().taskTimelinePoll.loadState()" [log]="card().cliOutput()" />
+@if (!card().effectiveRunActive()) { <ng-container [ngTemplateOutlet]="log" /> }
+
+<ng-template #log>
+  <app-protocol-pane
+    [detail]="card().detail()"
+    [activeInspectorTab]="'activity'"
+    [pageSection]="true"
+    [isRunning]="card().effectiveRunActive()"
+    [isActiveJob]="card().isActiveJob()"
+    [reviewAttemptFocus]="card().reviewAttemptFocus()"
+    [followupPrompt]="card().followupPrompt()"
+    [canSendChat]="card().canSendChat()"
+    [chatSendLabel]="card().chatSendLabel()"
+    [sending]="card().continuing()"
+    [pauseBeforeSend]="card().isRunning()"
+    [savedFollowUp]="card().savedFollowUp()"
+    [chatError]="card().chatError()"
+    [queuedFollowUp]="card().showQueuedFollowUp()"
+    [pendingFollowUp]="card().showPendingFollowUp()"
+    [mutationsBlocked]="card().mutationsBlocked()"
+    [regenerating]="card().regeneratingSummary()"
+    [runOutcome]="card().runOutcomePresentation()"
+    (followupPromptChange)="card().followupPrompt.set($event)"
+    (openLogOverlay)="card().showLogOverlay.set(true)"
+    (sendChat)="card().sendChatMessage()"
+    (decisionApplied)="card().fileSaved.emit()"
+    (regenerateSummary)="card().regenerateProtocol()"
+    (evidenceMutated)="card().fileSaved.emit()"
+    (followupCreatedFromEvidence)="card().fileSaved.emit()" />
+  <app-task-prompt-section [card]="card()" heading="Pipeline and timeline" />
+</ng-template>
+
+@if (openedRun(); as run) {
+  <app-log-overlay [cliOutput]="runLines()" [heading]="'Log of attempt ' + run.index" [showProtocol]="false"
+    [isRunning]="run.status === 'running'" [jobId]="card().detail().info.id" [watchPath]="card().detail().info.watchPath"
+    (closeRequest)="openedRun.set(null)" />
+}

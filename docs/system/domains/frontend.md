@@ -1858,7 +1858,8 @@ occur. It is not a claim about tunnel transfer time.
   transition section (backward moves by cause with rework, from x to matrix,
   dwell per lane, tasks with the most backward moves), and a sortable per-task
   drill-down that opens the task and expands its lane change history from
-  `GET .../cycle-time/tasks/{taskKey}`. The task journeys filter by Project,
+  `GET .../cycle-time/tasks/{taskKey}`. The Activity tab of the card page reads
+  the `phases` of the same route (AGT-5866). The task journeys filter by Project,
   Model (each row's `model`, the card's model or null, AGT-5116), Metric, Path
   and Change date. Its Run time section reads
   `GET .../cycle-time/run-time?window=` (share bars for coding runs and

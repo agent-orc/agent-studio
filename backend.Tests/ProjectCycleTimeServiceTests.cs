@@ -58,7 +58,7 @@ public sealed class ProjectCycleTimeServiceTests : IDisposable
             gateLogReader: folder => { gateReads++; return FlowGateLogEvidence.Read(folder); },
             batchReader: (store, project) => { batchReads++; return BatchGateCycleEvidence.Load(store, project); });
         var now = T0.AddHours(2);
-        var initial = service.BuildTask("Demo", "memo-card", now)!.Value.Response!.Task;
+        var initial = service.BuildTask("Demo", "memo-card", now)!.Value.Response!.Task!;
         Assert.Equal(0, initial.Segments!.Where(s => s.Resource == "gateHost").Sum(s => s.Seconds));
         service.BuildTask("Demo", "memo-card", now);
         Assert.Equal(1, gateReads);
@@ -68,7 +68,7 @@ public sealed class ProjectCycleTimeServiceTests : IDisposable
         Directory.CreateDirectory(postSteps);
         File.WriteAllText(Path.Combine(postSteps, "build-test-gate-1.log"),
             $"startedAtUtc={T0.AddMinutes(31):O} queueWaitMs=60000 durationMs=0\n");
-        var afterLog = service.BuildTask("Demo", "memo-card", now)!.Value.Response!.Task;
+        var afterLog = service.BuildTask("Demo", "memo-card", now)!.Value.Response!.Task!;
         Assert.Equal(60, afterLog.Segments!.Where(s => s.Resource == "gateHost").Sum(s => s.Seconds));
         Assert.Equal(2, gateReads);
         Assert.Equal(1, batchReads);
@@ -80,9 +80,40 @@ public sealed class ProjectCycleTimeServiceTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(executionFile)!);
         File.WriteAllText(executionFile, JsonSerializer.Serialize(execution,
             new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        var afterBatch = service.BuildTask("Demo", "memo-card", now)!.Value.Response!.Task;
+        var afterBatch = service.BuildTask("Demo", "memo-card", now)!.Value.Response!.Task!;
         Assert.Equal(360, afterBatch.Segments!.Where(s => s.Resource == "gateHost").Sum(s => s.Seconds));
         Assert.Equal(2, batchReads);
+    }
+
+    [Fact]
+    public void An_open_card_answers_with_its_times_up_to_now()
+    {
+        var watchPath = Path.Combine(_root, "open-tasks");
+        SeedJob(watchPath, TaskStates.Progress, "open-card", T0, T0.AddMinutes(10),
+        [
+            Created(T0, TaskStates.Ready),
+            Lane(T0.AddMinutes(10), TaskStates.Ready, TaskStates.Progress),
+        ], null);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+            ["WatchPaths:0:Name"] = "Demo",
+            ["WatchPaths:0:Path"] = watchPath,
+            ["WatchPaths:0:RootPath"] = watchPath,
+        }).Build();
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
+            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
+        var service = new ProjectCycleTimeService(scanner, new TimelineLog(NullLogger<TimelineLog>.Instance),
+            new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
+            NullLogger<ProjectCycleTimeService>.Instance);
+
+        var response = service.BuildTask("Demo", "open-card", T0.AddMinutes(40))!.Value.Response!;
+
+        Assert.Null(response.Task);
+        Assert.True(response.Phases!.Open);
+        Assert.Equal(2_400, response.Phases.Seconds);
+        Assert.Equal(1_800, response.Phases.Totals.Single(total => total.Phase == CardPhases.Building).Seconds);
+        Assert.Null(service.BuildTask("Demo", "missing", T0)!.Value.Response);
     }
 
     // ---- per-task analysis ------------------------------------------------

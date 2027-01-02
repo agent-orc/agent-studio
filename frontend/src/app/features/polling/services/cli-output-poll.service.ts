@@ -72,6 +72,9 @@ export class CliOutputPollService implements OnDestroy {
   // An answer with the same lines keeps the current array, so nothing that
   // derives from the log runs again while no new line arrives.
   private readonly polledOutput = signal<CliOutputLine[]>([], { equal: sameLines });
+  private readonly trimmed = signal(0);
+  /** Lines of the log that stand before the kept buffer; run line numbers count from the whole log. */
+  readonly trimmedLines = this.trimmed.asReadonly();
   /** The server's name for the end of `polledOutput`; null asks for the whole output. */
   private outputPosition: string | null = null;
   private readonly pendingUserLines = signal<CliOutputLine[]>([]);
@@ -237,11 +240,15 @@ export class CliOutputPollService implements OnDestroy {
     this.outputPosition = position;
     // An empty answer must not notify the readers of the buffer.
     if (lines.length === 0 && (!startOver || this.polledOutput().length === 0)) return;
-    this.polledOutput.update((current) => capLines(startOver ? lines : [...current, ...lines]));
+    const known = startOver ? lines : [...this.polledOutput(), ...lines];
+    const kept = capLines(known);
+    this.trimmed.update((before) => (startOver ? 0 : before) + known.length - kept.length);
+    this.polledOutput.set(kept);
   }
 
   private clearPolledOutput(): void {
     this.polledOutput.set([]);
+    this.trimmed.set(0);
     this.outputPosition = null;
   }
 

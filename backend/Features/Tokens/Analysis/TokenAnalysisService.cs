@@ -57,6 +57,7 @@ public sealed class TokenAnalysisService
         var remainders = new List<TokenAnalysisProjectRemainder>();
         var freshness = new List<ProjectTokenDataFreshness>();
         var samples = new List<QuotaUsageSample>();
+        var inRange = new List<(string Card, TokenAnalysisItem Item)>();
         foreach (var project in projects)
         {
             var build = Build(project, workspaceRows, now);
@@ -65,6 +66,8 @@ public sealed class TokenAnalysisService
             {
                 if (TokenAnalysisFold.Card(project.Name, job.Input, job.Items, from, to) is { } card)
                     cards.Add(card);
+                inRange.AddRange(job.Items.Where(item => item.At >= from && item.At < to)
+                    .Select(item => (project.Name + "\n" + job.Input.JobId, item)));
                 samples.AddRange(Samples(job.Items, from));
             }
             var rest = TokenAnalysisFold.Slices(build.Remainder.Where(item => item.At >= from && item.At < to));
@@ -95,7 +98,8 @@ public sealed class TokenAnalysisService
         return new TokenAnalysisResponse(now, from, to, resolvedDays,
             projects.Select(project => project.Name).ToList(),
             cards.OrderByDescending(card => card.TotalTokens).ThenBy(card => card.JobId, StringComparer.Ordinal).ToList(),
-            remainders, quota, ProjectTokenDataFreshness.Combine(freshness), TokenAnalysisFold.Disclaimer);
+            remainders, quota, ProjectTokenDataFreshness.Combine(freshness), TokenAnalysisFold.Disclaimer,
+            TokenAnalysisFold.ContinuedEffect(inRange, cards.Sum(card => card.CostUsd)));
     }
 
     /// <summary>The same reconciled facts used by card analysis, including project-only calls.</summary>

@@ -40,6 +40,9 @@ export class LogOverlayComponent implements AfterViewInit, OnDestroy {
   readonly cliOutput = input<CliOutputLine[]>([]);
   readonly log = input<TaskLogEntry[]>([]);
   readonly isRunning = input(false);
+  /** What the overlay shows; the log of one attempt has its own name and no protocol beside it. */
+  readonly heading = input('Agent log');
+  readonly showProtocol = input(true);
   readonly jobId = input<string | null>(null);
   readonly watchPath = input<string | null>(null);
 

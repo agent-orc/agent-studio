@@ -78,7 +78,9 @@
     "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html",
     "src/app/features/work-area/work-projects/work-projects.html",
     "src/app/features/work-area/work-workspaces/work-workspaces.html",
-    "src/app/features/mobile/pages/project/project-measure/project-measure.html"
+    "src/app/features/mobile/pages/project/project-measure/project-measure.html",
+    "src/app/features/task-detail/components/card-insights/card-events-panel/card-events-panel.html",
+    "src/app/features/task-detail/tabs/cost/cost.html"
   ],
   "documented": {
     "src/app/features/member-menu/components/member-button/member-button.html": {

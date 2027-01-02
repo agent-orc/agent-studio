@@ -223,6 +223,7 @@ public sealed class RemoteTokenReceiptService
                     SessionMode = continuation?.SessionMode,
                     CliType = cliType,
                     Host = host,
+                    CountsOnlyAdded = item.CountsOnlyAdded ? true : null,
                 },
             })
             .ToList();
@@ -388,7 +389,7 @@ public sealed class RemoteTokenReceiptService
             if (!baselines.TryGetValue(key, out var baseline))
                 kept.Add(item);
             else if (AddedSince(earlier[baseline].Usage, item.Usage) is { } added)
-                kept.Add(item with { Usage = added });
+                kept.Add(item with { Usage = added, CountsOnlyAdded = !ReferenceEquals(added, item.Usage) });
         }
         return kept;
     }
@@ -431,7 +432,8 @@ public sealed class RemoteTokenReceiptService
         return added.Input + added.Output + added.CacheRead + added.CacheWrite == 0 ? null : added;
     }
 
-    internal sealed record ObservedUsage(DateTime Ts, ParsedTurnUsage Usage, string Identity, bool CacheSplitKnown = true);
+    internal sealed record ObservedUsage(DateTime Ts, ParsedTurnUsage Usage, string Identity, bool CacheSplitKnown = true,
+        bool CountsOnlyAdded = false);
 
     private static string? FirstNonBlank(params string?[] values)
         => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();

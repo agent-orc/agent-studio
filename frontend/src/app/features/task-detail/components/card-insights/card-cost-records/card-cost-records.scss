@@ -1,0 +1,26 @@
+@use '../card-insights' as ci;
+
+:host { @include ci.host; }
+.cr { @include ci.panel; }
+.cr__head { @include ci.head; }
+.cr__title { @include ci.title; }
+.cr__note { @include ci.note; }
+.cr__sentence { @include ci.sentence; }
+.cr__scroll { @include ci.scroll; }
+
+.cr__table {
+  @include ci.table;
+
+  th:nth-child(n + 3), td:nth-child(n + 3), .cr__sum td { text-align: right; }
+
+  .cr__group th {
+    padding-block: var(--studio-spacing-1);
+    background: var(--studio-card-muted-bg);
+    font-weight: 600;
+  }
+
+  .cr__sum th, .cr__sum td { color: var(--studio-fg-strong); font-size: inherit; font-weight: 600; }
+}
+
+.cr__what { margin-left: var(--studio-spacing-3); color: var(--studio-fg-muted); }
+.cr__contained td { color: var(--studio-fg-muted); }

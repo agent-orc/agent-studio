@@ -423,6 +423,7 @@
 /api/projects/{projectName}/testing	free	-	-	-
 /api/projects/{projectName}/throughput	free	-	-	-
 /api/projects/{projectName}/token-usage/analysis/cards/{jobId}	free	-	-	-
+/api/projects/{projectName}/token-usage/analysis/cards/{jobId}/cost	free	-	-	-
 /api/projects/{projectName}/token-usage/by-phase	free	-	-	-
 /api/projects/{projectName}/token-usage/expensive	free	-	-	-
 /api/projects/{projectName}/token-usage/heatmap	free	-	-	-

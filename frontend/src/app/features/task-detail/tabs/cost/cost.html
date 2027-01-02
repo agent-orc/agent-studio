@@ -1,1 +1,14 @@
-<app-overview-pane section="cost" [job]="card().detail().info" [isRunning]="card().effectiveRunActive()" />
+<app-card-cost-panel [cost]="costs.value()" [loadState]="costs.loadState()" />
+<app-card-cost-compare [cost]="costs.value()" />
+<app-card-cost-records [cost]="costs.value()" />
+<app-card-model-panel [model]="modelName()" [level]="card().thinkingLevelDraft() ?? card().defaultThinkingLevel()"
+  [disabled]="modelFixed()" (changeModel)="card().changeModel()" />
+<section class="cost-more" data-testid="card-cost-more">
+  <button type="button" class="cost-more__toggle" data-testid="card-cost-more-toggle" [attr.aria-expanded]="moreOpen()" (click)="moreOpen.set(!moreOpen())">
+    <app-disclosure-marker [open]="moreOpen()" />
+    <span>Tokens by run and tools</span>
+  </button>
+  @if (moreOpen()) {
+    <app-overview-pane section="cost" [job]="card().detail().info" [isRunning]="card().effectiveRunActive()" />
+  }
+</section>

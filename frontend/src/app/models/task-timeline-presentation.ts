@@ -1,5 +1,5 @@
-import type { CliContextSource } from '../../run-timeline';
-import { TIMELINE_KIND, type TaskTimelineEvent } from '../models/task-timeline.model';
+import type { CliContextSource } from '../domain/tokens/run-timeline.model';
+import { TIMELINE_KIND, type TaskTimelineEvent } from '../domain/tasks/task-timeline-event';
 
 export interface TimelineDetailEntry {
   key: string;

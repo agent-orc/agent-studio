@@ -1,7 +1,7 @@
 <dialog #dlg
         class="log-overlay"
         data-testid="log-overlay"
-        aria-label="Agent log"
+        [attr.aria-label]="heading()"
         [appTaskArtifactLinks]="artifactLinkContext()"
         (close)="closeRequest.emit()"
         (click)="onBackdropClick($event)"
@@ -11,7 +11,7 @@
   <div class="log-overlay__panel" (click)="$event.stopPropagation()" tabindex="0" (keydown.enter)="$event.stopPropagation()" (keydown.space)="$event.stopPropagation(); $event.preventDefault()">
     <div class="log-overlay__header">
       <div>
-        <h3 class="log-overlay__title">Agent log</h3>
+        <h3 class="log-overlay__title">{{ heading() }}</h3>
       </div>
       <button class="btn-sm" data-testid="log-overlay-close" (click)="dismiss()">✕ Close</button>
     </div>
@@ -27,6 +27,7 @@
                                variant="embedded" />
       </section>
 
+      @if (showProtocol()) {
       <section class="sidebar-card">
         <div class="sidebar-card__header">
           <h3 class="section__title">Protocol</h3>
@@ -53,6 +54,7 @@
           <div class="sidebar-card__empty">No protocol entries yet.</div>
         }
       </section>
+      }
     </div>
   </div>
 </dialog>

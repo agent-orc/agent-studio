@@ -35,7 +35,7 @@ import {
   timelineEventTitle,
   timelineKindLabel,
   type TimelineSourceDisclosure,
-} from '../task-timeline-presentation';
+} from '../../../../models/task-timeline-presentation';
 
 /**
  * Timeline tab of the task-detail prompt pane (ADR-0049 / ASS-566).

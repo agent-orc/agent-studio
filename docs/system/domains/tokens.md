@@ -398,6 +398,8 @@ The CLI account page reads `QuotaWindow.WindowHours` from the shared backend quo
 
 `GET /api/workspace/tokens/analysis?days=&project=` and `GET /api/projects/{p}/token-usage/analysis/cards/{jobId}` serve the card-centric analysis view. `TokenAnalysisService` loads the merged ledger, the pipeline execution log of every card, and the workspace ad-hoc rows attributed to the project; the pure `TokenAnalysisFold` counts each token once. Agent ledger calls price the coding run they fall into, and that run's logged counters become duration and result only. An orchestrator or supporting call that equals a measured decision, aspect, drift, or analysis execution is priced by the execution (`ProjectPipelineCostService.ReconcileReceipts`). `TokenUsageKindPolicy` assigns one usage kind per token: coding, fix round (every coding execution after the first), review aspect, review grade, deep review, gate, orchestrator decision, chat, enrichment, or other. Each card ships as a cube of slices (kind, model, level, CLI, host, UTC day), so frontend filters keep the sum invariant. Cards in `3-progress` or `4-auto-review`, or with a running step, are in flight; the view marks their days incomplete.
 
+`GET /api/projects/{p}/token-usage/analysis/cards/{jobId}/cost` serves the Cost tab of the card page (AGT-5866). `CardCostService` takes the same ledger and card analysis; `CardCostFold` splits the sum into Build (the first coding run), Repairs and joining (every later coding run) and Reviews, lists each record with a mark when a later one contains it, and picks the finished cards of the project from the last 30 days that are nearest in cost. The cost for each 100 changed lines is null when the changed lines are not known. `subscription` is true when a run used a CLI whose quota snapshot names a subscription.
+
 `QuotaEfficiencyFold` splits each `.runtime/quota-history` window series at resets and divides the CLI's workspace tokens inside a window by the percentage points it consumed. The quota chart shares the time axis with the token chart and never its y axis.
 
 The CLI account's current provider week is `GET /api/workspace/tokens/subscription-week?cli=&subscriptionKey=`. The quota snapshot supplies the used percentage, observed cycle start and reset. `SubscriptionWeekFold` filters the reconciled analysis items to that half-open interval and reports captured receipts and pipeline measurements by card, usage kind and model. The provider percentage is in account quota units; captured tokens cannot be converted to a share of that percentage. When several sign-ins use one CLI, receipts have no subscription key, so the endpoint withholds account-specific receipt attribution. The cockpit `UsageCliWindow.startAtUtc` carries the observed start to the footer tooltip; when absent, the displayed start is seven days before reset. Workspace cost weeks and admission weeks retain their own documented calendars.
@@ -534,8 +536,38 @@ card log holds before that window:
 - A new session id, a frame without a session id and per-turn usage such as
   Codex `turn.completed` are stored unchanged.
 
-Receipts stored before this rule keep their numbers, so a finished card with
-continued attempts can still show the earlier tokens more than once.
+Receipts stored before this rule keep their numbers. The read rule below takes
+the repeated tokens out of the card cost.
+
+## A continued conversation counts once in the card cost (AGT-5866)
+
+A record of a coding run can hold the tokens of an earlier run once more, because
+the run continued the same conversation and the CLI reported the running total.
+`ContinuedConversationUsage` reduces such records inside `ProjectTokenLedger`, the
+one place from which the board, the card, the analysis and every newly generated
+report take their sums:
+
+- The later run must have resumed the conversation of an earlier run of the same
+  card. `CardRunSessionReader` reads the input and captured session ids.
+- Every counter (written, new input, cache read, cache write) of the later record
+  must be at least as large as in the earlier one. Then only the difference counts
+  for the later run, per model.
+- When one counter is smaller, or the run started a new conversation, the record
+  counts in full, however large it is.
+- A receipt that AGT-5646 already stored as a difference carries `CountsOnlyAdded`
+  and is never reduced again.
+
+The stored receipts and stored reports are not changed. A reduced record keeps its
+recorded counters next to the counted ones (`Continued` on the wire), so the Cost
+tab can cross out the record that is contained in the later one.
+
+Example with list prices of $25 written, $5 new input and $0.50 cache read for one
+million tokens: run 1 costs $10.00, run 2 continues it and reports $10.50, run 3 is
+a new conversation for $0.30. The card costs $10.80.
+
+`GET /api/workspace/tokens/analysis?days=30` reports the effect in
+`continuedConversations`: the number of `cards` and `records`, `removedCostUsd` and
+`shareOfCost`, which is the removed part of the cost before the rule.
 
 ## Remote receipt replay and missing cache evidence (AGT-3973)
 

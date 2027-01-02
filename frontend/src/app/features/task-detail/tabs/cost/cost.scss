@@ -1,1 +1,15 @@
+@use '../../../../../styles/mixins' as m;
+
 :host { display: contents; }
+
+.cost-more { @include m.deck-panel(0); min-width: 0; overflow-x: auto; }
+
+.cost-more__toggle {
+  @include m.disclosure-control;
+
+  width: 100%;
+  min-height: 48px;
+  padding-inline: var(--studio-spacing-4);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}

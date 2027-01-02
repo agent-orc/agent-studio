@@ -1074,6 +1074,7 @@ AgentStudio.TestRuns.TestRunService | Singleton | AgentStudio.TestRuns.TestRunSe
 AgentStudio.TestRuns.TestRunStore | Singleton | AgentStudio.TestRuns.TestRunStore
 AgentStudio.Tokens.BetterCandidateUsageReportService | Singleton | AgentStudio.Tokens.BetterCandidateUsageReportService
 AgentStudio.Tokens.BusAdHocUsageReader | Singleton | AgentStudio.Tokens.BusAdHocUsageReader
+AgentStudio.Tokens.CardCostService | Singleton | AgentStudio.Tokens.CardCostService
 AgentStudio.Tokens.ContextUsageParser | Singleton | AgentStudio.Tokens.ContextUsageParser
 AgentStudio.Tokens.ITokenAggregator | Singleton | AgentStudio.Tokens.TokenAggregationService
 AgentStudio.Tokens.ITokenPriceProvider | Singleton | AgentStudio.Tokens.TokenEconomyPriceProvider
