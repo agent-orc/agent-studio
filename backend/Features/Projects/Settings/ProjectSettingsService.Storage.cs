@@ -36,6 +36,8 @@ public partial class ProjectSettingsService
     private InstallationSettings _installation = new(0, new(), [], new(StringComparer.OrdinalIgnoreCase));
     private Dictionary<string, SettingValues> _own = new(StringComparer.OrdinalIgnoreCase);
     private Exception? _migrationFailure;
+    private readonly HashSet<string> _unreadableDeployments = new(StringComparer.OrdinalIgnoreCase);
+    private bool _deployFolderUnreadable;
     private static readonly JsonSerializerOptions Storage = new() { PropertyNameCaseInsensitive = true, WriteIndented = true };
 
     private bool IsRegistrationPendingOnDisk(string projectName, Guid registrationId)
@@ -54,6 +56,8 @@ public partial class ProjectSettingsService
         _cache.Clear();
         _own.Clear();
         _migrationFailure = null;
+        _unreadableDeployments.Clear();
+        _deployFolderUnreadable = false;
         _version = 0;
         var existing = File.Exists(path);
         var original = existing ? File.ReadAllText(path) : null;
@@ -129,17 +133,28 @@ public partial class ProjectSettingsService
     {
         var directory = Path.Combine(root, "deployments", "projects");
         if (!Directory.Exists(directory)) return;
-        foreach (var folder in Directory.EnumerateDirectories(directory))
+        string[] folders;
+        try { folders = Directory.GetDirectories(directory); }
+        catch
         {
+            // Nobody knows which projects were held, so all of them are.
+            _deployFolderUnreadable = true;
+            foreach (var project in _cache.Keys) HoldUnreadableDeployment(project);
+            throw;
+        }
+        foreach (var folder in folders)
+        {
+            var project = Uri.UnescapeDataString(Path.GetFileName(folder));
             var file = Path.Combine(folder, "deploy-settings.json");
             if (!File.Exists(file)) continue;
             try
             {
-                ImportDeployment(Uri.UnescapeDataString(Path.GetFileName(folder)), file);
+                ImportDeployment(project, file);
             }
             catch (Exception ex)
             {
                 _migrationFailure = ex;
+                HoldUnreadableDeployment(project);
                 _logger.LogError(ex, "Failed to migrate deploy settings at {File}. Keeping readable settings until restart.", file);
             }
         }

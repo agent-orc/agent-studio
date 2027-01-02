@@ -262,6 +262,45 @@ test('Owner changes the deploy class, hold, quick changes with their limits and 
   }
 });
 
+test('unreadable deploy settings show why automatic deploys are held', async ({ page }) => {
+  const reason = 'The deploy settings could not be read, so automatic deploys are held; the path of the unreadable file is in the server log.';
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(`${message.location().url} ${message.text()}`); });
+  // The isolated fixture has no Quality Studio binding.
+  await page.route('**/api/integrations/quality-studio/status**', route => route.fulfill({ json: {
+    state: 'unreachable', configured: false, owner: false, repositoryId: null,
+  } }));
+  let holdReason: string | null = null;
+  await page.route(/\/api\/projects\/[^/]+\/deploy\/settings$/, route => route.fulfill({ json: {
+    deployClass: 'K2', holdAutomatic: true, quickChanges: 'off', quickChangesNote: null, betaReleaseBy: 'owner',
+    quickChangeGoal: 95, quickChangeHoldLine: 90, holdReason, canEdit: true,
+  } }));
+  await page.goto(`/#/projects/${slug}/settings/deploy`);
+  const section = page.getByTestId('deploy-class-settings');
+  const notice = page.getByTestId('deploy-hold-reason');
+  const dir = path.join(results, 'deploy-settings');
+  fs.mkdirSync(dir, { recursive: true });
+  const capture = async (stage: string) => {
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: path.join(dir, `${stage}-${width}-${theme}.png`), animations: 'disabled' });
+      }
+    }
+  };
+  await expect(section.getByLabel('Hold releases')).toBeChecked();
+  await expect(notice).toHaveCount(0);
+  await capture('before');
+  holdReason = reason;
+  await page.reload();
+  await expect(notice).toContainText(reason);
+  await capture('after');
+  expect(errors).toEqual([]);
+});
+
 test('Owner changes the automatic acceptance setting', async ({ page }) => {
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
