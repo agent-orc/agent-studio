@@ -6,6 +6,7 @@ import { NotificationService } from '@studio/ui/services/notification.service';
 import { serverErrorMessage } from '../../../utils/server-error-message';
 import { AcceptanceReadinessStore } from '../../acceptance-readiness';
 import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
+import { taskPhoneLayout } from './phone-layout';
 import { TaskSelectionService } from './task-selection.service';
 import {
   AcceptanceRefusalStore,
@@ -38,6 +39,8 @@ export class AcceptanceRefusalActions {
   private readonly readiness = inject(AcceptanceReadinessStore);
   private readonly selection = inject(TaskSelectionService);
   private readonly studioTabs = inject(StudioTabStateService);
+  /** Whether the head alone states a refusal, without banner and toast. */
+  readonly phone = taskPhoneLayout();
 
   /** Opens `info` unless it already shows, then its written-reason override form, focused. */
   openOverride(info: TaskInfo): void {
@@ -64,10 +67,15 @@ export class AcceptanceRefusalActions {
   /**
    * Keeps the refusal next to Accept and toasts it below the toolbar with the
    * actions that resolve it, or with what to do instead when no override can
-   * admit the card.
+   * admit the card. On the phone the head of the open card already shows the
+   * refusal in full, and a toast would cover the tab row under it.
    */
   report(info: TaskInfo, refusal: ServerAcceptanceRefusal): void {
     this.refusals.record(refusal);
+    if (this.phone()) {
+      this.tasks.refresh(true);
+      return;
+    }
     const content = refusal.code === 'completion-content-gap';
     const concern = content ? acceptanceRefusalConcern(info, this.readiness.itemFor(info)) : null;
     const overridable = acceptanceRefusalOverridable(refusal);

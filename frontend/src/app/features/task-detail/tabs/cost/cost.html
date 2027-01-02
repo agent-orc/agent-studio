@@ -1,1 +1,4 @@
+<app-agent-settings [job]="card().detail().info" [cliTypeDraft]="card().cliTypeDraft()" [modelDraft]="card().modelDraft()"
+  [thinkingLevelDraft]="card().thinkingLevelDraft()" [availableModels]="card().availableModels()"
+  [isRunning]="card().effectiveRunActive()" (agentConfigCommit)="card().onAgentConfigCommit($event)" />
 <app-overview-pane section="cost" [job]="card().detail().info" [isRunning]="card().effectiveRunActive()" />

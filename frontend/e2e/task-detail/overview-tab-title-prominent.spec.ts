@@ -64,10 +64,10 @@ test.describe('Task header: prominent task title at top', () => {
 
       await expect(page.getByTestId('task-state')).toBeVisible();
 
-      // Overview still shows Status. Related owns the model picker.
+      // Overview still shows Status. Cost owns the model picker.
       await expect(overviewTab.getByTestId('overview-status')).toBeVisible();
-      await page.getByTestId('task-pane-tab-related').click();
-      await expect(page.getByTestId('deck-body').getByTestId('overview-agent')).toBeVisible();
+      await page.getByTestId('task-pane-tab-cost').click();
+      await expect(page.getByTestId('overview-agent')).toBeVisible();
     } finally {
       await deleteJob(id, wp.path);
     }

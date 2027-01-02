@@ -156,6 +156,19 @@ describe('task timeline presentation', () => {
     expect(timelineEventSummary(recovery)).toBe('Rebase task/AGT-2412 onto develop.');
   });
 
+  it('names the open dependency of a started merge round once', () => {
+    const summary = 'The merge round started although a dependency is open: AGT-5872 (3-progress).';
+    const started = event({
+      kind: TIMELINE_KIND.mergeRoundStartedWithOpenDependency,
+      summary,
+      details: { dependencies: 'AGT-5872', reason: 'The reviewed delivery only has to be merged again.' },
+    });
+
+    expect(timelineEventTitle(started)).toBe('Merge round started');
+    expect(timelineEventSummary(started)).toBe(summary);
+    expect(timelineDetailEntries(started)).toEqual([]);
+  });
+
   it('names the move that took a delivery out of the integration queue once', () => {
     const summary = 'The card moved from 4-auto-review to 5e-escalated before its delivery was merged. '
       + 'The delivery was not merged into develop.';

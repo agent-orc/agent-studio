@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
@@ -5,14 +6,21 @@ namespace AgentStudio.CliHosting.RuntimeAssets;
 
 public static class RuntimeAssetProcess
 {
-    public static async Task<byte[]> ReadAsync(ProcessStartInfo start, int capacity, CancellationToken ct)
+    private const int TextFileBusy = 26;
+    private static readonly TimeSpan BusyRetryDelay = TimeSpan.FromMilliseconds(50);
+
+    /// <param name="busyWait">How long to retry on Linux while the program file is still open for
+    /// writing (ETXTBSY). A concurrent fork can briefly inherit the writer of a file this process
+    /// has just written. Every other start error is reported at once.</param>
+    public static async Task<byte[]> ReadAsync(ProcessStartInfo start, int capacity, CancellationToken ct,
+        TimeSpan busyWait = default)
     {
         start.UseShellExecute = false;
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
-        using var process = Process.Start(start) ?? throw new IOException("Could not start the runtime asset check.");
+        using var process = await StartAsync(start, busyWait, ct);
         try
         {
             var output = ReadBoundedAsync(process.StandardOutput.BaseStream, capacity, deadline.Token);
@@ -32,6 +40,23 @@ public static class RuntimeAssetProcess
         {
             if (!process.HasExited) process.Kill(entireProcessTree: true);
             await process.WaitForExitAsync(CancellationToken.None);
+        }
+    }
+
+    private static async Task<Process> StartAsync(ProcessStartInfo start, TimeSpan busyWait, CancellationToken ct)
+    {
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                return Process.Start(start) ?? throw new IOException("Could not start the runtime asset check.");
+            }
+            catch (Win32Exception ex) when (OperatingSystem.IsLinux() && ex.NativeErrorCode == TextFileBusy
+                && waited.Elapsed + BusyRetryDelay <= busyWait)
+            {
+                await Task.Delay(BusyRetryDelay, ct);
+            }
         }
     }
 

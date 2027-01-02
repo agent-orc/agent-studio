@@ -62,6 +62,8 @@ export const TIMELINE_KIND = {
   deliveryUnverified: 'delivery_unverified',
   integrationPendingWarning: 'integration_pending_warning',
   integrationRecoveryQueued: 'integration_recovery_queued',
+  mergeStopped: 'merge_stopped',
+  mergeRoundStartedWithOpenDependency: 'merge_round_started_with_open_dependency',
   integrationWithdrawn: 'integration_withdrawn',
   followUpConsumed: 'follow_up_consumed',
   followUpSuperseded: 'follow_up_superseded',

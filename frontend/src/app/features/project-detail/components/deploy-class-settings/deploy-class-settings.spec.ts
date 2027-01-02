@@ -42,6 +42,20 @@ describe('DeployClassSettingsComponent', () => {
     http.verify();
   });
 
+  it('says why Studio holds a project only while its stored settings are unreadable', () => {
+    const settings = { deployClass: 'K2', holdAutomatic: true, quickChanges: 'off', betaReleaseBy: 'owner', canEdit: true };
+    const holdReason = 'The deploy settings could not be read.';
+    const { host, fixture, http } = render({ ...settings, holdReason });
+    const notice = () => host.querySelector('[data-testid="deploy-hold-reason"]');
+    expect(notice()?.textContent).toContain(holdReason);
+    fixture.componentRef.setInput('projectName', 'Other');
+    fixture.detectChanges();
+    http.expectOne('/api/projects/Other/deploy/settings').flush({ ...settings, holdReason: null });
+    fixture.detectChanges();
+    expect(notice()).toBeNull();
+    http.verify();
+  });
+
   it('displays the saved scope read-only for a Studio viewer', () => {
     const { host, http } = render({ isStudio: true, canEdit: false, quickScope: 'interface-and-server' });
     const field = host.querySelector<HTMLSelectElement>('#quick-scope')!;

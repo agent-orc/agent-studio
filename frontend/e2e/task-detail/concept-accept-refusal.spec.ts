@@ -705,6 +705,15 @@ type Box = { x: number; y: number; width: number; height: number };
 const overlaps = (a: Box, b: Box) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
+/** The phone head is the only place that shows a refusal: no banner, no toast, and the form covers no tab (AGT-5859). */
+async function expectRefusalInHeadOnly(page: Page): Promise<void> {
+  await expect(page.getByTestId('task-move-refusal')).toHaveCount(0);
+  await expect(page.getByTestId('notification-warning').filter({ hasText: 'Accept refused' })).toHaveCount(0);
+  const form = (await page.getByTestId('acceptance-refusal-form').boundingBox())!;
+  const tabs = (await page.getByRole('tablist', { name: 'Task panes' }).boundingBox())!;
+  expect(overlaps(form, tabs)).toBe(false);
+}
+
 /** The refusal toast sits below the task header's actions and never over the open override form. */
 async function expectToastClear(page: Page, toast: ReturnType<Page['getByTestId']>): Promise<void> {
   await expect.poll(async () => {
@@ -736,6 +745,21 @@ test.describe('Refused Accept offers its next step where it is named (AGT-3873)'
       const form = page.getByTestId('acceptance-refusal-form');
       await expect(form).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId('acceptance-refusal-override-reason')).toBeFocused();
+      const reason = page.getByTestId('acceptance-refusal-override-reason');
+      if (width < 600) {
+        await expect(form).toContainText(CONCERNS_SUMMARY);
+        await expectRefusalInHeadOnly(page);
+        await fullShot(page, `agt3873-refused-accept-${width}-${value}.png`);
+        await page.getByTestId('acceptance-refusal-cancel').click();
+        await expect(form).toHaveCount(0);
+        await page.getByTestId('acceptance-refusal-override').click();
+        await expect(reason).toBeFocused();
+        await reason.fill(OWNER_REASON);
+        await page.getByTestId('acceptance-refusal-submit').click();
+        await expect.poll(() => traffic.moves.length).toBe(2);
+        expect(traffic.moves[1]).toMatchObject({ targetState: '6-completed', operatorOverride: true, reason: OWNER_REASON });
+        return;
+      }
       await expect(form).toContainText(`The review's concern: ${CONCERNS_SUMMARY}`);
 
       // 2. The toast carries the actions and never covers the toolbar.
@@ -751,7 +775,6 @@ test.describe('Refused Accept offers its next step where it is named (AGT-3873)'
         const control = await page.getByTestId(testId).boundingBox();
         expect(control && overlaps(control, toastBox), `${testId} stays uncovered`).toBeFalsy();
       }
-      if (width < 600) expect(toastBox.width).toBeGreaterThan(width - 40);
 
       // 3. The banner names the concern and offers both steps.
       const banner = page.getByTestId('task-move-refusal');
@@ -798,6 +821,11 @@ test.describe('Refused Accept offers its next step where it is named (AGT-3873)'
       await expect(page.getByTestId('acceptance-refusal-form')).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId('acceptance-refusal-override-reason')).toBeFocused();
       await expect(page.getByTestId('error-dialog')).toHaveCount(0);
+      if (width < 600) {
+        await expectRefusalInHeadOnly(page);
+        await fullShot(page, `agt3873-board-accept-${width}-${value}.png`);
+        return;
+      }
       const toast = page.getByTestId('notification-stack-below-toolbar')
         .getByTestId('notification-warning').filter({ hasText: 'Accept refused' });
       await expect(toast).toBeVisible();

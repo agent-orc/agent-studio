@@ -1,0 +1,45 @@
+@use '../delivery-panel' as d;
+@include d.panel;
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.delivery-panel { position: relative; }
+.empty { margin: 0; padding: 0 var(--studio-spacing-4) var(--studio-spacing-4); color: var(--studio-fg-muted); }
+
+.legend { display: flex; flex-wrap: wrap; gap: var(--studio-spacing-1) var(--studio-spacing-4); margin: 0 0 0 auto; padding: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); list-style: none; }
+.legend li { display: inline-flex; align-items: center; gap: var(--studio-spacing-1); white-space: nowrap; }
+.key { width: 14px; height: 10px; border-radius: 2px; }
+.key--attempt { background: var(--studio-chart-data); }
+.key--review { border: 1px solid var(--studio-chart-data); background: var(--studio-chart-soft); box-sizing: border-box; }
+
+.scroll { overflow-x: auto; }
+.scroll:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+.chart { position: relative; font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; line-height: 16px; }
+
+// The names stay in view while the plot scrolls below them.
+.names { position: sticky; left: 0; z-index: 2; height: 100%; background: var(--studio-card-bg); }
+.name { position: absolute; left: var(--studio-spacing-4); display: flex; align-items: center; height: 32px; color: var(--studio-fg-strong); white-space: nowrap; }
+.name a { color: var(--studio-link-ink); }
+
+.plot { position: absolute; inset-block: 0; }
+.plot > * { position: absolute; white-space: nowrap; }
+.tick { top: 22px; bottom: 30px; border-left: 1px solid var(--studio-border); }
+.tick-label { top: 2px; color: var(--studio-fg-muted); }
+.pause { top: 2px; bottom: 28px; background: repeating-linear-gradient(-45deg, var(--studio-chart-track) 0 2px, transparent 2px 7px); text-align: center; }
+.pause__label { padding-inline: var(--studio-spacing-1); background: var(--studio-card-bg); color: var(--studio-fg-muted); }
+.develop { left: 0; right: 0; border-top: 2px solid var(--studio-chart-quiet); }
+
+.bar { display: flex; align-items: center; height: 22px; padding: 0 var(--studio-spacing-1); overflow: hidden; border-radius: 4px; box-sizing: border-box; background: var(--studio-chart-data); color: var(--studio-card-bg); }
+.bar:not(:has(span)) { padding: 0; }
+// The soft fill is translucent: the panel colour below it keeps crossing lines out of the bar.
+.bar--review { border: 1px solid var(--studio-chart-data); background: linear-gradient(var(--studio-chart-soft), var(--studio-chart-soft)), var(--studio-card-bg); color: var(--studio-fg-strong); }
+
+.line { width: 2px; background: repeating-linear-gradient(var(--studio-status-danger) 0 6px, transparent 6px 10px); transform: translateX(-1px); }
+.line--merge { background: var(--studio-status-success); }
+.mark { display: grid; width: 18px; height: 18px; place-items: center; transform: translate(-9px, -8px); }
+.mark-label { color: var(--studio-fg); }
+.cross { display: inline-grid; border-radius: 50%; background: var(--studio-card-bg); color: var(--studio-status-danger); }
+.dot { width: 12px; height: 12px; border: 2px solid var(--studio-card-bg); border-radius: 50%; background: var(--studio-status-success); }
+.triangle { width: 10px; height: 9px; background: var(--studio-fg-muted); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+
+@media (width < 600px) { .legend { margin-left: 0; } }
+@media (forced-colors: active) { .bar, .key, .dot, .triangle { forced-color-adjust: none; } }

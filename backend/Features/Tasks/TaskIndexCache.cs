@@ -1367,6 +1367,7 @@ public sealed class TaskIndexCache : IDisposable
                 || old.Key != task.Key || old.State != task.State || old.Released != task.Released
                 || old.Title != task.Title || old.Kind != task.Kind
                 || old.Decision?.Status != task.Decision?.Status
+                || old.MergeRoundWaivesDependencies != task.MergeRoundWaivesDependencies
                 || !old.References.DependsOn.SequenceEqual(task.References.DependsOn))
                 return true;
         }

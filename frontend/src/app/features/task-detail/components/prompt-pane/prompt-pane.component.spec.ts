@@ -22,25 +22,20 @@ describe('PromptPane tab state', () => {
 
 describe('PromptPane tab definitions (AGT-5021)', () => {
   it('lists only the tabs of its pane, in pane order', () => {
-    expect(buildPromptTabs(['overview', 'prompt', 'description'], 1, 0).map(tab => tab.id))
+    expect(buildPromptTabs(['overview', 'prompt', 'description'], 1).map(tab => tab.id))
       .toEqual(['overview', 'prompt', 'description']);
-    expect(buildPromptTabs(['pipeline', 'timeline'], 1, 0).map(tab => tab.testid))
+    expect(buildPromptTabs(['pipeline', 'timeline'], 1).map(tab => tab.testid))
       .toEqual(['prompt-tab-pipeline', 'prompt-tab-timeline']);
-    expect(buildPromptTabs(['concept'], 1, 0).map(tab => tab.label)).toEqual(['Concept']);
+    expect(buildPromptTabs(['concept'], 1).map(tab => tab.label)).toEqual(['Concept']);
   });
 
-  it('shows Docs count and Visual Evidence count in the tab definitions', () => {
-    const tabs = [...buildPromptTabs(['description'], 3, 2), ...buildPromptTabs(['evidence'], 3, 2)];
+  it('shows the document count on Docs', () => {
+    const tabs = buildPromptTabs(['description'], 3);
     expect(tabs.find(t => t.id === 'description')?.badge).toBe(3);
     expect(tabs.find(t => t.id === 'description')?.label).toBe('Docs');
-    expect(tabs.find(t => t.id === 'evidence')?.badge).toBe(2);
-  });
-
-  it('does not show an Evidence badge for review evidence without screenshots', () => {
-    expect(buildPromptTabs(['evidence', 'code-review'], 3, 0).find(t => t.id === 'evidence')?.badge).toBeNull();
   });
 
   it('does not show a Docs badge for a single document', () => {
-    expect(buildPromptTabs(['overview', 'description'], 1, 0).find(t => t.id === 'description')?.badge).toBeNull();
+    expect(buildPromptTabs(['overview', 'description'], 1).find(t => t.id === 'description')?.badge).toBeNull();
   });
 });

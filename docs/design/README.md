@@ -89,14 +89,14 @@ AGT-5020 built the Increment 3 Work views from existing APIs only: the board fee
 
 ## Task detail
 
-The fixed two-row header gives operators a way back to Taskboard, a lane pager with a card chooser, a key and linked state, triage and run controls, Reading mode, More actions and Chat. Click the title to rename it. On phones the key and state follow the title and the tab row scrolls horizontally. A health incident shows just its header and record.
+The fixed two-row header keeps its two rows at every desktop width: when space is short, the reason of a held action shortens behind its tooltip first, then secondary actions move into More actions. It gives operators a way back to Taskboard, a lane pager with a card chooser, a key and linked state, triage and run controls, Reading mode, More actions and Chat. Click the title to rename it. On phones the key and state follow the title and the tab row scrolls horizontally. A health incident shows just its header and record.
 
 The underlined tabs share one labelled scroll region. Panels use the full available width with a 16 px gap. Tables scroll within their panel. Known file, test, picture and review counts follow the corresponding labels. Concept cards add Concept after Brief.
 
 | Tab | Existing content |
 | --- | --- |
 | Overview | Notices in priority order, outcome, summary tiles, operator decision and full result |
-| Brief | Prompt, documents, attachments, rename history, extensions and brief checks |
+| Brief | Short: goal, what gets built, when it is accepted, what is left out. Full: the brief by section, later orders, documents, attachments, rename history and prompt record. The head shows the brief check |
 | Concept | Concept review |
 | Code | File tree with search, changes or whole file of each file, line selection for the chat, previews, commits and commit actions |
 | Tests | Test evidence and quality |
@@ -104,8 +104,8 @@ The underlined tabs share one labelled scroll region. Panels use the full availa
 | Pictures | Screenshot strip and picture pairs |
 | Team | Review findings, acknowledgement, follow-up and code review |
 | Activity | Live protocol, steer, pipeline, runs and timeline |
-| Cost | Usage by run, step, model and thinking level |
-| Related | Project and model settings, pins, worktree, branch, dependencies, references, skills and wiki links |
+| Cost | Model and thinking level of the card, and usage by run, step, model and thinking level |
+| Related | Project, pins, worktree, branch, dependencies, references, skills and wiki links |
 
 ### Task addresses
 

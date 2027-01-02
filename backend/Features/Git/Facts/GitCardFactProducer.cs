@@ -470,6 +470,12 @@ internal sealed class GitCardFactProducer
             }
             _store.WritePathHistory(fact);
         }
+        foreach (var contents in work.OfType<GitFileObjectsWork>())
+        {
+            if (_store is null || OverBudget(started)) deferred.Add(contents);
+            else _store.WriteFileObjects(repo.Project, TaskFileSources.Code, root,
+                GitFactCommands.ReadFiles(root, contents.Sha, contents.Paths));
+        }
 
         // 7. Diff objects: queued first, then the default diff of live cards.
         var draft = Pointer(repo, refs, integrationBranch, reach, repo.Generation, _time.GetUtcNow(),

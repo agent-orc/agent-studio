@@ -421,6 +421,7 @@ public static partial class QuickChangePolicy
         "backend/Features/Tasks/Results/LegacyResultHistory.cs",
         "backend/Features/Tasks/Results/ResultVersionStore.cs",
         "backend/Features/Tasks/ReviewEvidenceLog.cs",
+        "backend/Features/Tasks/ShortBriefs/ShortBrief.cs",
         "backend/Features/Tasks/SupersededCommitSweep.cs",
         "backend/Features/Tasks/TaskCounterService.cs",
         "backend/Features/Tasks/TaskDetailResources.cs",

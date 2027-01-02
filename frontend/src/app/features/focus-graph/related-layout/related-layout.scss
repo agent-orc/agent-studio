@@ -96,6 +96,9 @@ li { margin-block-start: var(--studio-spacing-1); }
     block-size: var(--related-page-size, max(34rem, 70dvh));
     overflow: auto;
   }
+  // Without a Related panel below it, the page takes the whole height.
+  .related-layout--fill:not(:has(.related-panel)) { grid-template-rows: minmax(0, 1fr); }
+  .related-layout--fill:not(:has(.related-panel)) .page-content { block-size: auto; }
   .related-layout--fill .rail { overflow: visible; }
   .related-panel { border-inline-start: 0; border-block-start: 1px solid var(--studio-border); }
 }

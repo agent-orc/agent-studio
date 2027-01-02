@@ -39,6 +39,17 @@ internal static partial class GitObjectDamageReports
     internal static GitObjectDamageReport? FirstAfter(string common, long covered) => For(common).FirstAfter(covered);
 
     /// <summary>
+    /// What the kept reports after the first <paramref name="covered"/> ones, up
+    /// to <paramref name="through"/>, are about: see <see cref="GitObjectDamageReport.Subjects"/>.
+    /// </summary>
+    internal static string[] SubjectsAfter(string common, long covered, long through = long.MaxValue)
+        => For(common).SubjectsAfter(covered, through);
+
+    /// <summary>All full object IDs in <paramref name="text"/>, in lower case.</summary>
+    internal static string[] ObjectIds(string text)
+        => [.. FullObjectId().Matches(text).Select(match => match.Value.ToLowerInvariant()).Distinct()];
+
+    /// <summary>
     /// Remembers the IDs named by the reports after <paramref name="covered"/>
     /// up to <paramref name="through"/> as unknown to the repository.
     /// </summary>
@@ -62,6 +73,17 @@ internal static partial class GitObjectDamageReports
     [GeneratedRegex(@"bad object ([0-9a-f]{64}|[0-9a-f]{40})(?!\S)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BadObject();
 
+    [GeneratedRegex(@"(?<![0-9a-f])([0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FullObjectId();
+
+    /// <summary>The object IDs of an error, or the start of its text when it names none.</summary>
+    private static string[] Subjects(string error)
+    {
+        if (ObjectIds(error) is { Length: > 0 } ids) return ids;
+        var text = error.Trim();
+        return [text[..Math.Min(text.Length, 500)]];
+    }
+
     private static RepositoryReports For(string common) => Repositories.GetOrAdd(common, _ => new RepositoryReports());
 
     /// <summary>
@@ -72,7 +94,7 @@ internal static partial class GitObjectDamageReports
     {
         if (command == "fsck" || error is null || !IsObjectDamage(error)) return;
         if (CommonDirectory(startInfo) is { } common && Repositories.TryGetValue(common, out var reports))
-            reports.Add(command, BadObjectId(error));
+            reports.Add(command, BadObjectId(error), Subjects(error));
     }
 
     /// <summary>
@@ -122,12 +144,12 @@ internal static partial class GitObjectDamageReports
             get { lock (_gate) return _count; }
         }
 
-        internal void Add(string command, string? objectId)
+        internal void Add(string command, string? objectId, string[] subjects)
         {
             lock (_gate)
             {
                 if (objectId is not null && _unknown.Contains(objectId)) return;
-                _recent.Enqueue(new GitObjectDamageReport(++_count, command, objectId));
+                _recent.Enqueue(new GitObjectDamageReport(++_count, command, objectId, subjects));
                 if (_recent.Count > Capacity) _recent.Dequeue();
             }
         }
@@ -135,6 +157,16 @@ internal static partial class GitObjectDamageReports
         internal GitObjectDamageReport? FirstAfter(long covered)
         {
             lock (_gate) return _recent.FirstOrDefault(report => report.Number > covered);
+        }
+
+        internal string[] SubjectsAfter(long covered, long through)
+        {
+            lock (_gate)
+            {
+                if (_count <= covered) return [];
+                return [.. _recent.Where(report => report.Number > covered && report.Number <= through)
+                    .SelectMany(report => report.Subjects).Distinct()];
+            }
         }
 
         internal void RememberUnknown(long covered, long through)
@@ -163,7 +195,8 @@ internal static partial class GitObjectDamageReports
 }
 
 /// <summary>
-/// One counted report: its number in the repository, the Git subcommand, and the
-/// object ID when the error only said "bad object" with a full ID.
+/// One counted report: its number in the repository, the Git subcommand, the
+/// object ID when the error only said "bad object" with a full ID, and its
+/// subjects: every full object ID in the error, or its text when it names none.
 /// </summary>
-internal sealed record GitObjectDamageReport(long Number, string Command, string? ObjectId);
+internal sealed record GitObjectDamageReport(long Number, string Command, string? ObjectId, string[] Subjects);

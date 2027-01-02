@@ -1,20 +1,17 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
-import type { TaskArtifact, TaskArtifactKind, TaskInfo, TaskPromptHistoryEntry, TaskTitleHistoryEntry } from '../../../../../models/task.model';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import type { TaskArtifact, TaskArtifactKind, TaskInfo, TaskTitleHistoryEntry } from '../../../../../models/task.model';
 import { laneName, laneTone as laneToneFor } from '../../../../../models/lane-presentation';
-import { resolveProtocolImageSrc } from '../../protocol-pane/protocol-image-resolver';
 import { FilesPaneComponent } from '../files-pane/files-pane.component';
 
 /**
- * The Docs tab of the Brief pane: the task's meta line, its title history,
- * every document of the job folder with prompt.md editing and attachments,
- * and the read-only task extensions written by Extend mode.
+ * The Docs tab of the Brief pane: the task's meta line, its title history and
+ * every document of the job folder with prompt.md editing and attachments.
  */
 @Component({
   selector: 'app-docs-tab',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FilesPaneComponent, MarkdownViewComponent],
+  imports: [FilesPaneComponent],
   templateUrl: './docs-tab.component.html',
   styleUrl: './docs-tab.component.scss',
 })
@@ -22,7 +19,6 @@ export class DocsTabComponent {
   readonly job = input<TaskInfo | null>(null);
   readonly briefFirst = input(false);
   readonly markdown = input<string>('');
-  readonly history = input<TaskPromptHistoryEntry[]>([]);
   readonly titleHistory = input<TaskTitleHistoryEntry[]>([]);
   readonly artifacts = input<TaskArtifact[]>([]);
   readonly active = input(false);
@@ -33,13 +29,6 @@ export class DocsTabComponent {
   readonly focusRequest = input<{ kind?: TaskArtifactKind; fileName?: string; requestId: number } | null>(null);
   readonly documentRequested = output<string>();
   readonly save = output<string>();
-
-  /** Resolver for prompt-history image refs (`attachments/foo.png` -> job-folder API URL). */
-  readonly imageResolver = computed<(src: string) => string>(() => {
-    const jobId = this.jobId();
-    const watchPath = this.watchPath();
-    return (src: string) => resolveProtocolImageSrc(src, jobId, watchPath);
-  });
 
   formatTime(iso: string): string {
     if (!iso) return '';

@@ -1,0 +1,41 @@
+<section class="tests-panel" aria-labelledby="card-test-files-title" data-testid="card-test-files">
+  <header class="tests-panel__head">
+    <h2 class="tests-panel__title" id="card-test-files-title">Tests by file</h2>
+    @if (!empty()) {
+      <app-segmented-control ariaLabel="Tests to show" [options]="options()" [value]="scope()" (valueChange)="scope.set($event)" />
+    }
+  </header>
+
+  @if (empty(); as reason) {
+    <p class="empty" data-testid="card-test-files-empty">{{ reason }}</p>
+  } @else {
+    <div class="scroll">
+      <div class="files">
+        <div class="files__head" aria-hidden="true"><span>File</span><span>Kind</span><span class="number">Tests</span></div>
+        @for (file of rows(); track file.path) {
+          <div class="file" [attr.data-testid]="'card-test-file-' + file.path">
+            <button type="button" class="file__row" [attr.aria-expanded]="file.open" [attr.aria-label]="file.label" (click)="toggle(file.path)">
+              <span class="file__name"><app-disclosure-marker [open]="file.open" />
+                <span><span class="folder">{{ file.folder }}</span>{{ file.name }}</span></span>
+              <span>{{ file.kind }}</span>
+              <span class="number">{{ file.count }}</span>
+            </button>
+            @if (file.open) {
+              @if (file.note) { <p class="file__note">{{ file.note }}</p> }
+              <ul>
+                @for (test of file.tests; track $index) {
+                  <li>
+                    @if (codeHref(); as href) { <a [href]="href">{{ name(test.name) }}</a> } @else { {{ name(test.name) }} }
+                    @if (test.isNew && scope() === 'all') { <span class="note">new</span> }
+                  </li>
+                }
+              </ul>
+            }
+          </div>
+        } @empty {
+          <p class="empty">This card added no test.</p>
+        }
+      </div>
+    </div>
+  }
+</section>

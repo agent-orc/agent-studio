@@ -56,6 +56,8 @@ public sealed record DeploySettingsResponse(string DeployClass, bool HoldAutomat
     public string QuickScope { get; init; } = QuickScopes.Interface;
     public bool IsStudio { get; init; }
     public string? QuickChangesNote { get; init; }
+    /// <summary>Why Studio holds this project itself; null while the stored settings apply.</summary>
+    public string? HoldReason { get; init; }
 }
 
 /// <summary>An omitted value keeps the stored one.</summary>

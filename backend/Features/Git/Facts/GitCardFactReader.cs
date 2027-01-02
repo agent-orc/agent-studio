@@ -65,6 +65,12 @@ public sealed record GitFileHistoryWork(string JobId, string WatchPath, string S
     public override string Key => $"file:{JobId}:{Source}:{Path}:{At}";
 }
 
+/// <summary>Store the content of these files at one commit (AGT-5863), in one batched read.</summary>
+public sealed record GitFileObjectsWork(string Sha, IReadOnlyList<string> Paths) : GitFactWork
+{
+    public override string Key => $"file-objects:{Sha.ToLowerInvariant()}:{string.Join('\n', Paths)}";
+}
+
 /// <summary>Keys of <c>git_commit_ranges</c>.</summary>
 public static class GitCommitRangeKeys
 {
@@ -486,6 +492,14 @@ public sealed class GitCardFactReader : AgentStudio.Diagnostics.IBoundedCacheOwn
                 : memory.Patches.Where(file => string.Equals(file.Path, path, StringComparison.Ordinal)).ToList();
         return _store?.ReadDiffObjectPatches(objectId, path) ?? [];
     }
+
+    /// <summary>
+    /// A repository file at a commit, or null when the producer has not stored
+    /// it yet; <see cref="GitFileObjectFact.Missing"/> and
+    /// <see cref="GitFileObjectFact.Oversized"/> mark one without content. No Git.
+    /// </summary>
+    internal GitFileObjectFact? FileObject(GitPublishedFacts facts, string sha, string path)
+        => _store?.ReadFileObject(facts.RepoId, AgentStudio.Tasks.TaskFileSources.Code, facts.RepositoryRoot, sha, path);
 
     /// <summary>The bounded fact catalog of each published repository (AGT-4799 memory monitor).</summary>
     public IEnumerable<AgentStudio.Diagnostics.BoundedCacheReading> BoundedCaches()

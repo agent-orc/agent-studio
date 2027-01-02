@@ -30,7 +30,7 @@ export function taskPaneFromPath(value: string): TaskDetailPane | null {
 
 const sections: Partial<Record<TaskDetailPane, readonly TaskDetailSubTab[]>> = {
   overview: ['overview'],
-  brief: ['prompt', 'description'],
+  brief: ['description', 'prompt'],
   concept: ['concept'],
   activity: ['pipeline', 'timeline'],
   team: ['evidence', 'code-review'],

@@ -1,7 +1,9 @@
 import { taskPhoneLayout } from '../../state/phone-layout';
 import type { LanePagerEntry } from '../../state/lane-pager.service';
 import { TaskReadingService } from '../../../../core/navigation/task-reading.service';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, input, linkedSignal, output, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, input, linkedSignal, output, signal, viewChild,
+} from '@angular/core';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { MenuComponent, type MenuItem, type MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
@@ -11,7 +13,6 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { cardShortVersion } from '../../../../models/card-short-version';
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import { WEB_AND_CHANGES_SENTENCE, cardMayReadWebAndChangeFiles } from '../../../../domain/tasks/web-access';
-import { laneTone as laneToneFor } from '../../../../models/lane-presentation';
 import {
   cliTypeLabel, formatDateTime, formatRelativeTime, formatTokens, stateLabel, taskModeIcon, taskModeLabel,
 } from '../../../../services/format.util';
@@ -25,8 +26,8 @@ import { DecisionFocusDirective } from '../../../../components/decision-focus/de
 import { ExecutionLocationBadgeComponent } from '../../../../components/execution-location-badge/execution-location-badge.component';
 import { ModelLevelIndicatorComponent } from '../../../../components/model-level-indicator/model-level-indicator.component';
 import { ModelMigrationBadgeComponent } from '../../../../components/model-migration-badge/model-migration-badge.component';
-import { RemoteDispatchRejectionComponent } from '../../../../components/remote-dispatch-rejection/remote-dispatch-rejection.component';
 import { ProjectHygieneBadgeComponent } from '../hygiene-strip/project-hygiene-badge/project-hygiene-badge.component';
+import { TaskLanePagerComponent } from '../task-lane-pager/task-lane-pager.component';
 import { AcceptanceRefusalComponent } from '../acceptance-refusal/acceptance-refusal.component';
 import { TaskGoalLinkComponent } from '../task-goal-link/task-goal-link.component';
 import { TASK_DETAIL_PRIMARY_SHORTCUT } from '../../task-detail-keyboard.util';
@@ -41,6 +42,9 @@ export interface TaskRunControl {
   disabledReason: string | null;
 }
 
+/** Below this width a head that also explains a held action moves its secondary actions into the menu. */
+const FOLD_BELOW_PX = 1000;
+
 /** Card navigation and actions, followed by the editable title. */
 @Component({
   selector: 'app-task-header',
@@ -50,8 +54,8 @@ export interface TaskRunControl {
     IconComponent,
     TooltipDirective, MenuComponent, PendingButtonDirective, StatusIndicatorComponent, CopyableTaskKeyComponent,
     DecisionFocusDirective, ExecutionLocationBadgeComponent, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent,
-    RemoteDispatchRejectionComponent, ProjectHygieneBadgeComponent, AcceptanceRefusalComponent, HoverInspectorDirective,
-    TaskGoalLinkComponent,
+    ProjectHygieneBadgeComponent, AcceptanceRefusalComponent, HoverInspectorDirective,
+    TaskGoalLinkComponent, TaskLanePagerComponent,
   ],
   templateUrl: './task-header.component.html',
   styleUrl: './task-header.component.scss',
@@ -68,6 +72,13 @@ export class TaskHeaderComponent {
   readonly runControl = input<TaskRunControl | null>(null);
 
   readonly compact = taskPhoneLayout();
+  private readonly hostWidth = signal(0);
+  private readonly refusalView = viewChild(AcceptanceRefusalComponent);
+  /** The head says why an action is held: that sentence needs the room of secondary labels. */
+  readonly explains = computed(() => !!this.toolbar()?.triage.refusal || !!this.runControl()?.disabledReason);
+  /** Two rows hold at every desktop width: the reason shortens first, then these actions move. */
+  readonly folded = computed(() => !this.compact() && this.explains()
+    && this.hostWidth() > 0 && this.hostWidth() < FOLD_BELOW_PX);
   readonly reading = inject(TaskReadingService);
   readonly peers = input<readonly LanePagerEntry[]>([]);
   readonly chatToggle = output<void>();
@@ -89,13 +100,25 @@ export class TaskHeaderComponent {
     if (info.state === TaskState.HumanReview) return 'You decide: accept or send back';
     return stateLabel(info.state);
   });
+  /** The part before the colon while the head is folded; the full text stays in the tooltip and the accessible name. */
+  readonly shownState = computed(() => this.folded() ? this.state().split(':')[0] : this.state());
   readonly stateTone = computed(() => {
     const info = this.info();
     if (info.parkedBlocker || info.blockedBy?.length || info.needsInput || info.state === TaskState.Escalated) return 'warning' as const;
     if (info.state === TaskState.Completed) return 'success' as const;
     return 'info' as const;
   });
+  /** Actions of the head that moved into the menu because the row is short. */
+  private readonly foldedItems = computed<MenuItem[]>(() => {
+    if (!this.folded()) return [];
+    const secondary = this.toolbar()?.triage.refusal?.secondaryAction;
+    return [
+      ...(secondary ? [{ kind: 'row' as const, id: 'refusal-secondary', label: secondary.actionLabel, disabled: this.mutationsBlocked() }] : []),
+      { kind: 'row', id: 'reading-mode', label: this.reading.active() ? 'Show navigation' : 'Reading mode' },
+    ];
+  });
   readonly moreItems = computed<MenuItem[]>(() => [
+    ...this.foldedItems(),
     { kind: 'row', id: 'copy-link', label: 'Copy link' },
     { kind: 'row', id: 'open-editor', label: 'Open in VS Code' },
     { kind: 'row', id: 'change-model', label: 'Change model',
@@ -179,19 +202,6 @@ export class TaskHeaderComponent {
     return relative ? { label: `created ${relative}`, tooltip: formatDateTime(createdAt) } : null;
   });
 
-  laneTone(state: string): string {
-    return laneToneFor(state);
-  }
-
-  /** A lane the dropdown already lists; anything else gets an extra option. */
-  isStandardLane(state: string): boolean {
-    return this.toolbar()?.laneOptions.some(option => option.state === state) ?? false;
-  }
-
-  stateLabel(state: string): string {
-    return stateLabel(state);
-  }
-
   onToggleOverflow(event: MouseEvent): void {
     event.stopPropagation();
     this.overflowAnchor.set(event.currentTarget as HTMLElement);
@@ -205,6 +215,8 @@ export class TaskHeaderComponent {
   onOverflowItemClick(event: MenuItemClickEvent): void {
     this.overflowOpen.set(false);
     switch (event.id) {
+      case 'refusal-secondary': this.refusalView()?.runSecondary(this.overflowAnchor()); break;
+      case 'reading-mode': this.reading.toggle(); break;
       case 'copy-link': void this.copyLink(); break;
       case 'open-editor': this.openEditor.emit(); break;
       case 'change-model': this.changeModel.emit(); break;
@@ -262,7 +274,13 @@ export class TaskHeaderComponent {
   });
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.endTitleEdit());
+    const destroyRef = inject(DestroyRef);
+    destroyRef.onDestroy(() => this.endTitleEdit());
+    if (typeof ResizeObserver === 'function') {
+      const resize = new ResizeObserver(([entry]) => this.hostWidth.set(Math.round(entry.contentRect.width)));
+      resize.observe(inject<ElementRef<HTMLElement>>(ElementRef).nativeElement);
+      destroyRef.onDestroy(() => resize.disconnect());
+    }
   }
 
   startTitleEdit(): void {

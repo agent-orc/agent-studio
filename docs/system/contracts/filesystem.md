@@ -166,6 +166,27 @@ Git ancestry, so moving or completing a card cannot rewrite test evidence.
 Normal writers use `POST /api/projects/{project}/test-runs` and
 `PUT /api/projects/{project}/test-runs/{runId}`.
 
+### Project settings (AGT-5713)
+
+`<TaskRepository>/project-settings.json` holds the shared standards and the own
+values of each project; see [Installation settings and project overrides](../domains/setting-standards.md#storage-and-migration).
+The first load of an older file also imports
+`<TaskRepository>/deployments/projects/<encoded-project>/deploy-settings.json`.
+
+If one of these deploy files cannot be read, Studio logs its path and keeps the
+original values of every project setting. Until a restart reads the repaired file,
+the affected project has these deploy settings:
+
+- automatic deploys are held (`holdAutomatic` is true)
+- quick changes are `off`
+- only the Owner releases a Beta
+
+`GET /api/projects/{projectName}/deploy/settings` names the cause in `holdReason`,
+and the project settings page shows it. Other projects keep their own deploy
+settings. If Studio cannot list the `deployments/projects` folder itself, it holds
+every project. While the import is incomplete, Studio refuses every settings write
+and leaves the stored files unchanged. To recover, repair the file and restart Studio.
+
 ### Tool-use evidence and findings
 
 The installation state tree holds `tool-use-digest/yyyy-MM-dd.jsonl` and
@@ -971,7 +992,7 @@ excludes that rotation path, including when a legacy rotation was once tracked.
 - `taskType` - structural classification, one of `bug`, `feature`, or `chore` (default for legacy and technical work). Drives the small chip rendered on the kanban card and the type filter pill in the header. Legacy `user-story` values on disk are silently normalised to `feature` on read; no bulk re-write is performed.
 - `improvement` - optional object (AGT-5422): `lossKey`, `targetMinutesPerCard`, `startMinutesPerCard`, `startDay` and, once the check after the deploy closed, `effect` (`liveSince`, `beforeMinutesPerCard`, `afterMinutesPerCard`, `outcome`, `targetReached`, `reason`). See [improvements](../../operations/improvements.md#improvement-of-a-card).
 - `tags` - string array of workspace tag ids. The label and colour for each id come from `<workspace>/tags.json` served by `GET /api/tags`. The registry seeds seven default tags on first read (`ui-ux`, `performance`, `quality`, `architecture`, `security`, `docs`, `observability`), each carrying a `description` field that surfaces in tooltips and the filter dropdown. On boot, missing seed ids are merged into an existing registry by id; user-customised rows are never overwritten. Unknown ids on a job (registry entries that were soft-deleted) render as a faint ghost chip on the card.
-- `references` stores structured cross-references by stable key, for example `{ "dependsOn": ["CAR-3"] }`, written through `PUT /api/tasks/{id}/references`. **`dependsOn` is the scheduler-bearing waits-on relation.** A Ready card waits until each predecessor completes or its current delivery is contained in the successor's target branch. A newer pending delivery closes the edge again. Concept and research predecessors require completion by default; `{ "key": "CAR-3", "requiresCompletion": true }` selects that rule for another edge. `{ "key": "CAR-3", "releaseGate": true }` additionally requires a terminal predecessor with `"released": true`. Legacy string entries remain valid. Resolution is cross-project and archive-inclusive. Unknown task keys are allowed with a warning and hold the card; cycles are reported and hold the card. The derived `waitsOn.items` response names each edge's `fulfilled`, `requiresCompletion`, and `fulfillmentRule` alongside its target and release status, so the board can explain the active rule. Only `references` is persisted.
+- `references` stores structured cross-references by stable key, for example `{ "dependsOn": ["CAR-3"] }`, written through `PUT /api/tasks/{id}/references`. **`dependsOn` is the scheduler-bearing waits-on relation.** A Ready card waits until each predecessor completes or its current delivery is contained in the successor's target branch. A newer pending delivery closes the edge again. Concept and research predecessors require completion by default; `{ "key": "CAR-3", "requiresCompletion": true }` selects that rule for another edge. `{ "key": "CAR-3", "releaseGate": true }` additionally requires a terminal predecessor with `"released": true`. Legacy string entries remain valid. Resolution is cross-project and archive-inclusive. Unknown task keys are allowed with a warning and hold the card; cycles are reported and hold the card. The derived `waitsOn.items` response names each edge's `fulfilled`, `requiresCompletion`, and `fulfillmentRule` alongside its target and release status, so the board can explain the active rule. `fulfillmentRule: "merge-round"` marks an open edge that does not hold the card, because the card only merges its reviewed delivery again ([rule](integration-conflicts.md#a-merge-round-starts-with-an-open-dependency-agt-5878)). Only `references` is persisted.
 - `operatorPark` - an operator park (AGT-4782): `{ "reason", "parkedAt", "parkedBy" }`, written by `POST /api/tasks/{id}/park` and removed by `POST /api/tasks/{id}/unpark`. While present, the remote claim scan and the local pickup skip the card in its lane; absent means not parked. An unreadable value holds the card until it is unparked. See [Operator park](../domains/tasks.md#operator-park).
 - `released` - explicit content approval for release-gated dependents. It defaults to `false` when absent and is written through `PUT /api/tasks/{id}/release` with `{ "released": true|false }`. Terminal lane movement never sets it implicitly; an operator, a dedicated release step or, where the Owner switched it on, the [green deploy rule](../domains/tasks.md#release-after-a-green-deploy-agt-5469) must do so. The operator path is the detail-view References section, which offers the decision on the target card and inline on each waiting dependent (AGT-2709); every write appends one `task_released` timeline event carrying the deciding actor, the delivery it was decided on and the release-gated dependents it moves; a release by the green deploy rule also carries `policy`, `commit` and `check`.
 - `commits[].supersededBySha` - exact replacement object created by a conflict-free platform rebase. The original commit remains as readable history but is excluded from integration completeness, while a new `commits[]` entry carries the replacement SHA and inherits the original producer attribution. This is independent from `supersededByAttempt`, which records a later authored delivery generation.

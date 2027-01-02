@@ -1,0 +1,35 @@
+<section class="short-brief__panel" data-testid="short-brief-goal" aria-labelledby="short-brief-goal-title">
+  <h2 class="short-brief__title" id="short-brief-goal-title">Goal</h2>
+  <p class="short-brief__goal">{{ brief().goal }}</p>
+  @if (ordersNote(); as note) { <p class="short-brief__note" data-testid="short-brief-orders">{{ note }}</p> }
+</section>
+<div class="short-brief__pair">
+  <section class="short-brief__panel" data-testid="short-brief-built" aria-labelledby="short-brief-built-title">
+    <h2 class="short-brief__title" id="short-brief-built-title">What gets built</h2>
+    <ol class="short-brief__list">
+      @for (line of brief().built; track $index) { <li>{{ line }}</li> }
+    </ol>
+  </section>
+  <section class="short-brief__panel" data-testid="short-brief-accepted" aria-labelledby="short-brief-accepted-title">
+    <h2 class="short-brief__title" id="short-brief-accepted-title">Accepted when</h2>
+    @if (brief().accepted.length > 0) {
+      <ul class="short-brief__list">
+        @for (line of brief().accepted; track $index) { <li>{{ line }}</li> }
+      </ul>
+    } @else { <p class="short-brief__note">The brief names no condition.</p> }
+  </section>
+</div>
+<section class="short-brief__panel" data-testid="short-brief-left-out" aria-labelledby="short-brief-left-out-title">
+  <h2 class="short-brief__title" id="short-brief-left-out-title">Not in this card</h2>
+  @if (brief().leftOut.length > 0) {
+    <ul class="short-brief__rows">
+      @for (item of brief().leftOut; track $index) {
+        <li class="short-brief__row">
+          <span>{{ item.line }}</span>
+          @if (item.key) { <a class="short-brief__key" [href]="'#/tasks/' + item.key">{{ item.key }}</a> }
+          @else { <span class="short-brief__note">no card</span> }
+        </li>
+      }
+    </ul>
+  } @else { <p class="short-brief__note">The brief leaves nothing out.</p> }
+</section>

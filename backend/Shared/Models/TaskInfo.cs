@@ -433,6 +433,14 @@ public record TaskInfo
     /// </summary>
     public WaitsOnStatus? WaitsOn { get; init; }
 
+    /// <summary>
+    /// AGT-5878: this Ready card waits with a merge round of its reviewed
+    /// delivery, so open dependencies do not hold it. Read by the scanner from
+    /// the evidence beside the card; <see cref="WaitsOnEvaluator"/> applies it.
+    /// </summary>
+    [JsonIgnore]
+    public bool MergeRoundWaivesDependencies { get; init; }
+
     /// <summary>Pending decision keys computed from dependsOn on each read.</summary>
     public List<string> BlockedBy { get; init; } = [];
 

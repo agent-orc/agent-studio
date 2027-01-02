@@ -1,8 +1,9 @@
+@use '../../../../../styles/mixins' as m;
 @use '../../../../../styles/work-panel' as work;
 
 :host { display: block; min-width: 0; }
 
-.td-skills { @include work.panel; }
+.td-skills { @include m.deck-panel; display: flex; flex-direction: column; gap: var(--studio-spacing-3); }
 .td-skills__head { display: flex; flex-direction: column; gap: var(--studio-spacing-1); }
 .td-skills__title { @include work.panel-title; }
 .td-skills__sub { @include work.panel-sub; }

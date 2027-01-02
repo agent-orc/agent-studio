@@ -6,7 +6,7 @@ import { provideRouter } from '@angular/router';
 import { AuthService } from '../../../../services/auth.service';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { BriefCheckRecord, TaskInfo } from '../../../../models/task.model';
-import { BriefCheckPanelComponent } from './brief-check-panel.component';
+import { BriefCheckPanelComponent, describeBriefCheck } from './brief-check-panel.component';
 
 const FINDINGS: BriefCheckRecord = {
   status: 'findings',
@@ -43,11 +43,18 @@ describe('BriefCheckPanelComponent', () => {
     expect(render('1-preparation', null).nativeElement.querySelector('[data-testid="brief-check-panel"]')).toBeNull();
   });
 
+  it('leaves a passed check to the head of the tab', () => {
+    const passed: BriefCheckRecord = { status: 'pass', model: 'claude-opus-5-5', checkedAt: '2026-12-28T00:09:00' };
+    expect(render('2-ready', passed).nativeElement.querySelector('[data-testid="brief-check-panel"]')).toBeNull();
+    expect(describeBriefCheck(passed)).toMatchObject({ label: 'Complete', note: 'checked by Opus 5.5, 28 Dec, 00:09' });
+    expect(describeBriefCheck(FINDINGS)).toMatchObject({ label: 'Has gaps', note: '2 findings' });
+  });
+
   it('shows the findings and releases the card with run anyway', () => {
     const fixture = render('1-preparation', FINDINGS);
     const element: HTMLElement = fixture.nativeElement;
 
-    expect(element.querySelector('[data-testid="brief-check-state"]')?.textContent).toContain('2 findings');
+    expect(element.querySelector('h2')?.textContent).toContain('2 findings');
     const items = element.querySelectorAll('[data-testid="brief-check-findings"] li');
     expect(items.length).toBe(2);
     expect(items[0].textContent).toContain('Checklist item 3');
@@ -90,7 +97,7 @@ describe('BriefCheckPanelComponent', () => {
     const fixture = render('2-ready', { status: 'pending', updatedAt: '2026-12-08T09:00:00Z' });
     const element: HTMLElement = fixture.nativeElement;
 
-    expect(element.querySelector('[data-testid="brief-check-state"]')?.textContent).toContain('Brief check');
+    expect(element.querySelector('h2')?.textContent).toContain('Brief check');
     expect(element.querySelector('[data-testid="brief-check-run-anyway"]')).toBeNull();
     element.querySelector<HTMLButtonElement>('[data-testid="brief-check-skip"]')!.click();
     TestBed.inject(HttpTestingController).expectOne('/api/tasks/AGT-9001/brief-check/skip?watchPath=/test/project')

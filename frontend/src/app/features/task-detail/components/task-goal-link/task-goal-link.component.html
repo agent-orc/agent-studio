@@ -1,6 +1,6 @@
 @if (key(); as goalKey) {
   <span class="task-goal" role="group" aria-label="Goal" data-testid="task-goal-link">
-    <span class="task-goal__label">Goal</span>
+    @if (labelled()) { <span class="task-goal__label">Goal</span> }
     <a class="task-goal__key" data-testid="task-goal-key" [href]="href()"
        [attr.aria-label]="'Open goal ' + goalKey + ' on the Goals page'">{{ goalKey }}</a>
     @if (title(); as goalTitle) {

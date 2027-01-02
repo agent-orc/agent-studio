@@ -255,10 +255,10 @@
       padding: var(--studio-spacing-4);
       overflow-wrap: anywhere;
 
-      :empty:is(app-archived-task-notice, app-task-live-status, app-task-resource-status,
+      :empty:is(app-archived-task-notice, app-task-live-status, app-remote-dispatch-rejection, app-task-resource-status,
         app-parked-blocker, app-decision-blocked-notice, app-cause-breaker-recheck,
         app-review-capability-blockers, app-decision-card-panel, app-older-brief-offer,
-        app-brief-check-panel, app-card-environment-badges, app-batch-detail, app-quick-change-panel) {
+        app-brief-check-panel, app-batch-detail, app-quick-change-panel) {
         display: none;
       }
       .pane {
@@ -275,6 +275,7 @@
         font-size: var(--studio-font-size-md);
         font-weight: 650;
       }
+      .detail__padded > .detail__section-title { padding-inline: 0; }
       .detail__feed .chat-compose { margin: var(--studio-spacing-3); }
     }
     .detail-relations--window { --related-page-size: calc(100dvh - var(--studio-topbar-h)); }

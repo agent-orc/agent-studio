@@ -84,9 +84,13 @@ public static class AcceptedIntegrationFailureCodes
     /// </summary>
     public const string ServerCheckoutMissing = "server-checkout-missing";
 
-    /// <summary>The integration branch could not be synchronized with origin before the merge.</summary>
+    /// <summary>
+    /// The object store of the server checkout is damaged and could not be
+    /// repaired from origin. Never a failure of the delivery.
+    /// </summary>
     public const string ServerCheckoutDamaged = "server-checkout-damaged";
 
+    /// <summary>The integration branch could not be synchronized with origin before the merge.</summary>
     public const string BranchSyncFailed = "branch-sync-failed";
 
     /// <summary>

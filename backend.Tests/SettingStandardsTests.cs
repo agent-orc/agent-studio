@@ -108,6 +108,75 @@ public sealed class SettingStandardsTests : IDisposable
         Assert.Equal("K3", new DeployStore(Config, restarted).ReadSettings("alpha").DeployClass);
     }
 
+    [Fact]
+    public void Unreadable_deploy_settings_hold_only_their_project_until_the_file_is_repaired()
+    {
+        const string legacy = """{"alpha":{"MaxParallelism":9},"beta":{"MaxParallelism":3},"gamma":{"MaxParallelism":2}}""";
+        File.WriteAllText(Store, legacy);
+        RestoreDeploy("alpha", """{"deployClass":"K1","holdAutomatic":tr""");
+        RestoreDeploy("beta", """{"deployClass":"K1","holdAutomatic":false,"quickChanges":"beta","betaReleaseBy":"release-manager","changes":[]}""");
+        RestoreDeploy("gamma", """{"deployClass":"K1","holdAutomatic":true,"changes":[]}""");
+        var settings = Open();
+        var store = new DeployStore(Config, settings);
+
+        Assert.Equal([9, 3, 2], new[] { "alpha", "beta", "gamma" }.Select(name => settings.Get(name).MaxParallelism));
+        var held = store.ReadSettings("Alpha");
+        Assert.True(held.HoldAutomatic);
+        Assert.Equal((QuickChangeModes.Off, BetaReleaseModes.Owner), (held.QuickChanges, held.BetaReleaseBy));
+        Assert.Contains("could not be read", held.HoldReason);
+        Assert.True(settings.Effective("alpha").Settings.Single(s => s.Id == "holdAutomatic").Value.GetBoolean());
+        var open = store.ReadSettings("beta");
+        Assert.False(open.HoldAutomatic);
+        Assert.Equal((QuickChangeModes.Beta, BetaReleaseModes.ReleaseManager), (open.QuickChanges, open.BetaReleaseBy));
+        Assert.Null(open.HoldReason);
+        Assert.True(store.ReadSettings("gamma").HoldAutomatic);
+        Assert.Null(store.ReadSettings("gamma").HoldReason);
+        Assert.Throws<ProjectPersistenceException>(() => settings.UpdateDeployment("alpha", new(null, false), "owner", null));
+        Assert.True(store.ReadSettings("alpha").HoldAutomatic);
+        Assert.Equal(legacy, File.ReadAllText(Store));
+
+        RestoreDeploy("alpha", """{"deployClass":"K1","holdAutomatic":false,"quickChanges":"beta","changes":[]}""");
+        var repaired = new DeployStore(Config, Open()).ReadSettings("alpha");
+        Assert.Equal(("K1", false, QuickChangeModes.Beta), (repaired.DeployClass, repaired.HoldAutomatic, repaired.QuickChanges));
+        Assert.Null(repaired.HoldReason);
+    }
+
+    [Fact]
+    public void An_unreadable_deploy_folder_holds_every_project()
+    {
+        // The permission check does not apply to these accounts.
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+        File.WriteAllText(Store, """{"alpha":{"MaxParallelism":9}}""");
+        RestoreDeploy("alpha", """{"deployClass":"K1","holdAutomatic":true,"changes":[]}""");
+        var folder = Path.Combine(_root, "deployments", "projects");
+        var mode = File.GetUnixFileMode(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.None);
+        try
+        {
+            var settings = Open();
+            Assert.Equal(9, settings.Get("alpha").MaxParallelism);
+            foreach (var project in new[] { "alpha", "not-in-the-settings-file" })
+            {
+                Assert.True(settings.Deployment(project).HoldAutomatic);
+                Assert.NotNull(settings.Deployment(project).HoldReason);
+            }
+        }
+        finally { File.SetUnixFileMode(folder, mode); }
+    }
+
+    [Fact]
+    public async Task Http_deploy_settings_name_the_reason_of_an_unreadable_file()
+    {
+        File.WriteAllText(Store, """{"alpha":{"MaxParallelism":9}}""");
+        RestoreDeploy("alpha", "{");
+        await using var host = Host();
+        var owner = host.Services.GetRequiredService<AccessSecurityStore>().Bootstrap(new BootstrapRequest("first.owner", Password, null));
+        using var client = Client(host, owner.SessionToken, owner.CsrfToken);
+        var read = await client.GetFromJsonAsync<JsonElement>("/api/projects/alpha/deploy/settings");
+        Assert.True(read.GetProperty("holdAutomatic").GetBoolean());
+        Assert.Contains("could not be read", read.GetProperty("holdReason").GetString());
+    }
+
     private void RestoreDeploy(string project, string json)
     {
         var directory = Directory.CreateDirectory(Path.Combine(_root, "deployments", "projects", project));
