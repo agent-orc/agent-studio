@@ -293,7 +293,7 @@ test.describe('Workspace settings home (Dach)', () => {
       ['/workspace/settings/first-run', '#/installation/setup', 'installation', 'Installation', 'workspace-first-run-overlay'],
       ['/workspace/settings/prompts', '#/instructions', 'instructions', 'Instructions', 'prompt-admin-overlay'],
       ['/workspace/prompts', '#/instructions', 'instructions', 'Instructions', 'prompt-admin-overlay'],
-      ['/settings', '#/workspace/settings', 'settings', 'Workspace settings', 'workspace-settings-models-panel'],
+      ['/settings', '#/workspace/settings', 'settings', 'Workspace settings', 'settings-overview'],
     ] as const;
     for (const [route, target, item, title, panel] of forwards) {
       await page.goto(`/#${route}`);
@@ -308,11 +308,11 @@ test.describe('Workspace settings home (Dach)', () => {
     await expect.poll(() => new URL(page.url()).hash).toBe('#/users');
   });
 
-  test('deep-link #/workspace/settings opens the Models and CLIs landing', async ({ page }) => {
+  test('deep-link #/workspace/settings opens the project overview', async ({ page }) => {
     await page.goto('/#/workspace/settings');
     await page.waitForLoadState('domcontentloaded');
     await expect(settingsHome(page)).toBeVisible({ timeout: 5_000 });
-    await expect(page.getByTestId('workspace-settings-models-panel')).toBeVisible();
+    await expect(page.getByTestId('settings-overview')).toBeVisible();
   });
 
   test('CLI-management deep-link opens the consolidated Settings section', async ({ page }) => {

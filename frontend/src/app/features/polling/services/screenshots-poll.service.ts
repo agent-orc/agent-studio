@@ -22,6 +22,17 @@ export class ScreenshotsPollService extends TaskBackgroundPoller<TaskScreenshots
     equal: (a, b) => JSON.stringify(a) === JSON.stringify(b),
   });
   readonly loadError = signal(false);
+  readonly count = signal<number | undefined>(undefined);
+  private countedKey: string | null = null;
+
+  /** Preserve a known count across tab switches, never across cards. */
+  override prepareTask(key: string | null): void {
+    super.prepareTask(key);
+    if (this.countedKey === key) return;
+    this.countedKey = key;
+    this.count.set(undefined);
+  }
+
 
   protected fetch(jobId: string, watchPath: string): Observable<TaskScreenshotsResponse | null> {
     return this.jobService.getJobScreenshots(jobId, watchPath);
@@ -30,6 +41,7 @@ export class ScreenshotsPollService extends TaskBackgroundPoller<TaskScreenshots
   protected applyResponse(res: TaskScreenshotsResponse | null): void {
     this.loadError.set(false);
     this.screenshots.set(res?.screenshots ?? []);
+    this.count.set(res?.screenshots?.length);
   }
 
   protected override onError(): void { this.loadError.set(true); }

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -117,6 +118,42 @@ public sealed class TaskMoveFollowUpPolicyTests : IDisposable
     }
 
     [Fact]
+    public async Task Restart_after_a_clock_rollback_keeps_pending_moves_ahead_of_new_ones()
+    {
+        var first = Queue(new FakeTimeProvider(Anchor.AtUtc));
+        Assert.True(first.TryEnqueue(FollowUp(anchor: Anchor) with { Id = "first" }));
+        var restarted = Queue(new FakeTimeProvider(Anchor.AtUtc.AddMinutes(-1)));
+        Assert.True(restarted.TryEnqueue(FollowUp(anchor: Anchor) with { Id = "second" }));
+        var handler = new CountingHandler(done: true);
+
+        Assert.Null(await Worker(restarted, handler).RunPendingAsync(CancellationToken.None));
+
+        Assert.Equal(["first", "second"], handler.Ids);
+        Assert.Empty(restarted.Pending());
+    }
+
+    [Fact]
+    public async Task A_busy_follow_up_retries_before_later_moves_run()
+    {
+        var queue = Queue();
+        Assert.True(queue.TryEnqueue(FollowUp(anchor: Anchor) with { Id = "first" }));
+        Assert.True(queue.TryEnqueue(FollowUp(anchor: Anchor) with { Id = "second" }));
+        var handler = new CountingHandler(done: true);
+        var worker = Worker(queue, handler);
+
+        using (File.Open(queue.Pending()[0], FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal(TaskMoveFollowUpPolicy.FirstRetry, await worker.RunPendingAsync(CancellationToken.None));
+            Assert.Empty(handler.Ids);
+            Assert.Equal(2, queue.Pending().Count);
+        }
+
+        Assert.Null(await worker.RunPendingAsync(CancellationToken.None));
+        Assert.Equal(["first", "second"], handler.Ids);
+        Assert.Empty(queue.Pending());
+    }
+
+    [Fact]
     public async Task Done_follow_ups_are_deleted_in_order()
     {
         var queue = Queue();
@@ -130,11 +167,11 @@ public sealed class TaskMoveFollowUpPolicyTests : IDisposable
         Assert.Empty(queue.Pending());
     }
 
-    private TaskMoveFollowUpQueue Queue()
+    private TaskMoveFollowUpQueue Queue(TimeProvider? time = null)
         => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["TaskRepository"] = _root,
-        }).Build(), NullLogger<TaskMoveFollowUpQueue>.Instance);
+        }).Build(), NullLogger<TaskMoveFollowUpQueue>.Instance, time);
 
     // RunPendingAsync uses neither the scanner nor the handler's services.
     private static TaskMoveFollowUpWorker Worker(TaskMoveFollowUpQueue queue, TaskMoveFollowUpHandler handler)

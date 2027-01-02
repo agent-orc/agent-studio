@@ -101,6 +101,24 @@ describe('ProjectOverviewDashboardComponent', () => {
     http.verify();
   });
 
+  it('keeps usage and the empty planning list available when repository inventory fails', async () => {
+    await TestBed.configureTestingModule({
+      imports: [ProjectOverviewDashboardComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ProjectOverviewDashboardComponent);
+    fixture.componentRef.setInput('projectName', 'Demo Project');
+    fixture.detectChanges();
+    flushEmpty(TestBed.inject(HttpTestingController), true);
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.textContent).toContain('No active planning tasks.');
+    expect(host.textContent).toContain('No managed branches with remote tracking data.');
+    expect(host.textContent).toContain('Some dashboard sources are temporarily unavailable.');
+    expect(host.querySelector('[data-testid="project-overview-tokens-24h"]')?.textContent).toContain('124K');
+    expect(fixture.componentInstance.loading()).toBe(false);
+  });
+
   it('routes compact blocks to their existing detail rails', async () => {
     await TestBed.configureTestingModule({
       imports: [ProjectOverviewDashboardComponent],
@@ -240,7 +258,7 @@ function snapshot() {
   };
 }
 
-function flushEmpty(http: HttpTestingController): void {
+function flushEmpty(http: HttpTestingController, inventoryFailed = false): void {
   http.expectOne('/api/projects/Demo%20Project/throughput').flush(throughput());
   http.expectOne('/api/projects/Demo%20Project/token-usage/summary').flush(tokenSummary());
   http.match(request => request.url === '/api/projects/Demo%20Project/token-usage/reviews')
@@ -251,7 +269,9 @@ function flushEmpty(http: HttpTestingController): void {
   });
   http.expectOne('/api/projects/Demo%20Project/wiki/pulse?feedLimit=6').flush({ ...wikiPulse(), feed: { available: true, reason: null, items: [] } });
   http.expectOne('/api/projects/Demo%20Project/snapshot').flush(snapshot());
-  http.expectOne(request => request.url === '/api/git/inventory' && request.params.get('project') === 'Demo Project').flush(gitInventory());
+  const inventory = http.expectOne(request => request.url === '/api/git/inventory' && request.params.get('project') === 'Demo Project');
+  if (inventoryFailed) inventory.flush(null, { status: 503, statusText: 'Unavailable' });
+  else inventory.flush(gitInventory());
   http.expectOne('/api/projects/Demo%20Project/visual-evidence').flush({
     project: 'Demo Project', capturedAt: '2026-07-11T12:00:00Z', unseenCount: 0, items: [],
   });

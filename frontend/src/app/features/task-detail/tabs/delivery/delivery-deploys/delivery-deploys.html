@@ -1,0 +1,28 @@
+<section class="delivery-panel" aria-labelledby="delivery-deploys-title" data-testid="delivery-deploys">
+  <header class="delivery-panel__head"><h2 class="delivery-panel__title" id="delivery-deploys-title">Deploys</h2></header>
+  <div class="scroll" tabindex="0" role="group" aria-labelledby="delivery-deploys-title">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">Deploy</th><th scope="col">Live since</th><th scope="col" class="count" colspan="2">Cards in it</th>
+          <th scope="col">Full check</th><th scope="col" class="number">Switch</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of rows(); track row.id) {
+          <tr data-testid="delivery-deploy" [class.marked]="row.mark">
+            <th scope="row"><span class="name">{{ row.name }}</span>@if (row.mark) { <span class="mark">{{ row.mark }}</span> }</th>
+            <td class="time">{{ row.live }}</td>
+            <td class="number">{{ row.cards ?? missing }}</td>
+            <td class="bar-cell" aria-hidden="true"><span class="bar" [style.width.%]="row.share"></span></td>
+            <td>
+              @if (row.check; as check) { <app-status-indicator [tone]="checks[check].tone" [label]="checks[check].label" [compact]="true" testId="delivery-deploy-check" /> }
+              @else { {{ missing }} }
+            </td>
+            <td class="number">{{ row.switch }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</section>

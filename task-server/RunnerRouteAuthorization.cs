@@ -54,7 +54,7 @@ public static class RunnerRouteAuthorization
             case RunnerRouteFamily.LeasedCard:
             {
                 var (access, _) = context.Request.RouteValues.ContainsKey("taskKey")
-                    ? await store.RunnerCardKeyAccessAsync(runnerId, Route("taskKey"), ct)
+                    ? await store.RunnerCardKeyAccessAsync(runnerId, Route("taskKey"), Route("fileName"), ct)
                     : await store.RunnerCardAccessAsync(runnerId, Route("projectId"), Route("taskIdentity"), ct);
                 if (access is RunnerCardAccess.Missing or RunnerCardAccess.Leased) return null;
                 // Salvage retention asks whether a card it once ran is finished;

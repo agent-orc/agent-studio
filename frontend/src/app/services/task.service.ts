@@ -1,3 +1,4 @@
+import type { CardDelivery } from '../models/card-delivery.model';
 import { AuthSessionState } from './auth.service';
 import { ProjectSettingsReads } from './project-settings-reads.service';
 import { projectRegistryIdentity, type TaskServerProjectRegistryEntry } from '../models/project-registry';
@@ -7,6 +8,7 @@ import { Subject, catchError, finalize, forkJoin, map, of, switchMap, take, tap,
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
 import { ReadStatus } from '../utils/first-load';
 import { sortLaneLikeBoard } from './lane-sort.util';
+import type { ShortBriefResponse } from '../models/short-brief';
 import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
 import type {
   ArchivedTasksResponse,
@@ -235,6 +237,14 @@ export interface IntegrationRetryResponse {
 
 type LaneKey = keyof GroupedJobs;
 
+interface OptimisticMove {
+  fromLane: LaneKey;
+  toLane: LaneKey;
+  original: TaskInfo;
+  index: number;
+  movedCard: TaskInfo;
+}
+
 /**
  * A per-task change for resource caches. Row events (`upserted`, a pushed
  * `deleted`, `snapshot`) are published after the board store has applied
@@ -354,6 +364,24 @@ export function restoreBoardCardDefaults(job: TaskInfo): void {
  * the `watchPath` query as before (`StudioV1LegacyRouteAlias`).
  */
 export const UNSCOPED_TASK_PROJECT = '-';
+
+export type TeamQuestionCommand =
+  | { text: string; navigationContext?: import('../features/orchestrator').ChatNavigationContext | null }
+  | { questionId: string; askInstanceId: string }
+  | { questionId: string; stop: true };
+
+export interface TeamQuestion {
+  id: string;
+  text: string;
+  running: boolean;
+  answers: {
+    member?: { instanceId: string; name: string; role: string; portraitUrl?: string | null } | null;
+    status: 'waiting' | 'running' | 'completed' | 'failed' | 'stopped' | 'skipped';
+    reason?: string | null;
+    text?: string | null;
+    mark?: OrchestratorChatTurn['mark'];
+  }[];
+}
 
 /**
  * Turn an orchestrator context key (`project:<PROJ>` or `task:<PROJ>/<KEY>`,
@@ -938,7 +966,7 @@ export class TaskService {
     watchPath: string,
     targetState: string,
     insertAt?: number,
-  ): { fromLane: LaneKey; before: TaskInfo[]; toLane: LaneKey; toBefore: TaskInfo[] } | null {
+  ): OptimisticMove | null {
     const toLane = STATE_TO_LANE[targetState];
     if (!toLane) return null;
     const current = this.grouped();
@@ -976,7 +1004,7 @@ export class TaskService {
     this.grouped.set(next);
     this.mutationVersion++;
     this.pendingGroupedSuppressUntil = Date.now() + TaskService.OPTIMISTIC_GRACE_MS;
-    return { fromLane, before: fromBefore, toLane, toBefore };
+    return { fromLane, toLane, original: moving, index: fromBefore.indexOf(moving), movedCard };
   }
 
   /** Roll back a failed optimistic reorder to the captured snapshot. */
@@ -989,18 +1017,14 @@ export class TaskService {
     this.pendingGroupedSuppressUntil = 0;
   }
 
-  /** Roll back a failed optimistic cross-lane move. */
-  revertOptimisticMove(snapshot: {
-    fromLane: LaneKey;
-    before: TaskInfo[];
-    toLane: LaneKey;
-    toBefore: TaskInfo[];
-  }): void {
+  /** Undo only this move. A push or a later move may have replaced the card. */
+  revertOptimisticMove(snapshot: OptimisticMove): void {
+    const { fromLane, toLane, original, index, movedCard } = snapshot;
     const current = this.grouped();
-    const next: GroupedJobs = { ...current };
-    next[snapshot.fromLane] = snapshot.before;
-    if (snapshot.toLane !== snapshot.fromLane) next[snapshot.toLane] = snapshot.toBefore;
-    this.grouped.set(next);
+    if (!current[toLane].includes(movedCard)) return;
+    const source = [...current[fromLane]];
+    source.splice(index, 0, original);
+    this.grouped.set({ ...current, [fromLane]: source, [toLane]: current[toLane].filter(card => card !== movedCard) });
     this.mutationVersion++;
     this.pendingGroupedSuppressUntil = 0;
   }
@@ -1102,15 +1126,41 @@ export class TaskService {
    * The card's Developer skill receipts (AGT-5262), outside the generation-bound
    * resource set: receipts only grow, so the read is not tied to a painted core.
    */
-  getSkillReceipts(jobId: string, project: string, attempt = 0): Observable<TaskSkillsData> {
+  getSkillReceipts(jobId: string, project: string): Observable<TaskSkillsData> {
+    return this.readCardDetail<TaskSkillsData>(jobId, project, 'skills');
+  }
+
+  /** Where the card's change is, how it got there and with which deploy it goes live (AGT-5864). */
+  getCardDelivery(jobId: string, project: string): Observable<CardDelivery> {
+    return this.readCardDetail<CardDelivery>(jobId, project, 'delivery');
+  }
+
+  /** One `/details/*` read without a generation; a warming index is asked again for a while. */
+  private readCardDetail<T>(jobId: string, project: string, resource: string, attempt = 0): Observable<T> {
     const params = new HttpParams().set('project', project);
-    return this.http.get<{ data: TaskSkillsData }>(
-      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/skills`, { params, observe: 'response' },
+    return this.http.get<{ data: T }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/${resource}`, { params, observe: 'response' },
     ).pipe(switchMap(response => response.status === 202
       ? attempt < 20
-        ? timer(100 + 50 * attempt).pipe(switchMap(() => this.getSkillReceipts(jobId, project, attempt + 1)))
+        ? timer(100 + 50 * attempt).pipe(switchMap(() => this.readCardDetail<T>(jobId, project, resource, attempt + 1)))
         : throwError(() => new Error('Task still warming'))
       : [response.body!.data]));
+  }
+
+  /** The short form of the card's brief (AGT-5865). */
+  getShortBrief(task: TaskInfo): Observable<ShortBriefResponse> {
+    return this.http.get<ShortBriefResponse>(...this.shortBriefAddress(task));
+  }
+
+  /** Asks for the missing short brief of a finished card. Repeated requests share one model call. */
+  requestShortBrief(task: TaskInfo): Observable<ShortBriefResponse> {
+    const [url, options] = this.shortBriefAddress(task);
+    return this.http.post<ShortBriefResponse>(url, null, options);
+  }
+
+  private shortBriefAddress(task: TaskInfo): [string, { params: HttpParams }] {
+    return [`${this.baseUrl}/tasks/${encodeURIComponent(task.id)}/short-brief`,
+      { params: new HttpParams().set('watchPath', task.watchPath) }];
   }
 
   findCommitOwner(sha: string) {
@@ -3632,6 +3682,11 @@ export class TaskService {
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns/${encodeURIComponent(turnId)}/stop`,
       {},
     );
+  }
+
+  morningTeamQuestion(chat: string, command?: TeamQuestionCommand) {
+    const url = `${this.baseUrl}/runner/${orchestratorContextChatSegment(chat)}/orchestrator-chat/team-question`;
+    return command ? this.http.post<{ question: TeamQuestion }>(url, command) : this.http.get<{ question: TeamQuestion | null }>(url);
   }
 
   /** Queued follow-ups of a context, oldest first, and its running turn (CH-6). */

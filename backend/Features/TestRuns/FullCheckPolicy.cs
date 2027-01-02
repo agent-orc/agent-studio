@@ -115,8 +115,10 @@ internal static class FullCheckPolicy
             foreach (var item in rows)
             {
                 var key = (report.Suite, item.ClassName, item.Name);
-                // Keep the first failure even when a later attempt passed.
-                if (!cases.TryGetValue(key, out var prior) || prior.Outcome != "failed") cases[key] = item;
+                // Preserve the first failure and never let a skipped shard erase an execution.
+                if (cases.TryGetValue(key, out var prior) && (prior.Outcome == "failed" || item.Outcome == "skipped"))
+                    continue;
+                cases[key] = item;
             }
         }
         var groups = cases.ToLookup(pair => pair.Key.Suite, pair => pair.Value);

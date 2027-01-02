@@ -1384,7 +1384,7 @@ public sealed class V1ReviewPlaneDiagnosticsOwnHostTests : V1ReviewPlaneDiagnost
     }
 
     private WebApplicationFactory<Program> BuildFactory() =>
-        new TestHostFactory()
+        new TestHostFactory { SharedStateRoot = Path.Combine(_workspace, "state") }
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");

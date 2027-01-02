@@ -967,7 +967,7 @@ public sealed class WorkloadIdentityEndpointTests : IDisposable
         string? installationId = "fixture", string? auditPath = null, string? publicationDirectory = null,
         ProbeTarget? probe = null, bool local = false, Dictionary<string, string?>? ssh = null,
         Dictionary<string, string?>? extra = null)
-        => new TestHostFactory().WithWebHostBuilder(builder =>
+        => new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

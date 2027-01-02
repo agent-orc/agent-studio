@@ -166,6 +166,34 @@ Git ancestry, so moving or completing a card cannot rewrite test evidence.
 Normal writers use `POST /api/projects/{project}/test-runs` and
 `PUT /api/projects/{project}/test-runs/{runId}`.
 
+### Tool-use evidence and findings
+
+The installation state tree holds `tool-use-digest/yyyy-MM-dd.jsonl` and
+`tool-use-findings/<workspace-id>.json` side by side. Digest version 2 adds
+`checksByFamily`, `failedChecksByFamily` and `checkSecondsByFamily`. Older rows
+still load and the run-time backfill can rebuild their family counts.
+The finding file is an atomically replaced array keyed by project scope and
+finding ID. A missing file starts an empty ledger. A malformed file stops
+the update. The ledger contains identifiers, timestamps and numerical
+measurements only. In `earlierFixes`, a fix with state `missing-baseline` has
+null `before` and `after`. Existing measured comparisons retain both values.
+See [Finding publication and measurement](../domains/runner.md#tool-use-evidence-and-reads).
+
+### Tool-use outlier events
+
+The installation's `tool-use-digest/outliers/` directory holds the UTC
+deployment instant in `deployed.json` and daily `yyyy-MM-dd.json` arrays of
+[`tool-use.outlier` events](../domains/runner.md#tool-use-outlier-alarms).
+Each event identifies the project by watch path, which Studio resolves to a
+permitted project id before admission. `pending.json` holds the evaluation
+time and digest until evaluation completes. If a day file stays unwritable,
+the next intent also carries the unpublished events in `deferred`, preserving
+their original measurements. Older intents without this field have an empty
+backlog. Recovery verifies the digest append and checks the evaluation
+reference on both UTC days in the rolling window before publication. The separate
+UTC day files of digests keep their original format. Existing installations
+start calibration at the first startup of the upgraded store.
+
 ### Full check history (AGT-5667)
 
 Studio keeps `<local state>/agentstudio/instances/<installation>/full-checks/history.sqlite`
@@ -332,6 +360,103 @@ evidence and is never overwritten. Related `task.json.integrationRecords[]`
 rows are append-only and use stable versioned ids, so an interrupted or repeated
 sweep cannot duplicate card bookkeeping.
 
+### Code quality measurement (AGT-5781)
+
+Studio keeps one JSON file per measurement at
+`<local state>/agentstudio/instances/<installation>/code-quality/<project>/<commit>.json`
+beside the full check history, using the same `BatchGateStorageRoot.ForInstance`
+installation key. A sibling `latest.json` pointer file in the same project
+directory names the current commit so `latest`, `files`, `dependencies` and
+`findings` answer without listing the directory or touching Git. Writes go
+through `DurableFile`, the atomic temp-file-and-rename helper used by every
+other durable state writer. A retention sweep runs at most once a day, deletes
+measurement files older than 365 days and never deletes the file the pointer
+names. Posting the same commit a second time keeps the first record; the
+pointer does not move and no second file is written.
+
+The record contains `project`, `recordedAtUtc` and `measurement`. New records
+also store `fileCount` beside the measurement. Summary reads skip the file
+table and use this count. Older records supply the count through their files.
+The [measurement schema](../../app/schemas/code-quality-measurement.schema.json)
+accepts versions 1 and 2. Version 2 adds the current and base feature graphs.
+Version 1 keeps the original rings and cuts. Studio reconstructs current links
+from stored product files and their `uses` lists. The base graph is unavailable
+in version 1. Reading or replaying a record requires no migration.
+
+The sibling `pending` file holds the reserved commit and UTC start time.
+If publication stops after the commit record is written, the next save,
+due check or retention sweep publishes the original record and clears the
+marker. Retention protects both `latest.json` and its target.
+
+The runner measures a commit after a finished full check of develop completes
+on the check's own host, under `nice`, never inside the Studio server process.
+`GET /api/runner/code-quality/projects/{project}/next?tipCommit={sha}` tells
+the runner whether to measure: it answers due only when the tip commit has no
+record yet and the project's latest measurement, if any, is at least 12
+hours old; older trend states and a missing base never count against this
+limit. The base commit is the last successful production deployment, or the
+deployment before it when the measured commit is itself that deployment;
+without any successful deployment the base is null, statuses read unchanged
+and findings have both flags set to false. `POST /api/runner/code-quality/projects/{project}/measurements`
+accepts the measurement body from an enrolled host bound to that project,
+validates commit shapes and file and finding counts and path safety before
+writing. Each trend point accepts a missing or null `commit` for older measurements.
+A supplied commit must contain 40 hexadecimal digits. A malformed commit
+or null point returns 400 before the server stores a record. Validation includes linked files, test references and both paths
+of each changed-together pair. The server returns 204 on a new record or
+200 `{"replay":true}` when the commit was already stored. The due check atomically reserves one tip per
+project. An unfinished reservation expires after 12 hours. A conflicting
+upload returns 409 during the reservation or within 12 hours of a save.
+A runner not bound to the named project is
+refused with 403. Both routes require `RunnerService`.
+
+#### Scheduled coverage
+
+The enrolled host uses `/api/runner/code-quality/projects/{project}/coverage`
+with its service credential. Both operations require `RunnerService` and an
+enrolled principal bound to the resolved project. Studio returns 403 for a
+missing or mismatched principal after authentication, 404 for an unknown
+project and 400 for invalid input. The GET requires `runner.claim` and POST
+requires `runner.completion`.
+
+- `GET ?tipCommit={sha}` accepts a full 40-digit Git SHA and returns
+  `baseCommit` and `baseLabel` using the production deployment rule above.
+  Both are null without a deploy. This lookup reserves no measurement.
+- `POST` takes `commit`, `measuredAtUtc`, `baseCommit`, `baseLabel`,
+  `incompleteSuites` (empty for a complete run) and `files`. The optional
+  `scheduledSuites` lists the project's release suite IDs in run order,
+  including incomplete suites. Both lists accept up to 1,000 nonblank IDs of
+  up to 256 characters each. Invalid lists or an incomplete ID outside a
+  supplied schedule return 400. Older runners may omit the schedule or send
+  null. Each product file
+  supplies its unique repository-relative `path`, `part`, `feature`, 60-day
+  `repairs`, `isNew` and nullable `counts`. Counts give `covered` and `total`
+  for `lines`, `branches`, `methods` and, with a base, `changedLines`.
+  Missing evidence gives null counts. Studio validates paths, counts and
+  commit shapes and returns 204 after publishing the snapshot. The sibling
+  `coverage/<UTC ticks>-<commit>.json` file is written atomically. Replaying a
+  run preserves the first payload. A later attempt has its own timestamp.
+  The daily measurement sweep also removes coverage older than 365 days and
+  keeps the newest run. Existing measurement files need no migration.
+
+#### Code quality reads
+
+Read GET operations use `ProjectRead` under
+`/api/projects/{project}/code-quality`.
+
+| Relative GET path | Result |
+| --- | --- |
+| `/latest` | Returns the schema version, commit, base commit and label, repository state, run info, per-part metrics, changed-together pairs, points-to-trouble scores, commit history summary, trend, file count, `rings` and `baseRings` with `linksToCut`. `findingCount` counts current findings. Each entry of `findingCounts` gives `rule`, `current` (including new), `new` and `fixed`. A supported measurement without a production deploy returns 200 with `measured:true`, null `baseCommit` and `baseLabel`, empty `baseRings` and zero new and fixed counts. A known project with no measurement or no supported code returns 200 with `measured:false` and a `reason`. |
+| `/files` | Column-based and paged: one array per column (`path`, `part`, `feature`, `isTestFile`, `lines`, `branches`, `longestMethodLines`, `mostBranchesInMethod`, `deepestNesting`, `duplicateLines`, `changes`, `repairs`, `status`, `uses` (target paths per source file), `usedByCount` (incoming files), `directTestCount` (test files naming the file)) instead of one object per file, so repeated part and feature names compress well and a reader only pays for the columns it asks for. |
+| `/coverage` | Returns `measured`, `state` (unmeasured, complete or incomplete), `measurementCommit`, `recordedAtUtc`, `coverageCommit`, `measuredAtUtc`, `baseCommit`, `baseLabel`, `scheduledSuites` (the measured run's ordered suite IDs, empty for snapshots without a schedule), `incompleteSuites`, `summary`, `parts`, `changedFiles` with open lines, `openBranchesByFeature` and `files`. Returns 200 with a null summary and empty lists before the first upload. |
+| `/dependencies` | Returns the commit, base commit and label, `rings`, `baseRings`, and the full directed graph in `features` and `links`. Each node has `part` and `feature`. Each link names the source `part` and `fromFeature`, the target `toPart` and `toFeature`, and the number of distinct importing product files in `fileCount`. `baseFeatures` and `baseLinks` use the same format. They are null when no base graph is available. Empty arrays describe a measured graph with no nodes or links. |
+| `/findings?state=new\|fixed\|all` | Paged rule findings and the measured `commit`. Earlier responses omit this field. A reader comparing pages against `/latest` must discard the result and reload when commits differ. The rule names are `too-complex`, `file-too-long`, `no-direct-test`. `state` defaults to `all`; `new` and `fixed` compare against the base. |
+
+`/files` and `/findings` use the same `page`/`pageSize` convention as test history
+(`page=1&pageSize=50` default, page 1 to 10,000,000, size 1 to 200). None of
+these reads starts a Git process; a failed or aborted measurement never
+changes the result of the full check it followed.
+
 ### Morning rounds (AGT-5543)
 
 `<TaskRepository>/.metadata/morning-rounds/<workspace id>/<project id>/<yyyy-MM-dd>.json`
@@ -443,10 +568,12 @@ waits for a run that a person started.
 The session of a member is a team member session with the wake cause
 `round.daily` or `round.manual`. The chief of staff starts when the others are
 finished, at the latest 20 minutes after them. A session that no host takes
-within 20 minutes of its start time ends with the reason `no-host`. All runs of
-one project and local day share 120,000 tokens; a session beyond them ends with
-`over-limit`. The sessions use the token pool of the workspace, but neither the
-weekly tokens nor the weekly sessions of their member.
+within 20 minutes of its start time ends with the reason `no-host`. The morning round uses the weekly token
+budget of each member across all projects. Texts, objections and the second look
+charge the workspace pool and the member's tokens from the same receipt. They
+consume no weekly session slots. Before starting a scheduled text Studio checks
+for 13,500 tokens. A member with fewer tokens is absent with reason
+`weekly-budget-used-up` ("Weekly budget used up"). The others continue.
 
 Studio reads the grounds inside the backend and gives every fact an id. The
 instructions come from two skills, `morning-round` and the one of the role:
@@ -477,24 +604,48 @@ proof. The round then stores one of these states:
 |---|---|
 | `raised` | A text of the day has an objection |
 | `none` | All members answered, or the second look did, and nobody objects |
-| `skipped` | Nobody was asked. `reason` is `over-limit`, `round-time-over` or `round-switched-off` |
+| `skipped` | Nobody was asked. `reason` is `round-time-over` or `round-switched-off`. Older runs can also carry `over-limit` |
 | `failed` | Nobody objected, but a member could not answer. `reason` is the one of the last failed session |
 
-The sessions count in the 120,000 tokens of the day with 3,500 expected tokens
-each. When they do not all fit, none starts. No session starts later than 34
+Each objection and the second look need 3,500 remaining weekly tokens at
+admission. Studio checks each author independently. No session starts later than 34
 minutes after the start of the run, so a round of 07:00 is ready by 07:40. The run
 stays open until then. A run without the chief of staff, or a day with a single
 text, asks nobody. A new text of a member ends the objections to its old one. A
 member keeps its own objection until it is asked again.
+
+#### Weekly balances and confirmation (AGT-5774)
+
+`memberBudgets` lists `{instanceId, roleId, tokensLeft}` for each staffed member in
+settings and each selected member in a plan. The balance uses the member's saved weekly
+allowance minus this week's usage, floored at zero. The plan's `tokensLeft`
+sums those balances. In a plan and an `over-limit` response, each selected member's
+`memberBudgets` entry also includes `estimatedTokens`. A report needs 13,500 tokens.
+When the chief of staff participates and at least two members would have reports
+today, each selected author needs another 3,500 for a possible objection. A report
+already on file from another current member counts. When objections are possible,
+the selected quality lead also needs 3,500 for a second look if nobody objects,
+for a total of 20,500. The plan's `estimatedTokens` sums the individual estimates.
+`requiresConfirmation` is true if any individual balance falls short, even when
+the sum covers the run. These
+fields replace `tokenLimit` and `tokensUsedToday` in clients that displayed them.
+
+The week starts on Monday at 00:00 UTC. A manual start rechecks the balances.
+A shortfall returns 409 before storing a run. The Owner can confirm once with
+`allowOverLimit: true`, using
+`scope: "members"` and the returned `instanceIds` to keep the selection fixed.
+The saved run and its session keys carry that approval through retries. A
+scheduled run always checks each balance. Actual usage counts even after
+confirmation, and workspace admission checks still apply.
 
 The routes below need the Owner role (`workspace.administer`). An unknown
 project answers 404 `not-found` and an unreadable file 500 `round-unreadable`.
 
 | Route under `/api/projects/{projectName}/morning-round` | Answer |
 |---|---|
-| `GET /settings` | `{enabled, days, start, tokenLimit, tokensUsedToday, nextRunUtc}` |
+| `GET /settings` | `{enabled, days, start, memberBudgets, nextRunUtc}` |
 | `PUT /settings` with `{enabled, days, start}` | The settings as above; 400 `invalid-settings` when a field is missing or unknown. Switching off ends the sessions that have not started with `round-switched-off` |
-| `POST /runs/plan` with `{scope, instanceIds?}` | `{instanceIds, estimatedTokens, tokensLeft}`; it starts nothing. With the chief of staff the estimate includes the objections |
+| `POST /runs/plan` with `{scope, instanceIds?}` | `{instanceIds, estimatedTokens, tokensLeft, memberBudgets, requiresConfirmation}`; it starts nothing. The estimate includes possible objections as described under weekly balances |
 | `POST /runs` with `{scope, instanceIds?, allowOverLimit?}` | 202 `{runId}` |
 | `GET /runs?limit=20` | The runs, newest first; `limit` is 1 to 100. `tokens` counts all sessions. `objectionSessions` lists those after the texts like `members`, with `step` (`objection` or `proof`) and the state `waiting`, `running`, `objected`, `none` or `failed`; `objections` is their result. Both are absent in a run that asked nobody |
 | `GET /skills` | The seven skills, the shared one first. `changedAtUtc` and `changedBy` are null when Studio has no Git history of the file |
@@ -502,7 +653,7 @@ project answers 404 `not-found` and an unreadable file 500 `round-unreadable`.
 `scope` is `all`, `members` with `instanceIds`, or `changed`: the members with a
 fact that is new, gone or has another value than in their last text, and the
 chief of staff when another member is among them. `POST /runs` refuses with 409
-`over-limit` (with `estimatedTokens` and `tokensLeft`), `run-active` (with
+`over-limit` (with the current plan), `run-active` (with
 `runId`), `switched-off` or `nothing-to-run`. Both `POST` routes answer 400
 `invalid-scope` or `unknown-member`, and 503 `studio-starting` while the cards
 are not loaded after a start.
@@ -909,6 +1060,25 @@ review prompt inventories. `GET /api/tasks/{id}/runs` projects the authoritative
 current epoch plus the operator-requeue timeline boundaries as
 `reviewAttemptEpoch` and newest-first `reviewAttemptCycles`; the Task Detail Runs
 modal renders that projection beside the CLI run history.
+
+### Coding session route evidence
+
+The coding claim saves the optional `routeOrigin` on the attempt authority's
+run record in the same write as the fence and `admittedRoute`. Its `cardRoute`
+captures the card's `cliType`, `model` and `thinkingLevel` at admission.
+`isFallback` records whether this launch used a replacement. The start event in
+`logs/session-events.jsonl` carries the same fields for local and remote runs.
+
+The remote completion handler validates the task and attempt identifiers,
+then copies the server's admission evidence into the corresponding
+`session-continuation-ledger.jsonl` row. It ignores any worker-supplied origin.
+Studio publishes the complete row by atomic replacement before acknowledging
+completion. A storage failure returns HTTP 503. Repeating the fenced completion
+with the same key publishes a missing row or keeps the row already saved for
+the attempt. Local launches read the captured session event. Missing
+`routeOrigin` keeps the legacy session eligible for routing. The next round
+uses the live card, including later edits.
+See [coding route precedence](../domains/runner.md#coding-route-precedence).
 
 When the selected coding route differs from the card at launch, the start
 event in `logs/session-events.jsonl` records `routeChange`. The same optional

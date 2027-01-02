@@ -18,6 +18,7 @@
 //                       transport assertions (prompt on stdin vs. argv, size)
 //   FAKE_CLI_NO_STDIN   set to 1 to skip reading stdin (fixtures that model an
 //                       argv-transport CLI)
+//   FAKE_CLI_HOLD_OPEN  set to 1 to require the runner to stop the CLI after replay
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -117,4 +118,9 @@ for (const step of steps) {
   await write(step.stream, step.text);
 }
 
-process.exit(exitCode);
+if (process.env.FAKE_CLI_HOLD_OPEN === '1') {
+  // Keep the event loop referenced indefinitely, even after stdin closes.
+  setInterval(() => {}, 60_000);
+} else {
+  process.exit(exitCode);
+}

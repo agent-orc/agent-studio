@@ -190,6 +190,22 @@ public sealed class AiOperatorDecisionTests : IDisposable
             DeliveryChain: new DeliveryChainOperatorFacts(state, integrating, integrated, fatal, stale, limit))).Effect);
 
     [Theory]
+    [InlineData(false, false, false, AiOperatorEffects.ReturnToAutoReview, DeliveryChainReasons.VerdictStale)]
+    [InlineData(false, false, true, AiOperatorEffects.None, DeliveryChainReasons.StaleVerdictReturnLimit)]
+    [InlineData(true, false, true, AiOperatorEffects.None, DeliveryChainReasons.StaleVerdictReturnLimit)]
+    [InlineData(false, true, true, AiOperatorEffects.Escalate, DeliveryChainReasons.IntegrationFailed)]
+    public void Delivery_chain_holds_recorded_integrations_over_the_return_limit(bool integrated,
+        bool fatal, bool limit, string effect, string reason)
+    {
+        var decision = AiOperatorDecisionPolicy.Decide(new AiOperatorDecisionPayload(
+            AiOperatorDeciders.DeliveryChain, "delivery:card",
+            DeliveryChain: new DeliveryChainOperatorFacts(TaskStates.HumanReview, false, integrated, fatal,
+                false, false, ReviewVerdictStale: integrated, StaleVerdictReturnLimitReached: limit)));
+
+        Assert.Equal((effect, reason), (decision.Effect, decision.ReasonCode));
+    }
+
+    [Theory]
     [InlineData(false, AiOperatorEffects.None)]
     [InlineData(true, AiOperatorEffects.Escalate)]
     public void Delivery_chain_holds_transport_wait_until_its_outage_bound(bool expired, string effect)

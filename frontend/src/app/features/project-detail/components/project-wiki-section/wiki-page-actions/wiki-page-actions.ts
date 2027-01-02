@@ -20,6 +20,7 @@ import { PageActionBarComponent } from '../../page-action-bar/page-action-bar';
 /** Adapts the open Wiki reader state to the shared page-head action contract. */
 @Component({
   selector: 'app-wiki-page-actions',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   imports: [PageActionBarComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,

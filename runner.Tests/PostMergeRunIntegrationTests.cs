@@ -89,6 +89,124 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Completed_timeout_releases_its_temp_and_preserves_its_verdict()
+    {
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
+        var root = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+        var directory = Path.Combine(root, "t0");
+        var worker = DurableWorker(http, [], afterCheckpoint: _ => throw new InjectedRestart(),
+            executor: (_, _) =>
+            {
+                File.WriteAllText(Path.Combine(directory, "test-output"), "residue");
+                return Task.FromResult((124, true, "deadline reached"));
+            });
+
+        try
+        {
+            await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+            var saved = worker.ReadJournal().Commands[0]!;
+            Assert.True(saved.TimedOut);
+            Assert.Equal(124, saved.ExitCode);
+            Assert.Equal("deadline reached", saved.Output);
+            Assert.False(Directory.Exists(directory));
+        }
+        finally { ReviewAttemptTemp.Remove(root); }
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    [Trait("Category", "MachineBound")]
+    public async Task Deadline_stops_a_real_command_before_removing_its_temp()
+    {
+        PlatformGate.LinuxOnly("the runner confirms process group exit through /proc");
+        const string suite = """echo residue > "$TMPDIR/sample" && touch started && exec sleep 120""";
+        var fixture = DurableFixture(routine: suite, suiteOnly: true);
+        fixture.Journal.Fence = 0;
+        using var http = fixture.Http;
+        var checkout = Path.Combine(_root, "durable");
+        await Git(checkout, "init", "--quiet", "-b", "develop");
+        await Git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--quiet", "--allow-empty", "-m", "suite fixture");
+        var workspace = Path.Combine(checkout, ".post-merge-work", fixture.Journal.Owner);
+        var root = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+        var clock = new FakeTimeProvider(Now);
+        var worker = new PostMergeRunCommand(new("demo", checkout, "http://test/", "develop",
+            "origin", "unused", "window", 1, TimeSpan.Zero, 1, [], false), TextWriter.Null,
+            clock, http, () => new(0, 0));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var watcher = new FileSystemWatcher(checkout, "started");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        watcher.Created += (_, _) => started.TrySetResult();
+        watcher.EnableRaisingEvents = true;
+        var run = worker.ExecuteJournalAsync(fixture.Journal, stop.Token);
+        try
+        {
+            await Task.WhenAny(started.Task, run).WaitAsync(stop.Token);
+            if (run.IsCompleted) await run;
+            var directory = Path.Combine(root, "t0");
+            Assert.True(File.Exists(Path.Combine(directory, "sample")));
+            clock.Advance(PostMergeDeadline.CommandLimit);
+            await Assert.ThrowsAsync<TimeoutException>(() => run);
+            var saved = worker.ReadJournal().Commands[0]!;
+            Assert.True(saved.TimedOut);
+            Assert.Equal(124, saved.ExitCode);
+            Assert.Contains("time limit", saved.Output);
+            Assert.False(Directory.Exists(directory));
+        }
+        finally
+        {
+            stop.Cancel();
+            await ((Task)run).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            ReviewAttemptTemp.Remove(root);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, "passed")]
+    [InlineData(1, "failed")]
+    public async Task Command_temp_is_removed_after_its_log_and_report_are_saved(int exit, string outcome)
+    {
+        var suite = $$"""
+            echo "$TMPDIR" >> command-path
+            mkdir -p "$TMPDIR/ats-0123abcd/state"
+            echo residue > "$TMPDIR/ats-0123abcd/state/sample"
+            test -f "$TMPDIR/ats-0123abcd/state/sample" || exit 2
+            echo suite-output
+            printf '%s' '{"testResults":[{"name":"a.spec.ts","assertionResults":[{"fullName":"renders","status":"{{outcome}}","duration":3}]}]}' > "$AGENT_STUDIO_GATE_VITEST_REPORT"
+            exit {{exit}} # test:ci
+            """;
+        var fixture = DurableFixture(routine: suite, suiteOnly: true);
+        using var http = fixture.Http;
+        var checkout = Path.Combine(_root, "durable");
+        await Git(checkout, "init", "--quiet", "-b", "develop");
+        await Git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--quiet", "--allow-empty", "-m", "suite fixture");
+        var worker = new PostMergeRunCommand(new("demo", checkout, "http://test/", "develop",
+            "origin", "unused", "window", 1, TimeSpan.Zero, 1, [], false), TextWriter.Null,
+            new FixedClock(), http, () => new(0, 0))
+        {
+            AfterCheckpoint = _ => throw new InjectedRestart(),
+        };
+
+        // Stop before run teardown. Only the command cleanup could have removed the folder.
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        var commands = worker.ReadJournal().Commands;
+        var folders = File.ReadAllLines(Path.Combine(checkout, "command-path"));
+        Assert.NotEmpty(commands);
+        Assert.Equal(commands.Count, folders.Length);
+        Assert.All(commands, saved =>
+        {
+            Assert.Equal(exit, saved!.ExitCode);
+            Assert.Contains("suite-output", saved.Output);
+            Assert.Equal(outcome, Assert.Single(saved.Report!.Read()!).Outcome);
+        });
+        Assert.Equal(folders.Length, folders.Distinct().Count());
+        Assert.All(folders, folder => Assert.False(Directory.Exists(folder), folder));
+    }
+
+    [Fact]
     public async Task NightlyRunsFetchedShaEvenWhenOriginAdvancesAfterClaim()
     {
         Directory.CreateDirectory(_root);
@@ -107,7 +225,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             commands:
               prepare: .agent-studio/prepare
               build:
-                - 'test -f "$TMPDIR/prepared"'
+                - 'test -f "$HOME/prepared" && test ! -e "$TMPDIR/scratch"'
               test:
                 - "git rev-parse HEAD > tested.sha"
                 - 'bash .agent-studio/interface test:ci'
@@ -129,7 +247,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             """);
         var prepare = Path.Combine(seed, ".agent-studio", "prepare");
         ExecutableScript.Write(prepare, "#!/bin/sh\nprintf '%s\\n' \"$TEST_ENVELOPE_TEMP\" > prepared-temp\n"
-            + "touch \"$TMPDIR/prepared\"\n");
+            + "touch \"$HOME/prepared\" \"$TMPDIR/scratch\"\n");
         await Git(seed, "add", ".");
         await Git(seed, "commit", "--quiet", "-m", "first");
         await Git(seed, "push", "--quiet", origin, "develop");
@@ -547,14 +665,14 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     }
 
     [Theory]
-    [InlineData("ok 1 - original # SKIP disabled")]
-    [InlineData("not ok 1 - original # TODO later")]
-    [InlineData("ok 1 - unrelated")]
-    [InlineData("ok 1 - original")]
-    public async Task SuccessfulLintRetryRequiresAnObservedPassToClearTheFailure(string repeat)
+    [InlineData("ok 1 - original # SKIP disabled", false)]
+    [InlineData("not ok 1 - original # TODO later", false)]
+    [InlineData("ok 1 - unrelated", false)]
+    [InlineData("ok 1 - original", true)]
+    [InlineData("\u001b[32mok 1 - original\u001b[0m", true)]
+    public async Task SuccessfulLintRetryRequiresAnObservedPassToClearTheFailure(string repeat, bool passed)
     {
         var receipt = await LintReceiptAsync("lint", "not ok 1 - original", 0, repeat);
-        var passed = repeat == "ok 1 - original";
         var verdict = Assert.Single(receipt.Verdicts);
         Assert.Equal(passed ? "green" : "red", receipt.Status);
         Assert.Equal(passed ? [] : new[] { "original" }, verdict.FailedTests);
@@ -771,6 +889,111 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task RestartAfterSecondCommandSkipsFinishedWorkDespiteOrphanedWorktree()
+    {
+        var fixture = DurableFixture(nightly: true);
+        using var http = fixture.Http;
+        var executed = new List<string>();
+        var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
+        var temp = Path.Combine(ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-"), "t");
+        var worker = DurableWorker(http, executed,
+            afterCheckpoint: _ =>
+            {
+                Assert.Empty(Directory.EnumerateFileSystemEntries(temp));
+                return executed.Count == 2 ? throw new InjectedRestart() : Task.CompletedTask;
+            },
+            executor: (command, _) =>
+            {
+                executed.Add(command);
+                if (command == "build")
+                {
+                    var linked = Directory.CreateDirectory(Path.Combine(temp, "fixture", "linked"));
+                    File.WriteAllText(Path.Combine(linked.FullName, ".git"), "gitdir: ../demo/.git/worktrees/linked\n");
+                }
+                return Task.FromResult((0, false, ""));
+            });
+
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.Equal(["build", "suite"], executed);
+        Assert.NotNull(worker.ReadJournal().WorkspaceDigest);
+        Assert.Equal(0, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+        Assert.Equal(["build", "suite", "night"], executed);
+    }
+
+    [SkippableFact]
+    public async Task AnExternalLinkInBlockedCommandTempRefusesReuseOnceAndPreservesTheTarget()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fixture uses Unix permissions and symlinks.");
+        Skip.If(Environment.UserName == "root", "Root bypasses the directory write restriction.");
+        var fixture = DurableFixture(nightly: true);
+        using var http = fixture.Http;
+        using var output = new StringWriter();
+        var executed = new List<string>();
+        var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
+        var temp = Path.Combine(ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-"), "t");
+        var target = Path.Combine(_root, "outside");
+        File.WriteAllText(target, "keep");
+        var link = Path.Combine(temp, "external");
+        var worker = DurableWorker(http, executed, output: output,
+            afterCheckpoint: _ => executed.Count == 2 ? throw new InjectedRestart() : Task.CompletedTask,
+            executor: (command, _) =>
+            {
+                executed.Add(command);
+                if (command == "build")
+                {
+                    File.CreateSymbolicLink(link, target);
+                    File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+                }
+                return Task.FromResult((0, false, ""));
+            });
+        try
+        {
+            await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+            Assert.Null(worker.ReadJournal().WorkspaceDigest);
+            Assert.Equal(target, new FileInfo(link).LinkTarget);
+            var warning = Assert.Single(output.ToString().Split('\n'),
+                line => line.Contains("checkpoint cannot be reused", StringComparison.Ordinal));
+            Assert.Contains(link, warning);
+        }
+        finally
+        {
+            if (Directory.Exists(temp) && !OperatingSystem.IsWindows())
+                File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        Assert.Equal(1, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+        Assert.Equal(["build", "suite"], executed);
+        Assert.Equal("keep", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public async Task RepeatedCheckpointRefusalsInTheCheckoutAreLoggedOncePerCause()
+    {
+        var fixture = DurableFixture(nightly: true);
+        using var http = fixture.Http;
+        using var output = new StringWriter();
+        var executed = new List<string>();
+        var worktree = Path.Combine(_root, "durable", "linked");
+        var worker = DurableWorker(http, executed, output: output,
+            afterCheckpoint: _ => executed.Count == 3 ? throw new InjectedRestart() : Task.CompletedTask,
+            executor: (command, _) =>
+            {
+                executed.Add(command);
+                Directory.CreateDirectory(worktree);
+                File.WriteAllText(Path.Combine(worktree, ".git"), command == "night" ? "invalid" : "gitdir: ../missing\n");
+                return Task.FromResult((0, false, ""));
+            });
+
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.Null(worker.ReadJournal().WorkspaceDigest);
+        var warnings = output.ToString().Split('\n')
+            .Where(line => line.Contains("checkpoint cannot be reused", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, warnings.Length);
+        Assert.Contains("missing", warnings[0]);
+        Assert.Contains("Invalid .git", warnings[1]);
+        Assert.Equal(1, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+    }
+
+    [Fact]
     public async Task RestartAfterCommandReconstructsLedgerWithoutRepeatingFinishedWork()
     {
         var fixture = DurableFixture();
@@ -906,14 +1129,14 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RestartChecksGitMetadataInTheCommandTempDirectory(bool changeMetadata)
+    public async Task RestartChecksGitMetadataBesideTheCommandTempDirectory(bool changeMetadata)
     {
         var fixture = DurableFixture();
         using var http = fixture.Http;
         var executed = new List<string>();
         var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
         var tempRoot = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
-        var gitDir = Path.Combine(tempRoot, "t", "repo", ".git");
+        var gitDir = Path.Combine(tempRoot, "repo", ".git");
         var head = Path.Combine(gitDir, "HEAD");
         var worker = DurableWorker(http, executed, afterCheckpoint: _ => throw new InjectedRestart(),
             executor: (command, _) =>
@@ -1146,7 +1369,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         using var http = fixture.Http;
         var checkout = Path.Combine(_root, "durable");
         var workspace = Path.Combine(checkout, ".post-merge-work", fixture.Journal.Owner);
-        var temp = Path.Combine(ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-"), "t");
+        var temp = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
         var worktree = Path.Combine(temp, "linked");
         var common = location switch
         {
@@ -1358,8 +1581,10 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             Assert.Equal(JsonSerializer.Serialize(saved.TestVerdicts), JsonSerializer.Serialize(receipt.TestVerdicts));
     }
 
-    [Fact]
-    public async Task InterruptedRunWithShardsDeliversTheResultsOfItsFinishedCommands()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmptyFirstBucketStillDeliversTheComplementShard(bool interrupt)
     {
         const string command = "dotnet test a.csproj --no-build";
         var fixture = DurableFixture(nightly: true, routine: command);
@@ -1367,12 +1592,88 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         var shardRoot = Path.Combine(Path.GetTempPath(), "post-merge-" + fixture.Journal.Started.Id);
         try
         {
-            var night = 0;
+            Task<(int, bool, string)> Execute(string executed, CancellationToken _)
+            {
+                if (executed.EndsWith("--list-tests", StringComparison.Ordinal))
+                    return Task.FromResult((0, false, "  A.Type0.Test\n  A.Type1.Test"));
+                if (interrupt && executed == "night") throw new InjectedRestart();
+                return Task.FromResult((0, false, ""));
+            }
+            var worker = DurableWorker(http, [], executor: Execute);
+            if (interrupt)
+            {
+                await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+                Assert.Equal(1, await DurableWorker(http, [], executor: Execute).ExecuteJournalAsync(null, default));
+            }
+            else Assert.Equal(0, await worker.ExecuteJournalAsync(fixture.Journal, default));
+
+            var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+            Assert.Equal(interrupt ? "inconclusive" : "green", receipt.Status);
+            Assert.Single(receipt.Verdicts, verdict => verdict.SuiteId == "routine");
+        }
+        finally { if (Directory.Exists(shardRoot)) Directory.Delete(shardRoot, recursive: true); }
+    }
+
+    [Fact]
+    public async Task Finished_shard_releases_its_temp_while_another_shard_is_running()
+    {
+        const string suite = "dotnet test a.csproj --no-build";
+        var fixture = DurableFixture(nightly: true, routine: suite);
+        using var http = fixture.Http;
+        var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
+        var root = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var peerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = 0;
+
+        async Task<(int, bool, string)> Execute(string command, CancellationToken ct)
+        {
+            if (command.EndsWith("--list-tests", StringComparison.Ordinal))
+                return (0, false, string.Join('\n', Enumerable.Range(0, 20).Select(i => $"  A.Type{i}.Test")));
+            if (!command.Contains("shard-", StringComparison.Ordinal)) return (0, false, "");
+            if (Interlocked.Increment(ref running) == 1)
+            {
+                firstStarted.SetResult();
+                await peerStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                return (0, false, "");
+            }
+
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            using var watcher = new FileSystemWatcher(root, "t*") { EnableRaisingEvents = true };
+            var deleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            watcher.Deleted += (_, _) => deleted.TrySetResult();
+            var active = Directory.GetDirectories(root, "t*")
+                .Where(folder => Path.GetFileName(folder) != "t").ToArray();
+            foreach (var folder in active) File.WriteAllText(Path.Combine(folder, "running"), "active");
+            peerStarted.SetResult();
+            await deleted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.Equal(2, active.Length);
+            var remaining = Assert.Single(active, Directory.Exists);
+            Assert.Equal("active", File.ReadAllText(Path.Combine(remaining, "running")));
+            return (0, false, "");
+        }
+
+        var worker = DurableWorker(http, [], executor: Execute);
+        Assert.Equal(0, await worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.Equal(2, running);
+    }
+
+    [Theory]
+    [InlineData("night")]
+    [InlineData("shard-1")]
+    public async Task InterruptedRunWithShardsDeliversTheResultsOfItsFinishedCommands(string interruptAt)
+    {
+        const string command = "dotnet test a.csproj --no-build";
+        var fixture = DurableFixture(nightly: true, routine: command);
+        using var http = fixture.Http;
+        var shardRoot = Path.Combine(Path.GetTempPath(), "post-merge-" + fixture.Journal.Started.Id);
+        try
+        {
             Task<(int, bool, string)> Execute(string executed, CancellationToken _)
             {
                 if (executed.EndsWith("--list-tests", StringComparison.Ordinal))
                     return Task.FromResult((0, false, string.Join('\n', Enumerable.Range(0, 20).Select(index => $"  A.Type{index}.Test"))));
-                if (executed == "night" && ++night == 1) throw new InjectedRestart();
+                if (executed.Contains(interruptAt, StringComparison.Ordinal)) throw new InjectedRestart();
                 return Task.FromResult(executed.Contains("shard-0", StringComparison.Ordinal) || executed.Contains("--filter", StringComparison.Ordinal)
                     ? (1, false, "  Failed A.Type0.Test [1 ms]") : (0, false, ""));
             }
@@ -1385,9 +1686,11 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             Assert.Null(state.ActiveRun);
             var receipt = Assert.Single(state.Runs);
             Assert.Equal("inconclusive", receipt.Status);
-            Assert.Equal(["build", "shard-0", "shard-1"], receipt.Verdicts.Select(verdict => verdict.SuiteId is null
+            Assert.Contains("routine", receipt.SuiteSelection!.AttemptedSuites);
+            var finished = interruptAt == "shard-1" ? 2 : 3;
+            Assert.Equal(new[] { "build", "shard-0", "shard-1" }.Take(finished), receipt.Verdicts.Select(verdict => verdict.SuiteId is null
                 ? verdict.Command : verdict.Command[verdict.Command.IndexOf("shard-", StringComparison.Ordinal)..].Split('.')[0]));
-            Assert.Equal([0, 1, 0], receipt.Verdicts.Select(verdict => verdict.ExitCode));
+            Assert.Equal(new[] { 0, 1, 0 }.Take(finished), receipt.Verdicts.Select(verdict => verdict.ExitCode));
             Assert.Equal(["A.Type0.Test"], receipt.Verdicts[1].FailedTests);
         }
         finally { if (Directory.Exists(shardRoot)) Directory.Delete(shardRoot, recursive: true); }

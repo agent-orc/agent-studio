@@ -30,14 +30,26 @@ describe('RoundTodayComponent', () => {
     const question = () => document.querySelector('[data-testid="round-setup-over"]');
     const ask = () => fixture.nativeElement.querySelector('[data-testid="round-setup-again-TMI-2"]').click();
     const overLimit = async () => {
-      asked.shift()!({ kind: 'over-limit', estimatedTokens: 14_000, tokensLeft: 5_000 });
+      asked.shift()!({ kind: 'over-limit', estimatedTokens: 13_500, tokensLeft: 5_000 });
       await new Promise(resolve => setTimeout(resolve));
       await fixture.whenStable();
     };
-    return { show, question, ask, overLimit };
+    return { show, question, ask, overLimit, fixture };
   }
 
-  it('closes the question above the limit when the project changes, not when the same project is read again', async () => {
+  it('shows the remaining weekly tokens and the cost of the exception before consent', async () => {
+    const { show, question, ask, overLimit, fixture } = setup();
+    await show(project('first'));
+    ask();
+    await overLimit();
+    expect(question()?.textContent).toContain('5,000 are left this week');
+    expect(question()?.textContent).toContain('exceed the budget by 8,500 tokens');
+    question()!.querySelector<HTMLButtonElement>('[data-testid="round-setup-over-cancel"]')!.click();
+    await fixture.whenStable();
+    expect(question()).toBeNull();
+  });
+
+  it('closes the question about the weekly budget when the project changes, not when the same project is read again', async () => {
     const { show, question, ask, overLimit } = setup();
     await show(project('first'));
     ask();

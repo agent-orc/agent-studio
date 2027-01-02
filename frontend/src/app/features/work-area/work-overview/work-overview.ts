@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
@@ -59,7 +60,7 @@ interface OverviewDeployMatrix {
  */
 @Component({
   selector: 'app-work-overview',
-  imports: [DatePipe, FirstLoadComponent, ModelLevelIndicatorComponent, StatusIndicatorComponent, TechnicalDetailsComponent, WorkCapacityComponent,
+  imports: [AppTooltipDirective, DatePipe, FirstLoadComponent, ModelLevelIndicatorComponent, StatusIndicatorComponent, TechnicalDetailsComponent, WorkCapacityComponent,
     WorkDepartmentReportsComponent, WorkProjectTableComponent, WorkSumBarComponent],
   templateUrl: './work-overview.html',
   styleUrl: './work-overview.scss',

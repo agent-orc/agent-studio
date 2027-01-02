@@ -37,7 +37,7 @@
           [attr.data-status]="item.status" [class.rail__item--active]="active() === item.questionId">
         <div class="rail__item-head">
           @if (item.inline && canDecide()) {
-            <button type="button" class="rail__jump" data-testid="dossier-rail-jump" title="Show in the document"
+            <button type="button" class="rail__jump" data-testid="dossier-rail-jump" appTooltip="Show in the document"
                     (click)="reveal.emit(item.questionId)">{{ row.number }}. {{ item.title }}</button>
           } @else {
             <span class="rail__jump rail__jump--static">{{ row.number }}. {{ item.title }}</span>

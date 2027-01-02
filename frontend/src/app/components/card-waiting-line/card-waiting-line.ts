@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, Injector, computed, inject, input } from '@angular/core';
 import { TechnicalDetailsComponent } from '../technical-details/technical-details';
 import { TaskState, type TaskInfo } from '../../models/task.model';
@@ -8,7 +9,7 @@ import { effectivePickupHold } from '../pickup-hold/effective-pickup-hold';
 @Component({
   selector: 'app-card-waiting-line',
   standalone: true,
-  imports: [TechnicalDetailsComponent],
+  imports: [AppTooltipDirective, TechnicalDetailsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './card-waiting-line.html',
   styleUrl: './card-waiting-line.scss',

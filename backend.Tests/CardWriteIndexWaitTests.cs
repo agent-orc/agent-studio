@@ -320,18 +320,20 @@ public sealed class CardWriteIndexWaitTests(ITestOutputHelper output) : IDisposa
         WebApplicationFactory<Program> factory, HttpClient client)
     {
         var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
-        string[] capabilities =
+        Contract.AdvertisedCapabilityDto[] capabilities =
         [
-            Contract.CapabilityProtocol.CodingExecutor,
-            Contract.CapabilityProtocol.CliExecution(CliTypes.Claude),
-            Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude),
+            new(Contract.CapabilityProtocol.CodingExecutor, "executor", "ready"),
+            new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready",
+                Version: Contract.ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56)),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeOpus56), "model-acceptance", "ready"),
+            new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
         ];
         (await client.PutAsJsonAsync($"/api/v1/runners/{Runner}",
             new Contract.RegisterRunnerRequest(Runner, Runner, Runner + ":1", "1.0.0", Contract.TaskServerProtocol.Current,
                 [Contract.ReviewCapabilities.CodingExecutor], BootstrapMaxParallelism: 64))).EnsureSuccessStatusCode();
         (await client.PutAsJsonAsync($"/api/v1/runners/{Runner}/capabilities", new Contract.CapabilityAdvertisementRequest(
             Runner, Runner + ":1", Contract.CapabilityProtocol.CurrentSchemaVersion, now, 300, 1,
-            capabilities.Select(key => new Contract.AdvertisedCapabilityDto(key, "executor", "ready")).ToArray())))
+            capabilities)))
             .EnsureSuccessStatusCode();
         (await client.PostAsJsonAsync("/api/clients/register", new { displayName = Runner, kind = "service" })).EnsureSuccessStatusCode();
         (await client.PutAsJsonAsync($"/api/projects/{Project}/execution-runner",
@@ -358,6 +360,7 @@ public sealed class CardWriteIndexWaitTests(ITestOutputHelper output) : IDisposa
     {
         foreach (var state in TaskStates.All) Directory.CreateDirectory(Path.Combine(Watch, state));
         builder.UseEnvironment("Test");
+        builder.WithoutAutomaticCheckout();
         builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["TaskRepository"] = _root,

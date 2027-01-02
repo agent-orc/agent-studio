@@ -895,6 +895,10 @@
     <p>Delivery slices append their current implementation status here. Decision content above remains unchanged.</p>
     <ol class="implementation-log">
 <!-- agent-studio:implementation-log:start -->
+<li data-implementation-entry="" data-task-key="AGT-5769" data-delivered-at="2026-12-31" data-slice="S3 tool-use-digest">
+  <strong>AGT-5769 &middot; S3 tool-use-digest</strong>
+  <span>Delivered: D4's code-built digest. <code>ToolUseDigestBuilder</code> runs beside <code>CodingRunTimeBuilder</code> in the same <code>RunTimeRecorder</code> log read, covering Claude <code>Bash</code>, <code>Read</code>, <code>Grep</code>, <code>Glob</code>, <code>Edit</code>, <code>Write</code>, web calls and Codex <code>function_call</code> items into G1 to G8: calls and failures by class, retries, repeated reads, polling (plus the runner's own status-command summary when present), timeout reruns by check family, large-output byte sizes, wall time by class, and coverage. Fingerprints keep executables, subcommands and repo-relative paths; numbers, quoted strings, external paths and env values are generalized, then <code>CredentialRedactor</code> and <code>SecretValueScrubber</code> run before anything is stored, so no raw output text or literal secret ever reaches the digest. <code>ToolUseWeeklyFold</code> bounds the per-project weekly view at 10 KB, dropping the lowest-ranked waste groups first, and reports the D5 threshold shares. The backfill fills a digest for any attempt whose run-time breakdown was recorded before this store existed. This runner host has no card folders from a live development installation, so Do item 6's one-week backfill ran against a labeled synthetic week instead (<code>results/backfill-counts.md</code> of the delivering task); a real week's counts still need a run on the Studio server.</span>
+</li>
 <!-- agent-studio:implementation-log:end -->
     </ol>
   </section>

@@ -19,14 +19,14 @@ function tiles(overrides: Partial<Parameters<typeof buildSummaryTiles>[0]> = {})
 describe('task summary tiles (AGT-5021)', () => {
   it('shows four tiles, each opening the pane that holds its facts', () => {
     expect(tiles().map(tile => [tile.id, tile.pane])).toEqual([
-      ['now', 'result'], ['pipeline', 'runs'], ['proof', 'changes'], ['cost', 'relations'],
+      ['now', 'overview'], ['pipeline', 'activity'], ['proof', 'code'], ['cost', 'cost'],
     ]);
   });
 
-  it('names a live run with its elapsed time and opens Runs', () => {
+  it('names a live run with its elapsed time and opens Activity', () => {
     const [now] = tiles({ running: true, elapsed: '4m 12s' });
     expect(now.value).toBe('Running · 4m 12s');
-    expect(now.pane).toBe('runs');
+    expect(now.pane).toBe('activity');
     expect(now.tone).toBe('running');
   });
 
@@ -50,14 +50,14 @@ describe('task summary tiles (AGT-5021)', () => {
     expect(pipeline.steps[1].title).toBe('Agent run: passed');
   });
 
-  it('sums commits, reviews and the branch, and sends a concept card to Review', () => {
+  it('sums commits, reviews and the branch, and sends a concept card to Team', () => {
     const proof = tiles({
       commits: 1,
       info: info({ gitContext: { branch: 'task/agt-1' }, reviewProjection: { attempts: [{}, {}] } as unknown as TaskInfo['reviewProjection'] }),
     })[2];
     expect(proof.value).toBe('1 commit · 2 reviews');
     expect(proof.detail).toBe('task/agt-1');
-    expect(tiles({ info: info({ mode: 'concept' }) })[2].pane).toBe('review');
+    expect(tiles({ info: info({ mode: 'concept' }) })[2].pane).toBe('team');
   });
 
   it('shows spend and the relation counts, or says that nothing was recorded', () => {
@@ -69,7 +69,8 @@ describe('task summary tiles (AGT-5021)', () => {
     })[3];
     expect(cost.value).toMatch(/^\$1\.04 · 182(\.0)?k tok$/);
     expect(cost.detail).toBe('1 dependency · 1 reference');
-    expect(tiles()[3].value).toBe('No usage recorded');
+    expect(tiles()[3].value).toBe('–');
+    expect(tiles({ info: info({ tokenSummary: { totalTokens: 0 } as TaskInfo['tokenSummary'] }) })[3].value).toBe('No usage recorded');
     expect(tiles()[3].detail).toBe('0 dependencies · 0 references');
   });
 });

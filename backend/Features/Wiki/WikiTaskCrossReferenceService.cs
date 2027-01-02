@@ -25,19 +25,25 @@ public sealed class WikiTaskCrossReferenceService
     {
         if (string.IsNullOrWhiteSpace(repositoryRoot) || !Directory.Exists(repositoryRoot)) return 0;
         var docsRoot = Path.Combine(repositoryRoot, "docs");
-        if (!Directory.Exists(docsRoot)) return 0;
+        if (!Directory.Exists(docsRoot) || !FilesystemPathBoundary.IsPathUnderWithoutLinks(repositoryRoot, docsRoot))
+            return 0;
 
         var candidates = changedFiles
             .Select(Normalize)
             .Where(IsWikiPage)
-            .Where(path => File.Exists(Path.Combine(repositoryRoot, path.Replace('/', Path.DirectorySeparatorChar))))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // Wiki-maintenance post-steps create/update pages after the agent SHA
         // range was recorded. Their pages carry the task key/id as evidence,
         // so include those deterministically without relying on mtimes.
         var needles = new[] { task.Key, task.Id }.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
-        foreach (var fullPath in Directory.EnumerateFiles(docsRoot, "*", SearchOption.AllDirectories))
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = false,
+        };
+        foreach (var fullPath in Directory.EnumerateFiles(docsRoot, "*", options))
         {
             var rel = Normalize(Path.GetRelativePath(repositoryRoot, fullPath));
             if (!IsWikiPage(rel) || rel.EndsWith(".meta.json", StringComparison.OrdinalIgnoreCase)) continue;
@@ -66,8 +72,11 @@ public sealed class WikiTaskCrossReferenceService
         foreach (var relPath in candidates.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
         {
             var fullPath = Path.Combine(repositoryRoot, relPath.Replace('/', Path.DirectorySeparatorChar));
-            var title = ReadTitle(fullPath, relPath);
             var sidecarPath = fullPath + ".meta.json";
+            if (!FilesystemPathBoundary.IsRegularFileUnder(docsRoot, fullPath)
+                || !FilesystemPathBoundary.IsPathUnderWithoutLinks(docsRoot, sidecarPath))
+                continue;
+            var title = ReadTitle(fullPath, relPath);
             var persisted = _repositoryMutations?.Execute(
                 task.ProjectName,
                 repositoryRoot,
@@ -115,6 +124,7 @@ public sealed class WikiTaskCrossReferenceService
 
     private static string Normalize(string path) => path.Replace('\\', '/').TrimStart('/');
     private static bool IsWikiPage(string path) => path.StartsWith("docs/", StringComparison.OrdinalIgnoreCase)
+        && !path.Split('/').Contains("..")
         && !path.EndsWith(".meta.json", StringComparison.OrdinalIgnoreCase)
         && Path.GetExtension(path).ToLowerInvariant() is ".md" or ".html" or ".htm" or ".json";
 

@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { TaskTimelinePollService } from '../../../../../polling/services/task-timeline-poll.service';
 import { TIMELINE_KIND } from '../../../../../task-timeline';
@@ -8,7 +9,7 @@ import { steeringReceiptTone } from './steering-receipt-tone';
 @Component({
   selector: 'app-steering-receipt-status',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   templateUrl: './steering-receipt-status.component.html',
   styleUrl: './steering-receipt-status.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

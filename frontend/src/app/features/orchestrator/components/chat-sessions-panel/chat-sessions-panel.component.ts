@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -61,6 +62,7 @@ const SCOPE_OPTIONS: readonly { value: ChatSessionScopeFilter; label: string }[]
   selector: 'app-chat-sessions-panel',
   standalone: true,
   imports: [
+    AppTooltipDirective,
     NgTemplateOutlet,
     MenuComponent,
     SectionHeaderComponent,

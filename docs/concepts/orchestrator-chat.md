@@ -1450,29 +1450,66 @@ question from the round gets the field: second opinions and lookups do not.
 **Storage.** `mark` is an optional turn field in local JSONL and in the Task
 Server's `member_turn_json`. Earlier turns load unchanged.
 
-### A question to the whole team (AGT-5551)
+### A question to the whole team (AGT-5775)
 
-On the start page of the morning round the Owner asks the whole team. One
-question is one turn: the chief of staff answers, and a colleague is asked only
-when the Owner taps the handover offer. No route is added.
+The morning round start page asks one question in the project chat. Sending it
+authorises the selected replies. Closing the page leaves the server in charge.
+The chief of staff answers first. If the role has no active holder who can
+answer in this project, the Studio chat answers first and chooses instead.
 
-**Request.** `recipient` names the chief of staff. Without one that can answer
-it is `{ "instanceId": null }`, the Studio chat, and the page says so.
-`navigationContext.pageRef` is `apps/morning-round/<project>/all`; only this
-form asks the team. `pageExcerpt` holds one line for each member with a text in
-today's round: name, role, main sentences, mark and sources. All lines together
-stay within the 4,000 characters a turn reads.
+**Start and read.** Under `/api/runner/project:{projectId}/orchestrator-chat`,
+`POST /team-question` takes `{ text, navigationContext }`. The trimmed question
+must have content and the input limit is 4,000 characters. The form sends
+`navigationContext.pageRef` as `apps/morning-round/<project>/all`. The usual
+`pageTitle` and `pageExcerpt` give today's sentences, marks and sources, up to
+4,000 characters in the excerpt. The server resolves the speakers. Only this
+project operation starts a sequence. A [handover](#handover-between-team-members-agt-5102)
+on a member page or in ordinary chat still needs confirmation.
 
-**Instructions.** Such a turn asks for at most five short sentences. A member
-also reads that it may name at most two colleagues who know more. The
-[handover block](#handover-between-team-members-agt-5102) offers the first one
-and its summary names the second, because one reply holds one offer; the first
-colleague can then offer the second. The mark is asked for as on a member's
-page. The Studio chat gets the short form only: it neither hands over nor marks.
+`GET /team-question` returns the latest question for the project, even after
+the browser closes. Both operations return `{ question }`. Before the first
+question the read returns `{ "question": null }` or `{}` when the host omits nulls. A question holds `id`, `text`,
+`running` and `answers` in speaking order, followed by the members left out.
+Each row has `member` (the chat recipient with its portrait where available,
+or null for Studio), `status`, and, when present, `reason`, `text` and `mark`
+with its sources. States are `waiting`, `running`, `completed`, `failed`,
+`stopped` and `skipped`. Like the turn handles, the latest question and its
+queue live in the server process. After a server restart the ordinary transcript
+keeps the stored question and answers. The server starts no turn on replay.
 
-**Tap.** "Ask <name>" sends the stored offer as `handover: { turnId }` with the
-same `navigationContext`, so the colleague answers under the same instructions.
-The page shows no further offer after two colleagues.
+**Choice.** The first speaker receives each eligible member's instance id,
+name, role and area. The other round members come first in page order.
+Additional active colleagues who can answer in the project chat follow in
+handle order. The chief of staff is always excluded from the candidates.
+The brief asks for at most five short sentences and one fenced `studio-team`
+block before the `studio-mark` block.
+
+````text
+```studio-team
+[{"id":"api","answer":true},{"id":"design","answer":false,"reason":"No screen changes."}]
+```
+````
+
+The example assumes two candidates with those exact ids. One JSON array must
+cover every candidate once. Each `id` must belong to the supplied roster and
+`answer` must be a boolean. A false answer needs a nonblank single-line
+`reason` of at most 200 characters. An unknown, repeated or missing id, a bad
+reason or a missing, repeated or malformed block leaves every candidate for
+manual selection. The first reply stays visible. The server strips the block
+from the transcript and starts the chosen members one at a time in roster order.
+Each reads the original question and the earlier answers and adds only what is
+missing in at most five short sentences. "Nothing to add" is a valid reply.
+A failed member keeps its reason and the queue advances.
+
+**Controls.** Send the returned `question.id` as `questionId` to the same POST.
+"Ask &lt;name&gt; too" sends `{ questionId, askInstanceId }` with the skipped member's
+`member.instanceId`. It appends that member once, even after the last automatic
+turn. "Stop" sends `{ questionId, stop: true }`, clears the waiting turns and
+cancels the current answer. A running turn may still be stopping when the
+response arrives. The page reads until `running` is false. An invalid chat
+envelope returns 400. A conflicting start, invalid form, stale question or
+ineligible addition returns 409. GET requires `project.read` and POST requires
+`project.chat.write`.
 
 ### Lookups (AGT-5519)
 

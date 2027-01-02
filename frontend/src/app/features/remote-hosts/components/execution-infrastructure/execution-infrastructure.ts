@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
@@ -31,7 +32,7 @@ export function oneShotRouteReports(hosts: readonly RemoteHost[]): OneShotRouteR
 
 /** Runtime infrastructure outside the runner client registry. */
 @Component({
-  selector: 'app-execution-infrastructure', standalone: true, imports: [StatusIndicatorComponent, FormsModule, DatePipe],
+  selector: 'app-execution-infrastructure', standalone: true, imports: [AppTooltipDirective, StatusIndicatorComponent, FormsModule, DatePipe],
   templateUrl: './execution-infrastructure.html', styleUrl: './execution-infrastructure.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

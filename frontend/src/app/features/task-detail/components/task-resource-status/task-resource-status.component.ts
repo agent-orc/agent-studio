@@ -49,6 +49,10 @@ export class TaskResourceStatusComponent {
   });
 
   constructor() {
+    effect(() => {
+      if (this.layout.activePane() !== 'cost' || this.selection.resourceStates().usage.phase !== 'idle') return;
+      untracked(() => this.selection.loadResource('usage'));
+    });
     // Re-requests after a new task or core generation reset Git to idle.
     effect(() => {
       if (!this.layout.gitVisible() || this.selection.resourceStates().git.phase !== 'idle') return;

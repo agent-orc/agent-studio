@@ -43,7 +43,6 @@ test('Stop on a remote card reaches the held attempt through the board', async (
     const stop = page.getByTestId('studio-triage-action-stop-run');
     await expect(stop).toBeVisible();
     await expect(page.getByText('Running remote on E2E Stop Runner')).toBeVisible();
-    // A running card opens on Runs; its status reads in Brief (AGT-5021).
     await openPaneTab(page, 'overview');
     await expect(page.getByTestId('overview-status')).toBeVisible();
     const results = resolve(process.env.JOB_RESULTS_DIR ?? testInfo.outputDir);

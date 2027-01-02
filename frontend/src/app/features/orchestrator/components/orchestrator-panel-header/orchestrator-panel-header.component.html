@@ -2,7 +2,7 @@
   @if (!embedded()) {
     <div
       class="panel-head__identity"
-      [attr.title]="identityTitle()"
+      tabindex="0" [appTooltip]="identityTitle()"
       data-testid="orch-panel-context-identity"
     >
       <app-studio-icon [name]="identity().icon" [size]="14" />
@@ -13,7 +13,7 @@
       <strong
         class="panel-head__name"
         data-testid="orch-panel-context-name"
-        [attr.title]="identity().name"
+        tabindex="0" [appTooltip]="identity().name"
         >{{ identity().name }}</strong
       >
     </div>
@@ -32,7 +32,7 @@
   >
     <span
       class="panel-head__execution"
-      [attr.title]="executionTitle()"
+      [appTooltip]="executionTitle()"
       data-testid="orch-execution-context"
     >
       <app-status-indicator
@@ -67,7 +67,7 @@
       class="panel-head__open-chats"
       type="button"
       aria-label="Show all chats in the sidebar"
-      title="Show all chats in the sidebar"
+      appTooltip="Show all chats in the sidebar"
       (click)="chatsPanelRequest.emit()"
       data-testid="orch-open-chats-panel"
     >

@@ -245,7 +245,12 @@ public sealed class HostStartMemoryClaimTests : IDisposable
                 BootstrapMaxParallelism: 8))).EnsureSuccessStatusCode();
         (await http.PutAsJsonAsync($"/api/v1/runners/{runner}/capabilities", new Contract.CapabilityAdvertisementRequest(
             runner, instance, Contract.CapabilityProtocol.CurrentSchemaVersion, Now, 300, ++_generation,
-            coding ? capabilities.Select(key => new Contract.AdvertisedCapabilityDto(key, "executor", "ready")).ToArray()
+            coding ? capabilities.Select(key => new Contract.AdvertisedCapabilityDto(key, "executor", "ready",
+                    Version: key == Contract.CapabilityProtocol.CliExecution(CliTypes.Claude)
+                        ? Contract.ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56) : null))
+                .Append(new Contract.AdvertisedCapabilityDto(
+                    Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeOpus56),
+                    "model-acceptance", "ready")).ToArray()
                 : [new(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")],
             Telemetry: new Contract.HostTelemetrySnapshotDto(Now, 10, 2, 2, 2, (47 - availableGiB) * GiB, 47 * GiB,
                 null, null, null, null, 28, 0, MemoryAvailableBytes: availableGiB * GiB)))).EnsureSuccessStatusCode();
@@ -324,6 +329,7 @@ public sealed class HostStartMemoryClaimTests : IDisposable
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
+                builder.WithoutAutomaticCheckout();
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                     new Dictionary<string, string?>
                     {

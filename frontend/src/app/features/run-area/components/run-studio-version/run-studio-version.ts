@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, inject, linkedSignal, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -31,7 +32,7 @@ type Action = 'hold' | 'refuse' | 'start';
  */
 @Component({
   selector: 'app-run-studio-version',
-  imports: [DisclosureMarkerComponent, FirstLoadComponent, PendingButtonDirective, RunStudioHistoryComponent, RunStudioStepsComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DisclosureMarkerComponent, FirstLoadComponent, PendingButtonDirective, RunStudioHistoryComponent, RunStudioStepsComponent, StatusIndicatorComponent],
   templateUrl: './run-studio-version.html',
   styleUrl: './run-studio-version.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

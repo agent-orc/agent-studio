@@ -6,10 +6,10 @@
     [class.concept-help__trigger--open]="open()"
     [attr.data-testid]="'concept-help-trigger-' + concept()"
     [attr.aria-expanded]="open()"
-    [attr.aria-label]="'About ' + entry().title"
-    [cacTooltip]="'About this concept'"
+    [attr.aria-label]="entry().action ? 'What is this?' : 'About ' + entry().title"
+    [cacTooltip]="entry().action ? 'What is this?' : 'About this concept'"
     (click)="toggle($event)">
-    i
+    {{ entry().action ? '?' : 'i' }}
   </button>
   @if (open()) {
     <div
@@ -26,30 +26,40 @@
         <h4 class="concept-help__title" [attr.data-testid]="'concept-help-title-' + concept()">
           {{ entry().title }}
         </h4>
-        <button
-          type="button"
-          class="concept-help__close"
-          [attr.data-testid]="'concept-help-close-' + concept()"
-          aria-label="Close"
-          (click)="close()">×</button>
+        @if (!entry().action) {
+          <button
+            type="button"
+            class="concept-help__close"
+            [attr.data-testid]="'concept-help-close-' + concept()"
+            aria-label="Close"
+            (click)="close()">×</button>
+        }
       </header>
       <div class="concept-help__body" [attr.data-testid]="'concept-help-body-' + concept()">
         @for (p of paragraphs(); track $index) {
           <p>{{ p }}</p>
         }
       </div>
-      <footer class="concept-help__foot">
-        <a
-          class="concept-help__learn"
-          [attr.data-testid]="'concept-help-learn-' + concept()"
-          [attr.href]="learnHref()"
-          target="_blank"
-          rel="noopener noreferrer">
-          Learn more: {{ entry().learnMoreLabel }} →
-        </a>
-        <span class="concept-help__path" [attr.data-testid]="'concept-help-path-' + concept()">
-          {{ entry().learnMore }}
-        </span>
+      <footer class="concept-help__foot" [class.concept-help__actions]="entry().action">
+        @if (entry().action; as actionLabel) {
+          <button type="button" class="btn btn--primary" (click)="activate()">{{ actionLabel }}</button>
+          <button type="button" class="btn btn--secondary" (click)="close()">Close</button>
+        }
+        @if (entry().learnMore.startsWith('#/')) {
+          <a class="concept-help__learn" [attr.href]="learnHref()" (click)="close()">{{ entry().learnMoreLabel }}</a>
+        } @else {
+          <a
+            class="concept-help__learn"
+            [attr.data-testid]="'concept-help-learn-' + concept()"
+            [attr.href]="learnHref()"
+            target="_blank"
+            rel="noopener noreferrer">
+            Learn more: {{ entry().learnMoreLabel }} →
+          </a>
+          <span class="concept-help__path" [attr.data-testid]="'concept-help-path-' + concept()">
+            {{ entry().learnMore }}
+          </span>
+        }
       </footer>
     </div>
   }

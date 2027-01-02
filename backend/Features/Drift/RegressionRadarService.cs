@@ -304,10 +304,7 @@ public sealed class RegressionRadarService
         if (companion == null)
             return (null, false);
 
-        var companionHasDirectory =
-            companion.IndexOf('/') >= 0 || companion.IndexOf('\\') >= 0;
-
-        if (companionHasDirectory)
+        if (!specPath.EndsWith("Tests.cs", StringComparison.OrdinalIgnoreCase))
         {
             // TS/JS: exact relative-path membership.
             var changed = nonSpecPaths.Any(p =>

@@ -2,22 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { choiceOf, refusalOf } from './round-plan';
 
 describe('the choices of "Run again"', () => {
-  it('shows the tokens and what is left', () => {
-    expect(choiceOf('all', { instanceIds: ['I1'], estimatedTokens: 84_000, tokensLeft: 120_000 }, 300_000))
-      .toMatchObject({ overLimit: false, cost: '84k tokens. 120k of 300k are left today.' });
-    expect(choiceOf('all', { estimatedTokens: 84_000, tokensLeft: 84_000 }, null)).toMatchObject({ overLimit: false, cost: '84k tokens. 84k are left today.' });
-  });
-
-  it('says how far a run goes above the limit', () => {
-    expect(choiceOf('all', { estimatedTokens: 84_000, tokensLeft: 60_000 }, 300_000))
-      .toMatchObject({ overLimit: true, cost: "84k tokens. That is 24k above today's limit. Your click allows it once." });
-    expect(choiceOf('all', { estimatedTokens: 84_000, tokensLeft: 83_900 }, 300_000).cost).toContain('That is 1k above');
+  it('asks for confirmation even if the group has enough tokens in total', () => {
+    const plan = {
+      instanceIds: ['I1', 'I2'], estimatedTokens: 27_000, tokensLeft: 52_000, requiresConfirmation: true,
+      memberBudgets: [{ instanceId: 'I1', roleId: 'review-lead', tokensLeft: 2_000 }, { instanceId: 'I2', roleId: 'quality-lead', tokensLeft: 50_000 }],
+    };
+    expect(choiceOf('all', plan)).toMatchObject({ overLimit: true, balances: plan.memberBudgets, each: 13_500 });
+    expect(choiceOf('all', plan).balances.map(row => row.estimatedTokens)).toEqual([13_500, 13_500]);
+    expect(choiceOf('changed', { ...plan, requiresConfirmation: false }).overLimit).toBe(false);
   });
 });
 
 describe('refusalOf', () => {
   it('reads the refusals of the contract', () => {
-    expect(refusalOf({ errorCode: 'over-limit', estimatedTokens: 5, tokensLeft: 1 })).toEqual({ kind: 'over-limit', plan: { estimatedTokens: 5, tokensLeft: 1 } });
+    const plan = { estimatedTokens: 5, tokensLeft: 1, instanceIds: ['I1'], memberBudgets: [{ instanceId: 'I1', roleId: 'review-lead', tokensLeft: 1 }] };
+    expect(refusalOf({ errorCode: 'over-limit', ...plan })).toEqual({ kind: 'over-limit', plan: { ...plan, requiresConfirmation: true } });
     expect(refusalOf({ errorCode: 'run-active', runId: 'R' })).toEqual({ kind: 'active' });
     expect(refusalOf({ errorCode: 'nothing-to-run', error: 'x' })).toEqual({ kind: 'nothing' });
     expect(refusalOf({ errorCode: 'switched-off', error: 'The round is off.' })).toEqual({ kind: 'refused', message: 'The round is off.' });

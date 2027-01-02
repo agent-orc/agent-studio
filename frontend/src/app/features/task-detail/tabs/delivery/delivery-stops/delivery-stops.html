@@ -1,0 +1,47 @@
+@if (rows().length > 0) {
+  <section class="delivery-panel" aria-labelledby="delivery-stops-title" data-testid="delivery-stops">
+    <header class="delivery-panel__head">
+      <h2 class="delivery-panel__title" id="delivery-stops-title">Stops at the merge</h2>
+      <p class="delivery-panel__note">another card had changed the same lines</p>
+    </header>
+    <div class="scroll" tabindex="0" role="group" aria-labelledby="delivery-stops-title">
+      <table class="table">
+        <thead><tr><th scope="col">When</th><th scope="col">Files that clashed</th><th scope="col">Changed by</th></tr></thead>
+        <tbody>
+          @for (stop of rows(); track $index) {
+            <tr data-testid="delivery-stop">
+              <td class="time">{{ time(stop.at) }}
+                @if (stop.repairKey; as key) { <span class="sub">in <a [href]="cardHref(key)">{{ key }}</a></span> }
+              </td>
+              <td class="files">
+                @if (stop.files; as files) {
+                  <button type="button" class="toggle" [attr.aria-expanded]="isOpen(stop.at)" (click)="toggle(stop.at)" data-testid="delivery-stop-files">
+                    <app-disclosure-marker [open]="isOpen(stop.at)" /><span>{{ fileCount(files.length) }}</span>
+                  </button>
+                  @if (isOpen(stop.at)) {
+                    <ul class="list">
+                      @for (path of files; track path) {
+                        <li>
+                          @if (hasCode(path)) { <button type="button" class="file" (click)="openFile(path)">{{ path }}</button> }
+                          @else { <span class="file">{{ path }}</span> }
+                        </li>
+                      }
+                    </ul>
+                  }
+                } @else { {{ missing }} }
+              </td>
+              <td>
+                @if (stop.changedBy?.length) {
+                  <span class="cards">
+                    @for (key of stop.changedBy; track key) { <a [href]="cardHref(key)">{{ key }}</a> }
+                    @if (stop.moreCards > 0) { <span class="more">and {{ stop.moreCards }} more</span> }
+                  </span>
+                } @else { {{ missing }} }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  </section>
+}

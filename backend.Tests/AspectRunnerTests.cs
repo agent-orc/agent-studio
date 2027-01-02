@@ -88,6 +88,63 @@ public class AspectRunnerTests : IDisposable
         Assert.Equal(AspectVerdictParsing.AspectDocumentSchemaVersion, doc.SchemaVersion);
     }
 
+    [Theory]
+    [InlineData(12, 1, AspectStatus.Pass)]
+    [InlineData(13, 2, AspectStatus.Block)]
+    public async Task Visual_passes_share_one_verdict_and_keep_the_stronger_finding(int count, int calls, AspectStatus expected)
+    {
+        var results = Directory.CreateDirectory(Path.Combine(_jobFolder, "results"));
+        for (var index = 0; index < count; index++)
+            File.WriteAllBytes(Path.Combine(results.FullName, $"bars-{index:D2}-after-390-light.png"), ValidPng());
+        var prompts = new List<string>();
+        var runner = BuildRunner(_ => "");
+        runner.CliRunner = (_, _, _, prompt, _, _) =>
+        {
+            prompts.Add(prompt);
+            return Task.FromResult(prompts.Count == 1
+                ? "[[ASPECT_VERDICT: status=pass; summary=Bars fit.; evidence_checked=bars-00-after-390-light.png: footer; missing=none]]"
+                : "[[ASPECT_VERDICT: status=block; summary=Footer clipped.; evidence_checked=bars-12-after-390-light.png: footer; missing=Clipped footer text.]]");
+        };
+        var report = await runner.RunAsync(BuildInputs() with { ChangedPaths = ["frontend/layout.scss"] },
+            ["visual-review"], "claude", "claude-sonnet-5", TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Equal(calls, prompts.Count);
+        Assert.Contains("one theme is a concern", prompts[0]);
+        var verdict = Assert.Single(report.Verdicts);
+        Assert.Equal(expected, verdict.Status);
+        Assert.Contains("Bars fit.", verdict.Summary);
+        if (calls == 2)
+        {
+            Assert.Contains("Bars fit.", prompts[1]);
+            Assert.Contains("bars-12-after-390-light.png", prompts[1]);
+            Assert.Contains("Footer clipped.", verdict.Summary);
+        }
+    }
+
+    [Fact]
+    public async Task A_missing_theme_remains_a_concern_when_the_after_view_has_both_widths()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_jobFolder, "results", "bars"));
+        foreach (var width in new[] { 390, 1440 })
+            File.WriteAllBytes(Path.Combine(folder.FullName, $"after-{width}-light.png"), ValidPng());
+        var runner = BuildRunner(_ => "");
+        string? actualPrompt = null;
+        runner.CliRunner = (_, _, _, prompt, _, _) =>
+        {
+            actualPrompt = prompt;
+            return Task.FromResult("[[ASPECT_VERDICT: status=concerns; summary=Only light bars were delivered.; "
+                + "evidence_checked=bars/after-390-light.png: footer; missing=Dark bars at both widths.]]");
+        };
+        var report = await runner.RunAsync(BuildInputs() with { ChangedPaths = ["frontend/layout.scss"] },
+            ["visual-review"], "claude", "claude-sonnet-5", TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.Contains("one theme is a concern", actualPrompt);
+        Assert.Contains("after-390-light.png", actualPrompt);
+        Assert.Contains("after-1440-light.png", actualPrompt);
+        var verdict = Assert.Single(report.Verdicts);
+        Assert.Equal(AspectStatus.Concerns, verdict.Status);
+        Assert.Contains("Dark bars", verdict.Missing);
+    }
+
     [Fact]
     public async Task Visual_aspect_without_screenshot_names_missing_frontend_evidence()
     {
@@ -632,6 +689,18 @@ public class AspectRunnerTests : IDisposable
         Assert.Equal(AspectStatus.Concerns, verdict.Status);
         Assert.Equal("Aspect runner produced no parseable verdict.", verdict.Summary);
         Assert.Equal("review:unparseable", verdict.ConcernTagId);
+    }
+
+    [Fact]
+    public void ParseVerdict_FinalFallbackStatusUsesItsOwnSummary()
+    {
+        const string finding = "Retry loses \"Ω\" | [details] #42.";
+        var parsed = AspectVerdictParsing.ParseVerdict(
+            $"Status: pass\nSummary: All clear.\n\nStatus: block\nSummary: {finding}");
+
+        Assert.NotNull(parsed);
+        Assert.Equal(AspectStatus.Block, parsed.Value.Status);
+        Assert.Equal(finding, parsed.Value.Summary);
     }
 
     [Theory]

@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import type { TaskIntegrationStatus } from '../../../git';
 import type { FailureContinuationCheck, ReviewProjectionView } from '../../../../models/task.model';
@@ -10,7 +11,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 @Component({
   selector: 'app-integration-dead-end',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './integration-dead-end.component.html',
   styleUrl: './integration-dead-end.component.scss',

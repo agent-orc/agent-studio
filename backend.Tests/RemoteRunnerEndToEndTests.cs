@@ -153,6 +153,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             .WithWebHostBuilder(b =>
             {
                 b.UseEnvironment("Test");
+                b.WithoutAutomaticCheckout();
                 // These end-to-end runs exercise the product workers and the
                 // startup sweeps (watcher, runner, review evidence projection,
                 // journaled continuations), so they keep the production startup.
@@ -192,6 +193,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 });
                 b.ConfigureTestServices(services =>
                 {
+                    // Repeated claims must be independent of the host's live CLI credentials.
+                    services.RemoveAll<AgentStudio.Cli.IQuotaProbe>();
                     // These tests count model calls. A test that wants the short
                     // version worker passes the clock that paces it. A host started
                     // with Startup:HostedServices=false never registers the worker.
@@ -656,6 +659,13 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         IReadOnlyDictionary<string, string>? cliVersions = null,
         CancellationToken ct = default)
     {
+        // Standard coding hosts offer both providers' current automatic routes.
+        // Tests for older releases supply their own advertised versions.
+        cliVersions ??= new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [CliTypes.Claude] = Contract.ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56)!,
+            [CliTypes.Codex] = Contract.CodexCliRelease.Gpt62MinimumVersion,
+        };
         var capabilities = new List<Contract.AdvertisedCapabilityDto>
         {
             new(Contract.CapabilityProtocol.CodingExecutor, "executor"),
@@ -679,6 +689,23 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 "provider-auth",
                 status));
         }
+        foreach (var (provider, model) in new[]
+                 {
+                     (CliTypes.Codex, ModelIds.Gpt62Sol),
+                     (CliTypes.Codex, ModelIds.Gpt6Sol),
+                     (CliTypes.Codex, ModelIds.Gpt56Sol),
+                     (CliTypes.Codex, ModelIds.Gpt55),
+                     (CliTypes.Claude, ModelIds.ClaudeOpus48),
+                 })
+            if (cliVersions?.ContainsKey(provider) == true && cliStatuses.TryGetValue(provider, out var status))
+                capabilities.Add(new Contract.AdvertisedCapabilityDto(
+                    Contract.CapabilityProtocol.ModelAcceptance(provider, model), "model-acceptance", status));
+        if (cliStatuses.TryGetValue(CliTypes.Claude, out var claudeStatus)
+            && cliVersions?.TryGetValue(CliTypes.Claude, out var installed) == true)
+            foreach (var model in Contract.ClaudeCliRelease.VersionGatedModels)
+                capabilities.Add(new Contract.AdvertisedCapabilityDto(
+                    Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, model), "model-acceptance",
+                    Contract.ClaudeCliRelease.Offers(model, installed) ? claudeStatus : "unavailable"));
         var response = await http.PutAsJsonAsync(
             $"/api/v1/runners/{RunnerId}/capabilities",
             new Contract.CapabilityAdvertisementRequest(
@@ -808,10 +835,9 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         0, 0, 0, 0, Environment.ProcessorCount, activeSlots);
 
     /// <summary>One full load per core: the admission gate closes.</summary>
-    private static RTelemetry BusyHostTelemetry(int activeSlots) => new(
-        DateTime.UtcNow, 100, Environment.ProcessorCount, Environment.ProcessorCount,
-        Environment.ProcessorCount, 32_000_000_000, 64_000_000_000,
-        0, 0, 0, 0, Environment.ProcessorCount, activeSlots);
+    private static RTelemetry BusyHostTelemetry(int activeSlots, int cores) => new(
+        DateTime.UtcNow, 100, cores, cores, cores, 32_000_000_000, 64_000_000_000,
+        0, 0, 0, 0, cores, activeSlots);
 
     /// <summary>
     /// A review-plan command that appends one line to a file. The plan carries

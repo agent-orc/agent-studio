@@ -12,7 +12,12 @@ retiring a script in these directories.
 
 ## Repository root
 
-- [`api.sh`](../api.sh)
+- [`api.sh`](../api.sh) checks port ownership before start, status, stop and
+  restart. On Linux it tries `lsof`, `ss`, then `netstat`. When all three are
+  absent, it reads IPv4 and IPv6 listeners from `/proc/net/tcp` and
+  `/proc/net/tcp6` and matches socket inodes to `/proc/<pid>/fd` links.
+  If a listener on the requested port has no visible owner in this scan,
+  the command names the occupied port and exits with an error.
 - [`install.sh`](../install.sh)
 - [`update-service.sh`](../update-service.sh)
 
@@ -30,6 +35,7 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`agent_check_scope.py`](agent_check_scope.py)
 - [`api-port-files.test.sh`](api-port-files.test.sh)
 - [`api-prebuilt-start.test.sh`](api-prebuilt-start.test.sh)
+- [`api-proc-listeners.test.sh`](api-proc-listeners.test.sh)
 - [`api-start-windows-launcher.test.sh`](api-start-windows-launcher.test.sh)
 - [`backfill-cycle-time-completions.mjs`](backfill-cycle-time-completions.mjs)
 - [`backfill-cycle-time-completions.test.mjs`](backfill-cycle-time-completions.test.mjs)

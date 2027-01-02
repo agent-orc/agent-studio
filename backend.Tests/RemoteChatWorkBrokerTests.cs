@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using AgentStudio.Shared;
 
 using Xunit;
@@ -83,6 +84,54 @@ public sealed class RemoteChatWorkBrokerTests
             "The turn ended before the Runner took the message."), reports[^1]);
         Assert.Null(await control.SteerAsync("follow-3", "After the end", CancellationToken.None));
         Assert.Equal("Answer", (await pending).ReplyText);
+    }
+
+    [Fact]
+    public async Task A_runner_that_disappears_after_pickup_releases_the_waiting_chat_when_its_claim_expires()
+    {
+        var clock = new FakeTimeProvider();
+        var broker = new RemoteChatWorkBroker(TokenTestServices.Pricing(), NullLogger<RemoteChatWorkBroker>.Instance,
+            clock: clock);
+        using var stop = new CancellationTokenSource();
+        var pending = broker.EnqueueTurnAsync(Route, "hello", "claude-opus-5", null, stop.Token);
+        var work = broker.TryClaim(new(Route.RunnerId, Route.RunnerId, "host")).Work!;
+
+        clock.Advance(work.ClaimExpiresAt - clock.GetUtcNow().UtcDateTime + TimeSpan.FromSeconds(1));
+        try
+        {
+            await Assert.ThrowsAsync<RemoteChatHostUnreachableException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Null(broker.GetStatus(Route.ProjectName, null));
+            Assert.False(broker.Complete(new(work.WorkId, work.ClaimToken, Route.RunnerId, true,
+                "late answer", work.Model, null, null, null)));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_restarted_runner_claims_the_next_message_instead_of_replaying_a_stopped_turn()
+    {
+        var clock = new FakeTimeProvider();
+        var broker = new RemoteChatWorkBroker(TokenTestServices.Pricing(), NullLogger<RemoteChatWorkBroker>.Instance,
+            clock: clock);
+        using var stop = new CancellationTokenSource();
+        var first = broker.EnqueueTurnAsync(Route, "first", "claude-opus-5", null, stop.Token);
+        var runner = new RemoteChatWorkClaimRequest(Route.RunnerId, Route.RunnerId, "host");
+        var work = broker.TryClaim(runner).Work!;
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+
+        clock.Advance(work.ClaimExpiresAt - clock.GetUtcNow().UtcDateTime);
+        var second = broker.EnqueueTurnAsync(Route, "second", "claude-opus-5", null, CancellationToken.None);
+        var next = broker.TryClaim(runner).Work!;
+        Assert.Equal("second", next.Prompt);
+        Assert.False(broker.Complete(new(work.WorkId, work.ClaimToken, Route.RunnerId, true,
+            "late answer", work.Model, null, null, null)));
+        Assert.True(broker.Complete(new(next.WorkId, next.ClaimToken, Route.RunnerId, true,
+            "second answer", next.Model, null, null, null)));
+        Assert.Equal("second answer", (await second).ReplyText);
     }
 
     [Fact]

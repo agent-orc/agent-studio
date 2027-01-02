@@ -183,6 +183,36 @@ public sealed partial class TestRunServiceTests(ITestOutputHelper output) : IDis
     }
 
     [Fact]
+    public async Task Concurrent_creates_for_one_commit_receive_distinct_queue_positions()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+        }).Build();
+        var registry = new ProjectRegistry(configuration, NullLogger<ProjectRegistry>.Instance);
+        var project = registry.EnsureProjectForStorage(
+            Directory.CreateDirectory(Path.Combine(_root, "projects", "demo", "tasks")).FullName, "Demo", DefaultWorkspace.Id);
+        var service = Service(configuration, registry);
+        var request = Request(new string('a', 40), "planned", null);
+        var first = service.Create(project.Id, request with { PlannedOrder = 10 });
+        Assert.Equal(10, first!.PlannedOrder);
+
+        const int count = 8;
+        using var start = new Barrier(count);
+        var created = await System.Threading.Tasks.Task.WhenAll(Enumerable.Range(0, count).Select(_ =>
+            System.Threading.Tasks.Task.Factory.StartNew(() =>
+            {
+                Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(30)));
+                return service.Create(project.Id, request)!;
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)));
+
+        var stored = new TestRunStore(configuration).List(project.Id);
+        Assert.Equal(count + 1, stored.Count);
+        Assert.Equal(Enumerable.Range(11, count), created.Select(run => run.PlannedOrder).Order());
+        Assert.All(created, run => Assert.Contains(run, stored));
+    }
+
+    [Fact]
     public void Lifecycle_PersistsForwardTransitions_AndRejectsBackwardState()
     {
         var stack = BuildStack();
@@ -801,11 +831,16 @@ public sealed partial class TestRunServiceTests(ITestOutputHelper output) : IDis
         }).Build();
         var registry = new ProjectRegistry(configuration, NullLogger<ProjectRegistry>.Instance);
         var project = registry.EnsureProjectForStorage(storage, "Demo", DefaultWorkspace.Id);
+        return new Stack(configuration, storage, repo, project, Service(configuration, registry));
+    }
+
+    private static TestRunService Service(IConfiguration configuration, ProjectRegistry registry)
+    {
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, configuration);
         var scanner = new TaskScannerService(configuration, NullLogger<TaskScannerService>.Instance, summary);
         var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration);
         var store = new TestRunStore(configuration);
-        return new Stack(configuration, storage, repo, project, new TestRunService(store, registry, scanner, git));
+        return new TestRunService(store, registry, scanner, git);
     }
 
     private static CreateTestRunRequest Request(string commit, string state, string? result) => new()

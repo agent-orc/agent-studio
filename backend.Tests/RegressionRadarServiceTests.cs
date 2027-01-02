@@ -188,6 +188,19 @@ public sealed class RegressionRadarServiceTests
     // --- ClassifyFiles: integration ---
 
     [Fact]
+    public void ClassifyFiles_RootSpecWithUnrelatedNestedImplementation_StaysAtRisk()
+    {
+        var service = new RegressionRadarService(null!, null!, null!, NullLogger<RegressionRadarService>.Instance);
+        var result = service.ClassifyFiles(
+            [new("M", "index.spec.ts", 1, 1), new("M", "other/index.ts", 2, 2)], "abc", "def", "test-job");
+
+        var entry = Assert.Single(result.Entries);
+        Assert.Equal(SpecChangeCategory.AtRisk, entry.Category);
+        Assert.Equal("index.ts", entry.CompanionPath);
+        Assert.False(entry.CompanionChanged);
+    }
+
+    [Fact]
     public void ClassifyFiles_MixedChanges_ProducesCorrectAggregates()
     {
         var allFiles = new List<GitFileChange>

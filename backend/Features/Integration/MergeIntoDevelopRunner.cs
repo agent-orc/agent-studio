@@ -1472,8 +1472,13 @@ public sealed partial class MergeIntoDevelopRunner
         }
 
         if (recordStep)
+        {
             Record(jobFolderPath, project, jobId, integrationBranch, result, preMainResult,
                 preDevelopResult, approvedPushSha, startedAt, expectedAttempt);
+            if (_timeline is not null && _taskScanner?.FindJob(jobId, watchPath) is { } stopped)
+                MergeStopLog.Record(_timeline, _git, stopped, integrationBranch,
+                    ReviewSubjectStore.Read(stopped.FolderPath)?.ResultSha, result, _logger);
+        }
         if (raiseIntervention && failureCode != AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
             await MaybeRaiseInterventionAsync(project, jobId, watchPath, result,
                 preMainResult, preDevelopResult, startedAt, ct).ConfigureAwait(false);
@@ -3233,6 +3238,14 @@ public sealed partial class MergeIntoDevelopRunner
                         expectedOrigin: expectedOrigin, candidateParent: candidateParent,
                         deliveryTaskKey: delivery?.TaskKey, deliveryWatchPath: watchPath,
                         deliveryAttempt: delivery?.RunAttemptId);
+                    // A deferred push can reach origin before a restart resets the lane.
+                    // Confirm the exact approval without trying to put it back on the lane.
+                    if (expectedOrigin is null && candidateParent is null
+                        && result.Status == "sha-not-on-branch"
+                        && ReviewSubjectStore.IsValidResultSha(approvedSha)
+                        && _git.CheckPublishedDelivery(repoRoot, branch, approvedSha!, ct, exactCommit: true)
+                            == PublishedDeliveryContainment.Contained)
+                        result = new GitPushResult(true, approvedSha!, "already-remote", null);
                     if (result.Success) break;
 
                     var issue = ClassifyPushFailure(result.Status);

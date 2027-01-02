@@ -134,6 +134,12 @@ public sealed record ModelSelectionPolicy
     /// </summary>
     public ClaudeParallelSetting ClaudeParallel { get; init; } = new();
 
+    /// <summary>
+    /// AGT-5789: how many heavy Codex runs may share one sign-in, for all hosts and for named
+    /// hosts. A policy written before it has no entry and reads as no Studio choice everywhere.
+    /// </summary>
+    public CodexRunsPerSignInSetting CodexRunsPerSignIn { get; init; } = new();
+
     internal const string TokenEconomyRoute = "token-economy";
     internal static ConsumerModelPolicy DefaultOneShot { get; } =
         new(Route: TokenEconomyRoute, Fallbacks: ConsumerFallbacks.Catalogue);
@@ -170,6 +176,7 @@ public sealed class ModelSelectionPolicyStore(
     IConfiguration config, ProjectSettingsService projects, IModelSelectionLedger ledger,
     IAtomicJsonFileWriter? writer = null, ControlPlaneAuditLog? audit = null) : IQuotaChangePolicyStore
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private readonly object _lock = new();
     private ModelSelectionPolicy? _cached;
     private readonly IAtomicJsonFileWriter _writer = writer ?? new AtomicJsonFileWriter();
@@ -232,6 +239,10 @@ public sealed class ModelSelectionPolicyStore(
                         StringComparer.OrdinalIgnoreCase),
                     ModelFallbacks = new(stored.ModelFallbacks, StringComparer.OrdinalIgnoreCase),
                     LegacyProfiles = new(stored.LegacyProfiles, StringComparer.OrdinalIgnoreCase),
+                    CodexRunsPerSignIn = stored.CodexRunsPerSignIn with
+                    {
+                        HostOverrides = new(stored.CodexRunsPerSignIn.HostOverrides, StringComparer.OrdinalIgnoreCase),
+                    },
                 };
                 var seedTeamMember = consumers.GetValueOrDefault(SelectionConsumers.TeamMember) is not { Category: not null } teamMember
                     || teamMember.Primary is not null || teamMember.Fallbacks is not null || teamMember.Route is not null;
@@ -433,11 +444,52 @@ public sealed class ModelSelectionPolicyStore(
         }
     }
 
+    /// <summary>
+    /// AGT-5789: sets the limit for all hosts and replaces the full set of named-host overrides in
+    /// one step. Throws <see cref="CodexRunsPerSignInVersionConflictException"/> and changes nothing
+    /// when <paramref name="expectedVersion"/> no longer matches the stored version. Writes nothing
+    /// when every value is unchanged. <paramref name="audit"/> receives the previous setting; a
+    /// change without its audit record is taken back.
+    /// </summary>
+    public void SetCodexRunsPerSignIn(long expectedVersion, int? limit, IReadOnlyDictionary<string, int> hostOverrides,
+        Action<CodexRunsPerSignInSetting> audit)
+    {
+        if (!CodexRunsPerSignInSetting.IsValid(limit)) throw new ArgumentOutOfRangeException(nameof(limit));
+        var normalizedOverrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (host, value) in hostOverrides)
+        {
+            if (!CodexRunsPerSignInSetting.IsValid(value)) throw new ArgumentOutOfRangeException(nameof(hostOverrides));
+            normalizedOverrides[host] = value;
+        }
+        lock (_lock)
+        {
+            var current = Get();
+            var previous = current.CodexRunsPerSignIn;
+            if (previous.Version != expectedVersion) throw new CodexRunsPerSignInVersionConflictException(previous.Version);
+            if (previous.Limit == limit && HostOverridesEqual(previous.HostOverrides, normalizedOverrides)) return;
+            var updated = new CodexRunsPerSignInSetting(limit, previous.Version + 1) { HostOverrides = normalizedOverrides };
+            try
+            {
+                SavePolicyEdit(current with { CodexRunsPerSignIn = updated });
+                audit(previous);
+            }
+            catch
+            {
+                if (Get().CodexRunsPerSignIn.Version != previous.Version)
+                    SavePolicyEdit(Get() with { CodexRunsPerSignIn = previous });
+                throw;
+            }
+        }
+    }
+
+    private static bool HostOverridesEqual(Dictionary<string, int> left, Dictionary<string, int> right)
+        => left.Count == right.Count && left.All(pair => right.TryGetValue(pair.Key, out var value) && value == pair.Value);
+
     private ModelSelectionPolicy SavePolicyEdit(ModelSelectionPolicy policy) =>
         Save(policy with { Revision = checked(policy.Revision + 1) });
 
     private string Root() => string.IsNullOrWhiteSpace(config["TaskRepository"])
-        ? LocalStateRoot.Combine("agent-taskboard") : config["TaskRepository"]!;
+        ? _localState.Combine("agent-taskboard") : config["TaskRepository"]!;
 
     private ModelSelectionPolicy Save(ModelSelectionPolicy policy)
     {

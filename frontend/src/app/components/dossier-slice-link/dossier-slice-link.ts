@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { GraphPreviewDirective } from '../../features/focus-graph/references/graph-preview/graph-preview';
 import { BoardDocumentFocusDirective } from '../../features/board/document-focus/board-document-focus';
@@ -17,7 +18,7 @@ import { resolveDossierReference } from '../../services/dossier-reference.util';
 @Component({
   selector: 'app-dossier-slice-link',
   standalone: true,
-  imports: [GraphPreviewDirective],
+  imports: [AppTooltipDirective, GraphPreviewDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './dossier-slice-link.html',
   styleUrl: './dossier-slice-link.scss',

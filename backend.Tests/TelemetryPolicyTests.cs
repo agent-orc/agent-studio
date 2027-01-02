@@ -117,6 +117,19 @@ public sealed class TelemetryPolicyTests
         Assert.Equal(now.ToUnixTimeSeconds(), plan.ToSeconds);
     }
 
+    [Theory]
+    [InlineData(60)]
+    [InlineData(120)]
+    [InlineData(3600)]
+    public void Plan_counts_both_partial_groups_at_the_point_limit(int step)
+    {
+        var now = Clock.GetUtcNow();
+        var from = now.AddSeconds(-step * MetricBucketPolicy.MaxPointsPerSeries);
+        Assert.NotNull(MetricBucketPolicy.Plan(now, from, now, step, Options, out _));
+        Assert.Null(MetricBucketPolicy.Plan(now, from.AddSeconds(1), now.AddSeconds(1), step, Options, out var error));
+        Assert.Contains("more than", error);
+    }
+
     [Fact]
     public void Plan_reads_hourly_aggregates_before_the_minute_retention()
     {

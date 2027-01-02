@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { CurrencyPipe, DatePipe, PercentPipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
@@ -30,7 +31,7 @@ const pollMs = 5_000;
 @Component({
   selector: 'app-change-comparison',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CurrencyPipe, DatePipe, PercentPipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, CurrencyPipe, DatePipe, PercentPipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent],
   templateUrl: './change-comparison.component.html',
   styleUrl: './change-comparison.component.scss',
 })

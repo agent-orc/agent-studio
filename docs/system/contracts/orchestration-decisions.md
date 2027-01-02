@@ -174,6 +174,13 @@ answers, as it does for transport escalations. The fact is also true once the
 sweep recorded a final replay refusal on the receipt (AGT-5438);
 `GateEnvironmentRetryPolicy.RefusalKind` decides which refusal codes are final.
 
+The `delivery-chain` facts also carry the optional
+`staleVerdictReturnLimitReached` flag (AGT-5873). The host sets it on every
+Human Review card with a recorded integration of its current delivery when more
+than three such cards would return in one pass. The policy then holds the card
+with `stale-verdict-return-limit`. False is not serialized, so existing
+subjects keep their identity.
+
 The `parked-review-recall` decider also accepts ancestry-based recall facts
 (AGT-5160). Its frozen subject includes the condition kind, park cause key,
 source state and task-file write fence. A cleared `git-ancestor` condition

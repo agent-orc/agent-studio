@@ -41,6 +41,23 @@ and the Task Server validates and records the resulting intent and receipt.
 | `POST /api/v1/review-packages/attempts/{attemptId}/lease/renew` | Extend a package attempt lease. |
 | `POST /api/v1/review-packages/attempts/{attemptId}/report` | Report per-member verdicts and attributed findings of a package attempt. |
 
+AGT-5792: `POST /api/v1/reviews/attempts/{attemptId}/lease/renew` accepts
+optional non-negative integer `codexSteps`. It counts local Codex aspects
+waiting for a sign-in or running under one, including parallel aspects.
+The optional integer `codexWaitingSteps` counts the waiting subset in the
+same observation. It requires `codexSteps` and ranges from zero to that total.
+Admission reserves the total so waiting reviews keep priority over new cards.
+Both card views subtract the waiting count when showing places in use.
+Older servers ignore the extra field. When a host omits it or sends null,
+Studio counts the full total as occupied.
+A `codexSteps` total of zero releases review reservations during tools and other
+provider calls. An absent or null total preserves the plan-based estimate of one
+place on a review with a Codex agent. Invalid counts fail before renewal. The monolith
+records both counts with the fenced lease. A duplicate renewal preserves the
+last accepted counts. A new lease starts with unknown activity. The standalone
+Task Server accepts both fields and has no coding sign-in gate. The response
+remains `ReviewLeaseDto`.
+
 Every attempt write carries `AttemptId`, `Fence`, `AuthorityEpoch`, and `IdempotencyKey`
 (`AttemptWriteReference`). The attempt authority (`AttemptAuthorityService` in
 the monolith; `review_attempts` in the standalone store) is the single writer;
@@ -76,6 +93,13 @@ enables this option. The list adds `fromReviewedRun` to each picture, true when
 its last write time is at or after the requested run's creation time. The
 `runId` remains the review subject used to fetch content. Both requests use
 the same access checks, error responses and transfer limit as the default list.
+The monolith also lists the regular file `results/picture-pairs.json` with
+`application/json` when this option is enabled and the reviewed run wrote
+the file. The same content route accepts its listed ID. The list excludes
+links and files above 256 KiB. If the file grows beyond the limit before a
+read, it no longer qualifies and the route returns 404. The runner reads the
+file as an ordering hint only and falls back to the existing screenshot order
+when it cannot read or validate the file.
 Older clients can omit the query and receive the default selection above.
 Older responses can omit the flag. The runner groups those pictures by run ID
 and treats a list without run IDs as one delivery. The
@@ -226,6 +250,17 @@ standalone store keeps the submitted report hash for idempotent replay and
 stores the policy-normalized concept report for orchestration.
 
 ## Two-phase report hand-off (AGT-2762)
+
+**Worker resources.** The single-attempt report accepts an optional
+`workerResources` object with `cpuSeconds` (number), `memoryPeakBytes`
+(integer) and `method` (`cgroup` or `process-tree`). An unavailable counter
+is null. The runner omits the object when both are unknown. Older senders
+can omit it and older receivers ignore the extra property. Task Server
+hashes the serialized request, and the monolith includes the field in its
+canonical submitted-report hash. The runner saves the measurement in the
+review slot before releasing the cgroup and reuses it on submission retries,
+including a reduced artifact report. Omitting a null object preserves the
+serialized form of earlier reports.
 
 `POST .../report` used to settle the attempt authority and project the
 evidence (task-folder grade markdown, aspect files, command logs, workspace
@@ -500,9 +535,31 @@ writes the hits to `review-verify-receipts.json` in the worker directory. The
 worker recomputes each key and reuses a receipt only on an exact match. It
 records the command as reused, without executing it, with
 `VerifyReusedFromAttemptId` and `VerifyReceipt` (source attempt, executor,
-host and original duration). The command's span has zero length. A
-`--no-build` test that runs keeps its preceding build running. Preparation is
-skipped only when every pending tool step is reused. Model aspects always run.
+host and original duration). The command's span has zero length.
+
+**Build outputs.** The planner copies the verification command's kind to the
+optional `ReviewCommandDto.verifyKind` string (`Build`, `Test` or `Lint`). Older
+workers can ignore this scheduling field. It is omitted
+when absent and excluded from the version-one library digest. For older plans
+the worker reads the aspect and baseline mode and retains the legacy
+`dotnet build` and `--no-build` checks.
+
+A green receipt supplies a result. A test that executes also needs its build
+outputs in the checkout. The worker runs its preceding builds in plan order,
+including builds those steps depend on. Valid `dependsOn` marks exclude
+independent builds. Missing or invalid marks keep the earlier builds. A
+literal `dotnet test` builds its own outputs unless it has `--no-build`.
+The worker records each replayed candidate build as executed in the current
+attempt. A fully reused tool plan skips all of these builds and preparation.
+Agent aspects always run.
+
+After preparation, each fresh merge-base checkout, clean repeat and target
+merge runs the same prerequisites before the test. The report records their
+step IDs, exits and checkout roles. A failing merge-base build stops that
+comparison as `BaselineUnavailable` and names the build, base and dependent
+test. The worker caches a measured comparison under the test and its planned
+build inputs only after the test runs.
+
 Before the report, the daemon publishes every executed candidate tool result
 with an exit code below 124 and no signal. Lookup and publish failures cost
 only reuse.

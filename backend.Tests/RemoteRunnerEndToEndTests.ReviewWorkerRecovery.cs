@@ -260,6 +260,9 @@ public sealed partial class RemoteRunnerEndToEndTests
     {
         const string reviewRunnerId = "review-runner-restart";
         const int reviewCount = 6;
+        const int hostCores = 2 * (reviewCount + 1);
+        static Runner::AgentRunner.ReviewPlaneBudgetProbe PlaneBudget() =>
+            new(() => hostCores, () => "max 100000", () => "throttled_usec 0");
         var origin = await SeedOriginAsync();
         var resultSha = (await GitAsync(origin, "rev-parse", "refs/heads/main")).StdOut.Trim();
         var release = Path.Combine(_workspace, "release-review-command");
@@ -268,7 +271,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var httpOne = factory.CreateClient();
         // The server hands a new review host the baseline of two slots and caps
         // it at one review per two cores. This drill needs all six reviews in
-        // flight, so the operator setting allows six and the host reports 12 cores.
+        // flight, with room for a seventh slot on the replacement host.
         factory.Services.GetRequiredService<IConfiguration>()[
             "AutoReviewQueueAdaptiveParallelism:BaselineParallelism"] =
             reviewCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -359,9 +362,12 @@ public sealed partial class RemoteRunnerEndToEndTests
             options,
             firstClient,
             firstLogs.Enqueue,
-            telemetryProbe: (activeSlots, _) => IdleHostTelemetry(activeSlots),
-            planeBudgetProbe: new Runner::AgentRunner.ReviewPlaneBudgetProbe(
-                () => 2 * reviewCount, () => "max 100000", () => "throttled_usec 0"));
+            telemetryProbe: (activeSlots, _) => IdleHostTelemetry(activeSlots) with { CpuCores = hostCores },
+            planeBudgetProbe: PlaneBudget())
+        {
+            AdmissionEnvelopeProbe = () => Runner::AgentRunner.WorkerResourceEnvelope.Compute(
+                hostCores, codingSlots: 0, reviewSlots: options.HostMaxParallelism),
+        };
         var firstRun = firstDaemon.RunAsync(firstStop.Token);
 
         // Each detached worker is a separate dotnet process. Seeing the first
@@ -434,8 +440,13 @@ public sealed partial class RemoteRunnerEndToEndTests
             telemetryProbe: (activeSlots, _) =>
             {
                 if (Volatile.Read(ref released) && activeSlots == 0) Interlocked.Increment(ref freeSlotSamples);
-                return BusyHostTelemetry(activeSlots);
-            });
+                return BusyHostTelemetry(activeSlots, hostCores);
+            },
+            planeBudgetProbe: PlaneBudget())
+        {
+            AdmissionEnvelopeProbe = () => Runner::AgentRunner.WorkerResourceEnvelope.Compute(
+                hostCores, codingSlots: 0, reviewSlots: replacementOptions.HostMaxParallelism),
+        };
         var secondRun = secondDaemon.RunAsync(secondStop.Token);
 
         await WaitUntilAsync(

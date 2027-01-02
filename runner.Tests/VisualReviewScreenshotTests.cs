@@ -8,6 +8,134 @@ namespace AgentRunner.Tests;
 public sealed class VisualReviewScreenshotTests
 {
     [Fact]
+    public void Delivery_5817_prioritizes_heading_and_excludes_failed_tests()
+    {
+        string[] views = ["mobile-decide/heading", "decide-word", "listen-episode", "project-stage",
+            "operations", "decide-confirmation", "decide-second-factor", "decide-details", "decide-waiting",
+            "messages", "team-second-factor", "mobile-decide/normal"];
+        var pairs = (from view in views
+                     from width in new[] { 360, 390 }
+                     where width == 360 || view != views[0]
+                     from theme in new[] { "light", "dark" }
+                     let prefix = "results/" + view + (view.Contains('/') ? "-" : "/")
+                     select new { view, width, theme, before = $"{prefix}before-{width}-{theme}.png",
+                         after = $"{prefix}after-{width}-{theme}.png" }).ToArray();
+        var files = pairs.SelectMany(pair => new[] { pair.before, pair.after })
+            .Concat(["results/playwright/mobile-decide/test-failed-1.png", "results/playwright/mobile-messages/test-failed-1.png"])
+            .ToArray();
+        Assert.Equal(94, files.Length);
+        var selection = new VisualScreenshotSelection<string>(files, name => name, _ => true,
+            System.Text.Json.JsonSerializer.Serialize(new { pairs }));
+        var chosen = new List<string>();
+        var first = new List<string>();
+        foreach (var (file, _) in selection.Candidates(null))
+        {
+            if (!selection.SecondPass) first.Add(file);
+            selection.Attach(file);
+            chosen.Add(file);
+        }
+        Assert.Equal(pairs.Take(12).Select(pair => pair.after), first);
+        Assert.Equal(pairs.Take(24).Select(pair => pair.after), chosen);
+        Assert.DoesNotContain(selection.Omitted, name => name.Contains("test-failed-"));
+    }
+
+    [Fact]
+    public void A_block_survives_a_later_pass_and_a_technical_failure()
+    {
+        var block = new ReviewVerdictDto("visual-review", "block", "visual", "Missing heading.",
+            "header.png title", "Heading");
+        var pass = block with { Status = "pass", Summary = "Good contrast.", EvidenceChecked = "footer.png", Missing = "none" };
+        var combined = VisualReviewEvidence.Combine(block, pass);
+        Assert.Equal("block", combined.Status);
+        Assert.Contains("header.png", combined.EvidenceChecked);
+        Assert.Contains("footer.png", combined.EvidenceChecked);
+        var incomplete = VisualReviewEvidence.Combine(block, null);
+        Assert.Equal("block", incomplete.Status);
+        Assert.Contains("technical reason", incomplete.Summary);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{")]
+    [InlineData("""{"pairs":[{"view":"Bars","width":390,"theme":"dark","before":"results/bars/before.png","after":"results/../other.png"}]}""")]
+    public void Missing_or_refused_file_keeps_view_order(string? json)
+    {
+        string[] files = ["results/bars/after.png", "results/aaa/after.png", "results/bars/before.png"];
+        var selection = new VisualScreenshotSelection<string>(files, name => name, _ => true, json);
+        Assert.Equal(files.Order(), selection.Candidates(null).Select(candidate =>
+        {
+            selection.Attach(candidate.Item);
+            return candidate.Item;
+        }).ToArray());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("approved-6.png")]
+    public async Task Card_pictures_take_six_complete_pairs_in_brief_order_and_survive_worker_reload(string? invalid)
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"mockups-{Guid.NewGuid():N}");
+        try
+        {
+            var bytes = VisualScreenshotFixture.Png(1440, 900);
+            var fileNames = Enumerable.Range(1, 8).Reverse().Select(i => $"settings-{i}-after-1440-light.png")
+                .Concat(["a.png", "b.png", "c.png", "d.png"]).ToArray();
+            var images = Enumerable.Range(1, 8).Select(i =>
+                new DesignPicture($"settings-{i}", 1440, "light", $"attachments/approved-{i}.png")).ToArray();
+            var read = new List<string>();
+            var evidence = await VisualReviewScreenshotBundle.CaptureAsync(
+                fileNames.Select(file => Artifact(file, file, bytes)).ToArray(),
+                (item, _) => Task.FromResult<ArtifactContentDto?>(VisualScreenshotFixture.Content(item, bytes)),
+                root, default, new CardDesignReference("settings", images), (file, _) =>
+                {
+                    read.Add(file);
+                    return Task.FromResult(file == invalid ? Array.Empty<byte>() : bytes);
+                });
+
+            var comparison = VisualReviewScreenshotBundle.Comparison(root)!;
+            var expected = images.Where(image => image.FileName != invalid).Take(6).ToArray();
+            Assert.Equal(expected, comparison.Pairs.Select(pair => pair.Picture));
+            Assert.Equal(images.Take(invalid is null ? 6 : 7).Select(item => item.FileName), read);
+            Assert.Equal(18, Directory.GetFiles(Path.Combine(root, "visual-evidence"), "*.png").Length);
+            Assert.Equal(6, VisualReviewScreenshotBundle.Continuation(root)!.Screenshots.Count);
+            var prompt = VisualReviewScreenshotBundle.PromptSection(VisualReviewScreenshotBundle.LoadEvidence(root), root, root);
+            Assert.Contains("report every visible difference", prompt);
+            Assert.DoesNotContain("Increment 3 reference images", prompt);
+            Assert.Equal(invalid is null ? 2 : 1, comparison.Omitted.Count);
+            Assert.All(comparison.Omitted, name => Assert.Contains(name, prompt));
+            var followUp = VisualReviewScreenshotBundle.Continuation(root)!.Screenshots;
+            Assert.All(fileNames, name => Assert.True(evidence.Contains(name) || followUp.Any(item => item.Name == name)));
+            if (invalid is null) Assert.Empty(comparison.Concerns);
+            else Assert.Contains(invalid, Assert.Single(comparison.Concerns));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task An_unreadable_picture_and_wrong_theme_are_concerns_even_after_a_clean_model_verdict()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"mockups-{Guid.NewGuid():N}");
+        try
+        {
+            var bytes = VisualScreenshotFixture.Png(1440, 900);
+            var artifact = Artifact("one", "settings-after-1440-light.png", bytes);
+            await VisualReviewScreenshotBundle.CaptureAsync([artifact],
+                (item, _) => Task.FromResult<ArtifactContentDto?>(VisualScreenshotFixture.Content(item, bytes)),
+                root, default, new CardDesignReference("settings",
+                    [new("settings", 1440, "light", "attachments/bad.png"),
+                     new("settings", 1440, "dark", "attachments/good.png")]), (_, _) => Task.FromResult<byte[]>([1]));
+            var comparison = VisualReviewScreenshotBundle.Comparison(root)!;
+            var verdict = comparison.Enforce(new ReviewVerdictDto("visual-review", "pass", "clean", "OK"));
+            Assert.Equal("concerns", verdict.Status);
+            Assert.Contains("bad.png", verdict.Summary);
+            Assert.Contains("settings, 1440px, dark", verdict.Summary);
+            Assert.Empty(comparison.Pairs);
+            Assert.True(VisualReviewScreenshotBundle.HasReadableAfterScreenshot(root));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Current_card_web_access_and_run_route_images_precede_their_baselines()
     {
         var groups = new[] { "baseline/card-web-access/after", "baseline/run-route/after",
@@ -72,7 +200,7 @@ public sealed class VisualReviewScreenshotTests
         }
         var chosen = await Pick(artifacts);
         Assert.Equal(await Pick(artifacts.Reverse().ToArray()), chosen);
-        Assert.Equal(12, chosen.Length);
+        Assert.Equal(24, chosen.Length);
         Assert.Equal(10, chosen.Take(10).Select(Path.GetDirectoryName).Distinct().Count());
         Assert.Equal("view-0/after-1440-dark.png", chosen[0]);
         Assert.Equal("view-0/after-390-light.png", chosen[10]);

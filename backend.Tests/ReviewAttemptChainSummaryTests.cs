@@ -41,6 +41,20 @@ public sealed class ReviewAttemptChainSummaryTests
     ];
 
     [Fact]
+    public void The_card_names_the_original_report_failure_before_the_retry_failure()
+    {
+        var reason = ReviewAttemptChainSummary.RetryReason(
+            [new("first", "TestReportUnavailable", "The test report was unreadable."),
+             new("second", "DiagnosisMissing", "Cannot find module.")],
+            "Cannot find module.");
+        Assert.StartsWith("First failure (ReviewInfra/TestReportUnavailable) The test report was unreadable.", reason,
+            StringComparison.Ordinal);
+        Assert.EndsWith("Retry (ReviewInfra/DiagnosisMissing) Cannot find module.", reason, StringComparison.Ordinal);
+        Assert.Equal("One failure.", ReviewAttemptChainSummary.RetryReason(
+            [new("first", "ToolUnavailable", "Same."), new("second", "ToolUnavailable", "Same.")], "One failure."));
+    }
+
+    [Fact]
     public void Four_baseline_attempts_and_one_younger_sha_mismatch_are_summarized_by_the_youngest()
     {
         var summary = ReviewAttemptChainSummary.Build(Agt2220Chain());

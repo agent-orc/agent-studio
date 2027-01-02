@@ -79,12 +79,12 @@
         @default {
           @let data = view()!;
           <dl class="facts" data-testid="release-page-facts">
-            <div><dt>Commit</dt><dd><code [title]="data.release.commitSha">{{ shortSha(data.release.commitSha) }}</code></dd></div>
+            <div><dt>Commit</dt><dd><code tabindex="0" [appTooltip]="data.release.commitSha">{{ shortSha(data.release.commitSha) }}</code></dd></div>
             <div><dt>Channel</dt><dd>{{ data.release.channel }}</dd></div>
             <div><dt>Created</dt><dd><time [attr.datetime]="data.release.createdAtUtc">{{ data.release.createdAtUtc | date:'medium' }}</time></dd></div>
             <div><dt>Compared with</dt><dd>
               @if (data.previous; as previous) {
-                <a [href]="releaseHref(previous.version)">{{ previous.version }}</a><code class="sha" [title]="previous.commitSha">{{ shortSha(previous.commitSha) }}</code>
+                <a [href]="releaseHref(previous.version)">{{ previous.version }}</a><code class="sha" tabindex="0" [appTooltip]="previous.commitSha">{{ shortSha(previous.commitSha) }}</code>
               } @else { <span class="muted">No earlier release</span> }
             </dd></div>
             <div class="facts__wide"><dt>Current in</dt><dd data-testid="release-page-live">

@@ -9,6 +9,7 @@ namespace AgentStudio.Cli;
 /// </summary>
 public sealed class CliFallbackPreferenceService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private const string FileName = "cli-fallback-preferences.json";
     private readonly IConfiguration _configuration;
     private readonly TimeProvider _timeProvider;
@@ -90,7 +91,7 @@ public sealed class CliFallbackPreferenceService
     {
         var root = _configuration["TaskRepository"];
         if (string.IsNullOrWhiteSpace(root))
-            root = LocalStateRoot.Combine("agent-taskboard");
+            root = _localState.Combine("agent-taskboard");
         return Path.Combine(root, FileName);
     }
 

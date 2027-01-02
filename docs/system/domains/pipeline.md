@@ -881,9 +881,17 @@ commands, without which Studio refuses the receipt (AGT-5677). Shards of a suite
 that was still running are not part of it. Such a receipt
 does not advance the completed-window tip. Raw inconclusive evidence remains
 under `.post-merge-evidence/`. The command home stays in the checkout. New runs
-share a short, owner-checked temp directory across commands and restarts
-(`/tmp/pm-<digest>/t` on Unix). The digest covers its contents, including
-Git metadata in nested repositories. For a linked worktree, both the per-worktree
+use one short, owner-checked temp root. Each command and parallel shard gets
+its own directory under it (`/tmp/pm-<digest>/t<ordinal>` on Unix). The runner
+collects the command output and report, saves them in the journal and stops the
+command's processes before removing that directory. A finished shard releases
+its own space while its peers continue. Commands pass inputs through the checkout
+or command home. Cleanup removes links without following them. A cleanup failure preserves
+the command result and prevents reuse of that checkpoint. The runner logs the
+path and reports each refusal cause once per run.
+Recovery checks the saved digest before any cleanup. The digest covers the checkout
+and the whole short temp root, including files added to `t` after the checkpoint
+and Git metadata in nested repositories. For a linked worktree, both the per-worktree
 and common Git directories must be covered by the digest. The digest includes
 the linked worktree's effective Git configuration, including active includes.
 The pinned checkout's digest covers Git configuration, refs, and the resolved
@@ -1410,6 +1418,14 @@ covers it through the suite of the test:
   suite (AGT-5690). The category recorded on the incident or on a test verdict
   decides what a base suite is, not its name.
 - Any other suite must be selected and have a verdict.
+
+For a line stop, a held test or a report-only test, the checked tip must contain
+the commit recorded in the repair card's `integration-verification.json`.
+When another card already fixed the test, the repair can deliver the develop
+commit itself and leave no integration record (AGT-5765). In that case Studio
+uses the current delivery commit only after its review passed and the card
+reached Human Review, Completed or Archive. The commit must be the checked tip
+or an ancestor of it. The card can stay in Human Review while the stop ends.
 
 The suite passed when all its verdicts have exit code 0. A failed suite, a
 missing envelope and unknown ancestry do not count. A stop that was stored
@@ -3304,10 +3320,15 @@ suite-specific results directories); `frontend-coverage` runs
 `agent-host coverage-run` (AGT-3074) runs these suites on a runner host at
 night, one at a time under `nice`, against the integration branch tip in a
 dedicated checkout, skips while the host has claimed work or load, and then
-asks Quality Studio to ingest the reports, which tags them with the measured
-commit. Setup and logs:
+publishes the union of the three Cobertura suites and frontend LCOV to
+Studio. A failed or missing suite marks the run incomplete. The remaining
+reports still contribute. The runner obtains the successful production
+deploy base independently of the full check's measurement window. It computes
+changed executable lines and repair history in the dedicated checkout.
+The optional Quality Studio scan uses the same checkout and reports.
+Setup and logs:
 [Scheduled coverage run](../../operations/setup/linux-runner-host.md#scheduled-coverage-run).
-Register the Quality Studio coverage sensor with
+For an optional second destination, register the Quality Studio coverage sensor with
 `reportPaths = coverage/dotnet/**/*.cobertura.xml;coverage/frontend/lcov.info`.
 The sensor ingests these reports after test execution; it does not run a second
 test suite. `scripts/register-quality-studio-coverage.mjs` updates an existing
@@ -3868,7 +3889,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   delivery diff (AGT-5147). A NuGet version change in a project or lock file
   selects whole test projects through the generated direct and transitive
   reference graph. An npm dependency change in a manifest or lock file selects
-  the package's whole test command. Shared props and unresolved package impact
+  the package's whole test command. The gate adds the tests selected by other
+  changed paths. In this package selection, each path that
+  `DocsOnlyDeliveryPolicy.IsDocsPath` classifies as documentation stays in the
+  diff and adds `documentation path does not select tests: <file>` to the audit.
+  An unmapped non-documentation path still requires the full suite.
+  Shared props and unresolved package impact
   require the declared full suite. Package verification takes precedence over
   compile-only integration and reused compile evidence. The test selection
   audit records each change as `package version changed: <package> <old> -> <new> in <file>`.
@@ -3905,6 +3931,39 @@ comparison before Quality Studio's verdict contract can decide a review.
   replacement. Strict and full review policies retain their existing fallback.
   Verify evidence reuse still requires the same result SHA, command and
   toolchain, and a passing receipt from an eligible attempt.
+- `backend/Features/Review/ImpactedTestsEndpoints.cs` (AGT-5785): the "Impacted
+  tests" tab of the project's Builds & tests panel reads the fast-review .NET
+  selection above back as typed rows instead of prose. The gate now also
+  stores `ImpactedTests` on the test selection audit. Rows include the path,
+  closest-first order (shared by partial classes), estimated seconds, case
+  count, changed types and frequencies. `Selected` records the planned
+  decision including shadow coverage. `ChangedSource` distinguishes a changed
+  mandatory source from one required by convention. The audit prioritises
+  selected files within 500 rows. `TotalMatchedFiles`, `TotalSeconds`,
+  `SelectedFiles` and `SelectedSeconds` cover the whole review before the cap.
+  These additions do not participate in the selection digest.
+  `GET /api/projects/{project}/impacted-tests/cards` lists the last 30 cards
+  with a reviewed .NET change, filterable by card key. `GET
+  /api/projects/{project}/impacted-tests/cards/{cardKey}` reads the audit
+  under the same `ProjectRead` permission. Both reads use stored data only.
+  Missing cards or projects return 404 on detail. Each limit returns
+  `selectedPaths` for the listed rows. At the review limit the recorded
+  decisions and full totals take precedence. At other limits (2, 5, 10 and
+  20 minutes) the counts, times and paths cover the listed rows only, using
+  the planner's `AgentStudio.Gates.DotNetReviewCut.Selected`. Older structured
+  audits recover decisions from file reasons when available, then fall back
+  to replay. Free-text audits report only recorded choices and estimates
+  at the recorded limit (0 if unknown). Missing ranks and reasons prevent
+  other calculations. A review without file rows reports no match.
+  `earlierRedMatched` counts the project's last 60 days of stored faults
+  matched by class to the causing review. `earlierRedCaught` counts those
+  selected at a limit. `redTests` contains only matches on the requested
+  card's displayed review. The review feature owns the responses in
+  `backend/Features/Review/ImpactedTestsResponses.cs`. The client reads
+  `redTests[].incidentId` from the incident fingerprint to distinguish
+  repeat failures of the same test. Existing routes, query parameters and
+  JSON names still work. With incomplete decisions, stored flags take
+  precedence over detail lines and only missing rows use the calculated cut.
 - `backend/Features/Pipeline/PreMainTestGate.cs`: fail-closed release boundary
   that forces the full test level before a configured merge can advance
   `main`, irrespective of lane settings, diff input, or history.
@@ -4939,15 +4998,20 @@ operator changes cause the step to fail before its writer runs.
   same delivery and brief.
 - The concept pipeline is distinct from the report-only pipeline. It runs on a
   Remote runner (local concept runs are not admitted, see
-  `RemoteExecutionRequirement`) and permits a diff only inside one
-  `docs/<slug>/` directory. Concept delivery integration has one contract
+  `RemoteExecutionRequirement`) and permits one `docs/<slug>/` directory
+  plus its documentation index rows. Concept delivery integration has one contract
   (AGT-3696): the reviewed task-branch merge that every Remote delivery takes
   through `RemoteDeliveryIntegrationCoordinator`. There is no managed
   project-artifact copy of the Dossier. `ConceptDeliveryPostSteps` brackets that
   merge, independent of `ReviewDecisionOrchestrator:Enabled`:
   - Before the merge, Dossier placement fetches the fenced result and requires
-    its diff against the integration line to stay inside exactly one
-    `docs/<slug>/` directory. The diff starts at the merge base of the result
+    its diff against the integration line to stay inside one `docs/<slug>/`
+    directory. The sole exception is adding table rows to `docs/start/README.md`
+    with one link into that directory in the first cell and plain text in the
+    second, for example
+    `| [Dossier](../<slug>/index.html) | Topic |`. Editing or deleting existing
+    rows, adding prose or linking elsewhere fails placement. The refusal
+    names the offending paths. The diff starts at the merge base of the result
     with the whole integration line: the Studio lane, a freshly fetched
     `origin/<branch>`, and the run's recorded base when that line carries it
     (`GitService.ChangedPathsAgainstIntegrationLine`, AGT-3964). The runner
@@ -5023,8 +5087,9 @@ operator changes cause the step to fail before its writer runs.
   section and log markers. Its implementation convention requires one
   `implementationTasks` entry per independently reviewable slice, never one
   open-ended all-recommendations entry. The concept pipeline runs no code
-  aspects. A Remote Review diff confined to one `docs/<slug>/` Dossier runs
-  the read-only `aspect-concept-fit` check and skips repository dependency
+  aspects. A Remote Review diff confined to one `docs/<slug>/` Dossier and
+  any permitted index rows runs the read-only `aspect-concept-fit` check
+  and skips repository dependency
   preparation, build, test, and lint with a recorded reason (AGT-3698).
   Diffs outside that shape retain ordinary verification and are refused by
   Dossier placement before integration. The project pipeline-step setting controls
@@ -5902,6 +5967,48 @@ in [Integration conflict evidence](../contracts/integration-conflicts.md). The
 project Pipeline panel shows seven days of daily rates, top files and card pairs.
 This evidence supports later selection work; it changes no transition policy.
 
+### Stops at the merge (AGT-5864)
+
+Every merge of a delivery that ends in a conflict (`Conflict` or
+`AgentRoundRequired` with conflicting files) adds one `merge_stopped` row to
+`logs/timeline.jsonl` of the delivering card. `MergeStopLog` writes it from the
+merge runner and from the agent-round service, which also ends the
+queued-delivery precheck and the batch gate. Rows are append-only. A further
+attempt of the same delivery with the same conflicting files adds no row, also
+when the integration branch moved in between; a new delivery or another set of
+files is a new stop. A failed write or an unreadable Git range is logged and
+never changes the outcome of the integration.
+
+| Detail | Meaning |
+|---|---|
+| `stopId` | SHA-256 of integration branch, delivery and sorted files |
+| `integrationBranch` | Branch the delivery was merged into |
+| `resultSha`, `integrationTipSha` | Delivered commit and commit of the integration branch; absent when the merge did not name them |
+| `files` | Conflicting repository paths, one per line |
+| `changedBy` | Keys of the cards that changed one of these files between the merge base of the delivery and the commit of the integration branch, newest change first, without the card itself. The integration records name the owner of a commit, else the card key at the start of its subject. Absent when the range could not be read |
+
+The conflict ledger above stays the evidence for selection and rates: it is
+updated in place and also holds collisions that were resolved mechanically, so it
+is not the record of stops.
+
+`GET /api/tasks/{jobId}/details/delivery?project=<project>` answers in the task
+detail resource envelope and starts neither Git nor a model. `data` holds:
+
+| Field | Meaning |
+|---|---|
+| `document` | The card delivers a document, so it has no full check and no deploy |
+| `deliveredAt`, `integrationStatus`, `integrationBranch` | Current delivery and its recorded integration verdict |
+| `merge` | `at`, `sha` and `throughKey`, the repair card that brought the change. Absent while the card is not on the integration branch; `at` is absent when no `integration_succeeded` row holds the time |
+| `fullCheck` | `green`, `red`, `running` or `waiting`. A run counts when its window closed after the merge. Absent for a project without a full check |
+| `lanes[]` | This card, then its repair cards, each with `attempts`, `reviews` and `stops` |
+| `deploys` | `live`, `liveId`, `next` (`containsCard`, `waiting`) and `items`, newest first: the last five and every deploy between the first event of the card and the deploy that took it live, at most 40 before the live one. Absent for a project without deploys. Only Production environments count |
+
+`lanes[].stops[]` joins the rows above with stops from before this record: recovery
+rows (`integration_recovery_queued`, `integration_failed`) and the conflict reports
+of the pipeline steps. A stop whose files no record holds has no `files`.
+`changedBy` carries at most six keys and `moreCards` counts the rest. A value that
+no record holds is absent; nothing is estimated.
+
 ## Dispatch conflict evidence (DS-2)
 
 `DispatchStore` keeps immutable `DispatchConflictRecordV1` records under the
@@ -6117,7 +6224,14 @@ outbox receipt or marker cannot be inferred safely from arbitrary local history.
 An integration recovery saves `continuation-base.json` before superseding the
 review subject or making the task claimable. Its reason is
 `continue-round-result`, with the exact immutable delivery ref, SHA and source
-attempt. An older `review-fix-round` base cannot accidentally suppress the
+attempt. A queued repair, finding round, operator continuation or later conflict
+recovery advances that pin to a settled delivery only when Git confirms that
+the delivery contains the pinned commit. The replacement carries its own
+immutable ref, SHA and attempt and keeps `retainUntilIntegrated: true` through
+claims and completion until integration succeeds. A divergent delivery or an
+unreadable ancestry check preserves the resolution. The
+`continuation_base_recorded` timeline row records both SHAs and the check
+outcome. An older `review-fix-round` base cannot accidentally suppress the
 integration preparation. Explicit manual integration recovery uses the same pin
 and recovers missing conflict facts from the durable individual-conflict receipt;
 an unreadable or mismatched receipt refuses the handoff without removing it.

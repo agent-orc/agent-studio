@@ -125,7 +125,7 @@ describe('WikiFolderViewComponent', () => {
     expect(root.querySelector('[data-testid="wiki-folder-mtime-concepts/deep/detail.md"]')).toBeNull();
     const mtimeMarker = root.querySelector('[data-testid="wiki-folder-mtime-concepts/deep/viz.html"]');
     expect(mtimeMarker?.textContent).toBe('*');
-    expect(mtimeMarker?.getAttribute('title')).toBe('Filesystem time because no Git date is available yet');
+    expect(mtimeMarker?.getAttribute('aria-label')).toBe('Filesystem time because no Git date is available yet');
     http.verify();
   });
 

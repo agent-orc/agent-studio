@@ -228,10 +228,14 @@ public sealed class RecoveryDrillResumeTests : RecoveryDrillTests
         Assert.Equal(TaskServerMode.Maintenance, target.Mode);
     }
 
+    /// <summary>
+    /// The receipt is staged to a temp file and committed with an atomic rename
+    /// (<see cref="RecoveryWorkflow.AfterReceiptStaged"/>), so a failure between staging and commit must
+    /// leave the target in Maintenance with the prior receipt untouched, never a half-recorded resume.
+    /// </summary>
     [Fact]
     public async Task Resume_stays_in_maintenance_when_the_resume_receipt_cannot_be_recorded()
     {
-        if (OperatingSystem.IsWindows()) return;
         using var temp = new TempDirectory("recovery-resume-record");
         var drill = await CaptureAsync(temp.Path);
         var targetDirectory = Path.Combine(temp.Path, "target");
@@ -246,17 +250,12 @@ public sealed class RecoveryDrillResumeTests : RecoveryDrillTests
         var (ready, _) = await workflow.ResumeAsync(true, false, true, null, "drill", default);
         Assert.True(ready.Allowed, string.Join("; ", ready.Blockers.Select(item => item.Code)));
 
-        var receiptPath = Path.Combine(targetDirectory, RecoveryRestoreReceipt.FileName);
-        File.SetUnixFileMode(receiptPath, UnixFileMode.UserRead);
-        try
+        var failing = new RecoveryWorkflow(target, Options(targetDirectory), new OriginRefProbe(Http), drill.Clock)
         {
-            await Assert.ThrowsAnyAsync<UnauthorizedAccessException>(
-                () => workflow.ResumeAsync(true, false, false, null, "drill", default));
-        }
-        finally
-        {
-            File.SetUnixFileMode(receiptPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
+            AfterReceiptStaged = () => throw new IOException("simulated receipt commit failure"),
+        };
+        await Assert.ThrowsAnyAsync<IOException>(
+            () => failing.ResumeAsync(true, false, false, null, "drill", default));
 
         Assert.Equal(TaskServerMode.Maintenance, target.Mode);
         Assert.Null((await workflow.ReadReceiptAsync(default))!.ResumedAt);

@@ -1,0 +1,160 @@
+@use '../cycle-time-run-time/run-time' as rt;
+
+:host {
+  display: block;
+  container-type: inline-size;
+  min-width: 0;
+  margin-top: var(--studio-spacing-5);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+@include rt.table;
+
+.controls, .dates, .readout {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+
+.controls {
+  flex-wrap: wrap;
+  column-gap: var(--studio-spacing-4);
+}
+
+h4, h5, figure { margin: 0; }
+h4 { margin-inline-end: auto; font-size: var(--studio-font-size-md); }
+
+app-filter-select { min-width: 0; max-width: 100%; }
+
+p, small, .dates, .axis {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+p { margin: var(--studio-spacing-2) 0; }
+
+.charts, .tables {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--studio-spacing-5);
+}
+
+figure {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--studio-spacing-2);
+}
+
+figcaption, figure p { grid-column: 1 / -1; }
+figcaption, h5 { font-weight: 650; color: var(--studio-fg-strong); }
+
+.axis, .dates { justify-content: space-between; }
+.axis { display: flex; flex-direction: column; align-items: flex-end; }
+.dates { grid-column: 2; }
+
+.plot {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  height: 7rem;
+  background: repeating-linear-gradient(to top, var(--studio-border) 0 1px, transparent 1px 25%);
+  border-top: 1px solid var(--studio-border);
+}
+
+.plot button {
+  position: relative;
+  min-width: 0;
+  flex: 1 1 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: crosshair;
+}
+
+.plot button[aria-current='date'] {
+  background: var(--studio-surface-muted);
+  outline: 1px solid var(--studio-fg-muted);
+  outline-offset: -1px;
+}
+
+.plot button:focus-visible, .rt-table-wrap:focus-visible {
+  outline: 2px solid var(--studio-accent-3);
+  outline-offset: 0;
+  z-index: 1;
+}
+
+.plot i, .plot b {
+  position: absolute;
+  inset-inline: 8%;
+  min-height: 1px;
+  pointer-events: none;
+  background: var(--studio-accent-3);
+}
+
+.plot i { bottom: 0; opacity: .7; }
+.plot b { height: 2px; background: var(--studio-fg-strong); }
+
+.readout {
+  flex-wrap: wrap;
+  column-gap: var(--studio-spacing-4);
+  margin-block: var(--studio-spacing-3);
+}
+
+.readout span { color: var(--studio-fg-muted); }
+.readout strong { color: var(--studio-fg-strong); font-weight: 650; }
+.btn { margin-block: var(--studio-spacing-2); }
+h5 { margin-bottom: var(--studio-spacing-2); font-size: inherit; }
+small { display: block; }
+.metric { display: none; }
+
+.rt-table-wrap { max-height: 17rem; overscroll-behavior-y: contain; }
+.rt-table thead { position: sticky; top: 0; z-index: 1; }
+.rt-table tr[aria-current='date'] { background: var(--studio-surface-muted); }
+.rt-table td, .rt-table th { padding-block: var(--studio-spacing-1); }
+.tables .rt-table th, .tables .rt-table td { white-space: normal; }
+
+@container (max-width: 68rem) {
+  .tables { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container (max-width: 42rem) {
+  .charts { grid-template-columns: minmax(0, 1fr); }
+  .plot { height: 5rem; }
+  .readout {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  }
+
+  .rt-table { display: block; }
+  .rt-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .rt-table tbody { display: block; }
+  .rt-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: baseline;
+    gap: var(--studio-spacing-2);
+    border-top: 1px solid var(--studio-border);
+    padding-block: var(--studio-spacing-2);
+  }
+
+  .rt-table tbody :is(td, th) {
+    display: block;
+    padding: 0;
+    height: auto;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .rt-table tbody th { font-weight: 650; }
+  .metric { display: block; margin-bottom: var(--studio-spacing-1); }
+}

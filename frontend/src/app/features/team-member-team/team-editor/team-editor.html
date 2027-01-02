@@ -6,7 +6,7 @@
       @if (loaded(); as state) {
         <div class="version-row">
           @if (state.version; as version) {
-            <span>Active version <code data-testid="active-team-version" [title]="version">{{ version.slice(0, 10) }}</code></span>
+            <span>Active version <code data-testid="active-team-version" tabindex="0" [appTooltip]="version">{{ version.slice(0, 10) }}</code></span>
           } @else {
             <span data-testid="active-team-version">No active version</span>
           }

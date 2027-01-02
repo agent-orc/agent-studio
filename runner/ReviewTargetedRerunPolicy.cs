@@ -9,7 +9,8 @@ internal static partial class ReviewTargetedRerunPolicy
     internal static ReviewCommandDto Select(
         ReviewCommandDto command, IReadOnlyList<string> failures, string output = "", string? signal = null, bool exactTest = false)
     {
-        if (signal is not null || AbortedRun().IsMatch(output)) return command;
+        if (signal is not null || ReviewTestFailureAttribution.TestHostAborted(output)
+            || InterruptedRun().IsMatch(TestConsoleOutput.StripAnsi(output))) return command;
         var names = failures
             .Select(name => name.Split('(', 2)[0])
             .ToArray();
@@ -44,7 +45,7 @@ internal static partial class ReviewTargetedRerunPolicy
             if (arguments[index] is not ("-c" or "-lc")) continue;
             var shell = arguments[index + 1].Trim();
             if (!shell.StartsWith("dotnet test ", StringComparison.OrdinalIgnoreCase)
-                || ShellChain().IsMatch(shell)) return command;
+                || ShellWords.SimpleCommands(shell).Count != 1) return command;
             var filter = ShellFilter().Match(shell);
             var original = filter.Success ? filter.Groups["value"].Value.Trim('"', '\'') : null;
             if (original is not null && original.IndexOfAny(['"', '\'', '`', '$']) >= 0)
@@ -82,7 +83,7 @@ internal static partial class ReviewTargetedRerunPolicy
             if (arguments[index] is not ("-c" or "-lc")) continue;
             var shell = arguments[index + 1].Trim();
             if (!shell.StartsWith("dotnet test ", StringComparison.OrdinalIgnoreCase)
-                || ShellChain().IsMatch(shell) || ShellConsoleLogger().IsMatch(shell)) return command;
+                || ShellWords.SimpleCommands(shell).Count != 1 || ShellConsoleLogger().IsMatch(shell)) return command;
             arguments[index + 1] = shell.TrimEnd() + $" --logger \"{NormalConsoleLogger}\"";
             return command with { Arguments = arguments };
         }
@@ -102,14 +103,8 @@ internal static partial class ReviewTargetedRerunPolicy
             : string.Join('|', classes.Select(name => $"FullyQualifiedName~{name}."));
     }
 
-    internal static ReviewCommandDto? PrecedingBuild(ReviewPlanDto plan, ReviewCommandDto test)
-        => plan.Commands.TakeWhile(command => command.StepId != test.StepId)
-            .LastOrDefault(command => Path.GetFileName(command.FileName) is "dotnet" or "sh" or "bash" or "dash"
-                && command.Arguments.Any(argument => argument.Contains("dotnet build", StringComparison.Ordinal)
-                    || argument == "build"));
-
     internal static string? PassedTestName(string line)
-        => PassedTest().Match(line) is { Success: true } match ? match.Groups["name"].Value : null;
+        => PassedTest().Match(TestConsoleOutput.StripAnsi(line)) is { Success: true } match ? match.Groups["name"].Value : null;
 
     internal static IReadOnlyList<string> ObservedPassingFailures(
         string output, IReadOnlyList<string> failures)
@@ -117,11 +112,11 @@ internal static partial class ReviewTargetedRerunPolicy
         var passed = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Select(PassedTestName)
             .OfType<string>()
-            .Select(name => name.Split('(', 2)[0])
             .ToHashSet(StringComparer.Ordinal);
-        return failures.Select(name => name.Split('(', 2)[0])
-            .Distinct(StringComparer.Ordinal)
-            .Where(passed.Contains)
+        // The repeat receipt names methods, but each failed row must pass first.
+        return failures.GroupBy(name => name.Split('(', 2)[0], StringComparer.Ordinal)
+            .Where(method => method.All(passed.Contains))
+            .Select(method => method.Key)
             .Order(StringComparer.Ordinal)
             .ToArray();
     }
@@ -144,17 +139,14 @@ internal static partial class ReviewTargetedRerunPolicy
     [GeneratedRegex(@"^[A-Za-z0-9_.+`]+\.[A-Za-z0-9_+`]+$")]
     private static partial Regex TestName();
 
-    [GeneratedRegex(@"\s(?:&&|\|\||\||;)\s")]
-    private static partial Regex ShellChain();
-
     [GeneratedRegex(@"\s(?:--logger|-l)\s+[""']?console", RegexOptions.IgnoreCase)]
     private static partial Regex ShellConsoleLogger();
 
     [GeneratedRegex(@"\s--filter\s+(?<value>""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)]
     private static partial Regex ShellFilter();
 
-    [GeneratedRegex(@"\b(?:Test Run Aborted|active test run was aborted|test host (?:crashed|terminated)|blame.*hang|process.*killed)\b", RegexOptions.IgnoreCase)]
-    private static partial Regex AbortedRun();
+    [GeneratedRegex(@"\b(?:blame.*hang|process.*killed)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex InterruptedRun();
 
     [GeneratedRegex(@"^\s*Passed\s+(?<name>.+?)\s+\[[^\]]+\]\s*$")]
     private static partial Regex PassedTest();

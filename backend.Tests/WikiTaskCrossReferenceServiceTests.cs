@@ -9,6 +9,21 @@ public sealed class WikiTaskCrossReferenceServiceTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "wiki-task-cross-ref-tests", Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public void LinkAuto_RejectsEscapingPathsAndKeepsUnicodePageNames()
+    {
+        const string relative = "docs/concepts/Über das System.md";
+        var page = PreparePage(relative, "# System\n");
+        var outside = PreparePage("outside.md", "# Outside\n");
+        var task = PrepareTask();
+        var runner = new WikiTaskCrossReferenceService(NullLogger<WikiTaskCrossReferenceService>.Instance);
+
+        Assert.Equal(1, runner.LinkAuto(_root, task, ["docs/../outside.md", relative]));
+        Assert.False(File.Exists(outside + ".meta.json"));
+        Assert.True(File.Exists(page + ".meta.json"));
+        Assert.Equal(relative, Assert.Single(ReadTaskPages()).RelPath);
+    }
+
+    [Fact]
     public void LinkAuto_AppendsBothSides_AndDeduplicatesRepeatedCompletion()
     {
         var page = PreparePage("docs/concepts/runtime.md", "# Runtime model\n");

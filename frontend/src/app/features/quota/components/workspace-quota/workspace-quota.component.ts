@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, si
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
+import type { Observable } from 'rxjs';
 import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
 import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { AuthSessionState } from '../../../../services/auth.service';
@@ -79,12 +80,18 @@ export class WorkspaceQuotaComponent {
   });
   /** Bumped by every refresh; an answer whose number is no longer current is dropped. */
   private refreshSequence = 0;
+  private scopeSequence = 0;
+  private cardReadSequence = 0;
 
   constructor() {
     effect(() => {
       this.workspaceId(); this.projectId();
       // A new scope never shows or saves the previous scope's numbers.
       untracked(() => {
+        this.scopeSequence++;
+        this.cardReadSequence++;
+        this.saving.set(false);
+        this.overrideReason.set('');
         this.snapshot.set(null);
         this.limits.set(NO_LIMITS);
         this.cardId.set(''); this.cardUsd.set(null); this.cardTokens.set(null);
@@ -119,12 +126,29 @@ export class WorkspaceQuotaComponent {
     this.limits.update(current => ({ ...current, [field]: value == null || value === '' ? null : Number(value) }));
   }
 
-  save(): void {
+  // Let the server finish the write. Only its originating editor can consume the result.
+  private submit(request: Observable<void>, failure: string, success: () => void): void {
+    const scope = this.scopeSequence;
+    const url = this.url();
+    const current = () => scope === this.scopeSequence && url === this.url();
     this.saving.set(true);
-    this.http.put<void>(this.url(), this.limits()).subscribe({
-      next: () => { this.saving.set(false); this.refresh(); },
-      error: () => { this.saving.set(false); this.error.set('Could not save quota. Check the values and owner access.'); },
+    request.subscribe({
+      next: () => {
+        if (!current()) return;
+        this.saving.set(false);
+        success();
+      },
+      error: () => {
+        if (!current()) return;
+        this.saving.set(false);
+        this.error.set(failure);
+      },
     });
+  }
+
+  save(): void {
+    this.submit(this.http.put<void>(this.url(), this.limits()),
+      'Could not save quota. Check the values and owner access.', () => this.refresh());
   }
 
   setCacheReads(value: boolean): void {
@@ -134,7 +158,9 @@ export class WorkspaceQuotaComponent {
   loadCardBudget(): void {
     if (!this.projectId() || !this.cardId().trim()) return;
     const url = `${this.url()}/cards/${encodeURIComponent(this.cardId().trim())}`;
-    const current = () => url === `${this.url()}/cards/${encodeURIComponent(this.cardId().trim())}`;
+    const sequence = ++this.cardReadSequence;
+    const current = () => sequence === this.cardReadSequence
+      && url === `${this.url()}/cards/${encodeURIComponent(this.cardId().trim())}`;
     this.http.get<{ usd: number | null; uncachedTokens: number | null }>(url).subscribe({
       next: budget => { if (current()) { this.cardUsd.set(budget.usd); this.cardTokens.set(budget.uncachedTokens); this.error.set(null); } },
       error: () => { if (current()) this.error.set('Could not load card budget. Check the card id or key.'); },
@@ -143,20 +169,19 @@ export class WorkspaceQuotaComponent {
 
   saveCardBudget(): void {
     if (!this.projectId() || !this.cardId().trim()) return;
-    this.saving.set(true);
-    this.http.put<void>(`${this.url()}/cards/${encodeURIComponent(this.cardId().trim())}`,
-      { usd: this.cardUsd(), uncachedTokens: this.cardTokens() }).subscribe({
-      next: () => { this.saving.set(false); this.error.set(null); },
-      error: () => { this.saving.set(false); this.error.set('Could not save card budget. Check the card and values.'); },
-    });
+    this.cardReadSequence++;
+    const card = this.cardId().trim();
+    const request = this.http.put<void>(`${this.url()}/cards/${encodeURIComponent(card)}`,
+      { usd: this.cardUsd(), uncachedTokens: this.cardTokens() });
+    this.submit(request, 'Could not save card budget. Check the card and values.', () => this.error.set(null));
   }
 
   override(): void {
     if (!this.overrideReason().trim()) return;
-    this.saving.set(true);
-    this.http.post<void>(`${this.url()}/override`, { reason: this.overrideReason().trim() }).subscribe({
-      next: () => { this.saving.set(false); this.overrideReason.set(''); this.refresh(); },
-      error: () => { this.saving.set(false); this.error.set('Could not record the override.'); },
-    });
+    this.submit(this.http.post<void>(`${this.url()}/override`, { reason: this.overrideReason().trim() }),
+      'Could not record the override.', () => {
+        this.overrideReason.set('');
+        this.refresh();
+      });
   }
 }

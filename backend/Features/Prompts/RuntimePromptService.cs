@@ -16,6 +16,7 @@ namespace AgentStudio.Prompts;
 /// </summary>
 public sealed partial class RuntimePromptService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     public const string RunnerFreshStart = "runner-fresh-start.md";
     public const string RunnerResumeInterrupted = "runner-resume-interrupted.md";
     public const string RunnerResumeRestart = "runner-resume-restart.md";
@@ -24,6 +25,7 @@ public sealed partial class RuntimePromptService
     public const string RunnerReissueControlV1 = "runner-reissue-control-v1.md";
     public const string RunnerReissueTreatmentV1 = "runner-reissue-treatment-v1.md";
     public const string CardShortVersion = "card-short-version.md";
+    public const string CardShortBrief = "card-short-brief.md";
     public const string MorningRoundVoice = "morning-round-voice.md";
     public const string PhoneVoice = "phone-voice.md";
     public const string SummaryProtocol = "summary-protocol.md";
@@ -47,7 +49,7 @@ public sealed partial class RuntimePromptService
 
     private readonly IConfiguration _configuration;
     private readonly ILogger<RuntimePromptService> _logger;
-    private readonly ConcurrentDictionary<string, LoadedPrompt> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Lazy<LoadedPrompt>> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly PromptCallTelemetryService? _telemetry;
 
     public RuntimePromptService(IConfiguration configuration, ILogger<RuntimePromptService> logger)
@@ -225,20 +227,43 @@ public sealed partial class RuntimePromptService
         if (string.IsNullOrWhiteSpace(templateName))
             throw new ArgumentException("Template name is required.", nameof(templateName));
 
-        return _cache.GetOrAdd(templateName, name =>
+        // Publish the entry before reading so an edit can evict an in-flight load.
+        var entry = _cache.GetOrAdd(templateName, name => new Lazy<LoadedPrompt>(() => ReadTemplate(name)));
+        try
         {
-            var path = ResolveTemplatePath(name);
-            _logger.LogDebug("Loading runtime prompt template {Template} from {Path}", name, path);
-            var content = File.ReadAllText(path);
-            return new LoadedPrompt(
-                content,
-                ContentSha(content),
-                path.StartsWith(
-                    Path.GetFullPath(OverrideDirectory) + Path.DirectorySeparatorChar,
-                    StringComparison.OrdinalIgnoreCase)
-                    ? "application-override"
-                    : "file");
-        });
+            return entry.Value;
+        }
+        catch
+        {
+            // Retry failed reads on the next run without evicting a newer edit.
+            _cache.TryRemove(new KeyValuePair<string, Lazy<LoadedPrompt>>(templateName, entry));
+            throw;
+        }
+    }
+
+    private LoadedPrompt ReadTemplate(string name)
+    {
+        var path = ResolveTemplatePath(name);
+        _logger.LogDebug("Loading runtime prompt template {Template} from {Path}", name, path);
+        string content;
+        try
+        {
+            content = File.ReadAllText(path);
+        }
+        catch (FileNotFoundException) when (path.Equals(OverridePathFor(name), StringComparison.Ordinal))
+        {
+            // A reset can remove the override between path selection and open.
+            path = ResolveTemplatePath(name);
+            content = File.ReadAllText(path);
+        }
+        return new LoadedPrompt(
+            content,
+            ContentSha(content),
+            path.StartsWith(
+                Path.GetFullPath(OverrideDirectory) + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase)
+                ? "application-override"
+                : "file");
     }
 
     /// <summary>The effective template content with its version, as a run reads it (AGT-4975).</summary>
@@ -368,7 +393,7 @@ public sealed partial class RuntimePromptService
             if (!string.IsNullOrWhiteSpace(taskRepo))
                 return Path.Combine(taskRepo, ".metadata", "prompt-overrides");
 
-            return LocalStateRoot.Combine("agent-taskboard", "prompt-overrides");
+            return _localState.Combine("agent-taskboard", "prompt-overrides");
         }
     }
 

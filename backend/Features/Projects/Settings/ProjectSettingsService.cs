@@ -11,6 +11,7 @@ namespace AgentStudio.Projects;
 /// </summary>
 public partial class ProjectSettingsService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private readonly ILogger<ProjectSettingsService> _logger;
     private readonly IConfiguration _config;
     private readonly IAtomicJsonFileWriter _fileWriter;
@@ -822,26 +823,105 @@ public partial class ProjectSettingsService
         _logger.LogInformation("Integration branch set to {Branch} for project {Project}", value, projectName);
     }
 
+    // Called after the registry checks name ownership. An old runner can still
+    // use a rename alias until a new project claims that name.
+    internal Action? InitializeRegistration(string projectName, string? branch, bool hosted)
+    {
+        EnsureLoaded();
+        lock (_lock)
+        {
+            // A previous attempt can leave its first write on disk if compensation
+            // failed. Repair it before allowing even a branchless claim to proceed.
+            if (_installation.PendingRegistrations?.TryGetValue(projectName, out var pending) == true)
+                RestoreRegistrationLocked(projectName, pending);
+
+            var prior = branch is null ? null : ConfigureRepositoryLocked(projectName, branch, hosted, registering: true);
+            if (!_aliases.Remove(projectName, out var alias) && prior is null) return null;
+            return Restore;
+
+            void Restore()
+            {
+                lock (_lock)
+                {
+                    if (prior is not null &&
+                        (_installation.PendingRegistrations?.GetValueOrDefault(projectName)?.RegistrationId != prior.RegistrationId
+                         || !IsRegistrationPendingOnDisk(projectName, prior.RegistrationId)))
+                        return;
+
+                    if (alias is not null) _aliases[projectName] = alias;
+                    if (prior is not null) RestoreRegistrationLocked(projectName, prior);
+                }
+            }
+        }
+    }
+
+    private void RestoreRegistrationLocked(string projectName, RegistrationDefaults prior)
+    {
+        var current = _cache.GetValueOrDefault(projectName) ?? new ProjectSettings();
+        _cache[projectName] = current with
+        {
+            IntegrationBranch = prior.Branch,
+            RepositoryVisibility = prior.Hosted ? prior.Visibility : current.RepositoryVisibility,
+        };
+        // Keep the restored values in memory if the write fails. The next claim
+        // must retry the durable restore before it can inherit these settings.
+        FinishRegistrationLocked(projectName);
+    }
+
+    internal void CompleteRegistration(string projectName)
+    {
+        lock (_lock) FinishRegistrationLocked(projectName);
+    }
+
+    private void FinishRegistrationLocked(string projectName)
+    {
+        var pending = _installation.PendingRegistrations;
+        if (pending is null || !pending.Remove(projectName, out var prior)) return;
+        try { Persist(requireDurability: true); }
+        catch
+        {
+            pending[projectName] = prior;
+            throw;
+        }
+    }
+
     internal void ConfigureHostedRepository(string projectName, string integrationBranch)
     {
         EnsureLoaded();
         lock (_lock)
         {
             var key = ResolveAliasLocked(projectName);
-            var prior = _cache.GetValueOrDefault(key);
-            _cache[key] = (prior ?? new ProjectSettings()) with
-            {
-                IntegrationBranch = integrationBranch,
-                RepositoryVisibility = ReviewRepositoryAccessPolicy.PrivateVisibility,
-            };
-            try { Persist(requireDurability: true); }
-            catch
-            {
-                if (prior is null) _cache.Remove(key);
-                else _cache[key] = prior;
-                throw;
-            }
+            ConfigureRepositoryLocked(key, integrationBranch, hosted: true);
         }
+    }
+
+    private RegistrationDefaults? ConfigureRepositoryLocked(string key, string branch, bool hosted, bool registering = false)
+    {
+        var prior = _cache.GetValueOrDefault(key);
+        var current = prior ?? new ProjectSettings();
+        RegistrationDefaults? restore = null;
+        if (registering)
+        {
+            // Write the undo values atomically with the provisional repository settings.
+            restore = new(current.IntegrationBranch, current.RepositoryVisibility, hosted, Guid.NewGuid());
+            var pending = _installation.PendingRegistrations ?? new(StringComparer.OrdinalIgnoreCase);
+            pending[key] = restore;
+            _installation = _installation with { PendingRegistrations = pending };
+        }
+        _cache[key] = current with
+        {
+            IntegrationBranch = branch,
+            RepositoryVisibility = hosted ? ReviewRepositoryAccessPolicy.PrivateVisibility : current.RepositoryVisibility,
+        };
+        try { Persist(requireDurability: true); }
+        catch
+        {
+            if (registering) _installation.PendingRegistrations!.Remove(key);
+            if (prior is null) _cache.Remove(key);
+            else _cache[key] = prior;
+            throw;
+        }
+        return restore;
     }
 
     /// <summary>
@@ -2242,6 +2322,6 @@ public partial class ProjectSettingsService
         if (!string.IsNullOrWhiteSpace(taskRepo))
             return Path.Combine(taskRepo, "project-settings.json");
 
-        return LocalStateRoot.Combine("agent-taskboard", "project-settings.json");
+        return _localState.Combine("agent-taskboard", "project-settings.json");
     }
 }

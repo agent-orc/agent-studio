@@ -1,11 +1,14 @@
 import { NgComponentOutlet, NgTemplateOutlet } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked, viewChild, type Type } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { EmptyStateComponent } from '@studio/ui/components/empty-state/empty-state.component';
 import { MenuComponent } from '@studio/ui/components/menu/menu.component';
 import type { MenuItem } from '@studio/ui/components/menu/menu.types';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { catchError, of } from 'rxjs';
 import { SubAppBar } from '../../services/sub-app-bar';
 import { SubAppLeaveGuard } from '../../services/sub-app-leave-guard';
 import { SubAppRouteService } from '../../services/sub-app-route.service';
@@ -43,17 +46,30 @@ export class SubAppRootComponent {
   protected readonly component = signal<Type<unknown> | null>(null);
   protected readonly loadFailed = signal(false);
   protected readonly menuOpen = signal(false);
+  private readonly dates = toSignal(inject(HttpClient).get<Record<string, string | null>>('/api/operator/sub-apps/reviews')
+    .pipe(catchError(() => of(null))));
+  private readonly review = computed(() => {
+    const app = this.app();
+    if (app?.state !== 'experiment') return null;
+    const dates = this.dates();
+    const date = dates && Object.hasOwn(dates, app.id) ? dates[app.id] : app.reviewOn;
+    return date ? `Review on ${day(date)}` : 'Review answered';
+  });
   protected readonly trial = computed(() => {
     const app = this.app();
     return app?.state === 'experiment'
-      ? `On trial since ${day(app.since)}. Review on ${day(app.reviewOn)}. Owner: ${app.owner}.` : null;
+      ? `On trial since ${day(app.since)}. ${this.review()}. Owner: ${app.owner}.` : null;
   });
   protected readonly menuItems = computed<MenuItem[]>(() => {
     const chosen = this.route.opensAtStart();
-    return [{
+    // The subject and navigation can take the place of the Experiment label on a phone.
+    const review = this.review();
+    const items: MenuItem[] = review ? [{ kind: 'header', label: review }] : [];
+    items.push({
       kind: 'row', id: 'open-at-start', label: 'Open at start on this device', active: chosen,
       hint: chosen ? `On. ${this.app()?.name} opens first.` : 'Off. Studio opens as usual.',
-    }];
+    });
+    return items;
   });
 
   constructor() {

@@ -37,7 +37,7 @@ export class ArtifactGalleryState {
   load(artifact: ConversationArtifact): Promise<void> {
     const key = previewKey(artifact);
     const current = this.stateFor(artifact);
-    if (current.content !== undefined) return Promise.resolve();
+    if (typeof current.content === 'string') return Promise.resolve();
     const active = this.pending.get(key);
     if (active) return active;
     if (!artifact.contentUrl) return Promise.resolve();

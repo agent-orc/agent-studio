@@ -30,7 +30,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.Equal(["design/editorial", "design/playful", "studio/angular", "studio/design", "studio/dotnet",
             "studio/operator", "studio/operator-batch-gate", "studio/operator-cards", "studio/operator-deploy",
             "studio/operator-guardrails", "studio/operator-ready-queue", "studio/operator-routine",
-            "studio/task-api", "studio/work-app"], skills.Select(skill => skill.Id));
+            "studio/task-api", "studio/tool-use-inspection", "studio/work-app"], skills.Select(skill => skill.Id));
         Assert.All(skills, skill => Assert.Null(skill.Error));
         Assert.Equal("2.0.0", skills.Single(skill => skill.Id == "studio/operator").Version);
         Assert.Equal("1.0.0", skills.Single(skill => skill.Id == "studio/task-api").Version);
@@ -277,7 +277,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.Equal("studio/design", Assert.Single(selection.Packages).SkillId);
 
         var broken = entries.Single(entry => entry.Package == "broken");
-        Assert.Equal("schemaVersion must be 1.", broken.Error);
+        Assert.Equal("schemaVersion must be 1 or 2.", broken.Error);
         Assert.Null(broken.Id);
         Assert.Empty(broken.Roles);
         Assert.False(string.IsNullOrWhiteSpace(entries.Single(entry => entry.Package == "unparsable").Error));

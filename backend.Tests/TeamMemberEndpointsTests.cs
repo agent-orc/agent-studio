@@ -268,9 +268,10 @@ public abstract partial class TeamMemberEndpointsTests : IDisposable
             agent = "codex", kind = "task", creationSource,
         }));
         File.WriteAllText(Path.Combine(cardPath, "prompt.md"), "Fixture card.");
-        var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        var factory = new TestHostFactory { SharedStateRoot = _workspace + "-state" }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
+            builder.WithoutAutomaticCheckout();
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _workspace,
@@ -293,10 +294,6 @@ public abstract partial class TeamMemberEndpointsTests : IDisposable
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
-                // Post-merge runs default to the process-wide local state root, where a
-                // sibling test's red runs for the same project id would become findings.
-                services.RemoveAll<PostMergeRunStore>();
-                services.AddSingleton(new PostMergeRunStore(Path.Combine(_workspace + "-state", "post-merge")));
                 if (taskServer is not null)
                     services.AddHttpClient(TaskServerPlaneProxy.ModelCallLedgerClientName).ConfigurePrimaryHttpMessageHandler(taskServer);
                 if (hostInventory is not null)

@@ -1,8 +1,6 @@
 # Studio header zones
 
-This contract covers the global Studio header of the Increment 3 shell
-(AGT-5019) and every task view element from the Increment 3 task header
-(AGT-5021) through the summary tiles and the phone pane tabs. It records the current slots rather than
+This contract covers the global Studio header and the card header with its shared tab row. It records the current slots rather than
 redesigning the headers. The task template order is guarded by
 `TASK_HEADER_SLOTS` in
 `frontend/src/app/features/task-detail/task-header-slots.ts`. The view bar is
@@ -30,7 +28,7 @@ projected from `app.html` before `app-task-detail`. Navigation is the sidebar
 | Task 2a | Archived project notice | The open tab belongs to an archived project and can be restored in Workspace Settings | Archived project tab active | Muted Deck-Panel notice in the editor; AGT-3820. |
 | Task 3 | Phone primary lane action (`app-mobile-lane-primary`) | Current lane decision, or the acceptance refusal that replaces it | Primary action or refusal available below 600 px | Full-width shared primary button above the task header; a content refusal renders as a stacked block (AGT-3830). |
 | Task 4 | `app-task-resource-status` | Resource limitation affecting this task | Resource finding exists | Notice; `2b1436acc`. |
-| Task 5 | `app-task-header` | Task identity (key, title with rename, project, mode), lane pager and paging lane, run activity, execution host, attention holder, acceptance refusal, primary lane action, Run or Stop, menu, and the telemetry chips (model and thinking level, pipeline attempt and duration, review round, tokens and cost, created) | Task detail open; health incident cards omit it | Increment 3 header band, two wrapping rows (AGT-5021, prototype `task-detail-pro.js`). It replaced the hidden legacy `app-detail-header` and the task part of the view bar's toolbar. |
+| Task 5 | `app-task-header` | Taskboard, lane pager and card list, key and state, primary action, run controls, Reading mode, More actions and Chat | All cards | The editable title occupies row two. On phones the key and state follow the title. Blocking state opens Overview. |
 | Task 6 | `app-archived-task-notice` | Archive state and restore | Archived task | Notice; `1bc7b5703`. |
 | Task 7 | `app-task-live-status` including `app-pickup-hold` | Current, hold reason and Way out, Next | A meaningful live status exists; hold only for a real hold | Status narrative; AGT-2315 (`029616f74`), hold `e942088b0`, AGT-2378 (`63246e17f6`) board-fresh overlay correction. |
 | Task 8 | `app-review-capability-blockers` | Review capability a card in Post Processing lacks | Card in Post Processing with a blocker | Notice. |
@@ -45,9 +43,9 @@ projected from `app.html` before `app-task-detail`. Navigation is the sidebar
 | Task 17 | `app-decision-card-panel` | Decision question and options | This is a decision card | Action panel; AGT-2795 (`f6ba50863`). |
 | Task 18 | `app-decision-blocked-notice` | Pending decision blocking this task | Pending decision exists | Notice; AGT-2795 (`f6ba50863`). |
 | Task 19 | `app-escalation-summary` | Escalation and recovery actions | Escalated or needs input | Status narrative and action row; `3abe490ad`. |
-| Task 20 | `app-command-deck` | The deck: project, agent (CLI, model, thinking level), pin mode, worktree and branch; the full CLI log and Open in VS Code | Task detail open | Collapsible deck, closed by default, with its bar always visible (AGT-5021). The deck owns the agent choice; the Overview no longer repeats it. |
-| Task 21 | `app-task-summary-tiles` | Now (run outcome), Pipeline progress, Proof and code, Cost and relations | Task detail open | Four flat tiles; each opens the section that holds its facts (AGT-5021). |
-| Task 22 | `app-pane-tabs` (phone pane tabs) | Which pane shows: Brief, Concept (concept cards), Runs, Review, Changes (coding cards), Relations, Result | Task detail open below 600 px | Phone tab row; each pane has the hash route `#/tasks/<key>/<pane>`. The same paths focus a section on the desktop page (AGT-5083). |
+| Task 20 | `app-command-deck` | Project, agent, pin mode, worktree, branch, full log and editor | Related open | One full-width settings panel. |
+| Task 21 | `app-task-summary-tiles` | Current run, pipeline, proof and cost | Overview open | Each tile opens the owning tab. |
+| Task 22 | `app-pane-tabs` | Overview, Brief, optional Concept, Code, Tests, Delivery, Pictures, Team, Activity, Cost, Related | All ordinary cards | Fixed below the title. The active tab stays in reach when the row scrolls. |
 
 Environment health incident cards replace the normal task detail with an
 incident record and operator links. The task toolbar and phone lane primary are
@@ -172,13 +170,11 @@ verdict. An integrated or not-applicable delivery offers Accept without waiting
 for optional Git provenance; a held action names its delivery reason on hover.
 Below 600 px, the same primary action renders full width above the task header,
 or the acceptance refusal in full above its full-width actions; the header keeps
-its secondary menu and pane tabs. On desktop the four tiles jump to sections
-of the scrolling detail page. The task header shows the attempt and duration
+its secondary menu and pane tabs. The four Overview tiles open the tab that owns each fact. The task header shows the attempt and duration
 when the pipeline or current run provides them.
 
 The task lane itself has one canonical name and tone from
-`lane-presentation.ts`. The header's lane select names the **paging lane**;
-the Overview sub-line names the **task's actual lane** when these differ. Do not
+`lane-presentation.ts`. The card picker names the **paging lane**. The state button names the **actual lane**. Do not
 copy a host, task state, lane, or action into another slot just to make it more
 visible. If the paging lane differs, label the difference explicitly.
 

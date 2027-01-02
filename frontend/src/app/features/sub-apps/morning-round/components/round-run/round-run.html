@@ -2,26 +2,52 @@
         [attr.aria-disabled]="board.run() ? true : null" (click)="toggle()">{{ board.run() ? 'Running' : 'Run again' }}</button>
 @if (message(); as text) { <p class="message" role="alert" data-testid="round-run-message">{{ text }}</p> }
 @if (open()) {
-  <div #menu class="menu" role="dialog" tabindex="-1" aria-label="Run the morning round again" data-testid="round-run-menu">
+  <div #menu class="menu" role="dialog" tabindex="-1" (keydown)="containScrollKeys($event)"
+       aria-label="Run the morning round again" data-testid="round-run-menu">
     <b class="menu__title">Run the round again</b>
     @for (choice of choices(); track choice.scope) {
       @if (choice.entry === 'nothing') {
         <p class="menu__none" [attr.data-testid]="'round-run-none-' + choice.scope">{{ choice.scope === 'changed' ? 'No figures changed since the last reports.' : 'No member can write a report now.' }}</p>
       } @else {
-        <button type="button" class="choice" [attr.data-testid]="'round-run-' + choice.scope" [disabled]="!isChoice(choice.entry) || !!starting()"
-                [attr.aria-busy]="starting() === choice.scope || null" (click)="isChoice(choice.entry) && start(choice.entry)">
-          <b class="choice__name">{{ choice.scope === 'changed' ? 'Only new figures' : 'All six' }}</b>
-          @if (choice.scope === 'all') {
-            <span>Every member reads the figures again and writes a new report.</span>
+        @let title = choice.scope === 'changed' ? 'Only new figures' : 'All six';
+        @let plan = isChoice(choice.entry) ? choice.entry : null;
+        <div class="choice" [class.choice--action]="!plan?.overLimit" [attr.data-testid]="'round-run-' + choice.scope">
+          @if (plan?.overLimit) {
+            <b class="choice__name">{{ title }}</b>
           } @else {
-            <span>Their figures changed since the last report@if (isChoice(choice.entry) && names(choice.entry); as names) {: {{ names }}}.</span>
+            <button type="button" class="choice__start" [attr.data-testid]="'round-run-start-' + choice.scope" [disabled]="!plan || !!starting()"
+                    [attr.aria-describedby]="plan ? 'round-balances-' + choice.scope : null"
+                    [appPendingButton]="starting() === choice.scope" pendingLabel="Starting" (click)="plan && start(plan)">
+              <b class="choice__name">{{ title }}</b>
+            </button>
           }
-          @if (isChoice(choice.entry)) {
-            <small class="choice__cost" [class.choice__cost--over]="choice.entry.overLimit">{{ choice.entry.cost }}</small>
+          @if (plan) {
+            <small class="choice__cost">About {{ (plan.each ?? plan.total).toLocaleString('en-US') }} tokens {{ plan.each === null ? 'in total' : 'each' }}</small>
+            <table class="balances" [id]="'round-balances-' + choice.scope">
+              <thead>
+                <tr><th scope="col">Member</th><th scope="col">Estimate</th><th scope="col">Left this week</th></tr>
+              </thead>
+              <tbody>
+                @for (member of choice.balances; track member.id) {
+                  <tr [attr.data-testid]="'round-run-balance-' + choice.scope + '-' + member.id" [class.low]="member.missing">
+                    <th scope="row">{{ member.name }}@if (member.missing) { needs {{ member.missing }} more}</th>
+                    <td>{{ member.estimate }}</td>
+                    <td>{{ member.left }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+            @if (plan.overLimit) {
+              <button type="button" class="btn" [attr.data-testid]="'round-run-confirm-' + choice.scope" [disabled]="!!starting()"
+                      [attr.aria-describedby]="'round-balances-' + choice.scope"
+                      [appPendingButton]="starting() === choice.scope" pendingLabel="Starting" (click)="start(plan)">
+                Exceed weekly budget once for {{ choice.scope === 'changed' ? 'new figures' : 'all six' }}
+              </button>
+            }
           } @else {
             <small class="choice__cost">Counting the tokens</small>
           }
-        </button>
+        </div>
       }
     }
   </div>

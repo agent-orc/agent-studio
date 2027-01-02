@@ -70,6 +70,16 @@ public static class ClaimedGateEvidence
         };
         if (report?.Proof is { BundleSha256: { } bundle } proof)
             reason += $" Source bundle {bundle} ({proof.BundleBytes} bytes) verified by the host.";
+        // A green report must prove it tested the requested commit: the same
+        // guard the bridge and SSH transports apply before trusting a verdict.
+        if (verdict == BuildTestGateVerdict.Ok
+            && !string.Equals(report?.TestedSha, expectedSha, StringComparison.OrdinalIgnoreCase))
+        {
+            verdict = BuildTestGateVerdict.Fail;
+            kind = BuildTestGateFailureKind.MissingSource;
+            reason = $"{label} evidence does not prove the requested commit: tested " +
+                $"{(string.IsNullOrWhiteSpace(report?.TestedSha) ? "no commit" : report.TestedSha)}, expected {expectedSha}";
+        }
         var attempt = status.Attempts[^1];
         return new BuildTestGateResult(verdict, failed?.ExitCode ?? (verdict == BuildTestGateVerdict.Ok ? 0 : null),
             (long)(finished - started).TotalMilliseconds, output, reason, false, false)

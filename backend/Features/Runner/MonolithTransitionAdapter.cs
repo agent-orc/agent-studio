@@ -30,6 +30,10 @@ public static class MonolithTransitionAdapter
     internal static string SkillDeliveryFailure(string reason, IEnumerable<RunSkillCandidate> entries,
         RunSkillAdmissionFailure? failure = null) => RunSkillPolicy.DeliveryFailure(reason, entries, failure);
 
+    internal static IReadOnlyList<RunSkillCandidate> SessionKindSkills(IReadOnlyList<TeamMemberSkillDeclaration>? declarations,
+        string roleId, IReadOnlyList<TeamMemberSkillEntry> catalogue, string sessionKind)
+        => TeamMemberSkillPolicy.Select(declarations, roleId, catalogue, sessionKind);
+
     internal static bool ParksIncompatibleProjectDefinition(string? outcome)
         => ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(outcome);
 
@@ -195,6 +199,8 @@ public static class MonolithTransitionAdapter
         => IntegrationConflictPolicy.Round(outcome, used, maximum);
     public static QueuedConflictPrecheckAction QueuedConflictPrecheck(QueuedConflictPrecheckFacts facts)
         => IntegrationConflictPolicy.Precheck(facts);
+    internal static QueuedRoundMoveAction QueuedRoundMove(QueuedRoundMoveFacts facts)
+        => IntegrationConflictPolicy.QueuedRoundMove(facts);
     public static QueuedDeliveryLaneAction QueuedDeliveryLane(QueuedDeliveryLaneFacts facts)
         => QueuedDeliveryLanePolicy.Decide(facts);
     public static string QueuedDeliveryExpectedLane(string? catalogRetrySourceLane)
@@ -260,6 +266,19 @@ public static class MonolithTransitionAdapter
 
     public static bool DispatchDependencyRemoval(string teamMember, string? origin, bool redeemedT2)
         => DispatcherAuthorityPolicy.MayRemoveDependency(teamMember, origin, redeemedT2);
+
+    internal static IReadOnlyList<string> ToolUseClasses => ToolUseOutlierPolicy.Classes;
+
+    internal static IReadOnlyList<ToolUseShare> ToolUseMeasures(double reruns, double status, double failed, double checkTime)
+        => ToolUseOutlierPolicy.Measures(reruns, status, failed, checkTime);
+
+    internal static IReadOnlyList<ToolUseShare> ToolUseCrossings(int attempts, IReadOnlyList<ToolUseShare> measures)
+        => ToolUseOutlierPolicy.Crossings(attempts, measures);
+
+    internal static bool ToolUseRecordingOnly(DateTime deployedAt, DateTime now)
+        => ToolUseOutlierPolicy.RecordingOnly(deployedAt, now);
+
+    internal static bool MayAdmitToolUseAlarm(int sessions) => ToolUseOutlierPolicy.MayAdmit(sessions);
 
     public static bool GuardianShadowWeekComplete(DateTimeOffset? since, DateTimeOffset now)
         => LineGuardianPolicy.ShadowWeekComplete(since, now);

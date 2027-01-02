@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -35,7 +36,7 @@ describe('AccessServiceAccountsComponent', () => {
     const bot = element.querySelector('[data-testid="access-service-account-sa_ci"]')!;
     expect(bot.textContent).toContain('ci-bot');
     expect(bot.textContent).toContain('Deploys stage');
-    expect(bot.querySelector('.chip')!.getAttribute('title')).toBe('Developer · Website · stage');
+    expect(studioHint(bot.querySelector('.chip'))).toBe('Developer · Website · stage');
     expect(meta(element, 'sa_ci')).toBe('2 tokens, next expires 1 Dec 2026');
     expect(element.querySelector('[data-testid="access-service-account-status-sa_old"]')!.textContent!.trim()).toBe('Disabled');
     expect(meta(element, 'sa_old')).toBe('–');
@@ -50,7 +51,7 @@ describe('AccessServiceAccountsComponent', () => {
     expect(element.querySelector('[data-testid="access-api-tokens"]')).toBeTruthy();
     expect(element.querySelectorAll('tbody tr')).toHaveLength(1);
     expect(row.textContent).toContain('Created by First Owner');
-    expect(row.querySelector('.chip')!.getAttribute('title')).toBe('Operator agent · Workspace');
+    expect(studioHint(row.querySelector('.chip'))).toBe('Operator agent · Workspace');
     expect(meta(element, 'sa_tok_build')).toBe('1 token, expires 19 Nov 2026');
   });
 

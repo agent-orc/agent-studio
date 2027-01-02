@@ -194,6 +194,12 @@ public static class TimelineEventKinds
     public const string IntegrationQuarantineWait = "integration_quarantine_wait";
 
     public const string IntegrationConflictOwnerReleased = "integration_conflict_owner_released";
+    /// <summary>
+    /// AGT-5876: an operator move took back a queued integration round whose
+    /// delivery is already on the integration branch. Details name the
+    /// integration commit in <c>integrationSha</c>.
+    /// </summary>
+    public const string IntegrationRoundTakenBack = "integration_round_taken_back";
 
     /// <summary>
     /// Human acceptance started the transactional delivery integration while
@@ -443,6 +449,15 @@ public static class TimelineEventKinds
     /// the round was automatic and records its fenced delivery-chain identity.
     /// </summary>
     public const string IntegrationRecoveryQueued = "integration_recovery_queued";
+    /// <summary>
+    /// AGT-5864: a delivery stopped at the merge because develop had changed the
+    /// same lines. Written once for each delivery and set of conflicting files.
+    /// <see cref="TimelineEvent.Details"/> carries <c>stopId</c>,
+    /// <c>integrationBranch</c>, <c>resultSha</c>, <c>integrationTipSha</c>,
+    /// <c>files</c> (one path per line) and, when Git could name them,
+    /// <c>changedBy</c> (the keys of the cards that changed these files).
+    /// </summary>
+    public const string MergeStopped = "merge_stopped";
     /// <summary>
     /// AGT-2861: a remote run ended without a recognized terminal outcome (the
     /// observed case is a hit run timeout) but its worktree had been salvaged,

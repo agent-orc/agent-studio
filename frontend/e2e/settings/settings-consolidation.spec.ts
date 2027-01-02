@@ -70,12 +70,12 @@ test.describe('Settings consolidation (AGT-2035)', () => {
     await page.waitForTimeout(300);
   });
 
-  test('the gear opens ONE Settings view with section tabs, no Summary, no old sidebar panel', async ({ page }) => {
+  test('the gear opens ONE Settings view with a section rail, no Summary, no old sidebar panel', async ({ page }) => {
     await openSettings(page);
     await expect(page.getByTestId('studio-view-title')).toHaveText('Workspace settings');
 
-    await expect(page.getByTestId('workspace-settings-rail').getByRole('tab')).toHaveCount(6);
-    await expect(page.getByTestId('workspace-settings-group-models')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('workspace-settings-rail')).toContainText('All projects');
+    await expect(page.getByTestId('workspace-settings-rail-overview')).toHaveAttribute('aria-current', 'page');
     // Summary is gone; AGT-5022 moved Instructions, Users and Installation to pages of their own.
     for (const key of ['summary', 'prompts', 'access', 'first-run']) {
       await expect(page.getByTestId(`workspace-settings-rail-${key}`)).toHaveCount(0);

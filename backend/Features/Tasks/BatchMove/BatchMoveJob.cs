@@ -213,14 +213,28 @@ public sealed class BatchMoveItemExecutor(
                 && card!.PendingIntent?.RunIntent != "steer")
                 return new BatchMoveItemResult { JobId = item.JobId, Status = "rejected", Message = "steer-follow-up-required" };
 
+            // A settled delivery can still own the engine handoff after its
+            // lease ended. Capture the attempt under the claim gate before moving.
+            var revokeToBacklog = intent == RunMoveIntent.Revoke && item.TargetState == TaskStates.Backlog;
+            var current = revokeToBacklog && live is null && card is not null && held is not null
+                ? authority.GetTaskProjection(held.Key).CurrentRunAttempt
+                    ?? authority.GetTaskProjection(card.TaskKey).CurrentRunAttempt
+                : null;
+            // On retry the lane write may have survived without the revoke.
+            // The engine handoff receipt still names the lane where the run settled.
+            var interruptedHandoff = card?.State == TaskStates.Backlog
+                && current?.CompletionReceipt?.TargetState == TaskStates.Progress;
+            var revokeRun = current is not null && (current.State == AttemptLifecycleState.Leased
+                || current.CompletionPending || card?.State == TaskStates.Progress || interruptedHandoff) ? current : null;
+
             var result = await transitions.MoveBatchItemAsync(item, cancellationToken, cause);
             if (result.Status == "moved" && held is not null && item.TargetState == TaskStates.Ready
                 && scanner.FindJob(item.JobId, item.WatchPath) is { } readied)
                 TaskCrudEndpoints.WarnReadyWithPendingCompletion(leases, timeline, held.Key, readied.FolderPath, cause);
-            if (result.Status == "moved" && live?.AttemptId is { } attemptId
-                && intent == RunMoveIntent.Revoke
-                && authority.RevokeRunForOperatorMove(held!.Key, attemptId,
-                    item.Reason ?? "Operator batch move revoked the run."))
+            if (result.Status == "moved" && intent == RunMoveIntent.Revoke
+                && (revokeRun?.AttemptId ?? live?.AttemptId) is { } attemptId
+                && authority.RevokeRunForOperatorMove(revokeRun?.TaskKey ?? live!.TaskKey, attemptId,
+                    item.Reason ?? "Operator batch move revoked the run.", revokeToBacklog))
             {
                 var moved = scanner.FindJob(item.JobId, item.WatchPath);
                 if (moved is not null)
@@ -230,7 +244,7 @@ public sealed class BatchMoveItemExecutor(
                         details: new Dictionary<string, string>
                         {
                             ["attemptId"] = attemptId,
-                            ["fence"] = live.FencingToken.ToString(),
+                            ["fence"] = (revokeRun?.LastFence ?? live!.FencingToken).ToString(),
                             ["runIntent"] = "revoke",
                         });
             }

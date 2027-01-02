@@ -1,0 +1,159 @@
+@let project = review.project();
+@let plan = review.plan();
+@let edits = review.changedRows();
+@let busy = review.busy();
+@let reverting = review.proposal()?.revert;
+@let count = review.affected();
+<section #settingsBody class="content" aria-labelledby="all-projects-title" tabindex="0"
+         data-testid="settings-content" (keydown)="containScrollKeys($event)">
+  <header class="head">
+    <div>
+      <h2 id="all-projects-title" data-testid="all-projects-title">{{ term() ? 'Search' : project ? project.name : sectionTitle() }}</h2>
+      @if (term()) { <p>All projects and workspace</p> }
+      @else if (project) {
+        <button type="button" class="link" (click)="closeValue()">Back to overview</button>
+        <a [href]="projectHref(project.name)">Project settings</a>
+      } @else if (section() === 'overview') {
+        <p>{{ different().length }} of {{ projects().length }} projects have own values. The others follow the standards.</p>
+      } @else if (section() === 'standards') { <p>How cards run in every project. A project can set its own value.</p> }
+      @else { <p>Who changed what.</p> }
+    </div>
+    <label class="search">
+      <sui-studio-icon name="search" [size]="16" />
+      <input #search type="search" placeholder="Find a setting" aria-label="Find a setting" aria-keyshortcuts="/"
+             [value]="query()" (input)="find(search.value)" (keydown.escape)="find('')" />
+      @if (!term()) { <kbd>/</kbd> }
+    </label>
+  </header>
+  @if (!plan) {
+    @if (review.message()) { <p class="settings-card notice" role="status">{{ review.message() }}</p> }
+    @if (review.error()) {
+      <div class="settings-card actions notice" role="alert">
+        <sui-status-indicator tone="danger" [label]="review.error()" [wrap]="true" />
+        @if (!review.snapshot()) {
+          <button class="studio-button studio-button--secondary" type="button" (click)="review.load(section() === 'changes')">Retry</button>
+        }
+      </div>
+    }
+  }
+  @if (!review.snapshot()) {
+    @if (busy) { <sui-loading-surface kind="rows" label="Loading settings" /> }
+  } @else if (term()) {
+    <section class="settings-card">
+      <h3 aria-live="polite">{{ matchHeading() }}</h3>
+      @for (result of searchResults(); track result.field.key) {
+        <button class="result" type="button" (click)="navigate(result.field.key)">
+          <span>
+            <small>All projects › {{ result.field.group }}</small>
+            <strong>{{ result.field.label }}</strong>
+            <span>{{ result.field.hint }}</span>
+            @if (result.former) { <small>Formerly “{{ result.former }}”</small> }
+          </span>
+          <span>{{ result.standard }}</span>
+        </button>
+      }
+      @for (page of pages(); track page) {
+        <button class="result" type="button" (click)="selectPage(page)">
+          <span><small>Workspace</small><strong>{{ labels[page] }}</strong></span>
+        </button>
+      }
+    </section>
+  } @else if (section() === 'changes') {
+    <section class="settings-card" data-testid="changes-history">
+      <h3>Last changes</h3>
+      @for (batch of review.history(); track batch.id) {
+        <sui-setting-row>
+          <div settingHint data-testid="history-edits">
+            @for (change of batch.changes; track change.id) {
+              <strong>{{ changeLabel(change.id, change.oldValue, change.newValue) }}</strong>
+              <p>{{ transition(change.id, change.oldValue, change.newValue) }}</p>
+            }
+            <small data-testid="change-author">{{ batch.project || 'Standards' }}. {{ batch.actor }}, {{ batch.atUtc | date:'medium' }}</small>
+          </div>
+          @if (review.reverted().has(batch.id)) {
+            <sui-status-indicator tone="neutral" label="Changed back" />
+          } @else {
+            <button type="button" class="studio-button studio-button--secondary" [appPendingButton]="review.previewing() === batch.id" pendingLabel="Checking…"
+                    [disabled]="busy" (click)="preview(batch)">Change back</button>
+          }
+        </sui-setting-row>
+      } @empty { <p class="notice">No changes yet.</p> }
+    </section>
+  } @else if (section() === 'standards' || project) {
+    <app-standard-editor [knownHosts]="locations()" (loadLocations)="loadLocations.emit()" [projects]="projects()" [different]="different()" />
+  } @else {
+    <app-project-comparison [projects]="projects()" (edit)="openValue($event.name, $event.id)" (navigate)="navigate($event)" />
+  }
+</section>
+@if (edits) {
+  <div class="actions drafts" role="group" aria-label="Draft changes">
+    <div class="summary">
+      @if (invalid()) { <p role="alert">Enter a number for each limit. Use 1 to 8 cards and 1 to 1440 minutes per batch.</p> }
+      <strong aria-live="polite">{{ edits }} {{ edits === 1 ? 'change' : 'changes' }} not saved</strong>
+      @for (edit of names(); track edit.id) {
+        <div>
+          <button type="button" class="link" (click)="openDraft(edit.key)">{{ edit.label }}</button>
+          {{ project?.name || 'Standards' }}: {{ edit.text }}.
+          Applies to {{ edit.following }} {{ edit.following === 1 ? 'project' : 'projects' }}.
+          {{ edit.kept }} {{ edit.kept === 1 ? 'keeps its' : 'keep their' }} own value.
+          @let open = expandedDrafts().has(edit.id);
+          <button type="button" class="affected" [attr.aria-expanded]="open" (click)="toggleDraft(edit.id)">
+            <app-disclosure-marker [open]="open" />Affected projects
+          </button>
+          @if (open) { <div>{{ edit.projects.join(', ') || 'None' }}</div> }
+        </div>
+      }
+    </div>
+    <button class="studio-button studio-button--ghost" data-testid="settings-discard" type="button" [disabled]="busy" (click)="review.reset()">Discard</button>
+    <button class="studio-button studio-button--primary" data-testid="settings-preview" type="button" [appPendingButton]="busy" pendingLabel="Checking…"
+            [disabled]="invalid()" (click)="preview()">Preview</button>
+  </div>
+}
+@if (plan) {
+  <sui-dialog [width]="680" [title]="reverting ? 'Change back' : 'Check before saving'" size="sm" testid="settings-preview-dialog"
+              [subtitle]="count + (count === 1 ? ' project will run differently.' : ' projects will run differently.')"
+              [closable]="!busy" (closeRequest)="cancel()" (backdropClick)="cancel()">
+    @if (review.message()) { <p role="status">{{ review.message() }}</p> }
+    <div class="actions">
+      @if (review.proposal()?.projectName; as name) { <strong data-testid="preview-scope">{{ name }}</strong> }
+      @if (needsOwner()) { <sui-status-indicator tone="warning" testId="owner-needed" label="Owner required" /> }
+      @if (needsFactor()) { <sui-status-indicator tone="warning" testId="factor-needed" label="Second factor required" /> }
+    </div>
+    @for (change of review.impacts(); track change.id) {
+      <section class="impact">
+        <h4>{{ change.label }}</h4>
+        <p>{{ change.text }}</p>
+        <table data-testid="settings-impact">
+          <thead><tr><th>Project</th><th>Now</th><th>After saving</th></tr></thead>
+          <tbody>
+            @for (entry of change.projects; track entry.project) {
+              <tr>
+                <td data-testid="impact-project">{{ entry.project }}</td>
+                <td>{{ entry.now }}</td>
+                <td><strong>{{ entry.after }}</strong></td>
+              </tr>
+            } @empty { <tr><td colspan="3">No project changes.</td></tr> }
+          </tbody>
+        </table>
+        @if (change.kept.length) {
+          <h4>Keep their own value</h4>
+          @for (entry of change.kept; track entry.project) {
+            <p>{{ entry.project }} · {{ entry.value }}</p>
+          }
+        }
+      </section>
+    }
+    <div footer class="actions confirmation">
+      @if (review.error()) { <div role="alert">{{ review.error() }}</div> }
+      <span>You can change this back after saving.</span>
+      <button class="btn btn--ghost" type="button" [disabled]="busy" (click)="cancel()">Cancel</button>
+      @if (review.verification()) {
+        <app-owner-step-up [purpose]="review.verification()" codeLabel="Verify and save" acceptedText=""
+                           [disabled]="busy" (verified)="review.save()" />
+      } @else {
+        <button class="btn btn--primary" data-testid="settings-save" type="button" [appPendingButton]="busy" pendingLabel="Saving…"
+                (click)="review.save()">{{ reverting ? 'Change back' : 'Save for ' + count + (count === 1 ? ' project' : ' projects') }}</button>
+      }
+    </div>
+  </sui-dialog>
+}

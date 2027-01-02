@@ -9,6 +9,17 @@ append-only. Its current status, choice and reasons come from the last
 effective step. A brief-check Shadow result remains in the timeline and
 decider list without replacing that step.
 
+## Sub-app reviews
+
+The `sub_app_reviews` table in the same installation database holds one
+answer per app id and scheduled review day. The occurrence is its primary key.
+The JSON body stores the choice, optional comment, actor and UTC time. An
+extension saves the next review day in that row. A card choice reserves the
+source project and saves the published card id once creation succeeds.
+An interrupted publication resumes with the same choice and exact card id.
+Earlier installations start with an empty table and use the shared registry
+dates. See [sub-app experiments](../../operations/operator-api.md#sub-app-experiments).
+
 ## Read API
 
 Read routes declare `project.read`. The handler checks that permission

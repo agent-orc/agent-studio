@@ -5,7 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
 import { TeamSettingsCardComponent } from './team-settings-card';
 
-const SETTINGS = { enabled: true, days: 'working', start: '07:00', tokenLimit: 200_000, tokensUsedToday: 0, nextRunUtc: null as string | null };
+const SETTINGS = { enabled: true, days: 'working', start: '07:00', memberBudgets: [], nextRunUtc: null as string | null };
 
 /** The row with one answer of the server; a number is a status without a body. */
 async function row(answer: object | number, page = 'morning-round'): Promise<HTMLAnchorElement> {

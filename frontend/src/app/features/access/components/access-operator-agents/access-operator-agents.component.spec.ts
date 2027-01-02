@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,10 +62,10 @@ describe('AccessOperatorAgentsComponent', () => {
     const device = byTestId('access-operator-session-device-ses_term')?.textContent ?? '';
     expect(device).toContain('opsagent@workstation');
     expect(device).toContain('Memory key');
-    expect(byTestId('access-operator-session-thumbprint-ses_term')?.getAttribute('title')).toBe('NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs');
+    expect(studioHint(byTestId('access-operator-session-thumbprint-ses_term'))).toBe('NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs');
     expect(byTestId('access-operator-session-thumbprint-ses_term')?.textContent).toBe('NzbLsXh8uDCcd-6M…');
     expect(byTestId('access-operator-session-address-ses_term')?.textContent).toContain('From 198.51.100.7 at confirmation');
-    expect(byTestId('access-operator-session-address-ses_term')?.getAttribute('title')).toContain('203.0.113.20');
+    expect(studioHint(byTestId('access-operator-session-address-ses_term'))).toContain('203.0.113.20');
     expect(byTestId('access-operator-login-hint-opa_term')?.textContent).toContain('studio-op login --agent "ops console"');
   });
 

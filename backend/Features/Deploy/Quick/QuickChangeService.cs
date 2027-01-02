@@ -67,10 +67,17 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     internal IReadOnlyList<TaskInfo> MarkedCards(string project)
         => scanner.GetResidentIdentityFacts().Where(card => card.ProjectName == project && card.Quick is not null && card.State != TaskStates.Archive).ToArray();
 
-    internal bool StillLive(QuickChangeRecord root, IReadOnlyList<(QuickChangeRecord Record, string Reason)> stack)
+    internal bool StillLive(QuickChangeRecord root, IReadOnlyList<(QuickChangeRecord Record, string Reason)> stack,
+        IReadOnlyList<QuickChangeRecord> records)
     {
         var tip = live.Read(root.Project, root.Target);
-        return QuickRollback.ContainsTip(stack, tip);
+        if (!QuickRollback.ContainsTip(stack, tip)) return false;
+        // The host can already be changing the tip before the next record becomes live.
+        return !records.Any(next => next.Target == root.Target && next.State == QuickChangeStates.CheckGreen
+            && string.Equals(next.BaseCommit, tip, StringComparison.OrdinalIgnoreCase)
+            && (next.Job?.State == QuickMasterJobStates.Switching
+                || next.QuickCommit is { } commit && deploy.QuickSwitch(next.Project, next.CardKey, commit) is { } queued
+                    && DeploymentStates.IsActive(queued.Run.State)));
     }
 
     /// <summary>

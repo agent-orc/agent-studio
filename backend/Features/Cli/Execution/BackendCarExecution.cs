@@ -1009,12 +1009,12 @@ public partial class GenericCliExecutionService
                 // EmptyFastExit, or deliberate-stop outcome applied later.
                 else if (evt is not CliRunEvent.RunEnded)
                 {
-                    var rawDetail = RawDetailOf(evt);
-                    if (rawDetail != null && RemoveRecentStdErr(rawDetail))
+                    // CAR can report stderr before its typed diagnostic.
+                    var followsStderr = RawDetailOf(evt) is { } detail && RemoveRecentStdErr(detail);
+                    // A quota probe can finish after the last output line. The
+                    // wait has no matching raw line and may need a Stop to end.
+                    if (followsStderr || evt is CliRunEvent.QuotaWaitStarted or CliRunEvent.QuotaWaitEnded)
                     {
-                        // CAR 0.7.0 reports stderr's raw callback before the
-                        // adapter callback. Emit the correlated typed event as
-                        // the immediately following batch.
                         _ready.Enqueue(new CallbackBatch(null, [evt], Finished: null));
                         shouldDrain = true;
                     }

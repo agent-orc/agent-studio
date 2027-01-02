@@ -12,6 +12,7 @@ import { MAX_NOTE } from '../../models/decision-state.model';
  */
 @Component({
   selector: 'app-dossier-decision-comments',
+  host: { '[attr.title]': 'null' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CommentFieldComponent, DatePipe, PendingButtonDirective],
   templateUrl: './dossier-decision-comments.html',

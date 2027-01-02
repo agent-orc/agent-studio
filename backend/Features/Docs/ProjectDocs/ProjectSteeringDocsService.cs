@@ -94,8 +94,19 @@ public class ProjectSteeringDocsService
         var allowed = overview?.Sources.Any(s =>
             string.Equals(NormalizeRel(s.RelPath), NormalizeRel(relPath), StringComparison.OrdinalIgnoreCase)) == true;
         if (!allowed) return null;
-        var content = File.ReadAllText(full);
-        return new SteeringFileContent(NormalizeRel(relPath), content);
+        try
+        {
+            var content = File.ReadAllText(full);
+            return new SteeringFileContent(NormalizeRel(relPath), content);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The inventory walk above can race a delete or permission change
+            // on the underlying file; degrade to "not available" instead of
+            // letting the exception reach the caller.
+            _logger.LogWarning(ex, "Steering doc {Path} could not be read", full);
+            return null;
+        }
     }
 
     // ----------------------------------------------------------------------

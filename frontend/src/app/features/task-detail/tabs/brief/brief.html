@@ -1,0 +1,21 @@
+<header class="brief-head" data-testid="brief-head">
+  <app-segmented-control ariaLabel="Form of the brief" [options]="forms()" [value]="shown() === 'full' ? 'full' : 'short'"
+                         (valueChange)="chosen.set($event)" />
+  @if (check(); as state) {
+    <div class="brief-head__check">
+      <app-status-indicator [tone]="state.tone" [label]="state.label" [detail]="state.detail" testId="brief-check-state" />
+      @if (state.note) { <span class="brief-head__note">{{ state.note }}</span> }
+    </div>
+  }
+</header>
+@if (note(); as text) { <p class="brief-head__note brief-head__status" role="status" data-testid="brief-note">{{ text }}</p> }
+<app-older-brief-offer [task]="task()" (saved)="card().fileSaved.emit()" (failed)="card().showError($event)" />
+<app-brief-check-panel [task]="task()" (saved)="card().fileSaved.emit()" (failed)="card().showError($event)" />
+@switch (shown()) {
+  @case ('loading') { <app-loading-surface kind="list" label="Loading the brief…" /> }
+  @case ('short') { @if (brief(); as short) { <app-short-brief [brief]="short" [orders]="orders().length" /> } }
+  @case ('full') {
+    <app-brief-sections [task]="task()" [markdown]="markdown()" [orders]="orders()" />
+    <app-task-prompt-section [card]="card()" heading="Documents and prompt record" />
+  }
+}

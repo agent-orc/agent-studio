@@ -81,12 +81,12 @@ Never select by CSS class names; they belong to styling and change often.
 - Standalone components only. No NgModules.
 - State via Angular signals; service singletons go in `app/services/`.
 - Keep the dark Catppuccin-inspired direction.
-- The task detail uses the single Increment 3 layout (AGT-5021, owner decision of 13 December 2026): task header, notices, deck, four summary tiles and one pane at a time under the pane tabs Brief, Runs, Review, Changes, Relations and Result (Concept for concept cards), each on `#/tasks/<key>/<pane>`. Put new task content into the pane that owns its fact (`docs/design/README.md`, "Task detail"); do not add another tab row or metrics grid.
+- Task detail uses the same fixed header and pane tabs on desktop and phone. Mount new content in the owning tab under `features/task-detail/tabs/`. See the Task detail section in `docs/design/README.md`.
 - **Menus are text-only.** `<app-menu>` rows never carry decorative icons. The `MenuRow` type has no `icon` field and the template renders no icon span. The single allowed leading affordance is `leadingGlyph` (the coloured-initial chip used by the project picker). Icons elsewhere (toolbars, chips, lane glyphs, the chat model badge pill) are fine. Full rationale in the root AGENTS.md under "Menu surfaces are text-only".
 
 ## Run-Switcher UI contract
 
-The task detail view treats every re-open, transition back to Ready, and Post Processing reissue as a new run. The Runs pane's Timeline tab renders chronological run cards with the transition between adjacent runs. The Runs pane's Pipeline block renders the current run first, then older archived attempts through the Run-Switcher (`Run #1`, `Run #2`, etc.).
+The task detail view treats every re-open, transition back to Ready, and Post Processing reissue as a new run. The Activity tab's Timeline tab renders chronological run cards with the transition between adjacent runs. The Activity tab's Pipeline block renders the current run first, then older archived attempts through the Run-Switcher (`Run #1`, `Run #2`, etc.).
 
 When changing run history or pipeline display code, keep the Run-Switcher backed by archived pipeline execution records, not by the current in-memory record alone. Tests must cover that older runs stay selectable and that the current run remains the active/default pipeline view.
 
@@ -241,7 +241,7 @@ When you add a new right-edge side sheet, follow the same three-piece contract a
 
 ## Detail-view lane control: dropdown navigates, context menu moves
 
-The task header (`app-task-header`, AGT-5021) carries a lane `<select>` (`data-testid="studio-lane-select"`). It is **navigation-only**: picking a lane re-points the Prev/Next pager at that lane and pages to a task already living there, it never changes the current task's lane. The single source of this behaviour is `TaskSelectionService.navigateToLane` (`features/task-detail/state/task-selection.service.ts`); the studio shell wires it through `App.onStudioLaneChange`.
+The task header (`app-task-header`, AGT-5021) carries a lane `<select>` inside the card picker (`data-testid="studio-lane-select"`). It is **navigation-only**: picking a lane re-points the Prev/Next pager at that lane and pages to a task already living there, it never changes the current task's lane. The single source of this behaviour is `TaskSelectionService.navigateToLane` (`features/task-detail/state/task-selection.service.ts`); the studio shell wires it through `App.onStudioLaneChange`.
 
 **Moving a task to another lane** lives in the task header's `⋯` overflow context menu (`data-testid="studio-triage-overflow-btn"` → `studio-triage-overflow-item-*`), built by `overflowActionsFor` in `features/task-detail/state/triage-actions.model.ts`. Per the menu-text-only rule above, these rows carry no icons.
 

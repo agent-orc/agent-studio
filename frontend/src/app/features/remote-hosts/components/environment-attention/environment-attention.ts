@@ -1,9 +1,10 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
 import type { EnvironmentCause } from '../../models/environment-attention';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 
 @Component({ selector: 'app-environment-attention', standalone: true,
-  imports: [DisclosureMarkerComponent],
+  imports: [AppTooltipDirective, DisclosureMarkerComponent],
   templateUrl: './environment-attention.html', styleUrl: './environment-attention.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class EnvironmentAttentionComponent {

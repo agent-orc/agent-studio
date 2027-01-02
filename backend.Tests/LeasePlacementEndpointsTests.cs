@@ -442,12 +442,11 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     /// <summary>
-    /// AGT-5503: a card without a model pin on a host that advertised no CLI
-    /// gets a quota plan that names no model. The refusal then names the CLI;
-    /// it used to dereference the missing model and answer 500.
+    /// AGT-5503: a card without a preview gets a concrete automatic route.
+    /// A host with no CLI still names the missing CLI in its refusal.
     /// </summary>
     [Fact]
-    public async Task Claim_whose_quota_plan_names_no_model_is_refused_by_its_missing_cli()
+    public async Task Claim_without_a_saved_model_names_the_missing_cli_before_the_automatic_model()
     {
         SeedTask(TaskStates.Ready, "LP-NO-MODEL");
         using var factory = BuildFactory();
@@ -487,16 +486,19 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
 
     private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
         RClient client, RClaim request)
+        => await client.ClaimAsync(await PrepareClaimAsync(client, request), CancellationToken.None);
+
+    private static async Task<RClaim> PrepareClaimAsync(RClient client, RClaim request)
     {
         var offered = await client.ClaimAsync(request, CancellationToken.None);
         Assert.Equal(RClaimStatus.PreflightRequired, offered.Status);
-        return await client.ClaimAsync(request with
+        return request with
         {
             ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 offered.ProjectId!, offered.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; write probe succeeded",
                 DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),
-        }, CancellationToken.None);
+        };
     }
 
     private static RClaim Claim(string idempotencyKey, string runnerId = RunnerId) =>
@@ -513,7 +515,8 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     private static async Task RegisterCodingRunnerAsync(
-        RClient client, HttpClient http, string? platformClass, int? hostCeiling = 4, string runnerId = RunnerId)
+        RClient client, HttpClient http, string? platformClass, int? hostCeiling = 4, string runnerId = RunnerId,
+        string hostname = "test-host")
     {
         var clientId = await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
         // The host has room for more runs than one project may use, so only
@@ -527,7 +530,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         var registration = await http.PutAsJsonAsync(
             $"/api/v1/runners/{runnerId}",
             new Contract.RegisterRunnerRequest(
-                ProjectName, "test-host", client.RunnerInstanceId, "1.0.0", Contract.TaskServerProtocol.Current,
+                ProjectName, hostname, client.RunnerInstanceId, "1.0.0", Contract.TaskServerProtocol.Current,
                 [Contract.ReviewCapabilities.CodingExecutor]));
         registration.EnsureSuccessStatusCode();
         await AdvertiseAsync(http, client, platformClass, runnerId);
@@ -544,7 +547,9 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
             new(Contract.CapabilityProtocol.RepositoryAccess, "source"),
             new(Contract.CapabilityProtocol.Disk, "foundation"),
             new(Contract.CapabilityProtocol.TaskServerConnectivity, "foundation"),
-            new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready"),
+            new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready",
+                Version: Contract.ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56)),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeOpus56), "model-acceptance", "ready"),
             new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
         };
         if (platformClass is not null)
@@ -623,16 +628,16 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     private WebApplicationFactory<Program> BuildFactory() =>
-        new TestHostFactory()
+        new TestHostFactory { SharedStateRoot = Path.Combine(_workspace, "state") }
             .WithWebHostBuilder(b =>
             {
                 b.UseEnvironment("Test");
+                b.WithoutAutomaticCheckout();
                 b.ConfigureTestServices(services =>
                 {
                     // These requests own claim and completion state. Background
                     // reconciliation must not race their assertions or teardown.
                     TestHostFactory.RemoveBackgroundHostedServices(services);
-                    services.AddSingleton(new AgentStudio.Runner.OverlapPredictionLedger(Path.Combine(_workspace, "overlap-predictions")));
                 });
                 b.ConfigureAppConfiguration((_, cfg) =>
                 {
@@ -645,7 +650,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
                         ["WatchPaths:0:RootPath"] = _watchPath,
                         ["WatchPaths:0:RepositoryPath"] = _watchPath,
                         ["ReviewDecisionOrchestrator:Enabled"] = "false",
-                        // Requests are sequential; there are no readers to coalesce with.
+                        // Keep index refresh independent of the coalescing timer.
                         ["TaskIndexCache:RefreshCoalesceMilliseconds"] = "0",
                     });
                 });

@@ -34,11 +34,6 @@ export function showsConceptTab(job: TaskInfo | null | undefined): boolean {
   return !!job && job.mode === 'concept' && conceptDossierPath(job) !== null;
 }
 
-/** A concept card that waits in Human review for its concept review opens on its Concept tab. */
-export function awaitsConceptReview(job: TaskInfo | null | undefined): boolean {
-  return !!job?.conceptReview && showsConceptTab(job);
-}
-
 /** Approval needs a concept in Human review whose every decision shows a confirmed choice. */
 export function canApproveConcept(job: TaskInfo, states: readonly DecisionState[]): boolean {
   return job.state === TaskState.HumanReview && (states.length === 0 || allConfirmed(states));

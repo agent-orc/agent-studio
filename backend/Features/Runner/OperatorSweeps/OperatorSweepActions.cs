@@ -4,7 +4,10 @@ namespace AgentStudio.Runner;
 
 /// <param name="Started">True when the round was opened (the card left its decision lane or a follow-up was queued).</param>
 /// <param name="Detail">Operator-facing detail: the prompt headline on success, the refusal on failure.</param>
-public sealed record OperatorSweepActionResult(bool Started, string Detail);
+public sealed record OperatorSweepActionResult(bool Started, string Detail)
+{
+    internal ReviewedRoundBase? ReviewedBase { get; init; }
+}
 
 /// <summary>Everything a fix round needs, read by the service from the settled review.</summary>
 /// <param name="Base">AGT-3056: the reviewed delivery the round continues on; null when the review named none.</param>
@@ -68,9 +71,11 @@ public sealed class OperatorSweepActions : IOperatorSweepActions
         _logger = logger;
     }
 
-    public Task<OperatorSweepActionResult> OpenFixRoundAsync(
+    public async Task<OperatorSweepActionResult> OpenFixRoundAsync(
         TaskInfo job, OperatorSweepFixRound round, CancellationToken ct)
-        => FixRoundTransaction.RunAsync(
+    {
+        var prepared = round.Base is null ? null : _transitions.PrepareReviewedRoundBase(job, round.Base);
+        var result = await FixRoundTransaction.RunAsync(
             job.FolderPath,
             job.Id,
             round,
@@ -91,7 +96,9 @@ public sealed class OperatorSweepActions : IOperatorSweepActions
             stillInSourceLane: () => _scanner.FindJob(job.Id, job.WatchPath) is { State: TaskStates.HumanReview } current
                                      && string.Equals(current.FolderPath, job.FolderPath, StringComparison.OrdinalIgnoreCase),
             _logger,
-            ct);
+            ct, prepared).ConfigureAwait(false);
+        return result with { ReviewedBase = prepared };
+    }
 
     /// <summary>
     /// The fix round as one recoverable step. Everything the next run needs
@@ -117,14 +124,20 @@ public sealed class OperatorSweepActions : IOperatorSweepActions
             Func<CancellationToken, Task<MoveJobOutcome>> moveAsync,
             Func<bool> stillInSourceLane,
             ILogger logger,
-            CancellationToken ct)
+            CancellationToken ct,
+            ReviewedRoundBase? prepared = null)
         {
             var promptPath = Path.Combine(folderPath, "prompt.md");
             var followUpPath = Path.Combine(folderPath, FollowUpFileName);
             var previousPrompt = File.Exists(promptPath) ? File.ReadAllText(promptPath) : null;
             var previousFollowUp = File.Exists(followUpPath) ? File.ReadAllText(followUpPath) : null;
             var previousTags = ReadTags(folderPath);
-            var previousBase = ContinuationBaseStore.Read(folderPath);
+            if (prepared is null && round.Base is { } delivery)
+            {
+                var previous = ContinuationBaseStore.Read(folderPath);
+                prepared = new ReviewedRoundBase(previous, new(ContinueRoundBaseAction.Use, delivery));
+            }
+            ReviewedRoundBase? writtenBase = null;
             var findingIds = Contract.ReviewFindingRoundPrompt.RoutedFindingIds(round.FollowUp);
             var previousRound = findingIds is null ? null : ReviewConcernRoundStore.Read(folderPath);
             string? historyPath = null;
@@ -146,12 +159,8 @@ public sealed class OperatorSweepActions : IOperatorSweepActions
                 }
                 if (previousTags is not null && !TaskJsonFile.UpdateField(folderPath, "tags", previousTags, logger))
                     logger.LogWarning("operator-sweep-fix-round-tag-rollback-failed job={JobId} folder={Folder}", jobId, folderPath);
-                if (round.Base is not null)
-                {
-                    if (previousBase is null) ContinuationBaseStore.Clear(folderPath);
-                    else if (!ContinuationBaseStore.Save(folderPath, previousBase))
-                        logger.LogWarning("operator-sweep-fix-round-base-rollback-failed job={JobId} folder={Folder}", jobId, folderPath);
-                }
+                if (writtenBase is not null && !writtenBase.Restore(folderPath))
+                    logger.LogWarning("operator-sweep-fix-round-base-rollback-failed job={JobId} folder={Folder}", jobId, folderPath);
                 if (findingRoundWritten)
                 {
                     try { ReviewConcernRoundStore.Restore(folderPath, previousRound); }
@@ -188,8 +197,11 @@ public sealed class OperatorSweepActions : IOperatorSweepActions
                 if (ReadTags(folderPath)?.Contains(ReviewDecisionOrchestrator.ReissueTagId, StringComparer.OrdinalIgnoreCase) != true)
                     return RollBack("The reissue tag could not be written.");
 
-                if (round.Base is not null && !ContinuationBaseStore.Save(folderPath, round.Base))
-                    return RollBack("The continuation base could not be written.");
+                if (prepared is not null)
+                {
+                    if (!prepared.TrySave(folderPath)) return RollBack("The continuation base could not be written.");
+                    writtenBase = prepared;
+                }
 
                 if (findingIds is not null)
                 {

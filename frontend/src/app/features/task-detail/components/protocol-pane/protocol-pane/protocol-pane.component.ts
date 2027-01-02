@@ -58,7 +58,6 @@ import { mergeByTimestamp, projectConversation } from 'coding-agent-chat/core';
 import { BeautifulResultsComponent } from '../../beautiful-results/beautiful-results.component';
 import { ResultViewComponent } from '../result-view/result-view.component';
 import { PreviousResultsControlComponent } from '../previous-results-control/previous-results-control.component';
-import { TaskPicturePairsComponent } from '../task-picture-pairs/task-picture-pairs.component';
 import { FileSourceHistoryComponent } from '../../../../../components/file-source-history/file-source-history.component';
 import { SourceViewerComponent, type SourceViewerRequest } from '../../source-viewer/source-viewer.component';
 import { MenuComponent } from '@studio/ui/components/menu/index';
@@ -95,7 +94,7 @@ import { TaskReferenceNavigationService } from '../../../../../services/task-ref
 import { StudioTabStateService } from '../../../../../core/navigation/studio-tab-state.service';
 import { copyFeedback, type CopyState } from '../../../../../services/copy-feedback.util';
 import { IconComponent } from '../../../../../components/icon/icon.component';
-/** Activity shows in the Runs pane, Result (`protocol`) in the Result pane (AGT-5021). */
+/** Activity owns the transcript. Overview embeds the recorded result. */
 export type InspectorTab = 'activity' | 'protocol';
 
 /**
@@ -139,7 +138,6 @@ interface InterimSummaryState {
     BeautifulResultsComponent,
     ResultViewComponent,
     PreviousResultsControlComponent,
-    TaskPicturePairsComponent,
     FileSourceHistoryComponent,
     SourceViewerComponent,
     MenuComponent,

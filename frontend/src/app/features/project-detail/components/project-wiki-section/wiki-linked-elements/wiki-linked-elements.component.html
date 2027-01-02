@@ -8,7 +8,7 @@
         <a class="linked-element"
            data-testid="project-wiki-linked-element"
            [href]="hrefFor()(link)"
-           [attr.title]="linkedElementTitle(link)"
+           [appTooltip]="linkedElementTitle(link)"
            [attr.target]="link.kind === 'external' ? '_blank' : null"
            [attr.rel]="link.kind === 'external' ? 'noopener noreferrer' : null"
            [attr.data-anchor-state]="linkedElementState(link)"

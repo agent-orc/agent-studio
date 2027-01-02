@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AgentStudio.TestSupport;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -12,6 +13,7 @@ public sealed class PackageVersionGateSelectionTests : IDisposable
     private const string Transitive = "consumer.Tests/Consumer.Tests.csproj";
     private const string Unrelated = "other.Tests/Other.Tests.csproj";
     private const string Frontend = "frontend/package.json";
+    private const string Documentation = "docs/system/domains/code-quality.md";
     private const string FrontendTest = "bash frontend/test-all.sh";
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "package-gate-" + Guid.NewGuid().ToString("N"));
@@ -112,14 +114,95 @@ public sealed class PackageVersionGateSelectionTests : IDisposable
     }
 
     [Fact]
+    public void Npm_change_with_documentation_selects_only_frontend_tests()
+    {
+        var plan = PlanNpmChange(Documentation, "README.md");
+
+        Assert.False(plan.Audit.FullSuiteRequired);
+        Assert.Equal([FrontendTest], Tests(plan));
+        Assert.Equal([Frontend, Documentation, "README.md"], plan.Audit.DiffInput);
+        Assert.Equal([$"documentation path does not select tests: {Documentation}",
+            "documentation path does not select tests: README.md"],
+            plan.Audit.Reasons.Where(reason => reason.StartsWith("documentation path", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Npm_change_with_documentation_and_source_keeps_both_test_selections()
+    {
+        WriteStoreFixture();
+
+        var plan = PlanNpmChange(Documentation, "backend/Store.cs");
+
+        Assert.False(plan.Audit.FullSuiteRequired);
+        Assert.Equal(["StoreTests"], plan.Audit.SelectedTestClasses);
+        Assert.Contains(FrontendTest, Tests(plan));
+        Assert.Contains(Tests(plan), test => test.Contains("FullyQualifiedName~StoreTests", StringComparison.Ordinal));
+        Assert.Contains(Whole(Transitive), Tests(plan));
+        Assert.DoesNotContain(Whole(Unrelated), Tests(plan));
+    }
+
+    [Fact]
+    public void Npm_change_with_documentation_and_an_unmapped_path_requires_the_full_suite()
+    {
+        var plan = PlanNpmChange(Documentation, "unknown/input.txt");
+
+        Assert.True(plan.Audit.FullSuiteRequired);
+        Assert.Contains("unmapped changed path: unknown/input.txt", plan.Audit.Reasons);
+        Assert.Contains(Whole(Unrelated), Tests(plan));
+    }
+
+    [Fact]
+    public void Package_with_unknown_consumers_requires_the_full_suite_even_with_documentation()
+    {
+        WriteDotNetFixture();
+        File.Delete(Path.Combine(_repository, Backend));
+        Write(NuGetLock, NuGetJson("2.0.0"));
+        var changes = PackageVersionChanges.Compare([NuGetLock],
+            new Dictionary<string, string?> { [NuGetLock] = NuGetJson("1.0.0") },
+            new Dictionary<string, string?> { [NuGetLock] = NuGetJson("2.0.0") });
+
+        var plan = Plan([NuGetLock, Documentation], changes);
+
+        Assert.True(plan.Audit.FullSuiteRequired);
+        Assert.Contains($"package consumers could not be determined for {NuGetLock}; full suite required", plan.Audit.Reasons);
+        Assert.Contains(Whole(Unrelated), Tests(plan));
+    }
+
+    [Fact, Trait("Category", "Guard")]
+    public void Agt5784_three_addition_selects_only_the_real_frontend_suite()
+    {
+        const string npmLock = "frontend/package-lock.json";
+        string[] paths = [Frontend, npmLock, "frontend/src/app/app.ts",
+            "frontend/src/app/features/project-detail/components/code-quality/city/city.ts",
+            "frontend/src/app/features/project-detail/components/code-quality/city/city.spec.ts",
+            "frontend/e2e/project/code-quality.spec.ts", Documentation];
+        var changes = PackageVersionChanges.Compare([Frontend, npmLock],
+            new Dictionary<string, string?> { [Frontend] = "{}", [npmLock] = """{"lockfileVersion":3,"packages":{}}""" },
+            new Dictionary<string, string?>
+            {
+                [Frontend] = """{"dependencies":{"three":"0.180.0"}}""",
+                [npmLock] = """{"lockfileVersion":3,"packages":{"node_modules/three":{"version":"0.180.0"}}}""",
+            });
+        var root = RepositoryRoot.Find();
+        var declared = VerifyCommandPlanner.Plan(root, null);
+
+        var plan = DeterministicTestScope.Plan(root, declared, paths, null, null, "integration",
+            TestExecutionLevels.WorkPackage, GeneratedTestProjectMap.Generate(root, declared),
+            new DotNetReferenceSelection(), changes);
+
+        Assert.False(plan.Audit.FullSuiteRequired);
+        Assert.Equal(["bash scripts/npm-frontend.sh run test:ci"], Tests(plan));
+        Assert.Contains($"package version changed: three (absent) -> 0.180.0 in {Frontend}", plan.Audit.Reasons);
+        Assert.Contains($"package version changed: three (absent) -> 0.180.0 in {npmLock}", plan.Audit.Reasons);
+        Assert.Contains($"documentation path does not select tests: {Documentation}", plan.Audit.Reasons);
+    }
+
+    [Fact]
     public void Source_only_delivery_keeps_class_reference_narrowing()
     {
         WriteDotNetFixture();
-        const string source = "backend/Store.cs";
-        Write(source, "public class Store { }");
-        Write("backend.Tests/StoreTests.cs", "public class StoreTests { [Fact] public void Reads() => _ = typeof(Store); }");
-        Write("backend.Tests/OtherTests.cs", "public class OtherTests { [Fact] public void Reads() { } }");
-        var plan = Plan([source], PackageVersionChanges.None);
+        WriteStoreFixture();
+        var plan = Plan(["backend/Store.cs"], PackageVersionChanges.None);
 
         Assert.Equal(["StoreTests"], plan.Audit.SelectedTestClasses);
         Assert.Contains(Tests(plan), test => test.Contains("FullyQualifiedName~StoreTests", StringComparison.Ordinal));
@@ -158,14 +241,33 @@ public sealed class PackageVersionGateSelectionTests : IDisposable
         Assert.Contains(plan.Audit.Reasons, reason => reason.Contains("immutable diff revisions are missing", StringComparison.Ordinal));
     }
 
-    private StagedVerifyPlan Plan(string[] paths, PackageVersionChanges changes)
+    private StagedVerifyPlan PlanNpmChange(params string[] otherPaths)
+    {
+        WriteDotNetFixture();
+        Write(Frontend, NpmJson("2.0.0"));
+        var changes = PackageVersionChanges.Compare([Frontend],
+            new Dictionary<string, string?> { [Frontend] = NpmJson("1.0.0") },
+            new Dictionary<string, string?> { [Frontend] = NpmJson("2.0.0") });
+        return Plan([Frontend, .. otherPaths], changes,
+            new VerifyCommand(VerifyEcosystem.Node, VerifyCommandKind.Test, "frontend", FrontendTest));
+    }
+
+    private StagedVerifyPlan Plan(string[] paths, PackageVersionChanges changes, params VerifyCommand[] additionalTests)
     {
         var declared = new VerifyPlan(new[] { Direct, Transitive, Unrelated }
-            .Select(project => new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Test, "", Whole(project))).ToArray(),
+            .Select(project => new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Test, "", Whole(project)))
+            .Concat(additionalTests).ToArray(),
             VerifyPlan.SourceAutoDiscovery);
         return DeterministicTestScope.Plan(_repository, declared, paths, null, null, "integration",
             TestExecutionLevels.WorkPackage, GeneratedTestProjectMap.Generate(_repository, declared),
             new DotNetReferenceSelection(), changes);
+    }
+
+    private void WriteStoreFixture()
+    {
+        Write("backend/Store.cs", "public class Store { }");
+        Write("backend.Tests/StoreTests.cs", "public class StoreTests { [Fact] public void Reads() => _ = typeof(Store); }");
+        Write("backend.Tests/OtherTests.cs", "public class OtherTests { [Fact] public void Reads() { } }");
     }
 
     private void WriteDotNetFixture()

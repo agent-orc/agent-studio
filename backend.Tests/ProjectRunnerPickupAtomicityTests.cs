@@ -7,16 +7,19 @@ using Microsoft.Extensions.Logging.Abstractions;
 using AgentStudio.TestSupport;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
+using EffortDial = TokenEconomy.EffortDial;
+using DialCli = TokenEconomy.DialCli;
 
 namespace AgentStudio.Tests;
 
-public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
+public sealed class ProjectRunnerPickupAtomicityTests : IAsyncLifetime
 {
     private const string ProjectName = "demo";
     // One limit for every wait. A wait ends as soon as the state is reached, so only a failure takes this long.
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(60);
     private readonly string _workspaceRoot;
     private readonly string _watchPath;
+    private ProjectRunner? _runner;
 
     public ProjectRunnerPickupAtomicityTests()
     {
@@ -27,9 +30,21 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         InitializeGitRepository();
     }
 
-    // AGT-2858: this fixture seeds a Git repository, whose read-only objects
-    // defeat a plain recursive delete on Windows.
-    public void Dispose() => TestTempRoot.TryDelete(_workspaceRoot);
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        try
+        {
+            // OnFinished schedules post-processing that can still move the card and remove its worktree.
+            if (_runner is not null) await WaitUntilAsync(() => !_runner.HasPendingCardWork);
+        }
+        finally
+        {
+            // Git marks its objects read-only on Windows.
+            Assert.True(TestTempRoot.TryDelete(_workspaceRoot), $"Failed to remove {_workspaceRoot}");
+        }
+    }
 
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -62,7 +77,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         using var deadline = new CancellationTokenSource(WaitLimit);
         // The execution slot is released before finalization moves the job to review.
         var reviewFolder = Path.Combine(_watchPath, TaskStates.AutoReview, job);
-        while (!Directory.Exists(reviewFolder))
+        while (!Directory.Exists(reviewFolder) || runner.HasPendingCardWork)
             await Task.Delay(20, deadline.Token);
 
         var revisionPath = Directory.EnumerateFiles(reviewFolder, "skill-selection-*-r2.json", SearchOption.AllDirectories)
@@ -122,7 +137,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
         Assert.NotNull(outcome.Execution);
         using var deadline = new CancellationTokenSource(WaitLimit);
-        while (launches.IsEmpty || runner.GetStatus().ActiveJobId is not null) await Task.Delay(20, deadline.Token);
+        while (launches.IsEmpty || runner.HasPendingCardWork) await Task.Delay(20, deadline.Token);
 
         var turns = launches.ToArray();
         Assert.Equal(3, turns.Length);
@@ -177,7 +192,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
         Assert.NotNull(outcome.Execution);
         using var deadline = new CancellationTokenSource(WaitLimit);
-        while (prompts.IsEmpty || runner.GetStatus().ActiveJobId is not null)
+        while (prompts.IsEmpty || runner.HasPendingCardWork)
             await Task.Delay(20, deadline.Token);
 
         Assert.True(fastForwarded);
@@ -298,6 +313,127 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         Assert.False(cli.StartCalled);
     }
 
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task ConcurrentStarts_LateModelAdmissionCannotTakeAnOccupiedSlot()
+    {
+        WriteJob(TaskStates.Ready, "slow", model: "claude-opus-5-5", modelExplicit: true);
+        WriteJob(TaskStates.Ready, "fast");
+        var catalog = new TaskCompletionSource<CliModelCatalog>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var launches = new List<string>();
+        var cli = new ImmediateFinishCliService(finishImmediately: false)
+        {
+            Catalogue = catalog.Task,
+            OnLaunch = (id, _) => launches.Add(id),
+        };
+        var runner = BuildRunner(cli);
+        Assert.Equal(1, runner.GetStatus().MaxParallelism);
+
+        var slow = runner.StartJobManualAsync("slow", CancellationToken.None);
+        Assert.False(slow.IsCompleted);
+        try
+        {
+            var fast = await runner.StartJobManualAsync("fast", CancellationToken.None);
+            Assert.NotNull(fast.Execution);
+            catalog.SetResult(ClaudeModelDiscovery.FallbackCatalog(includeVersionGated: true));
+            var late = await slow.WaitAsync(WaitLimit);
+
+            Assert.Equal(RunRejectReason.ProjectBusy, late.Rejection?.Reason);
+            Assert.Equal(["fast"], launches);
+            Assert.Equal(1, runner.ActiveRunCount);
+            Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, "slow")));
+        }
+        finally
+        {
+            catalog.TrySetCanceled();
+            if (cli.HasHeldRun) cli.CompleteHeldRun();
+        }
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task AutoPickup_CardReturnedToPreparationDuringSelectionStaysThere()
+    {
+        const string slug = "lane-change";
+        WriteJob(TaskStates.Ready, slug);
+        TaskScannerService? scanner = null;
+        var cli = new FailingCliService();
+        var selection = new FloorInspectingSelection
+        {
+            OnFirstSelection = () =>
+            {
+                var states = new TaskStateMachine(scanner!, NullLogger<TaskStateMachine>.Instance);
+                var move = states.MoveJob(slug, TaskStates.Preparation, _watchPath);
+                Assert.Equal(MoveJobStatus.Success, move.Status);
+            },
+        };
+        var runner = BuildRunner(cli, scannerObserver: value => scanner = value, modelSelection: selection);
+        runner.SetMode("auto-continuous");
+
+        await runner.TickAsync(CancellationToken.None);
+
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Preparation, slug)));
+        Assert.False(cli.StartCalled);
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task AutoPickup_RefusedClaimRestoresQueuedFollowUp()
+    {
+        const string slug = "claim-refused";
+        WriteJob(TaskStates.Ready, slug);
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        var queued = Path.Combine(folder, "pending-intent.json");
+        var saved = JsonSerializer.Serialize(new PendingIntent
+        {
+            Prompt = "Keep the approved branch.",
+            Mode = ContinueModes.Steer,
+            SavedAt = new DateTime(2026, 10, 16, 12, 0, 0, DateTimeKind.Utc),
+            SavedReason = FollowUpQueueReasons.ProjectBusy,
+        });
+        File.WriteAllText(queued, saved);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance);
+        var local = new LocalRunClaimAdapter(leases,
+            new RunnerIdentity("local-runner", "local", "host", "backend", "token", "1"), NullLogger.Instance);
+        TaskScannerService? scanner = null;
+        var cli = new FailingCliService();
+        var runner = BuildRunner(cli, localRunClaims: local, scannerObserver: value => scanner = value);
+        var key = TaskIdentity.AuthorityKey(scanner!.FindJob(slug)!);
+        Assert.True(leases.TryAcquire(new RunLeaseAcquireRequest(key, "other", "other", "host", 1, "stable")).Granted);
+        runner.SetMode("auto-continuous");
+
+        await runner.TickAsync(CancellationToken.None);
+
+        Assert.False(cli.StartCalled);
+        Assert.True(Directory.Exists(folder));
+        Assert.False(File.Exists(Path.Combine(folder, PickupLockFile.LockFileName)));
+        Assert.True(File.Exists(queued));
+        Assert.Equal(saved, File.ReadAllText(queued));
+        Assert.False(File.Exists(Path.Combine(folder, "pending-intent.consumed.json")));
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task ThrownLaunch_AppliesDeferredModeWhenTheSlotIsReleased()
+    {
+        WriteJob(TaskStates.Ready, "throw");
+        var cli = new ImmediateFinishCliService
+        {
+            OnLaunch = (_, _) =>
+            {
+                _runner!.RequestModeChange("manual");
+                throw new InvalidOperationException("Launch interrupted");
+            },
+        };
+        var runner = BuildRunner(cli);
+        runner.SetMode("auto-continuous");
+
+        var result = await runner.StartJobManualAsync("throw", CancellationToken.None);
+
+        Assert.Equal(RunRejectReason.CliUnavailable, result.Rejection?.Reason);
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, "throw")));
+        var status = runner.GetStatus();
+        Assert.Equal(0, status.OccupiedSlots);
+        Assert.Equal("manual", status.Mode);
+        Assert.Null(status.PendingMode);
+    }
+
     [Fact]
     public async Task AutoPickupSpawnFailure_RevertsReady_RemovesLock_AndFreesSlot()
     {
@@ -402,6 +538,65 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
                 .GetProperty("code").GetString());
     }
 
+    [Theory, Trait("Category", "MachineBound")]
+    [MemberData(nameof(ModelQualificationTests.FreshCards), MemberType = typeof(ModelQualificationTests))]
+    public async Task Local_spawn_replaces_the_stored_preview(string cli, string type, string mode,
+        string title, string workClass, string condition, bool large)
+    {
+        const string slug = "waiting";
+        WriteJob(TaskStates.Ready, slug, cliType: cli, model: cli == "codex" ? "gpt-6-sol" : "claude-sonnet-5");
+        var path = Path.Combine(_watchPath, TaskStates.Ready, slug, "task.json");
+        var card = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        card["thinkingLevelExplicit"] = false;
+        card["thinkingLevel"] = "max";
+        card["taskType"] = type;
+        card["title"] = title;
+        card["mode"] = mode;
+        card["estimatedSize"] = large ? "large" : "small";
+        File.WriteAllText(path, card.ToJsonString());
+
+        var qualification = new ModelQualificationService(new ModelRoutingPolicyRegistry(), new FixedRoutingMode(),
+            new JsonlAppender(), NullLogger<ModelQualificationService>.Instance);
+        var host = new FailingCliService(installedVersion: "2.1.400")
+        {
+            CliType = cli,
+            Catalogue = cli == CliTypes.Claude ? ClaudeModelDiscovery.FallbackCatalog(includeVersionGated: true)
+                : CodexModelDiscovery.FallbackCatalog("ready"),
+        };
+        var runner = BuildRunner(host, modelSelection: new FloorInspectingSelection(), modelQualification: qualification);
+        var attempt = await runner.StartJobManualAsync(slug, CancellationToken.None);
+
+        var provider = cli == CliTypes.Codex ? DialCli.Codex : DialCli.Claude;
+        var dial = EffortDial.Default;
+        var pick = dial.Pick(50, workClass, provider, condition.Length == 0 ? [] : [condition]);
+        var rung = large ? dial.Escalate(workClass, provider, pick.Rung.Id)! : pick.Rung;
+        Assert.True(host.StartCalled, $"{attempt.Rejection?.Reason}: {attempt.Rejection?.Message}");
+        Assert.Equal((rung.ModelId, rung.Effort.ToString().ToLowerInvariant()), host.LaunchRoute);
+        var receipt = Directory.EnumerateFiles(_watchPath, ModelQualificationService.LogFileName, SearchOption.AllDirectories);
+        using var record = JsonDocument.Parse(Assert.Single(File.ReadAllLines(Assert.Single(receipt))));
+        Assert.Equal(rung.Id, record.RootElement.GetProperty("dial").GetProperty("rungId").GetString());
+        Assert.Equal(rung.ModelId, record.RootElement.GetProperty("selectedModel").GetString());
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task Local_catalogue_start_admits_and_records_the_new_model()
+    {
+        const string slug = "catalogue";
+        WriteJob(TaskStates.Ready, slug, cliType: CliTypes.Gemini, model: ModelIds.Gemini25Pro);
+        var host = new FailingCliService { CliType = CliTypes.Gemini };
+        var qualification = new ModelQualificationService(new ModelRoutingPolicyRegistry(), new FixedRoutingMode(),
+            new JsonlAppender(), NullLogger<ModelQualificationService>.Instance);
+        var runner = BuildRunner(host, modelSelection: new FloorInspectingSelection(), modelQualification: qualification);
+        var attempt = await runner.StartJobManualAsync(slug, CancellationToken.None);
+
+        Assert.True(host.StartCalled, $"{attempt.Rejection?.Reason}: {attempt.Rejection?.Message}");
+        Assert.Equal(ModelIds.Gemini25Flash, host.LaunchRoute.Model);
+        var receipt = Directory.EnumerateFiles(_watchPath, ModelQualificationService.LogFileName, SearchOption.AllDirectories);
+        using var record = JsonDocument.Parse(Assert.Single(File.ReadAllLines(Assert.Single(receipt))));
+        Assert.Equal("policy", record.RootElement.GetProperty("selectionSource").GetString());
+        Assert.Equal(host.LaunchRoute.Model, record.RootElement.GetProperty("selectedModel").GetString());
+    }
+
     [Fact]
     public void Local_fallback_selection_receives_the_cards_hard_correctness_floor()
     {
@@ -447,7 +642,8 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
                 }
             },
         };
-        var runner = BuildRunner(cli);
+        TaskScannerService? scanner = null;
+        var runner = BuildRunner(cli, scannerObserver: value => scanner = value);
         runner.SetMode("auto-continuous");
 
         var tick = runner.TickAsync(CancellationToken.None);
@@ -473,39 +669,19 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         Assert.Null(started.FinishedAt);
         Assert.Equal(0, runner.GetStatus().OccupiedSlots);
 
-        string? CurrentFolder() => TaskStates.All
-            .Select(lane => Path.Combine(_watchPath, lane, job))
-            .FirstOrDefault(Directory.Exists);
-
-        string[]? lines = null;
-        SessionEvent? recorded = null;
-        var closeoutWait = Stopwatch.StartNew();
-        while (recorded?.FinishedAt is null && closeoutWait.Elapsed < WaitLimit)
-        {
-            try
-            {
-                if (CurrentFolder() is { } folder)
-                {
-                    lines = File.ReadAllLines(TaskPaths.SessionEventsLog(folder));
-                    if (lines.Length == 1)
-                        recorded = JsonSerializer.Deserialize<SessionEvent>(lines[0], TaskJsonFile.ReadOpts);
-                }
-            }
-            catch (IOException) { /* The card may move after lookup or the writer may still hold the file. */ }
-            catch (JsonException) { /* A read may overlap the closeout rewrite. */ }
-            if (recorded?.FinishedAt is null) await Task.Delay(20);
-        }
-        Assert.True(recorded?.FinishedAt is not null,
-            $"Timed out waiting for closeout in {CurrentFolder() ?? "no lane found for job-fast-finish"}. " +
-            $"Last session log read: {(lines is null ? "<unread>" : string.Join(Environment.NewLine, lines))}");
-        Assert.Single(lines!);
+        // Finalization can move the task and its session log out of Progress.
+        await WaitUntilAsync(() => !runner.HasPendingCardWork);
+        scanner!.InvalidateCache();
+        var settled = scanner.FindJob(job)!.FolderPath;
+        var line = Assert.Single(File.ReadLines(TaskPaths.SessionEventsLog(settled)));
+        var recorded = JsonSerializer.Deserialize<SessionEvent>(line, TaskJsonFile.ReadOpts);
         Assert.NotNull(recorded);
+        Assert.NotNull(recorded.FinishedAt);
         Assert.Equal(started.Ts, recorded.Ts);
         Assert.Equal(RunStatuses.Stopped, recorded.Status);
         Assert.Equal(TerminalRunOutcomeKinds.Interrupted, recorded.Result);
         Assert.Equal(-1, recorded.ExitCode);
         Assert.Equal(0.01, recorded.DurationSeconds);
-        Assert.NotNull(recorded.FinishedAt);
     }
 
     [Fact]
@@ -724,6 +900,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             await runner.TickAsync(CancellationToken.None);
             await Task.Delay(20);
         }
+        await WaitUntilAsync(() => !runner.HasPendingCardWork);
         Assert.Equal(2, cli.StartCount);
     }
 
@@ -745,6 +922,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
 
         await runner.TickAsync(CancellationToken.None);
         await cli.FinishRaised.Task.WaitAsync(WaitLimit);
+        await WaitUntilAsync(() => !runner.HasPendingCardWork);
 
         Assert.True(runner.ProviderClaimsAllowedForTest(CliTypes.Codex, DateTime.UtcNow));
     }
@@ -926,7 +1104,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             NullLogger<RemoteDispatchRejectionStore>.Instance,
             scanner);
 
-        return new ProjectRunner(
+        _runner = new ProjectRunner(
             ProjectName, entry,
             logger ?? NullLogger<ProjectRunner>.Instance,
             scanner, states, sessions, router,
@@ -946,6 +1124,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             modelQualification: modelQualification,
             modelSelection: modelSelection,
             promptEnrichment: promptEnrichment);
+        return _runner;
     }
 
     private sealed class FixedRoutingMode : IModelRoutingModeProvider
@@ -955,10 +1134,13 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
 
     internal sealed class FloorInspectingSelection : IModelSelectionService
     {
+        public Action? OnFirstSelection { get; set; }
         public ModelRoutingTier? Floor { get; private set; }
         public bool IsOperatorSwitchActive(string? cliType) => false;
         public ModelSelectionDecision Select(ModelSelectionCall call)
         {
+            OnFirstSelection?.Invoke();
+            OnFirstSelection = null;
             Floor = call.CorrectnessFloor?.Invoke();
             var route = new SelectionRoute(call.Request.Pins.CliType ?? CliTypes.Claude,
                 call.Request.Pins.Model, call.Request.Pins.ThinkingLevel);
@@ -1011,7 +1193,9 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             _installedVersion = installedVersion;
         }
 
-        public string CliType => CliTypes.Claude;
+        public string CliType { get; init; } = CliTypes.Claude;
+        public CliModelCatalog? Catalogue { get; init; }
+        public (string? Model, string? Thinking) LaunchRoute { get; private set; }
         public bool StartCalled { get; private set; }
         public bool PickupLockExistedAtStart { get; private set; }
 
@@ -1047,6 +1231,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             string? webAccess = null)
         {
             StartCalled = true;
+            LaunchRoute = (model, thinkingLevel);
             EnvironmentAtStart = environment;
             PackagesVisibleAtStart = environment is not null
                                      && environment.TryGetValue("NUGET_PACKAGES", out var packages)
@@ -1074,7 +1259,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public void SetWatchdogState(string jobKey, WatchdogState state) { }
         public void ReattachOnStartup() { }
         public Task<CliModelCatalog> GetModelCatalogAsync(bool forceRefresh = false, CancellationToken ct = default)
-            => Task.FromResult(new CliModelCatalog { Models = [], Source = "fake", FetchedAt = DateTime.UtcNow });
+            => Task.FromResult(Catalogue ?? new CliModelCatalog { Models = [], Source = "fake", FetchedAt = DateTime.UtcNow });
         public bool IsCompatibleSessionName(string? sessionName) => true;
 
         public event Action<string, CliOutputLine>? OnOutput;
@@ -1121,6 +1306,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public string? CapturedSession { get; init; }
         public Action<string, string, string?, bool>? BeforeFinish { get; init; }
         public Action<string, string>? OnLaunch { get; init; }
+        public Task<CliModelCatalog>? Catalogue { get; init; }
         private CliExecution? _heldExecution;
         public bool HasHeldRun => _heldExecution is not null;
 
@@ -1143,7 +1329,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public string GetCliPath() => "fake-claude";
         public bool IsAvailable() => true;
         public (bool Available, string? Version, string Path) TestCliPath(string? path = null)
-            => (true, "test", path ?? GetCliPath());
+            => (true, Catalogue is null ? "test" : "2.1.400", path ?? GetCliPath());
 
         public async Task<(CliExecution? Execution, string? Error)> StartAsync(
             string jobId,
@@ -1216,7 +1402,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public void SetWatchdogState(string jobKey, WatchdogState state) { }
         public void ReattachOnStartup() { }
         public Task<CliModelCatalog> GetModelCatalogAsync(bool forceRefresh = false, CancellationToken ct = default)
-            => Task.FromResult(new CliModelCatalog { Models = [], Source = "fake", FetchedAt = DateTime.UtcNow });
+            => Catalogue ?? Task.FromResult(new CliModelCatalog { Models = [], Source = "fake", FetchedAt = DateTime.UtcNow });
         public bool IsCompatibleSessionName(string? sessionName) => true;
 
         public event Action<string, CliOutputLine>? OnOutput;

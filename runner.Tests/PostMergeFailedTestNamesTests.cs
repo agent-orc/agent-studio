@@ -16,12 +16,12 @@ public sealed class PostMergeFailedTestNamesTests : IDisposable
 
     /// <summary>
     /// A stand-in for dotnet: the full command names its failure first, prints more than the output
-    /// budget afterwards and writes a TRX report. A filtered command passes.
+    /// budget afterwards and writes a TRX report. A focused repeat passes.
     /// </summary>
     private const string FakeDotnet = """
         #!/bin/sh
         printf '%s\n' "$*" >> "$PWD/dotnet-calls"
-        case "$*" in *--filter*) exit 0 ;; esac
+        case "$*" in *FullyQualifiedName~Product.Tests.Early.Breaks*) exit 0 ;; esac
         while [ $# -gt 0 ]; do
           case "$1" in
             trx*) prefix=${1#*LogFilePrefix=} ;;
@@ -41,11 +41,12 @@ public sealed class PostMergeFailedTestNamesTests : IDisposable
         """;
 
     [Theory]
-    [InlineData("Product.Tests.Early.Breaks")]
-    [InlineData("Product.Tests.Early.Breaks(value: &quot;a.b (c)&quot;)")]
-    public async Task An_early_failure_whose_console_lines_were_dropped_is_repeated_alone(string reportedName)
+    [InlineData("Product.Tests.Early.Breaks", "")]
+    [InlineData("Product.Tests.Early.Breaks(value: &quot;a.b (c)&quot;)", "")]
+    [InlineData("Product.Tests.Early.Breaks", " --filter \"(Category=Routine|Category=Guard)&Category!=MachineBound\"")]
+    public async Task An_early_failure_whose_console_lines_were_dropped_is_repeated_alone(string reportedName, string filter)
     {
-        const string command = "env PATH=\"$PWD/.agent-studio:$PATH\" dotnet test product.csproj --no-build";
+        var command = "env PATH=\"$PWD/.agent-studio:$PATH\" dotnet test product.csproj --no-build" + filter;
         var origin = Path.Combine(_root, "origin.git");
         var seed = Path.Combine(_root, "seed");
         var checkout = Path.Combine(_root, "checkout");
@@ -103,13 +104,26 @@ public sealed class PostMergeFailedTestNamesTests : IDisposable
 
         var calls = File.ReadAllLines(Path.Combine(checkout, "dotnet-calls"));
         Assert.Equal(2, calls.Length);
-        Assert.DoesNotContain("--filter", calls[0]);
-        Assert.Contains("--filter FullyQualifiedName~Product.Tests.Early.Breaks --", calls[1]);
+        Assert.DoesNotContain("FullyQualifiedName~", calls[0]);
+        var expected = filter.Length == 0 ? "FullyQualifiedName~Product.Tests.Early.Breaks"
+            : "((Category=Routine|Category=Guard)&Category!=MachineBound)&(FullyQualifiedName~Product.Tests.Early.Breaks)";
+        Assert.Contains("--filter " + expected + " --logger", calls[1]);
         Assert.Equal(0, exit);
         Assert.Equal("green", last!.Status);
         var verdict = Assert.Single(last.Verdicts, verdict => verdict.Command == command);
         Assert.Equal(["Product.Tests.Early.Breaks"], verdict.FlakyTests);
         Assert.Equal("Assert.True() Failure", verdict.FailureMessages!["Product.Tests.Early.Breaks"]);
+    }
+
+    [Theory]
+    [InlineData(" && echo done")]
+    [InlineData(" | tee output")]
+    [InlineData(" > output")]
+    [InlineData(" ; echo done")]
+    public void A_quoted_filter_does_not_allow_instrumentation_of_a_compound_command(string suffix)
+    {
+        var command = "dotnet test a.csproj --filter 'Category=Routine|Category=Guard'" + suffix;
+        Assert.Equal(command, FullCheckInstrumentation.Instrument(command, _root, "run", new Dictionary<string, string?>()));
     }
 
     [Fact]

@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace AgentStudio.MorningRound;
 
 /// <summary>The settings of a project's round as the route answers them.</summary>
-public sealed record RoundSettings(bool Enabled, string Days, string Start, long TokenLimit, long TokensUsedToday, DateTime? NextRunUtc);
+public sealed record RoundSettings(bool Enabled, string Days, string Start, IReadOnlyList<RoundMemberBudget> MemberBudgets, DateTime? NextRunUtc);
 
 /// <summary>The part of the settings a person sets.</summary>
 public sealed record RoundSettingsInput(bool? Enabled, string? Days, string? Start);
@@ -37,7 +37,11 @@ public static class RoundRunMemberStates
 
 public sealed record RoundRunRequest(string? Scope, IReadOnlyList<string>? InstanceIds = null, bool? AllowOverLimit = null);
 
-public sealed record RoundRunPlan(IReadOnlyList<string> InstanceIds, long EstimatedTokens, long TokensLeft);
+public record RoundMemberBudget(string InstanceId, string RoleId, long TokensLeft);
+public sealed record RoundMemberEstimate(string InstanceId, string RoleId, long TokensLeft, long EstimatedTokens)
+    : RoundMemberBudget(InstanceId, RoleId, TokensLeft);
+public sealed record RoundRunPlan(IReadOnlyList<string> InstanceIds, long EstimatedTokens, long TokensLeft,
+    IReadOnlyList<RoundMemberEstimate> MemberBudgets, bool RequiresConfirmation);
 
 /// <summary>Who started a run: <c>schedule</c> or <c>person</c>.</summary>
 public sealed record RoundStartedBy(string Kind, string Name)

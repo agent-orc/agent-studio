@@ -124,6 +124,9 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
     {
         var folder = Seed(ReleaseFixture, ReleaseAttempt);
         var legacy = RemoteReviewSettlementJournal.Read(folder, ReleaseAttempt).Entry!;
+        Assert.Null(legacy.Report.WorkerResources);
+        var measured = legacy.Report with { WorkerResources = new(0.75, 3145728, "process-tree") };
+        Assert.NotEqual(RemoteReviewSettlementJournal.Hash(legacy.Report), RemoteReviewSettlementJournal.Hash(measured));
         Assert.Null(RemoteReviewSettlementJournal.SubmittedReportHash(legacy));
         Assert.Equal(RemoteReviewSettlementJournal.Hash(legacy.Report), RemoteReviewSettlementJournal.ReportHash(legacy));
 

@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { formatCompactTokens, formatCompactUsd } from '../../../tokens/token-number-format.util';
 import type { DistributionRow, TokenMix } from '../../token-analysis.util';
@@ -10,6 +11,7 @@ import { seriesColor } from '../../token-analysis.util';
  */
 @Component({
   selector: 'app-token-analysis-distribution',
+  imports: [AppTooltipDirective],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './token-analysis-distribution.html',

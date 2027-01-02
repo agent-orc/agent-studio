@@ -117,10 +117,10 @@ internal static class MorningRoundEndpoints
 
     private static IResult Refused(RoundStart start) => start.Refusal switch
     {
-        RoundOccurrence.LimitReason => Results.Conflict(new
+        MorningRoundRuns.OverLimit => Results.Conflict(new
         {
-            errorCode = start.Refusal, error = "The run would use more tokens than the day has left.",
-            estimatedTokens = start.Plan!.EstimatedTokens, tokensLeft = start.Plan.TokensLeft,
+            errorCode = start.Refusal, error = "At least one member has too few weekly tokens for this run.",
+            start.Plan!.EstimatedTokens, start.Plan.TokensLeft, start.Plan.InstanceIds, start.Plan.MemberBudgets, start.Plan.RequiresConfirmation,
         }),
         MorningRoundRuns.RunActive => Results.Conflict(new { errorCode = start.Refusal, error = "A run of this project is not finished yet.", runId = start.RunId }),
         MorningRoundRuns.SwitchedOff => Results.Conflict(new { errorCode = start.Refusal, error = "The morning round of this project is switched off." }),

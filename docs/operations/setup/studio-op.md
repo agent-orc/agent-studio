@@ -590,7 +590,7 @@ The existing advanced operator commands remain available:
 | `triage [--project <p>]` | `GET /api/operator/batch-triage` | Flights, red and isolating members, pending pushes with age, next safe member operation. |
 | `eject <card> [--project <p>]` | `POST /api/projects/{p}/batch-gate/members/{card}/eject` | The only member action during isolation. |
 | `continue <card> --prompt-file <f> [--mode continue\|steer\|extend] [--reason] [--base-ref] [--model] [--cli] [--thinking]` | `POST /api/tasks/{card}/attention`, `POST /api/tasks/{card}/continue` | Studio starts from the card's latest result ref and returns it as `base`. |
-| `move <card> <lane> [--run-intent revoke\|steer] [--reason <text>]` | `.../attention`, `POST /api/tasks/{card}/move` | Refuses the accepted lanes with `use-accept`. A move to `7-archive` (or `archive`) needs `--reason`; see [Archive](#archive). |
+| `move <card> <lane> [--run-intent revoke\|steer] [--reason <text>]` | `.../attention`, `POST /api/tasks/{card}/move` | Refuses the accepted lanes with `use-accept`. A move to `7-archive` (or `archive`) needs `--reason`; see [Archive](#archive). To cancel a waiting integration round, see [Take back a queued integration round](#take-back-a-queued-integration-round). |
 | `accept <card> [--reason <text>]` | `GET /api/tasks/{card}`, `GET .../review-projection`, `.../attention`, `.../move`, `POST /api/operator/log` | See [Accept](#accept). |
 | `accept --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Override acceptances for the Owner's confirmation; needs an elevated operator session with `cards.accept-override`. Each item is `{ "card", "reason", "reservation", "project" }`; see [Archive](#archive) for the batch flow. |
 | `archive <card>... --reason <text>` | `.../attention`, `POST /api/tasks/{card}/move` per card | See [Archive](#archive). |
@@ -936,6 +936,35 @@ For Ready moves, `--json` reports the last known lane in
 in `items[].answer.answer`. The lane-first form `move 2-ready KEY...` moves
 and checks each card in order and exits 16 if any reported outcome is held
 and all requests succeed.
+
+### Take back a queued integration round
+
+A failed second integration can queue an agent round for a card whose delivery
+is already on the integration branch. Take the round back and return the card
+to Human Review with one move:
+
+```bash
+studio-op move AGT-5784 5-human-review --run-intent revoke
+```
+
+Studio checks Git during the move. When the integration commit of the current
+delivery is on the integration branch and no agent run has started since the
+round was queued, Studio removes the waiting follow-up of the round and its
+start base, the recorded conflict of this delivery, and the `next-attempt` mark
+on the contained commits. The card counts as integrated again. Its timeline
+gets one `integration_round_taken_back` event that names the integration
+commit. A follow-up that you saved after the round was queued stays.
+
+- **The card already left Ready.** If an earlier move took the card to
+  `1-preparation` or `4-auto-review` and left these records behind, move it to
+  `5-human-review`. That move repairs the records; `--run-intent` is not needed.
+- **The delivery is not on the integration branch.** Studio refuses the move to
+  Human Review with 409 `integration-dead-end` and keeps the records of the round.
+- **An agent run has started since the round was queued.** Studio keeps the
+  records. The move to Human Review then follows the normal delivery check.
+
+From `2-ready`, always pass `--run-intent revoke`. Without it Studio still
+checks Git for the move, but keeps the records of the round.
 
 ### Archive
 
@@ -1600,6 +1629,13 @@ refusals. A script written before that branches on the numbers below now.
 
 The watch codes 20 to 29 and 130 come from `watch --decisions`; the
 continuous `watch` only uses 0, 9, 28 and the request codes above.
+
+A reader that stops early, for example `studio-op ... | head`, closes the
+pipe; the next write to stdout or stderr then answers EPIPE. `studio-op`
+swallows that one error instead of crashing with a stack trace, but the
+closed pipe never changes the exit code above: a command that was going to
+fail still exits with its failing code even when the write of its own
+refusal hits the closed pipe.
 
 ## Known gaps
 

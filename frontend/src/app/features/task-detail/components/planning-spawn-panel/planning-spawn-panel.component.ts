@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -44,7 +45,7 @@ interface ReferenceStatusResponse {
   selector: 'app-planning-spawn-panel',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, TaskReferenceMicrocardComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, FormsModule, TaskReferenceMicrocardComponent, StatusIndicatorComponent],
   templateUrl: './planning-spawn-panel.component.html',
   styleUrl: './planning-spawn-panel.component.scss',
 })

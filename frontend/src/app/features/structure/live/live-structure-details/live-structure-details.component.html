@@ -69,7 +69,7 @@
         <div class="details__slots">
           @for (slot of slotCells(); track $index) {
             @if (slot.card; as card) {
-              <button type="button" class="btn" data-slot="In use" (click)="openCard.emit(card)"><i></i>{{ card }}</button>
+              <button type="button" class="btn" data-slot="In use" [appTooltip]="card" (click)="openCard.emit(card)"><i></i>{{ card }}</button>
             } @else { <span [attr.data-slot]="slot.state"><i></i>{{ slot.state }}</span> }
           }
         </div>

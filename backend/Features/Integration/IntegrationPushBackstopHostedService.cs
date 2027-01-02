@@ -124,7 +124,11 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
 
             var previousPush = record?.Steps.LastOrDefault(
                 step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
-            if (previousPush?.Status is PipelineStepStatus.Passed or PipelineStepStatus.Skipped) continue;
+            // A repeated merge replaces its step but retains the previous push row.
+            // Keep legacy terminal rows unless the timestamps prove they predate this merge.
+            var olderPush = previousPush?.StartedAt < merge.StartedAt;
+            if (!olderPush && previousPush?.Status is PipelineStepStatus.Passed or PipelineStepStatus.Skipped)
+                continue;
             if (catalogHoldsOnly && previousPush is not { Verdict: RuntimeAssetPublicationPolicy.EvidenceUnavailable,
                     MissingRuntimeCatalogAttempts: not null }) continue;
             if (_runner.ShouldDeferMissingCatalogPush(previousPush, merge, _time.GetUtcNow().UtcDateTime)) continue;
@@ -155,7 +159,7 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
                 merge.ApprovedIntegrationSha);
             if (result.Success) pushed++;
             else if (result.Status == "sha-not-on-branch")
-                RecordSupersededPush(job, settings.IntegrationBranch, merge.ApprovedIntegrationSha!);
+                RecordSupersededPush(job, settings.IntegrationBranch, merge.ApprovedIntegrationSha!, ct);
         }
 
         if (pushed > 0)
@@ -193,7 +197,7 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
     /// nothing is left to publish: the push step becomes a terminal Skipped.
     /// Without that proof the step stays failed and the next sweep retries it.
     /// </summary>
-    private void RecordSupersededPush(TaskInfo job, string integrationBranch, string approvedSha)
+    private void RecordSupersededPush(TaskInfo job, string integrationBranch, string approvedSha, CancellationToken ct)
     {
         if (_git is null || job.State is not (TaskStates.Completed or TaskStates.Archive)) return;
         var repoRoot = _git.ResolveRepoRootForWatchPath(job.WatchPath)
@@ -201,9 +205,9 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
         if (string.IsNullOrWhiteSpace(repoRoot)) return;
         var branch = _git.ResolveIntegrationBranch(repoRoot, integrationBranch);
         var delivery = TaskIntegrationStatusService.AttributedCommits(job);
-        if (delivery.Count == 0
-            || !delivery.All(sha => _git.IsAncestor(repoRoot, sha, "origin/" + branch)))
-            return;
+        if (delivery.Count == 0) return;
+        var published = _git.FetchPublishedIntegrationTip(repoRoot, branch, ct);
+        if (published is null || !delivery.All(sha => _git.IsAncestor(repoRoot, sha, published))) return;
         if (_pipeline.Read(job.FolderPath) is not { } record) return;
         using var attempt = _pipeline.EnterAttempt(job.FolderPath, record.Attempt);
         var at = DateTime.UtcNow;

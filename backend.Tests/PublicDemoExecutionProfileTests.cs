@@ -297,6 +297,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/runner/team-members/claim", ExecutionAdmissionPath.Claim),
             ("/api/runner/team-members/complete", ExecutionAdmissionPath.Continue),
             ("/api/runner/team-members/history", ExecutionAdmissionPath.Continue),
+            ("/api/runner/team-members/tool-use", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
             ("/api/v1/one-shot-jobs/claim", ExecutionAdmissionPath.Claim),
             ("/api/v1/one-shot-jobs/capacity", ExecutionAdmissionPath.Continue),

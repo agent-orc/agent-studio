@@ -38,7 +38,6 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             builder.ConfigureServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
             });
         });
@@ -218,7 +217,6 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             builder.ConfigureServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
             });
         });
@@ -336,7 +334,6 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             }));
             builder.ConfigureServices(services =>
             {
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
             });
         });
@@ -401,7 +398,6 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             }));
             builder.ConfigureServices(services =>
             {
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
             });
         });
@@ -658,7 +654,7 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         foreach (var (legacy, rejection) in legacyReceipts)
         {
             var persisted = store.Read(project.Id) with { Runs = [legacy] };
-            var statePath = Path.Combine(_root, "post-merge", project.Id + ".json");
+            var statePath = Path.Combine(store.Root, project.Id + ".json");
             File.WriteAllText(statePath,
                 System.Text.Json.JsonSerializer.Serialize(persisted, System.Text.Json.JsonSerializerOptions.Web));
             using (var replay = await client.PostAsJsonAsync(route, legacy)) replay.EnsureSuccessStatusCode();
@@ -1407,7 +1403,6 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         builder.ConfigureServices(services =>
         {
             TestHostFactory.RemoveBackgroundHostedServices(services);
-            services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
         });
     });

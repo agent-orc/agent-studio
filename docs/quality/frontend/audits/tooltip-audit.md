@@ -1,42 +1,32 @@
 # UI Tooltip Audit & Canonical Standard
 
-Last sweep: 2026-06-09.
+Last sweep on 2027-01-01 at `e3163d2b3f` (AGT-5856).
 
-## The canonical pattern
+## Studio templates
 
-Every tooltip in the agent-taskboard frontend goes through one directive:
+Use `[appTooltip]` for Studio hints. Keep `[cacTooltip]` where a template already uses the chat directive.
+Both respond to hover and keyboard focus. The [Studio directive](../../../../frontend/projects/studio-ui/src/components/tooltip/app-tooltip.directive.ts) accepts a string or `null`, waits 300 ms by default and links the overlay to the trigger with `aria-describedby`. Set an accessible name on icon buttons. A hint supplements that name.
 
 ```html
-<button [appTooltip]="'Refresh the board'">↻</button>
-<button [appTooltip]="{ title: 'Refresh', body: 'Re-fetches all lanes from <code>/api/tasks</code>.' }">↻</button>
-<span [appTooltip]="row.tooltip"
-      tooltipPosition="top"
-      tooltipSeverity="warn">…</span>
+<button type="button" aria-label="Refresh the board" appTooltip="Refresh the board">↻</button>
+<code tabindex="0" [appTooltip]="entry.digest">{{ shortDigest(entry.digest) }}</code>
 ```
 
-Source: [`frontend/src/app/components/tooltip/`](../../../frontend/src/app/components/tooltip).
+A disabled button cannot take focus. Put its reason on a wrapper that becomes focusable when the button is disabled. A native option cannot host a directive. Show the explanation beside its select. Keep the accessible names of iframes.
 
-| Capability | Behaviour |
-|------------|-----------|
-| Trigger | Instant mouseenter, focusin, touchstart. No 500ms native delay. |
-| Dismissal | mouseleave, focusout, click, document-level touch (touch sticks 3s by default). |
-| Body | Sanitised HTML (DOMPurify). Plain string, `{title, body}` object, or `null` to disable. |
-| Severity | `info` / `warn` / `error` / `success` colour the border + title. |
-| Position | `top` / `bottom` / `left` / `right` / `auto` (default). Auto picks the first side that fits, then clamps to the viewport. |
-| Rendering | Single shared `position: fixed` DOM node, lazily created on first hover. No initial-render cost. |
-| A11y | `role="tooltip"`. Shows on focus + reduced-motion respects `prefers-reduced-motion`. |
-| Touch | Tap shows for 3s; document-level tap elsewhere dismisses. |
+An input called `title` can set a heading or name a control. Clear the browser attribute at the component boundary with `host: { '[attr.title]': 'null' }`. Angular still supplies the input, including a literal such as `<app-dialog title="Delivery">`.
 
-Allowed HTML tags inside the body (DOMPurify allow-list):
-`b, strong, i, em, u, code, kbd, br, p, small, ul, ol, li, table, thead, tbody, tr, th, td, span, div`.
-Only the `class` attribute survives sanitisation; nothing else is honoured.
+## Sweep on 2027-01-01
 
-## Hard rules
+| Kind | Before | After |
+| --- | --- | --- |
+| Native title hints, including the status indicator with an attribute binding | 203 in 113 files | 0 |
+| Literal component inputs that could leave a host title | 131 in 62 template files | 0 exposed on hosts across 22 component types |
 
-1. Use `[appTooltip]` everywhere a browser-native tooltip would otherwise appear. No native `title=""`, no `[title]=""`, no `[attr.title]=""` on DOM elements. Angular component inputs named `title` are allowed when they render visible headings, for example `<app-dialog title="...">` or `<app-section-header title="...">`.
-2. No new custom tooltip components or `@HostListener('mouseenter')` popovers. If a richer interaction is needed (modal, hover-panel, command palette), that is a different component, documented separately. Out of scope for the tooltip standard: drag-and-drop hints, popover/modal-like inline panels (e.g. `features/tokens/components/usage-hover-panel.ts`).
-3. Severity is a visual highlight, not a substitute for content. A warn-coloured tooltip still needs a clear body string.
-4. Body content is HTML-safe by virtue of DOMPurify; do not bypass it with raw `innerHTML` assignments.
+The earlier count of 138 included seven usage examples in TypeScript comments. The sweep covered `frontend/src/app` and `frontend/projects`, including Studio UI. It excluded prototypes, test fixtures, stories and the external chat package. The migration also covered eight SVG title elements, four DOM property assignments and all eight named frames in the templates. The live rule counts matching files and requires zero violations.
+
+The static input tests mount [application hosts](../../../../frontend/src/app/static-title.spec.ts) and [Studio UI hosts](../../../../frontend/projects/studio-ui/src/components/ui-static-title.spec.ts).
+[Browser checks](../../../../frontend/e2e/helpers/studio-hint.ts) cover hover, focus and dismissal on the project wiki, a remote host, a board card, task details and a disabled Dossier action.
 
 ## Migration sweep (2026-06-08)
 
@@ -174,6 +164,4 @@ Visual regression coverage now lives at [`frontend/e2e/board/tooltip-standard.sp
 
 ## Drift enforcement
 
-A `tooltip-canonical-directive` rule lives in [`docs/system/contracts/code-patterns.md`](../../../system/contracts/code-patterns.md). The deterministic [`CodePatternDriftAnalysisService`](../../../backend/Services/Drift/CodePatternDriftAnalysisService.cs) will flag any new `title=`, `[title]=`, `[attr.title]=`, or `[appTip]` usage under `frontend/src/app/` until the offender is rewritten to `[appTooltip]`.
-
-The Vitest suite at [`tooltip.directive.spec.ts`](../../../frontend/src/app/components/tooltip/tooltip.directive.spec.ts) covers the instant trigger, lazy-render, sanitisation, focus + touch, severity class, viewport placement, and `position: fixed` invariants. The Playwright spec at [`frontend/e2e/board/tooltip-standard.spec.ts`](../../../../frontend/e2e/board/tooltip-standard.spec.ts) covers the live-browser visual contract.
+The [tooltip-canonical-directive rule](../../../system/contracts/code-patterns.md) covers Studio application and project templates. The [drift guard](../../../../backend.Tests/CodePatternDriftAnalysisServiceTests.cs) permits title inputs on components and accessible iframe names. The guard checks the production rule against both clean and violating examples and requires zero violations in the checkout.

@@ -74,20 +74,20 @@
             <a class="statusbar__item statusbar__item--btn statusbar__usage-entry" [attr.data-testid]="'footer-usage-' + cli.cliId"
                     [href]="cli.cliId.toLowerCase() === 'gemini' ? '#/workspace/settings/caps' : '#/workspace/settings/tokens/' + cli.cliId.toLowerCase()"
                     [attr.data-state]="v.state" [attr.data-usage-trigger]="'cli:' + usageKey(cli)"
-                    [attr.aria-label]="v.ariaLabel" [title]="v.tooltip">
+                    [attr.aria-label]="v.ariaLabel" [appTooltip]="v.tooltip">
               <strong>{{ v.name }} </strong>
               <span class="statusbar__weekly-value">{{ v.weekly ?? 'Unavailable' }}</span>
             </a>
             @if (hostProblem(cli.cliId); as problem) {
               <button type="button" class="statusbar__item statusbar__item--btn statusbar__host-problem" [attr.data-testid]="'footer-host-problem-' + cli.cliId"
-                      [title]="v.name + ': ' + problem + '. Open Execution Hosts to restore sign-in.'"
+                      [appTooltip]="v.name + ': ' + problem + '. Open Execution Hosts to restore sign-in.'"
                       (click)="navigateToExecutionHosts()">{{ v.name }}: {{ problem }}</button>
             }
           }
           @if (usage.snapshot()?.cost; as cost) {
             @let c = costView();
             <button type="button" class="statusbar__item statusbar__item--btn statusbar__usage-entry" data-testid="footer-usage-cost"
-                    [attr.data-state]="c.state" data-usage-trigger="cost" [title]="c.detail" [attr.aria-label]="c.ariaLabel"
+                    [attr.data-state]="c.state" data-usage-trigger="cost" [appTooltip]="c.detail" [attr.aria-label]="c.ariaLabel"
                     (click)="openUsageDetail.emit({ section: 'cost', cliId: null })">
               <strong>Today </strong> <span>{{ costText(cost.todayUsd, c.state) }}</span>
             </button>

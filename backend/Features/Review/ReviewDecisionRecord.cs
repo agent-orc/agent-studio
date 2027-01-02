@@ -143,14 +143,22 @@ public static class ReviewDecisionLog
                 cachedBefore = !File.Exists(path);
             }
 
+            var separatorBytes = 0;
             using (var stream = new FileStream(
                        path,
-                       FileMode.Append,
-                       FileAccess.Write,
+                       FileMode.OpenOrCreate,
+                       FileAccess.ReadWrite,
                        FileShare.Read,
                        bufferSize: 4096,
                        FileOptions.SequentialScan))
             {
+                // A crash can leave a complete or partial row without its terminator.
+                // Preserve its bytes and keep the next decision on its own line.
+                if (!EndsAtLineBoundary(stream, stream.Length))
+                {
+                    stream.WriteByte((byte)'\n');
+                    separatorBytes = 1;
+                }
                 stream.Write(payload);
             }
 
@@ -163,7 +171,7 @@ public static class ReviewDecisionLog
                 using (afterStream)
                 {
                     var after = CaptureSnapshot(afterStream!, path, afterStream!.Length);
-                    var expectedLength = before.Length + payload.Length;
+                    var expectedLength = before.Length + separatorBytes + payload.Length;
                     var previousContentMatches = !entry.Exists
                         || string.Equals(
                             ComputeFingerprint(afterStream!, before.Length),
@@ -175,7 +183,8 @@ public static class ReviewDecisionLog
                     // length is the stable identity check we need here.
                     if (previousContentMatches && after.Length == expectedLength)
                     {
-                        if (!string.IsNullOrEmpty(record.JobId))
+                        if (!string.IsNullOrEmpty(record.JobId)
+                            && IsLatest(record, entry.Latest.GetValueOrDefault(record.JobId)))
                             entry.Latest = entry.Latest.SetItem(record.JobId, record);
                         entry.Snapshot = after;
                         entry.Exists = true;
@@ -317,12 +326,20 @@ public static class ReviewDecisionLog
         }
     }
 
+    private static bool EndsAtLineBoundary(FileStream stream, long length)
+    {
+        if (length == 0) return true;
+        stream.Position = length - 1;
+        return stream.ReadByte() == '\n';
+    }
+
     private static bool CanApplyAsAppend(
         JournalSnapshot cached,
         JournalSnapshot current,
         FileStream stream)
     {
-        if (current.Length <= cached.Length) return false;
+        // An external writer may have completed a row we only saw in part.
+        if (current.Length <= cached.Length || !EndsAtLineBoundary(stream, cached.Length)) return false;
 
         // LastWriteTime necessarily changes for an append. Validate the bytes
         // that formed the previous snapshot instead. A rotation, truncation,
@@ -333,6 +350,14 @@ public static class ReviewDecisionLog
             previousContentFingerprint,
             cached.Fingerprint,
             StringComparison.Ordinal);
+    }
+
+    // Delivery order can differ from verdict order. Keep append order for exact ties.
+    private static bool IsLatest(ReviewDecisionRecord candidate, ReviewDecisionRecord? current)
+    {
+        if (current is null) return true;
+        var epochOrder = (candidate.AttemptEpoch ?? 0).CompareTo(current.AttemptEpoch ?? 0);
+        return epochOrder > 0 || (epochOrder == 0 && candidate.CreatedAt >= current.CreatedAt);
     }
 
     private static ImmutableDictionary<string, ReviewDecisionRecord> ParseRange(
@@ -354,7 +379,8 @@ public static class ReviewDecisionLog
             try
             {
                 var record = JsonSerializer.Deserialize<ReviewDecisionRecord>(line, Json);
-                if (record != null && !string.IsNullOrEmpty(record.JobId))
+                if (record != null && !string.IsNullOrEmpty(record.JobId)
+                    && IsLatest(record, latest.GetValueOrDefault(record.JobId)))
                     latest[record.JobId] = record;
             }
             catch (JsonException __ex)

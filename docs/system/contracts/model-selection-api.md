@@ -2,6 +2,46 @@
 
 The [model-selection Dossier](../../model-selection-and-fallback/index.html) defines the selection ledger and its working decisions. These routes expose selection receipts, routing policy, admission and the token-free routing drill. The [routing domain](../domains/model-routing-policy.md#pipeline-classes-quota-reserve-and-provider-switches-agt-4035) describes equivalence, reserve and hard-pin behavior. JSON property names and string enum values below use camel case.
 
+## Automatic card routing
+
+`POST /api/tasks` returns the usual card identity. For a Codex or Claude
+coding card with no model or level choice, Studio saves a preview with
+`modelExplicit: false` and `thinkingLevelExplicit: false`. A supplied model
+defaults to explicit. A client sending a preview can set the corresponding
+flag to false. Existing cards that predate these flags keep their stored pins.
+
+To give a waiting card back to automatic selection, send
+`PUT /api/tasks/{jobId}/route` with `{"cliType":"claude","pinMode":"auto"}`.
+The same operation accepts `codex` or another valid Studio CLI. The caller
+needs the existing card write authority. The optional `project` or
+`watchPath` query scopes the lookup. Omit `model` and `thinkingLevel`.
+An invalid CLI or pin mode returns 400. Combining `auto` with a model or
+thinking level returns 400 `invalid-auto-route`. Existing callers may omit
+`pinMode` for `hard` or send `preference` or `hard` with their route.
+
+The fenced update clears both values and explicit flags, expires any temporary
+model preference and appends `route_changed` to the timeline. A successful
+write returns 200 with `from` and `to`, each containing `cliType`, `model`,
+`thinkingLevel` and `pinMode`. The automatic target has null model and level
+and `pinMode: "auto"`. The endpoint returns 404 `not-found` for a missing
+card, 409 `card-running` for a busy card and 409 `card-route-refused` when
+the routing fence refuses the write. A provider change starts a new session.
+An `auto` edit also triggers fresh selection on the same provider. A session
+captured before the edit cannot supply the next route. Once a run on the
+chosen provider captures a session, later rounds can continue it.
+
+For Codex and Claude, an automatic local launch or remote claim resolves the [card's current
+work class](../domains/model-routing-policy.md#fresh-coding-starts-agt-5661)
+at dial position 50, or 25 in economy mode. The selection and start events
+carry an optional `dial` object containing `libraryVersion`, `workClass`,
+`position` and `rungId`. The event's `to` contains the admitted provider,
+model and effort. The card's `model-qualification.jsonl` decision records
+the same evidence, `cliType`, `selectedModel`, `selectedThinkingLevel`
+and a one-sentence `reason`. Readers accept older events without `dial`.
+An effort preference on an automatic model must meet the card's correctness
+floor. A hard pin keeps its effort. Providers outside the dial use the
+catalogue policy and record the selected route without dial evidence.
+
 ## Access
 
 Reading `/api/model-selection/policy` requires `workspace.read`. Reading the quota pace inventory and changing policy settings require `workspace.settings.write`. The ledger, active routes, effective settings and routing drill require `workspace.operate`. The Task Server uses the installation service identity for `GET /api/model-selection/plan` (identity check), `POST /api/model-selection/plan` (admission), and `POST /api/model-selection/executions` (completed assignments). Runner credentials with the Events scope can use `POST /api/model-selection/events` to submit waiting and health events within their host and project binding.
@@ -211,7 +251,7 @@ Each missing-equivalence entry has `consumer`, nullable `stepId`, `preferred` (a
 
 `POST /api/model-selection/events` accepts one `ModelSelectionEvent` JSON object. `id`, `kind`, and `consumer` must be nonempty; otherwise the route returns HTTP 400 with `{ "error": "Missing selection event fields." }`. On a valid request it returns HTTP 200 with `{ "added": boolean, "id": string }`. A repeated `id` returns `added: false`, including an ID absorbed into a collapsed waiting event. Identical waiting events for one card on the same UTC day collapse into one stored event with an incremented `count` and `collapsedIds`.
 
-The base event fields are `id`, `at` (UTC timestamp), `kind`, `consumer`, optional `host`, `project`, `pipelineType`, `stepId`, `taskKey`, `attemptId`, `round`, `from`, `to`, `rule`, `reason`, `evidence`, `quota`, `equivalence`, `returnToPrimaryAt`, `closesId`, `pricePerMTok`, and `count`. `from` and `to` each contain `cliType`, `model`, and `thinkingLevel`. `evidence` contains `excerpt` and `classifierKind`; the writer redacts secrets and truncates the excerpt to 300 characters. `quota` contains `provider`, `window`, `usedPct`, `capPct`, `projectedPct`, `resetAt`, `snapshotAgeSeconds`, and the `windowPaces` map for the primary provider. `equivalence` contains `capabilityClass`, `catalogueVersion`, and `source`. `pricePerMTok` contains `from` and `to`. The kinds are `switched`, `waiting`, `refused`, `returned`, `health-marked`, `health-cleared`, and `operator-switch`. A closing event identifies the open event with `closesId`.
+The optional `dial` field identifies the [automatic coding pick](#automatic-card-routing). The base event fields are `id`, `at` (UTC timestamp), `kind`, `consumer`, optional `host`, `project`, `pipelineType`, `stepId`, `taskKey`, `attemptId`, `round`, `from`, `to`, `rule`, `reason`, `evidence`, `quota`, `equivalence`, `returnToPrimaryAt`, `closesId`, `pricePerMTok`, and `count`. `from` and `to` each contain `cliType`, `model`, and `thinkingLevel`. `evidence` contains `excerpt` and `classifierKind`; the writer redacts secrets and truncates the excerpt to 300 characters. `quota` contains `provider`, `window`, `usedPct`, `capPct`, `projectedPct`, `resetAt`, `snapshotAgeSeconds`, and the `windowPaces` map for the primary provider. `equivalence` contains `capabilityClass`, `catalogueVersion`, and `source`. `pricePerMTok` contains `from` and `to`. The kinds are `switched`, `waiting`, `refused`, `returned`, `health-marked`, `health-cleared`, and `operator-switch`. A closing event identifies the open event with `closesId`.
 
 For a dial selection, `GET /api/model-selection/events` includes an optional
 `effortDial` object with `libraryVersion` (Token Economy package version),

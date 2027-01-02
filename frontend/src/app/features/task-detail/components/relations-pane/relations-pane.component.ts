@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import type { TaskInfo } from '../../../../models/task.model';
 import { ReferencesSectionComponent } from '../references-section/references-section.component';
@@ -11,7 +12,7 @@ import { ReferencesSectionComponent } from '../references-section/references-sec
   selector: 'app-relations-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReferencesSectionComponent],
+  imports: [AppTooltipDirective, ReferencesSectionComponent],
   templateUrl: './relations-pane.component.html',
   styleUrl: './relations-pane.component.scss',
 })

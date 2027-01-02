@@ -334,10 +334,14 @@ public sealed class TaskServerModelAdmissionStoreTests(InitializedStoreFixture f
                 EffectiveThinkingLevel: "medium",
                 ModelCapacityRetryAttempts: ExecutionOutcomeAdapter.MaxModelCapacityRetryAttempts));
             Assert.Equal(ExecutionOutcomeKind.TransientModelCapacity, decision.Outcome);
+            var captured = new SessionContinuationLedgerEntry(
+                claim.Run.RunId, task.TaskKey, "codex", "repo", "tree", "branch",
+                null, null, null, null, $"thread-{round}", "fresh-run", null, false, 0,
+                null, null, null, null, null, clock.GetUtcNow().UtcDateTime, Model: model, ThinkingLevel: "medium");
             await store.CompleteRunAsync(claim.Run.RunId, new CompleteRunRequest(
                 "runner-a", "instance-a", claim.Lease!.LeaseId, claim.Lease.Fence,
                 decision.Outcome.ToString(),
-                IdempotencyKey: $"capacity-{round}", Sequence: 1, OutcomeDecision: decision,
+                IdempotencyKey: $"capacity-{round}", Sequence: 1, OutcomeDecision: decision, SessionContinuation: captured,
                 SalvageBranch: $"refs/heads/agent-studio/salvage/capacity-{round}",
                 SalvageCommitSha: new string((char)('a' + round), 40)), "test", default);
         }
@@ -353,6 +357,7 @@ public sealed class TaskServerModelAdmissionStoreTests(InitializedStoreFixture f
         Assert.Equal("claimed", equivalent.Status);
         Assert.Equal("claude", equivalent.ModelFallback?.CliType);
         Assert.Equal(expectedEquivalent, equivalent.ModelFallback?.To);
+        Assert.Null(equivalent.PreviousSession);
     }
 
     [Theory]
@@ -1202,6 +1207,8 @@ public sealed class TaskServerContinuationStoreTests(InitializedStoreFixture fix
         var next = await restarted.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default, principal);
         Assert.Equal("session-1", next.PreviousSession?.CapturedSessionId);
         Assert.Equal(120, next.PreviousSession?.TotalTokens);
+        Assert.False(next.PreviousSession?.RouteOrigin?.IsFallback);
+        Assert.Equal("claude", next.PreviousSession?.RouteOrigin?.CardRoute.CliType);
         Assert.Equal(delta.DeliverySha, next.MechanicalDelta?.DeliverySha);
         Assert.Equal(delta.ConflictPaths, next.MechanicalDelta?.ConflictPaths);
         Assert.Equal("pending-mechanical-continuation", next.MechanicalFreshRoute?.Reason);

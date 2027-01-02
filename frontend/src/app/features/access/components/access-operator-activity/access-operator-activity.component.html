@@ -35,7 +35,7 @@
         @for (agent of agents(); track agent.id) {
           <h4 class="activity__agent">{{ agent.name }} @if (agent.disabledAt) { <app-status-indicator tone="neutral" label="Disabled" [compact]="true" /> }</h4>
           @for (session of sessions(agent); track session.id) {
-            <button type="button" class="activity__session" [attr.data-testid]="'access-activity-session-' + session.id" [attr.aria-current]="selected() === session.id ? 'true' : null" [attr.title]="session.actor" (click)="select(session.id)">
+            <button type="button" class="activity__session" [attr.data-testid]="'access-activity-session-' + session.id" [attr.aria-current]="selected() === session.id ? 'true' : null" [appTooltip]="session.actor" (click)="select(session.id)">
               <span class="activity__session-name">{{ session.name || session.id }}</span>
               <app-status-indicator [tone]="session.state === 'active' ? 'success' : 'neutral'" [label]="stateLabel(session.state)" [compact]="true" />
             </button>
@@ -79,7 +79,7 @@
                   <td>@if (entry.target) { {{ entry.target }} } @else { <span class="activity__none">–</span> }</td>
                   <td>{{ entry.outcome }}</td>
                   <td>
-                    @if (entry.parameterDigest) { <code class="activity__code" [attr.title]="entry.parameterDigest">{{ digest(entry.parameterDigest) }}</code> }
+                    @if (entry.parameterDigest) { <code class="activity__code" tabindex="0" [appTooltip]="entry.parameterDigest">{{ digest(entry.parameterDigest) }}</code> }
                     @else { <span class="activity__none">–</span> }
                   </td>
                 </tr>

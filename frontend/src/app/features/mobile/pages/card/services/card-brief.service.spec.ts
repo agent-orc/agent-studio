@@ -28,6 +28,17 @@ describe('CardBriefService', () => {
   });
   afterEach(() => { stop(); TestBed.resetTestingModule(); });
 
+  it('ignores a refusal waiting for storage when a second refresh has already succeeded', async () => {
+    stop = service.show('AGT-1');
+    http.expectOne(url('AGT-1')).flush(null, { status: 403, statusText: 'Forbidden' });
+    service.refresh();
+    http.expectOne(url('AGT-1')).flush(answer('AGT-1'));
+    await settle();
+    expect(service.response()).toEqual(answer('AGT-1'));
+    expect(service.failed()).toBe(false);
+    expect(service.refused()).toBe(false);
+  });
+
   it('shows the copy of the card first and replaces it with the answer', async () => {
     void copy.writeOpened('card', 'AGT-1', { ...answer('AGT-1'), title: 'Old' });
     stop = service.show('agt-1');

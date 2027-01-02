@@ -16,3 +16,4 @@ Current system-of-record maps for the major runtime domains.
 | [magazine.md](magazine.md) | Magazine articles per installation, workspace and project: revisioned store under `.magazine/`, API, `magazine.read` and `magazine.write`, audit (MAG-1). |
 | [tokens.md](tokens.md) | Token aggregation domain contract and bus-backed shims. |
 | [token-pricing.md](token-pricing.md) | Single per-model price table and cost derivation. |
+| [code-quality.md](code-quality.md) | Code-quality measurement of a commit: size, complexity, changes, repairs, links between parts, rule findings, trend, storage and the runner schedule. |

@@ -27,6 +27,7 @@ import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.co
  */
 @Component({
   selector: 'app-detail-layout',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   imports: [SidesheetComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,

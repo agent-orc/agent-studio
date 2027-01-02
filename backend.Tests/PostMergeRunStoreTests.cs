@@ -505,7 +505,6 @@ public sealed class PostMergeRunStoreTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "state"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
             });
         });
@@ -544,7 +543,8 @@ public sealed class PostMergeRunStoreTests : IDisposable
         var state = await settled.Content.ReadFromJsonAsync<PostMergeProjectState>();
         Assert.Null(state!.ActiveRun);
         Assert.Equal("inconclusive", state.DevelopState);
-        Assert.Null(new PostMergeRunStore(Path.Combine(_root, "state")).Read(project.Id).ActiveRun);
+        var runs = factory.Services.GetRequiredService<PostMergeRunStore>();
+        Assert.Null(new PostMergeRunStore(runs.Root).Read(project.Id).ActiveRun);
     }
 
     private static PostMergeRunRecord Run(string id, string tip, string kind) =>

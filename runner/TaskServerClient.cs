@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using AgentRunner.WorkContainers;
@@ -266,6 +267,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     : RunnerCapabilityProbe.ReviewRegistrationCapabilities(options)]
                 : [
                     Contract.ReviewCapabilities.CodingExecutor,
+                    Contract.CapabilityProtocol.CodexRunsPerSignIn,
                     .. (options.PostMergeEnabled && PostMergeEnvelopeRefusal is null ? new[] { Contract.CapabilityProtocol.CodingPostMerge } : []),
                     "claim",
                     "events",
@@ -887,13 +889,15 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     : RunnerCapabilityProbe.CodingHostRequirements(_options),
             };
             var legacy = await PostJsonAsync<RunnerClaimRequest, RunnerClaimResponse>(
-                             "/api/runner/claim", stamped, ct)
-                         ?? new RunnerClaimResponse(RunnerClaimStatus.Empty, Message: "Empty claim response.");
+                             "/api/runner/claim", stamped, ct);
+            if (legacy is null)
+                return new RunnerClaimResponse(RunnerClaimStatus.Empty, Message: "Empty claim response.");
             // The legacy claim plane carries the same central host policy as the
             // v1 plane, so a ceiling changed in Studio takes effect on the next
             // poll without restarting the daemon.
             AdoptCentralMaxParallelism(legacy.DesiredMaxParallelism);
             AdoptClaimLoadThreshold(legacy.ClaimLoadThreshold);
+            AdoptCodexRunsPerSignIn(legacy.CodexRunsPerSignIn);
             return legacy;
         }
 
@@ -917,6 +921,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 applied, PhysicalLaunchReady(applied)),
             ct);
         AdoptRuntimeCapacity(claim?.RuntimeCapacity);
+        if (claim is { CodexRunsPerSignInPending: false })
+            AdoptCodexRunsPerSignIn(claim.CodexRunsPerSignIn);
         if (claim is null || !string.Equals(claim.Status, "claimed", StringComparison.OrdinalIgnoreCase)
             || claim.Task is null || claim.Run is null || claim.Lease is null)
             return new RunnerClaimResponse(
@@ -1086,6 +1092,12 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (_centralHostMaxParallelism == maxParallelism) return;
         _centralHostMaxParallelism = maxParallelism;
         _centralHostMaxParallelismAppliedAt = DateTime.UtcNow;
+    }
+
+    private static void AdoptCodexRunsPerSignIn(int? limit)
+    {
+        if (limit is not (null or (>= 1 and <= ProviderProcessAdmission.MaximumCodexLimit))) return;
+        ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(ProviderProcessAdmission.ResolveCodexHome(), limit);
     }
 
     private static RuntimeCapacityCache? ConfigureRuntimeCapacityCache(
@@ -1848,8 +1860,12 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         _advertisementRoundTripMs = Math.Round(roundTrip.Elapsed.TotalMilliseconds, 1);
         AdoptRoleMaxParallelism(snapshot?.RoleMaxParallelism);
         AdoptClaimLoadThreshold(snapshot?.ClaimLoadThreshold);
+        // AGT-5789: every role advertises capabilities, including a review- or gate-only host that
+        // never sends a coding claim and so never reaches the other AdoptCodexRunsPerSignIn calls.
         if (snapshot is not null)
         {
+            if (!snapshot.CodexRunsPerSignInPending)
+                AdoptCodexRunsPerSignIn(snapshot.CodexRunsPerSignIn);
             foreach (var sent in capabilities.Where(item => item.Category == "model-acceptance"))
             {
                 var received = snapshot.Capabilities.FirstOrDefault(item => item.Key == sent.Key);

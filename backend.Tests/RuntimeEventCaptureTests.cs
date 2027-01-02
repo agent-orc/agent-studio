@@ -68,6 +68,52 @@ public sealed class RuntimeEventCaptureTests : IDisposable
     }
 
     [Fact]
+    public async Task Writer_AfterInterruptedAppend_PreservesTheFragmentAndTheNextEvent()
+    {
+        var evt = Make();
+        var path = RuntimeEventPaths.WorkspaceDayFile(_root, "project", evt.Timestamp);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        const string fragment = "{\"event\":\"interrupted";
+        File.WriteAllText(path, fragment);
+
+        await new RuntimeEventWriter().AppendToWorkspaceAsync(_root, "project", evt);
+
+        var snapshot = new ProductRuntimeEventStore().GetSnapshot(_root, "project");
+        Assert.Equal(evt.Event, Assert.Single(snapshot.Events).Event);
+        Assert.Equal(fragment, Assert.Single(snapshot.Warnings).RawLine);
+    }
+
+    [Fact]
+    public async Task Writer_AfterInterruptedWarning_KeepsTheNextWarningOnItsOwnLine()
+    {
+        var path = Path.Combine(_root, "run.jsonl");
+        var sidecar = RuntimeEventPaths.WarningsFile(path);
+        File.WriteAllText(sidecar, "{\"reason\":");
+        await new RuntimeEventWriter().AppendWarningAsync(path, new RuntimeEventParseWarning(path, 5, "invalid", "raw"));
+
+        var lines = File.ReadAllLines(sidecar);
+        Assert.Equal(2, lines.Length);
+        using var warning = JsonDocument.Parse(lines[1]);
+        Assert.Equal(5, warning.RootElement.GetProperty("lineNumber").GetInt32());
+    }
+
+    [Fact]
+    public async Task Snapshot_EqualTimestampsKeepCaptureOrderAcrossRefresh()
+    {
+        var writer = new RuntimeEventWriter();
+        var names = Enumerable.Range(0, 32).Select(i => $"step.{i}").ToArray();
+        foreach (var name in names)
+            await writer.AppendToWorkspaceAsync(_root, "project", Make(ev: name));
+        await writer.AppendToWorkspaceAsync(_root, "project", Make(ev: "earlier", ts: Make().Timestamp.AddMinutes(-1)));
+
+        var store = new ProductRuntimeEventStore();
+        var expected = names.Prepend("earlier");
+        Assert.Equal(expected, store.GetSnapshot(_root, "project").Events.Select(e => e.Event));
+        store.InvalidateProjection(_root, "project");
+        Assert.Equal(expected, store.GetSnapshot(_root, "project").Events.Select(e => e.Event));
+    }
+
+    [Fact]
     public async Task Writer_RejectsInvalidEvent_BeforeWriting()
     {
         var jobFolder = Path.Combine(_root, "3-progress", "feature-y");

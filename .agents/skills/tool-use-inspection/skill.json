@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "id": "studio/tool-use-inspection",
+  "version": "1.0.0",
+  "kind": "task-procedure",
+  "ownerRoleId": "operations-warden",
+  "roles": [
+    "operations-warden"
+  ],
+  "triggers": {
+    "anyOf": [],
+    "modes": [],
+    "sessions": [
+      "investigation",
+      "alarm"
+    ]
+  },
+  "deliveryFiles": []
+}

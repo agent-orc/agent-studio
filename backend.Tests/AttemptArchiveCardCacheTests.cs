@@ -216,6 +216,29 @@ public sealed class AttemptArchiveCardCacheTests : IDisposable
     }
 
     [Fact]
+    public void Truncated_review_shard_after_warmup_preserves_other_history_and_retries_after_repair()
+    {
+        WriteShard("01", Run("run-first", "AGT-A", 1), Review("review-first", "AGT-A", "run-first", 1));
+        WriteShard("02", Run("run-last", "AGT-A", 2), Review("review-last", "AGT-A", "run-last", 2));
+        var service = NewService();
+        Assert.Equal(2, service.WarmArchiveIndex());
+        var path = Path.Combine(Metadata, ShardName("02"));
+        var original = File.ReadAllText(path);
+        File.WriteAllText(path, original[..(original.Length / 2)]);
+
+        _opens.Clear();
+        Assert.Equal("review-first", service.GetReview("review-first")!.AttemptId);
+        Assert.Equal("run-first", service.GetRun("run-first")!.AttemptId);
+        Assert.DoesNotContain(ShardName("02"), _opens.Keys);
+        Assert.Throws<InvalidDataException>(() => service.GetReview("review-last"));
+        Assert.Throws<InvalidDataException>(() => service.GetTaskProjection("AGT-A", includeArchived: true));
+
+        File.WriteAllText(path, original);
+        Assert.Equal("review-last", service.GetReview("review-last")!.AttemptId);
+        Assert.Equal(2, service.GetTaskProjection("AGT-A", includeArchived: true).ReviewAttempts.Count);
+    }
+
+    [Fact]
     public void A_shard_rewritten_by_another_writer_is_detected_by_its_file_stamp()
     {
         WriteShard("01", Run("run-a1", "AGT-A", 1));

@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideHttpClient } from '@angular/common/http';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
@@ -92,7 +93,7 @@ describe('TerminalSignInConfirmComponent', () => {
     expect(byTestId('terminal-sign-in-address')?.textContent).toBe('198.51.100.7');
     expect(byTestId('terminal-sign-in-address-match')?.textContent).toContain('Other network than this browser');
     expect(byTestId('terminal-sign-in-warning')).not.toBeNull();
-    expect(byTestId('terminal-sign-in-thumbprint')?.getAttribute('title')).toBe(lookup().keyThumbprint);
+    expect(studioHint(byTestId('terminal-sign-in-thumbprint'))).toBe(lookup().keyThumbprint);
     expect(byTestId<HTMLSelectElement>('terminal-sign-in-agent')!.value).toBe('opa_ops');
     expect(byTestId<HTMLSelectElement>('terminal-sign-in-lifetime')!.value).toBe('8');
     expect(byTestId<HTMLButtonElement>('terminal-sign-in-confirm')!.disabled).toBe(true);

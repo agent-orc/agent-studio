@@ -114,6 +114,7 @@ public sealed partial class TaskServerStore
     private readonly TaskServerModelSelectionPoster? _selectionPoster;
     private readonly IModelRouteAdmission? _modelRouteAdmission;
     private readonly AgentStudio.Tokens.ITokenPricing? _reviewPricing;
+    private readonly CodexRunsPerSignInCache _codexRunsPerSignIn;
 
     public TaskServerStore(IOptions<TaskServerOptions> options, TimeProvider clock)
         : this(
@@ -143,7 +144,8 @@ public sealed partial class TaskServerStore
         TaskServerModelSelectionPoster? selectionPoster = null,
         IModelRouteAdmission? modelRouteAdmission = null,
         IOptionsMonitor<TaskServerOptions>? authorCheckOptions = null,
-        AgentStudio.Tokens.ITokenPricing? reviewPricing = null)
+        AgentStudio.Tokens.ITokenPricing? reviewPricing = null,
+        CodexRunsPerSignInCache? codexRunsPerSignIn = null)
     {
         _options = options.Value;
         _authorCheckOptions = authorCheckOptions;
@@ -155,6 +157,7 @@ public sealed partial class TaskServerStore
         _quotaVerdicts = workspaceQuota is null ? null : new WorkspaceQuotaVerdictCache(workspaceQuota, clock);
         _selectionPoster = selectionPoster;
         _modelRouteAdmission = modelRouteAdmission;
+        _codexRunsPerSignIn = codexRunsPerSignIn ?? new();
         _startedAt = UtcNow;
     }
 
@@ -1578,6 +1581,7 @@ public sealed partial class TaskServerStore
         else
             RequireWritable();
         ClaimResponse? response = null;
+        string hostId = request.RunnerId;
         var selectionReceipts = new List<object>();
         if (request.AvailableSlots > 0) await StartWorkspaceQuotaRefreshAsync(QuotaClaimKind.Coding, actorId, ct);
         await InWriteTransactionAsync(async (connection, transaction) =>
@@ -1598,6 +1602,7 @@ public sealed partial class TaskServerStore
                 ?? throw new InvalidOperationException(
                     $"Runtime capacity is missing for host '{capabilityRunner.HostId}'.");
             var advertisedCapacity = CapacityForRoleHost(runtimeCapacity, capabilityRunner.HostId);
+            hostId = capabilityRunner.HostId;
             var hostProjectPolicy = await ReadHostProjectPolicyAsync(
                 connection,
                 transaction,
@@ -1985,11 +1990,14 @@ public sealed partial class TaskServerStore
                         "quota.meter-unavailable", new { message = cardNotice }, ct);
             }
 
-            if (modelSelection is not null)
-                await RecordClaimModelSelectionAsync(connection, transaction, runId, task.TaskId, fence, request.RunnerId,
-                    capabilityRunner.HostId, modelSelection, ct);
+            await RecordClaimModelSelectionAsync(connection, transaction, runId, task.TaskId, fence, request.RunnerId,
+                capabilityRunner.HostId, modelSelection, configuredRoute.Origin, ct);
             var primaryFields = modelSelection is null
                 ? await ReadStudioFieldsAsync(connection, transaction, task.TaskId, ct) : null;
+            var primaryRoute = primaryFields?.CliType is { } cli
+                ? new SelectionPins(cli, primaryFields.Model, primaryFields.ThinkingLevel) : null;
+            var admitted = ModelSelectionPlanner.ClaimRoute(mechanicalFreshRoute, continuationIntent,
+                providerContinuation?.Fallback, modelSelection, primaryRoute);
             var run = new RunDto(runId, task.TaskId, "running", request.RunnerId, fence, now, now, null,
                 BriefVersion: briefVersion);
             var lease = new LeaseDto(leaseId, runId, task.TaskId, request.RunnerId, request.InstanceId, fence, now, expires, "active");
@@ -2007,22 +2015,27 @@ public sealed partial class TaskServerStore
                 ContinuationBaseRef: startingRef ?? mechanicalBase.Ref ?? providerContinuation?.BaseRef,
                 ContinuationBaseSha: startingSha ?? mechanicalBase.Sha ?? providerContinuation?.BaseSha,
                 ContinuationBaseReason: startingRef is null ? null : startingReason,
-                PreviousSession: previousSession,
+                PreviousSession: previousSession?.CanResumeOn(admitted.CliType, admitted.Model, admitted.ThinkingLevel) == true
+                    ? previousSession : null,
                 MechanicalDelta: mechanicalDelta,
                 MechanicalFreshRoute: mechanicalFreshRoute,
                 FollowUp: followUp,
                 PlacementReason: placementReason,
                 ContinuationIntent: continuationIntent, ModelSelection: modelSelection,
                 PhysicalGrant: reservation.Grant,
-                PrimaryRoute: primaryFields?.CliType is { } cli
-                    ? new SelectionPins(cli, primaryFields.Model, primaryFields.ThinkingLevel) : null,
+                PrimaryRoute: primaryRoute,
                 StatusCommandIntervalSeconds: await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct),
                 CommitCoAuthor: await ReadCommitCoAuthorAsync(connection, transaction, task.ProjectId, ct));
         }, ct);
         if (_selectionPoster is not null)
             foreach (var receipt in selectionReceipts)
                 await _selectionPoster.PostAsync(receipt, CancellationToken.None);
-        return response!;
+        var codexPolicy = _codexRunsPerSignIn.ResolveForHost(hostId);
+        return response! with
+        {
+            CodexRunsPerSignIn = codexPolicy.Limit,
+            CodexRunsPerSignInPending = codexPolicy.Pending,
+        };
     }
 
     public async Task<LeaseResponse> RenewLeaseAsync(string runId, LeaseRenewRequest request, string actorId, CancellationToken ct)
@@ -2824,9 +2837,12 @@ public sealed partial class TaskServerStore
                 await CreateCompletionReviewSubjectAsync(connection, transaction, runId, lease.TaskId,
                     request.Outcome, resultHandoff.Envelope, actorId, ct);
             if (request.SessionContinuation is { } completedSession)
+            {
+                var origin = await ReadSessionRouteOriginAsync(connection, transaction, runId, ct);
                 await AppendLifecycleEventAsync(
                     connection, transaction, runId, lease.TaskId, request.Fence,
-                    "session.continuation", completedSession, ct);
+                    "session.continuation", completedSession with { RouteOrigin = origin }, ct);
+            }
             await ResolveCanarySuccessAsync(
                 connection,
                 transaction,

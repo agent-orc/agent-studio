@@ -165,6 +165,39 @@ public class InMemoryStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Advisory_AppendIfVersionAsync_OnlyOneConcurrentRequestCanClaimTheVersion()
+    {
+        var store = new SupervisorAdvisoryStore();
+        const string project = "agent-taskboard";
+        var version = store.GetVersion(_workspace, project);
+
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<string?> TryAppend(string topic)
+        {
+            try
+            {
+                await start.Task;
+                var next = await store.AppendIfVersionAsync(_workspace, project, NewAdvisory(project, topic), version);
+                Assert.Equal(version + 1, next);
+                return topic;
+            }
+            catch (OptimisticConcurrencyException)
+            {
+                return null;
+            }
+        }
+
+        var writes = Enumerable.Range(0, 20).Select(i => TryAppend("topic-" + i)).ToArray();
+        start.SetResult();
+        var results = await Task.WhenAll(writes);
+
+        var winner = Assert.Single(results, topic => topic is not null);
+        Assert.Equal(winner, Assert.Single(store.Snapshot(_workspace, project)).Topic);
+        var restarted = new SupervisorAdvisoryStore();
+        Assert.Equal(winner, Assert.Single(restarted.Snapshot(_workspace, project)).Topic);
+    }
+
+    [Fact]
     public async Task Intervention_ValidatorRejectsCancelRunWithoutJobId()
     {
         var store = new SupervisorInterventionStore();

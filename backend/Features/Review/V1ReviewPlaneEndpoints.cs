@@ -911,12 +911,14 @@ public static class V1ReviewPlaneEndpoints
             // command output must not downgrade a command that exited 0.
             request = Contract.ReviewCommandVerdictPolicy.NormalizeReport(
                 request, currentReview.Subject.Plan);
+            var reviewTask = FindTask(scanner, currentReview.TaskKey);
             request = Contract.ReviewVerdictCitationPolicy.NormalizeReport(
                 request,
                 currentReview.Subject.Plan?.Commands
                     .Where(command => Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind))
                     .Select(command => command.Aspect)
-                ?? [], currentReview.Subject.Plan);
+                ?? [], currentReview.Subject.Plan, reviewTask is null ? null
+                    : PreviousFindingRound(reviewTask, currentReview, authority)?.OpenFindings);
             var acceptedReport = currentReview.Reports.FirstOrDefault(report => report.AuthorityStatus == AttemptWriteStatus.Accepted
                 && string.Equals(report.IdempotencyKey, request.IdempotencyKey, StringComparison.Ordinal));
             request = MonolithTransitionAdapter.ReviewMeasurements(request, currentReview.Subject.Plan,
@@ -991,7 +993,6 @@ public static class V1ReviewPlaneEndpoints
             var submittedReportHash = RemoteReviewSettlementJournal.Hash(request);
             // Everything Studio stores or projects from here on carries the masked report.
             request = ReviewReportRedaction.Redact(request);
-            var reviewTask = FindTask(scanner, currentReview.TaskKey);
             var frozenPlan = currentReview.Subject.Plan;
             var acceptedReplay = acceptedReport is not null;
             var priorReport = acceptedReplay && reviewTask is not null
@@ -2630,7 +2631,8 @@ public static class V1ReviewPlaneEndpoints
                         (_, _, _, _, { } restartReason) => (HumanReviewEscalationCategories.Environmental, restartReason),
                         _ => exhausted,
                     };
-                    var escalationReason = $"{reason} {chain.Headline}";
+                    var escalationReason = ReviewAttemptChainSummary.RetryReason(
+                        authority.ReviewInfrastructureChain(review.AttemptId), $"{reason} {chain.Headline}");
                     var moved = await escalation.EscalateAsync(
                         task.Id,
                         task.WatchPath,
@@ -3408,7 +3410,8 @@ public static class V1ReviewPlaneEndpoints
         IReadOnlyList<string>? dotNetReviewReasons = null,
         VerifyPlan? declaredOverride = null,
         BuildCommandScope? buildScope = null,
-        bool integrationRunsReleaseCheck = false)
+        bool integrationRunsReleaseCheck = false,
+        Contract.ImpactedTestSelectionAudit? dotNetImpactedTests = null)
     {
         var declared = declaredOverride ?? VerifyCommandPlanner.Plan(repositoryPath ?? string.Empty, profile);
         var shared = ProjectAffectedVerifyPlanner.TryPlan(repositoryPath ?? string.Empty,
@@ -3509,7 +3512,10 @@ public static class V1ReviewPlaneEndpoints
                         ? Contract.ReviewBaselineModes.TestFailures
                         : Contract.ReviewBaselineModes.ExitStatus,
                     WorkingSubdir: command.WorkingSubdir,
-                    RequiredTests: command.RequiredTests), stage);
+                    RequiredTests: command.RequiredTests)
+                {
+                    VerifyKind = command.Kind.ToString(),
+                }, stage);
             })
             .ToList();
         // AGT-2981: a delivery that can change the Compose stack renders it.
@@ -3563,10 +3569,11 @@ public static class V1ReviewPlaneEndpoints
             LibraryVersion: Contract.ReviewLibraryStepPolicy.Version) with
         {
             SuiteSelection = suiteAudit is null
-                ? omittedBuilds.Count == 0 && !budgeted ? null
+                ? omittedBuilds.Count == 0 && !budgeted && dotNetImpactedTests is null ? null
                     : new Contract.ReviewSuiteSelectionDto([], [], budgeted ? dotNetReviewReasons! : [])
                     {
                         OmittedBuilds = omittedBuilds.Count == 0 ? null : omittedBuilds,
+                        ImpactedTests = dotNetImpactedTests,
                     }
                 : new Contract.ReviewSuiteSelectionDto(
                 suiteAudit.SelectedSuites, suiteAudit.OmittedSuites, suiteAudit.Reasons)
@@ -3577,6 +3584,7 @@ public static class V1ReviewPlaneEndpoints
                         command.Arguments.Contains(suite.Value)))
                         .ToDictionary(suite => suite.Key, suite => commands.First(command =>
                             command.Arguments.Contains(suite.Value)).StepId, StringComparer.Ordinal),
+                    ImpactedTests = dotNetImpactedTests,
                 },
         };
     }
@@ -3989,7 +3997,10 @@ public static class V1ReviewPlaneEndpoints
                 request.Environment.HostId, request.ExecutorId, request.InstanceId,
                 string.Empty, string.Empty, string.Empty,
                 new Dictionary<string, string>(), new Dictionary<string, string>()),
-            [], [], [], request.AuthorityEpoch);
+            [], [], [], request.AuthorityEpoch)
+        {
+            WorkerResources = request.WorkerResources,
+        };
     }
 
     private static IResult OversizeReviewIdentity()
@@ -5731,6 +5742,15 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         }
     }
 
+    internal IReadOnlyList<string> RegisteredCodingHostIds()
+    {
+        lock (_gate)
+            return _registrations.Values
+                .Where(runner => runner.Capabilities.Contains(Contract.ReviewCapabilities.CodingExecutor))
+                .Select(runner => runner.HostId)
+                .ToArray();
+    }
+
     /// <summary>
     /// AGT-5481: the Codex sign-ins of every connected coding runner. A runner
     /// that reports none is listed with no entries.
@@ -5745,7 +5765,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 .Where(entry => entry.Value.Capabilities.Contains(Contract.ReviewCapabilities.CodingExecutor))
                 .Select(entry => (Runner: entry, State: _capabilityStates.GetValueOrDefault(entry.Key)))
                 .Where(item => item.State is { } state && state.InstanceId == item.Runner.Value.InstanceId)
-                .Select(item => (item.Runner, Codex: item.State!.Capabilities.FirstOrDefault(capability =>
+                .Select(item => (item.Runner, item.State!.Telemetry, Codex: item.State.Capabilities.FirstOrDefault(capability =>
                     capability.Key == cli && capability.FreshUntil > now && Claimable(capability.AdvertisedStatus)),
                     Entries: item.State.Capabilities.Where(capability =>
                         capability.Key.StartsWith("codex-sign-in:", StringComparison.Ordinal)).ToArray()))
@@ -5754,7 +5774,9 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                     item.Codex!.AdvertisedAt,
                     item.Entries.Select(entry => new AgentStudio.OrchestrationDecisions.CodexSignInEntry(
                         Valid: entry.CredentialHealth != "invalid" && entry.Signal != "signed-out",
-                        Busy: entry.Signal == "busy", PlacesInUse: entry.PlacesInUse, PlaceLimit: entry.PlaceLimit)).ToArray()))
+                        Busy: entry.Signal == "busy", PlacesInUse: entry.PlacesInUse, PlaceLimit: entry.PlaceLimit)).ToArray(),
+                    item.Runner.Value.Capabilities.Contains(Contract.CapabilityProtocol.CodexRunsPerSignIn),
+                    item.Telemetry?.Structure?.EffectiveSlotLimit ?? item.Runner.Value.RoleMaxParallelism))
                 .ToArray();
         }
     }

@@ -1,4 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal, type OnChanges, type OnDestroy, type SimpleChanges } from '@angular/core';
+import { map } from 'rxjs';
+import { RunDetailRead } from './run-detail-read';
 import type { CliType, TaskInfo, TaskPromptHistoryEntry } from '../../../../../models/task.model';
 import type { ReviewAttemptCycle, RunCommitInfo, RunPromptEntry, RunRecord } from '../../../../../features/run-timeline';
 import { runWebAccessSentence } from '../../../../../domain/tasks/web-access';
@@ -44,7 +46,7 @@ import { IconComponent } from '../../../../../components/icon/icon.component';
   templateUrl: './run-timeline.component.html',
   styleUrl: './run-timeline.component.scss'
 })
-export class RunTimelineComponent {
+export class RunTimelineComponent implements OnChanges, OnDestroy {
   readonly job = input<TaskInfo | null>(null);
   readonly runs = input<RunRecord[]>([]);
   readonly promptEntries = input<RunPromptEntry[]>([]);
@@ -96,24 +98,19 @@ export class RunTimelineComponent {
     return { completed, failed, running, other };
   });
 
-  // Per-card commit state. Keyed by run.index so a re-poll of the
-  // timeline doesn't wipe a card's loaded commits.
-  readonly commitsByRun = signal<Map<number, RunCommitInfo[]>>(new Map());
-  readonly commitsState = signal<'idle' | 'loading' | 'loaded' | 'error'>('idle');
-  readonly commitsError = signal<string | null>(null);
+  readonly commitDetails = new RunDetailRead<RunCommitInfo[]>('Could not load commits.');
+  readonly commitsState = this.commitDetails.state;
+  readonly commitsError = this.commitDetails.error;
 
-  // Per-card passed-context state. The context (rendered prompt) can be
-  // multi-KB, so it is fetched lazily only when the user reveals it, keyed
-  // by run.index so the cached text survives a timeline re-poll.
   readonly contextExpandedIndex = signal<number | null>(null);
-  readonly contextByRun = signal<Map<number, string | null>>(new Map());
-  readonly contextState = signal<'idle' | 'loading' | 'loaded' | 'error'>('idle');
-  readonly contextError = signal<string | null>(null);
+  readonly contextDetails = new RunDetailRead<string | null>('Could not load context.');
+  readonly contextState = this.contextDetails.state;
+  readonly contextError = this.contextDetails.error;
 
   readonly contextText = computed<string | null>(() => {
     const idx = this.contextExpandedIndex();
     if (idx == null) return null;
-    return this.contextByRun().get(idx) ?? null;
+    return this.contextDetails.byRun().get(idx) ?? null;
   });
 
   /** Chronological order - reissues must read as separate run segments. */
@@ -138,7 +135,7 @@ export class RunTimelineComponent {
   readonly commits = computed<RunCommitInfo[]>(() => {
     const idx = this.expandedIndex();
     if (idx == null) return [];
-    return this.commitsByRun().get(idx) ?? [];
+    return this.commitDetails.byRun().get(idx) ?? [];
   });
 
   readonly totalAdded = computed(() => this.commits().reduce((s, c) => s + c.added, 0));
@@ -147,13 +144,33 @@ export class RunTimelineComponent {
 
   private readonly jobService = inject(TaskService);
 
+  ngOnChanges({ job }: SimpleChanges<RunTimelineComponent>): void {
+    if (!job || job.firstChange) return;
+    const { previousValue: previous, currentValue: current } = job;
+    if (previous?.taskKey === current?.taskKey && previous?.id === current?.id
+      && previous?.watchPath === current?.watchPath) return;
+
+    this.expandedIndex.set(null);
+    this.contextExpandedIndex.set(null);
+    this.commitDetails.clear();
+    this.contextDetails.clear();
+  }
+
+  ngOnDestroy(): void {
+    this.commitDetails.cancel();
+    this.contextDetails.cancel();
+  }
+
   toggle(index: number): void {
+    this.contextDetails.cancel();
     this.expandedIndex.set(index);
     this.contextExpandedIndex.set(null);
     this.loadCommits(index);
   }
 
   closePopover(): void {
+    this.commitDetails.cancel();
+    this.contextDetails.cancel();
     this.expandedIndex.set(null);
     this.contextExpandedIndex.set(null);
   }
@@ -161,12 +178,12 @@ export class RunTimelineComponent {
   /** Reveal / hide the context block for a run, fetching the text on first reveal. */
   toggleContext(index: number): void {
     if (this.contextExpandedIndex() === index) {
+      this.contextDetails.cancel();
       this.contextExpandedIndex.set(null);
       return;
     }
     if (this.expandedIndex() !== index) {
-      this.expandedIndex.set(index);
-      this.loadCommits(index);
+      this.toggle(index);
     }
     this.contextExpandedIndex.set(index);
     this.loadContext(index);
@@ -235,7 +252,7 @@ export class RunTimelineComponent {
       case 'user-followup':
         return this.cleanPromptText(run.userFollowup ?? entry.promptPreview);
       case 'captured-context':
-        return this.cleanPromptText(this.contextByRun().get(run.index) ?? null);
+        return this.cleanPromptText(this.contextDetails.byRun().get(run.index) ?? null);
       default:
         return this.cleanPromptText(this.resolvePromptHistoryText(entry, run) ?? (run.index === 1 ? this.promptMarkdown() : null));
     }
@@ -396,53 +413,16 @@ export class RunTimelineComponent {
   private loadCommits(index: number): void {
     const job = this.job();
     if (!job) return;
-    if (this.commitsByRun().has(index)) {
-      // Already loaded once; don't re-fetch on re-expand. The user can
-      // close + reopen the card if they need a refresh, and the parent
-      // poll cycle will refresh the timeline data itself.
-      this.commitsState.set('loaded');
-      this.commitsError.set(null);
-      return;
-    }
-    this.commitsState.set('loading');
-    this.commitsError.set(null);
-    this.jobService.getRunCommits(job.id, index, job.watchPath).subscribe({
-      next: (res) => {
-        const map = new Map(this.commitsByRun());
-        map.set(index, res.commits);
-        this.commitsByRun.set(map);
-        this.commitsState.set('loaded');
-      },
-      error: (err) => {
-        this.commitsError.set(err?.error?.error || err?.message || 'Could not load commits.');
-        this.commitsState.set('error');
-      }
-    });
+    this.commitDetails.load(index, this.jobService.getRunCommits(job.id, index, job.watchPath).pipe(
+      map(response => response.commits),
+    ));
   }
 
   private loadContext(index: number): void {
     const job = this.job();
     if (!job) return;
-    if (this.contextByRun().has(index)) {
-      // Cached from a previous reveal; the context for a finished run never
-      // changes, so don't re-fetch the multi-KB payload.
-      this.contextState.set('loaded');
-      this.contextError.set(null);
-      return;
-    }
-    this.contextState.set('loading');
-    this.contextError.set(null);
-    this.jobService.getRunContext(job.id, index, job.watchPath).subscribe({
-      next: (res) => {
-        const map = new Map(this.contextByRun());
-        map.set(index, res.context ?? null);
-        this.contextByRun.set(map);
-        this.contextState.set('loaded');
-      },
-      error: (err) => {
-        this.contextError.set(err?.error?.error || err?.message || 'Could not load context.');
-        this.contextState.set('error');
-      }
-    });
+    this.contextDetails.load(index, this.jobService.getRunContext(job.id, index, job.watchPath).pipe(
+      map(response => response.context ?? null),
+    ));
   }
 }

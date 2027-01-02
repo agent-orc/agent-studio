@@ -72,6 +72,21 @@ public sealed class LeaseLossProcessKillTests : IDisposable
         Assert.False(IsAlive(childPid));
     }
 
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Failed_binary_capture_stops_a_writer_blocked_on_a_full_pipe()
+    {
+        PlatformGate.LinuxOnly("uses a Linux binary output producer");
+        using var destination = new MemoryStream(new byte[1]);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var pid = 0;
+        var run = ProcessRunner.RunAsync("/usr/bin/head", ["-c", "4194304", "/dev/zero"],
+            onStarted: id => pid = id, stdoutDestination: destination, ct: timeout.Token);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => run);
+        Assert.False(IsAlive(pid));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }

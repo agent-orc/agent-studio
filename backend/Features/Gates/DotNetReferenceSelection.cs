@@ -125,7 +125,15 @@ internal sealed record DotNetFastReviewCandidates(
     IReadOnlyList<DotNetReviewSource> ReviewSources,
     IReadOnlyDictionary<string, string[]> OptionalMatchedTokens,
     IReadOnlyList<DotNetReviewFile> OptionalFiles,
-    IReadOnlyDictionary<string, int> TypeFrequencies);
+    IReadOnlyDictionary<string, int> TypeFrequencies)
+{
+    /// <summary>
+    /// AGT-5785 audit: the mandatory files, priced the same way as an optional
+    /// one, for the "part of the change" rows of the Impacted tests tab. They
+    /// never spend the time budget.
+    /// </summary>
+    internal IReadOnlyList<DotNetReviewFile> MandatoryFiles { get; init; } = [];
+}
 
 /// <summary>
 /// Source scanning shared by the index and the overlay: top-level type
@@ -693,6 +701,7 @@ internal sealed class DotNetReferenceSelectionPlanner
             var abstractTestBases = files.SelectMany(file => file.AttributedTestClasses.Except(file.TestClasses))
                 .ToHashSet(StringComparer.Ordinal);
             var mandatory = new List<string>();
+            var mandatoryFiles = new Dictionary<string, string[]>(StringComparer.Ordinal);
             var optional = new Dictionary<string, string[]>(StringComparer.Ordinal);
             var matches = new Dictionary<string, string[]>(StringComparer.Ordinal);
 
@@ -714,7 +723,10 @@ internal sealed class DotNetReferenceSelectionPlanner
                 if (conventions.Contains(name) || group.Any(file => ownPaths.Contains(file.Path)
                         || file.ProcessReferences.TryGetValue(name, out var projects) && process.Overlaps(projects)
                         || conventions.Contains(FileName(file.Path).Split('.')[0])))
+                {
                     mandatory.Add(name);
+                    mandatoryFiles[name] = testFiles;
+                }
                 else
                 {
                     var matchingParts = group.Where(file => tokens.Overlaps(file.Tokens))
@@ -732,10 +744,16 @@ internal sealed class DotNetReferenceSelectionPlanner
             // Include mandatory tests and helpers in the denominator even though they never spend time.
             var frequencies = tokens.Select(token => (Token: token, Count: files.Count(file => file.Tokens.Contains(token))))
                 .Where(entry => entry.Count > 0).ToDictionary(entry => entry.Token, entry => entry.Count, StringComparer.Ordinal);
+            // AGT-5785 audit: mandatory files never spend the time budget, but
+            // their estimate and case count read the same way as an optional one.
+            var mandatoryMatches = mandatory.ToDictionary(name => name, _ => Array.Empty<string>(), StringComparer.Ordinal);
             result.Add(new(project, mandatory, optional,
                 index.HasCompleteReviewSources && _overlayFailure is null && missing.Length == 0
                     ? files.Select(file => file.ReviewSource).ToArray() : [], matches,
-                DotNetReviewFile.Candidates(project, files, optional, matches), frequencies));
+                DotNetReviewFile.Candidates(project, files, optional, matches), frequencies)
+            {
+                MandatoryFiles = DotNetReviewFile.Candidates(project, files, mandatoryFiles, mandatoryMatches),
+            });
         }
         return result;
     }

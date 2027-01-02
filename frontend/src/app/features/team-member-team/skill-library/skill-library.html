@@ -119,7 +119,7 @@
                     <ul class="usage" data-testid="skill-pins">
                       @for (pin of data.pins; track pin.projectId) {
                         <li [attr.data-testid]="'skill-pin-' + pin.projectId">
-                          <div class="usage-card"><strong>{{ pin.projectName }}</strong><span>v{{ pin.version }} · <code [title]="pin.digest">{{ pin.digest.slice(0, 12) }}</code></span></div>
+                          <div class="usage-card"><strong>{{ pin.projectName }}</strong><span>v{{ pin.version }} · <code tabindex="0" [appTooltip]="pin.digest">{{ pin.digest.slice(0, 12) }}</code></span></div>
                           <div class="usage-meta muted">
                             <span>Set by {{ pin.setBy }}</span>
                             <time [attr.datetime]="pin.setAtUtc">{{ pin.setAtUtc | date: 'dd.MM. HH:mm' }}</time>

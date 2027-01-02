@@ -161,6 +161,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Backend test host startup: hosted-service opt-in, suite-owned local state, sibling-count probes, repair sweeps, and timeline measurements | [operations/testing/test-host-startup.md](../operations/testing/test-host-startup.md) |
 | Backend test projects: the split of backend.Tests into area projects, its mapping tool and move script, the layout guard, and where new tests go (AGT-4750) | [operations/testing/backend-test-projects.md](../operations/testing/backend-test-projects.md) |
 | Review, including the Design team decision rollout | [domains/review.md](../system/domains/review.md) |
+| Code quality measurements, counting rules, schedule and runner payload | [Code quality domain](../system/domains/code-quality.md) · [Measurement schema](../app/schemas/code-quality-measurement.schema.json) |
 | Quality Studio pipeline analysis policy | [pipeline domain](../system/domains/pipeline.md#quality-studio-analysis-steps) · [JSON schema](../app/schemas/quality-analysis-policy.schema.json) |
 | Runtime asset readers, capability requirements, fixture matrix and rollback | [contracts/runtime-assets.md](../system/contracts/runtime-assets.md) |
 | Runtime prompt registry, review companions, call telemetry, and costs | [contracts/runtime-prompts.md](../system/contracts/runtime-prompts.md) |
@@ -276,6 +277,61 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Accepted naming decision for the living decision-to-documentation artifact: Dossier remains the product noun, “living dossier” is explanatory copy, Living Dossier is the runner-up, and consequence delivery remains tracked to documented (AGT-W33) | [decision dossier](../operations/living-document-naming/index.html) |
 | Missing generated status.md on Concept and Planning cards: scaffold inventory, root-cause chain, and repair decision (AGT-2555) | [decision dossier](../operations/statusmd-konzept-karten/index.html) |
 | GPT quota and retry-tax analysis for the 11 to 12 August wave: exact token ledger, review incidents, session continuation, control coverage, and decision-ready savings (AGT-2652) | [decision dossier](../operations/token-retry-tax-analysis/index.html) |
+| [Dossier](../agent-maintained-views/index.html) | Agent-maintained views as an alternative next to fixed Studio views |
+| [Dossier](../agt-dev-prod/index.html) | AGT-DEV can qualify releases while AGT-PROD keeps serving projects |
+| [Dossier](../antigravity-execution-cli/index.html) | Antigravity CLI agy as third execution CLI |
+| [Dossier](../app-use-and-feedback/index.html) | How many people use an app, and what they report |
+| [Dossier](../demo-hosting/index.html) | Preview links and saved demos |
+| [Dossier](../deploy-report-member/index.html) | Deploy report written by a frugal team member |
+| [Dossier](../global-personas/decision-authority/index.html) | Team member decision authority |
+| [Dossier](../global-personas/index.html) | Global team members |
+| [Dossier](../goal-steering/index.html) | Goal steering: an Outcome becomes the undertaking its team pursues |
+| [Dossier](../goal-to-application/index.html) | Goal to application: card size and the path to a running app |
+| [Dossier](../guardrail-thresholds/index.html) | Guardrail thresholds and owners |
+| [Dossier](../live-structure-canvas/index.html) | Live structure canvas |
+| [Dossier](../observability/index.html) | Hosted app observability in Agent Studio |
+| [Dossier](../operations/app-survey/index.html) | App survey: visual findings, 2026-07-11 |
+| [Dossier](../operations/application-lifecycle/index.html) | Anwendungs-Lebenszyklus: vom neuen Projekt bis Produktion |
+| [Dossier](../operations/bereitstellung/index.html) | Deploy on the Octopus model |
+| [Dossier](../operations/decision-briefing/index.html) | Operator decision briefing |
+| [Dossier](../operations/decision-cards/index.html) | Decision cards |
+| [Dossier](../operations/delivery-chain/index.html) | Delivery chain: integration, recovery, robustness |
+| [Dossier](../operations/docker-ausfuehrungswelt-migration/index.html) | Isolierte Ausführung: Vorbereitungsskripte, Isolation, heilender Orchestrator |
+| [Dossier](../operations/dossier-consolidation-and-area-tags/index.html) | Dossier consolidation and area tags |
+| [Dossier](../operations/dossier-review-2026-09/index.html) | Relevance review of all Agent Studio Dossiers |
+| [Dossier](../operations/execution-model-shift/index.html) | Ausführungsmodell: Container-Default |
+| [Dossier](../operations/haertung-verteilte-ausfuehrung/index.html) | Verteilte Ausführung |
+| [Dossier](../operations/integrierte-plattform/index.html) | Integrated platform: from planning to hosting |
+| [Dossier](../operations/lagebild-2026-08/index.html) | Lagebild 03.08.2026. Wo wir stehen |
+| [Dossier](../operations/lieferkette-robustheit/index.html) | Lieferkette: Robustheit statt Rezepte |
+| [Dossier](../operations/live-improvement-log/index.html) | Live improvement log |
+| [Dossier](../operations/log-retention/index.html) | Task-Logs: Aufbewahrung, Deckelung & Bereinigung |
+| [Dossier](../operations/model-routing-policy/index.html) | Modell-Routing als Entscheidung von Token Economy |
+| [Dossier](../operations/modell-badge-kontrast/index.html) | Modell-Badges: Kontrast im hellen Theme |
+| [Dossier](../operations/operational-resilience/index.html) | Operative Resilienz |
+| [Dossier](../operations/operations-server-backchannel/index.html) | Operations Server backchannel beside the Task Server |
+| [Dossier](../operations/project-feed/index.html) | Projekt-Feed: High-Level-Timeline aus Entscheidungen & Ereignissen |
+| [Dossier](../operations/projekt-navigation/index.html) | Projekt-Navigation: Deploy und Operations, Dossiers statt Epics |
+| [Dossier](../operations/projekt-scope-schalter/index.html) | Projekt-Scope: ein Schalter, ein Klick zu allen Projekten |
+| [Dossier](../operations/protokoll-verdichtung/index.html) | Protokoll-Verdichtung: Supervisor-Zeilen, Tool-Call-Cluster, Edit-Zeilen |
+| [Dossier](../operations/screenshot-system/index.html) | Reproducible product screenshots from pinned demo data |
+| [Dossier](../operations/task-detail-usage-panel/index.html) | Task-Detail: Verbrauchsblock in Pipeline-Breite |
+| [Dossier](../operations/task-kopf-und-chat-chips/index.html) | Task-Kopf & Chat-Chips. Layout-Härtung |
+| [Dossier](../operations/test-acceleration/index.html) | Test acceleration |
+| [Dossier](../operations/umsetzungsplan-zielbild/index.html) | Umsetzungsplan Richtung Zielbild |
+| [Dossier](../operations/unverifizierte-lieferungen/index.html) | Unverifizierte Lieferungen |
+| [Dossier](../operations/workbench-konzept/index.html) | Dossiers: Name, Patterns, and Becoming an App |
+| [Dossier](../operations/workbench-mockup-family/index.html) | Experiment Dossier: interactive concept mockup |
+| [Dossier](../operations/zielbild-komponenten-protokolle/index.html) | Zielbild: Komponenten, Protokolle, Schnitt, Build, Deploy |
+| [Dossier](../operator-elevated-session/index.html) | Elevated operator session from the terminal |
+| [Dossier](../prototype-lifecycle/index.html) | Prototype lifecycle: create, version, compare, share and promote app prototypes |
+| [Dossier](../quota-aware-distribution/index.html) | Quota-aware distribution of cards across providers |
+| [Dossier](../review-gate-packages/index.html) | Review and gate on packages |
+| [Dossier](../role-skills/index.html) | Role skills, Design ownership and the weekly design walk |
+| [Dossier](../studio-self-deploy/index.html) | Agent Studio puts its own version live |
+| [Dossier](../team-member-chat/index.html) | Team members as chat partners in the Studio chat |
+| [Tool use inspection](../tool-use-inspection/index.html) | Dossier for the Operations warden’s weekly investigation of failed calls, retries, polling and timeout reruns. |
+| [Dossier](../two-server-cluster/index.html) | Two-server cluster |
 | Managed project manifest map | [architecture/project-map.md](../system/architecture/project-map.md) |
 | Agent message bus | [architecture/bus/agent-message-bus.md](../system/architecture/bus/agent-message-bus.md) |
 | Studio design rules (prompt-known; owner, ids, hard and soft rules, checks) | [design/studio-design-rules.md](../quality/design/studio-design-rules.md) |

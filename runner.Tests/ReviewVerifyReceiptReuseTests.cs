@@ -135,6 +135,44 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
     }
 
     [Fact]
+    public async Task A_test_without_a_receipt_reads_the_build_output_in_the_new_checkout()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var origin = await SeedOriginAsync();
+        ReviewCommandDto[] plan =
+        [
+            Verify("compile", "touch dist") with { VerifyKind = "Build" },
+            Verify("suite", "test -f dist || exit 1; rm dist") with { VerifyKind = "Test" },
+        ];
+        var first = Workspace("attempt-a", origin.Sha, plan);
+        await first.PrepareAsync(null!, default);
+        var source = await first.ExecutePlanAsync(default);
+        await first.CleanupAsync();
+        var receipts = Receipts(ReviewVerifyReceiptPolicy.PublishableResults(source.Commands), "attempt-a", origin.Sha);
+        Assert.Equal(2, receipts.Count);
+
+        var buildReceipt = Assert.Single(receipts, receipt => receipt.Key.StepId == "compile");
+        var retry = Workspace("attempt-b", origin.Sha, plan, offered: [buildReceipt]);
+        await retry.PrepareAsync(null!, default);
+        var evidence = await retry.ExecutePlanAsync(default);
+        Assert.Equal(2, Invocations("compile"));
+        Assert.Equal("Pass", evidence.Outcome);
+        Assert.Equal(["compile", "suite"], ReviewVerifyReceiptPolicy.PublishableResults(evidence.Commands)
+            .Select(result => result.Key.StepId));
+        Assert.All(evidence.Commands, command => Assert.Null(command.VerifyReusedFromAttemptId));
+        await retry.CleanupAsync();
+
+        var complete = Workspace("attempt-c", origin.Sha, plan, offered: receipts);
+        await complete.PrepareAsync(null!, default);
+        var reused = await complete.ExecutePlanAsync(default);
+        Assert.Equal("Pass", reused.Outcome);
+        Assert.Equal(2, reused.Commands.Count);
+        Assert.All(reused.Commands, command => Assert.Equal("attempt-a", command.VerifyReusedFromAttemptId));
+        Assert.Equal(2, Invocations("compile"));
+        Assert.Equal(2, Invocations("suite"));
+    }
+
+    [Fact]
     public async Task Preparation_is_skipped_only_when_every_tool_step_is_reused()
     {
         if (OperatingSystem.IsWindows()) return;

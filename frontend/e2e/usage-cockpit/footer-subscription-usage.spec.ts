@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -109,7 +110,7 @@ test('idle ledger remains current while partial coverage names missing prices an
   await expect(cost).toHaveText(/^\s*Today \$12\.48\s*$/);
   await expect(page.getByTestId('status-bar-stale')).toHaveAccessibleName(/costs|price/);
   await expect(cost).not.toContainText('old');
-  await expect(cost).toHaveAttribute('title', /Demo Platform: unknown-model.*Missing Source/);
+  expect(await readStudioHint(cost)).toMatch(/Demo Platform: unknown-model.*Missing Source/);
   for (const theme of ['dark', 'light'] as const) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(shots, `partial-ledger-${theme}--mocked.png`), animations: 'disabled' });
@@ -153,7 +154,7 @@ test('one footer entry per subscription, honest age, host problem, account and r
   await expect(codex).toHaveText(/^\s*Codex\s+15%\s*$/, { useInnerText: true });
   await expect(codex).toHaveAccessibleName(/WK 15% resets .*America\/New_York \(in \d+ h\)/);
   await expect(claude).toHaveAccessibleName(/1 h old/);
-  await expect(claude).toHaveAttribute('title', /Refresh the usage source or check the provider connection in Execution Hosts/);
+  expect(await readStudioHint(claude)).toMatch(/Refresh the usage source or check the provider connection in Execution Hosts/);
   await expect(footer.getByTestId('footer-usage-claude')).not.toContainText('Session');
   await expect(footer.getByTestId('footer-usage-cost')).toContainText('$12.48');
   const usageEntries = footer.locator('[data-usage-trigger]');
@@ -333,7 +334,7 @@ test('all-model and model weekly allowances keep distinct names and resets at na
       await expect(claude).toHaveText(/^\s*Claude\s+7%\s*$/, { useInnerText: true });
       for (const bucket of buckets) {
         expect(await claude.getAttribute('aria-label')).toContain(bucket);
-        expect(await claude.getAttribute('title')).toContain(bucket.replace('% resets', '%: resets'));
+        expect(await readStudioHint(claude)).toContain(bucket.replace('% resets', '%: resets'));
       }
       await expect(claude).toHaveAccessibleName(
         /^Claude WK 7% .* Fable 84% .* Weekly \(Sonnet\) 60% .* 1 h old, Claude, weekly 7 percent used.*Fable weekly 84 percent used/,
@@ -454,4 +455,24 @@ test('failed subscriptions retain their values and shared detail navigates each 
     await expect(unavailable).toBeVisible();
     await page.screenshot({ path: join(shots, `quota-failures-1440-${theme}--mocked.png`), animations: 'disabled' });
   }
+});
+
+test('reconciles half-cent prices with the displayed project amounts', async ({ page }) => {
+  await page.clock.setFixedTime(FIXTURE_NOW);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const data = cockpit();
+  data.cost.todayUsd = 1.01;
+  data.cost.projects[0].todayUsd = 1.005;
+  data.cost.projects[1].todayUsd = 0.005;
+  data.cost.projects[2].todayUsd = 0;
+  await page.route('**/api/usage/cockpit**', route => route.fulfill({ json: data }));
+  await page.goto('/');
+  await dismissDevErrorDialog(page);
+  await page.getByTestId('footer-usage-cost').click();
+  const projects = page.getByTestId('usage-detail-projects');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await projects.screenshot({ path: join(shots, `cost-${theme}.png`) });
+  }
+  await expect(projects.getByTestId('usage-detail-rounding-row')).toContainText('-$0.01');
 });

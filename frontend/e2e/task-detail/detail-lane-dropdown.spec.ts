@@ -57,7 +57,7 @@ function uid(suffix = '') {
 test.describe('Detail view — lane dropdown (navigation)', () => {
   test('selecting a lane pages to a task in that lane without moving the current task', async ({ page }) => {
     const wp = await getFirstWatchPath();
-    // The current task sits in 1-preparation; a sibling sits in 5-human-review
+    // The current task sits in 1-preparation; a sibling sits in 2-ready
     // so the chosen lane is guaranteed to have at least one task to page to.
     // fixture:false so both render on the board / appear in the grouped signal
     // the navigation reads; neither lane is auto-picked by the runner, so the
@@ -73,27 +73,28 @@ test.describe('Detail view — lane dropdown (navigation)', () => {
       id: uid('peer-'),
       title: `lane-nav peer`,
       watchPath: wp.path,
-      targetState: '5-human-review',
+      targetState: '2-ready',
       fixture: false,
     });
 
     try {
       await page.goto(`/?job=${encodeURIComponent(current.id)}&watchPath=${encodeURIComponent(wp.path)}`);
 
+      const pager = page.getByTestId('studio-task-pager-position');
+      await pager.click();
       const select = page.getByTestId('studio-lane-select');
       await expect(select).toBeVisible({ timeout: 10_000 });
       await expect(select).toHaveValue('1-preparation');
 
-      // Pick "Review" (5-human-review) — the lane the pager should now iterate.
-      // Retry to absorb the grouped-signal first-poll race: until the
-      // human-review peer lands in the grouped data, navigateToLane no-ops and
-      // the native <select> reverts to the current lane.
+      // The lane can contain other cards. First switch the pager and then choose this fixture.
       await expect(async () => {
-        await select.selectOption('5-human-review');
-        await expect(select).toHaveValue('5-human-review', { timeout: 2_000 });
+        if (!await select.isVisible()) await pager.click();
+        await select.selectOption('2-ready');
+        await expect(page.getByTestId('task-state')).toContainText('Ready', { timeout: 2_000 });
       }).toPass({ timeout: 30_000 });
-      // We paged AWAY from the 1-preparation task (it is not a human-review peer).
-      await expect(page).not.toHaveURL(new RegExp(`job=${encodeURIComponent(current.id)}`), { timeout: 10_000 });
+      await pager.click();
+      await page.getByRole('dialog', { name: 'Cards by lane' }).getByRole('button', { name: /lane-nav peer/ }).click();
+      await expect(page.getByTestId('task-header-title')).toContainText('lane-nav peer');
 
       // Crucially: navigation must NOT have moved the original task. It is
       // still sitting in 1-preparation on disk.
@@ -119,6 +120,8 @@ test.describe('Detail view — lane dropdown (navigation)', () => {
     try {
       await page.goto(`/?job=${encodeURIComponent(created.id)}&watchPath=${encodeURIComponent(wp.path)}`);
 
+      const pager = page.getByTestId('studio-task-pager-position');
+      await pager.click();
       const select = page.getByTestId('studio-lane-select');
       await expect(select).toBeVisible({ timeout: 10_000 });
 

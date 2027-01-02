@@ -2099,13 +2099,34 @@ the run summary shipped with the delivery:
 
 ```
 [runner] worker-envelope attempt=<id> applied=yes memoryLimit=enforced attachment=verified \
-  accounting=measured cpuSeconds=2000.5 peakTasks=271 memoryMax=14.0GiB memoryPeak=6.2GiB \
-  oomKills=0 cores=12 slots=4 coresPerSlot=3.00 cpuQuota=600% cpuWeight=100 tasksMax=1536 \
+  accounting=measured method=cgroup cpuSeconds=2000.5 peakTasks=271 memoryMax=14.0GiB memoryPeak=6.2GiB \
+  oomKills=0 memoryPeakBytes=6657199309 cores=12 slots=4 coresPerSlot=3.00 cpuQuota=600% cpuWeight=100 tasksMax=1536 \
   memoryMax=14.0GiB memoryHigh=12.6GiB memorySwapMax=0 killedLeftovers=0
 ```
 
-`applied=no` means the host could not carry an envelope; the line then names
-what is missing and the run continues uncapped. `memoryLimit` states memory
+`method=cgroup` reads CPU usage and peak bytes from the worker's kernel
+counters before cleanup. Each review has a parent cgroup with separate leaves
+for the worker and its commands. The parent's `cpu.stat` and `memory.peak`
+include every leaf and capture the highest simultaneous memory use.
+Reviews started with the older sibling layout retain their summed CPU time
+and report an unknown memory peak.
+
+On Linux without a worker cgroup, `method=process-tree` measures the worker
+and its descendants at launch, every five seconds and at completion. The
+runner reads user, system and waited child CPU ticks from `/proc/<pid>/stat`.
+A descendant seen before reparenting stays in the sample while its PID and
+start time match. Memory is the largest sampled sum of `Pss` from
+`smaps_rollup`, with resident bytes as the fallback per process. Short
+memory spikes can fall between samples. A shared, read-only cgroup mount
+and ordinary same-user process access suffice. A daemon restart leaves the
+detached sampler running. The journal and the coding log use `memoryPeak`
+for display and `memoryPeakBytes` for the byte count of the reading.
+Unobserved counters are unknown. Sampling changes neither `applied` nor
+`memoryLimit`. A process-tree run reports `applied=no` and
+`memoryLimit=not-enforced`.
+
+`applied=no` means the runner could not verify the CPU and task ceilings.
+`memoryLimit` states memory
 enforcement the same way, and `memoryPeak` and `oomKills` are what the worker
 reached and how often the kernel killed inside it. `cpuSeconds` is what the card
 actually cost, so a run that needed 2,000 CPU seconds of real work is
@@ -2385,10 +2406,10 @@ images, then look for other residue.
 
 ### Scheduled coverage run
 
-Review and integration gates run the .NET suites without a coverage collector
-(test-acceleration Dossier, lever B11). Coverage for Quality Studio comes from
-`agent-host coverage-run`, started at night by `agent-coverage-run.timer`
-(AGT-3074). One run:
+The operator enables `agent-coverage-run.timer` on an enrolled coding host
+after deployment. The timer starts `agent-host coverage-run` at night. Studio
+receives the merged counts. Quality Studio can also scan the same reports.
+Review and integration gates keep their normal test commands. One run:
 
 1. **Yields to the host.** It skips, and logs `status=skipped-busy`, when any
    coding (`*.slot.json`), review (`reviews/*.review-slot.json`) or gate
@@ -2410,18 +2431,21 @@ Review and integration gates run the .NET suites without a coverage collector
    writes coverage, which is ingested; the unit then ends failed so the red
    tip is visible. A red prepare or build ends the run as `setup-failed`. It
    refuses a checkout with tracked changes.
-4. **Hands the reports to Quality Studio.** It calls
+4. **Sends the run to Studio.** The host reads the deploy base and uploads
+   per-file counts for the measured commit with its enrolled credential.
+   It merges Cobertura under `coverage/dotnet/` and `coverage/frontend/lcov.info`.
+   A failed suite or missing or unreadable report produces `status=incomplete`
+   with the suite IDs. Studio keeps the usable counts. A rejected upload or a
+   failed base lookup produces `upload-failed`. Both states exit 1 and allow
+   another attempt on the same commit.
+5. **Optionally asks Quality Studio to scan.** With `QUALITY_STUDIO_BASE_URL`
+   and a repository mapping, the host calls
    `POST <QUALITY_STUDIO_BASE_URL>/api/repos/<mapped repository id>/sensors/coverage/scan`.
-   Set `QUALITY_STUDIO_SETTINGS_PATH` to Studio's `project-settings.json`
-   and `QUALITY_STUDIO_PROJECT_NAME` to the project's display name. The command
-   reads `qualityStudio.repositoryId` from that file. `QUALITY_STUDIO_REPO_ID`
-   remains a logged fallback for unconnected local installations.
-   The sensor reads `coverage/dotnet/**/*.cobertura.xml` and
-   `coverage/frontend/lcov.info` and records the checkout's HEAD as the
-   measured commit; HEAD is still the commit the suites ran against. The
-   Quality Studio token and client ID are removed from the environment of
-   every step, so test code never sees them.
-5. **Records the run.** The journal gets one summary line, and the same
+   Set `QUALITY_STUDIO_SETTINGS_PATH` to Studio's project settings and
+   `QUALITY_STUDIO_PROJECT_NAME` to its display name. The host reads
+   `qualityStudio.repositoryId`. `QUALITY_STUDIO_REPO_ID` is the legacy fallback.
+   A failed scan leaves the Studio upload available and the commit retryable.
+6. **Records the run.** The journal gets one summary line, and the same
    record is appended to `COVERAGE_RUN_HISTORY` (JSON lines) and written to
    `coverage/coverage-run.json` in the checkout:
 
@@ -2429,21 +2453,33 @@ Review and integration gates run the .NET suites without a coverage collector
    coverage-run status=complete commit=<sha> branch=develop duration=5412s suites=4 failedSuites=0 reports=4 scan=ingested
    ```
 
-One-time setup from the trusted operator checkout. For a new host, create the
-dedicated checkout directory with the coding service as its owner. Register the
-exact path in Quality Studio as `agent-studio-coverage`. Run the registration
-script from a shell that can enter that directory and reach Quality Studio to
-enable the coverage sensor. The timer can initialize an empty checkout using
-`COVERAGE_RUN_REPOSITORY_URL`, or fetch from the configured remote of an existing
-checkout. In the timer environment set the absolute `RUNNER_STATE_DIR` of the
-enrolled coding service on this host. The coverage unit runs as the coding
-service user and reuses the coding Git store. `COVERAGE_RUN_STATE_DIRS` separately
-controls which slots make the host busy.
+Use a dedicated full checkout owned by the coding service user. The timer can
+initialize an empty directory from `COVERAGE_RUN_REPOSITORY_URL`. Set the
+project ID or display name in `COVERAGE_RUN_PROJECT` and use the matching
+repository and integration branch. Set `RUNNER_SERVER_URL` to the Studio
+origin serving the runner code-quality routes. Copy the enrolled coding
+service's `RUNNER_ID`, absolute `RUNNER_STATE_DIR`, and protected
+`RUNNER_AUTH_TOKEN_FILE` or `RUNNER_HOST_CERTIFICATE_FILE` path into the
+timer environment. The identity needs claim and completion scopes and a
+binding for this project. The run uses the host's Git credentials for fetch.
+`COVERAGE_RUN_STATE_DIRS` separately controls which slots make the host busy.
+The unit reads only the coverage environment file and clears the credential
+variables before running prepare, build and test commands.
+
+For optional Quality Studio scans, register the same dedicated checkout
+and enable its [coverage sensor](../../system/domains/pipeline.md#quality-studio-analysis-steps).
+Leave `QUALITY_STUDIO_BASE_URL` unset for Studio alone. To set up the optional
+sensor, use a shell with access to the dedicated checkout and the sensor API:
 
 ```bash
 coverage_registration_script="$PWD/scripts/register-quality-studio-coverage.mjs"
 (cd /var/lib/agent-runner/coverage/agent-studio &&
   node "$coverage_registration_script" http://localhost:5127 agent-studio-coverage)
+```
+
+Install from the operator checkout after deployment:
+
+```bash
 sudo install -m 0640 -o root -g agent-runner deploy/systemd/agent-coverage-run.env.example \
   /etc/agent-runner/coverage-run.env      # then edit the values
 sudo install -m 0644 deploy/systemd/agent-coverage-run.service \
@@ -2452,8 +2488,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now agent-coverage-run.timer
 ```
 
-The unit does not read `runner.env`, so the suites never see runner
-credentials. Check and run it by hand:
+Check the timer and the journal after the first scheduled attempt:
 
 ```bash
 systemctl list-timers agent-coverage-run.timer
@@ -2461,12 +2496,12 @@ journalctl -u agent-coverage-run.service -n 50 | grep 'coverage-run '
 tail -n 5 /var/lib/agent-runner/coverage-runs.jsonl
 sudo -u agent-runner /opt/agent-host/current/agent-host coverage-run --dry-run \
   --checkout /var/lib/agent-runner/coverage/agent-studio     # commands only
-sudo systemctl start agent-coverage-run.service               # one run now
 ```
 
-The Quality Studio project view of the `agent-studio-coverage` registration
-shows the measured commit and time from the coverage snapshot, and marks it
-stale once the checkout's HEAD moves past it.
+A run with `status=complete` and `scan=not-configured` has reached Studio alone.
+The [coverage read operation](../../system/contracts/filesystem.md#code-quality-reads)
+reports the measured commit and time, any incomplete suites and the current
+code-quality measurement's commit and time.
 
 ### Post-merge develop checks
 
@@ -2671,12 +2706,19 @@ The coding daemon owns the host salvage store and sweeps it on its own timer
   `[<project>-]<card>[-<suffix>]-<HHMM>.tgz` or
   `<card>-<yyyyMMdd>-<HHmmss>.tgz`. They were written by the retired host
   snapshot script `~/salvage/snap.sh`. Do not reinstall that script: durable
-  salvage is the Git ref below. Other files and directories in the store
+  salvage is the Git ref below. For manual salvage, write to a temporary name
+  outside the tarball pattern in this directory, close the file, then rename it
+  to its final name. Publish a replacement the same way. A published tarball
+  is immutable. Other files and directories in the store
   (`snap.sh`, `snap.log`, `*.bundle`, `runner-state-quarantine/`) are measured
   but never deleted.
 - **Salvage refs** `agent-studio/salvage/<runner-id>/<card>/<attempt>/fence-<n>/<sha>`
   on each project origin. The sweep lists only this runner's namespace, so
   another runner's refs are never touched.
+
+On Linux, the runner keeps tarballs whose file system reports no creation time,
+restores any it has already claimed, and reports the count and reason once per
+sweep in the journal and `lastSweep.error`.
 
 Policy, decided per entry by `SalvageRetentionPolicy`:
 
@@ -2684,7 +2726,7 @@ Policy, decided per entry by `SalvageRetentionPolicy`:
 |---|---|---|
 | Any entry of a card with an active run on this host | Always | Never |
 | Name without a recognizable card key | Always | Never |
-| Tarball | While the card is open, missing, or its state is unknown, and for `RUNNER_SALVAGE_RETENTION_DAYS` after the card became completed or archived | After that window, or when it is older than the card's newest `RUNNER_SALVAGE_MAX_PER_CARD` tarballs |
+| Tarball | Always for 24 hours after the last write. Within the per-card limit, also while the card is open, missing, or its state is unknown, and for `RUNNER_SALVAGE_RETENTION_DAYS` after completion or archival | Only if the last write was at least 24 hours before inventory began and either the card's retention window elapsed or the tarball falls outside the newest `RUNNER_SALVAGE_MAX_PER_CARD` tarballs |
 | Salvage ref | While the card is not completed or archived, or its commit is not contained in the integration branch, or containment is unknown | When the card is completed or archived **and** the commit is on the integration branch, after the window or beyond the newest `RUNNER_SALVAGE_MAX_PER_CARD` integrated refs of the card. Refs not on the integration branch do not consume these slots. |
 
 Card state comes from the Task Server (`GET /api/v1/projects/{project}/tasks/{card}`

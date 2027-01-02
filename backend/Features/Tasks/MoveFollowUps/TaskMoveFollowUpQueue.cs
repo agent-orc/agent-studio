@@ -63,6 +63,18 @@ public sealed class TaskMoveFollowUpQueue
             TaskMoveFollowUp item;
             lock (_sequenceGate)
             {
+                // A restart can leave pending files ahead of the current clock.
+                if (_lastSequence == 0)
+                {
+                    foreach (var pending in Pending())
+                    {
+                        var name = Path.GetFileName(pending);
+                        if (name.Length > 19 && name[19] == '-'
+                            && long.TryParse(name.AsSpan(0, 19), out var previous)
+                            && previous <= DateTime.MaxValue.Ticks)
+                            _lastSequence = Math.Max(_lastSequence, previous);
+                    }
+                }
                 var sequence = TaskMoveFollowUpPolicy.NextSequence(_lastSequence, _time.GetUtcNow().UtcTicks);
                 _lastSequence = sequence;
                 item = followUp with { Sequence = sequence };

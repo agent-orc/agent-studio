@@ -1147,6 +1147,19 @@ public partial class TaskMutationService
         }
     }
 
+    /// <summary>Persists <see cref="DeliveryGenerationPolicy.WithPublishedGeneration"/>. An aligned chain is not written.</summary>
+    internal bool AdoptPublishedGenerationOnFolder(string folderPath)
+    {
+        var metadata = PrepareCommitMetadata(folderPath, []);
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (!Directory.Exists(folderPath) || ReadPersistedCommitChain(folderPath) is not { } persisted) return false;
+            var aligned = DeliveryGenerationPolicy.WithPublishedGeneration(persisted);
+            return aligned.SequenceEqual(persisted)
+                || WriteCommitState(folderPath, ApplyCommitMetadata(aligned.ToList(), metadata));
+        }
+    }
+
     /// <summary>
     /// AGT-2817 - persists the grounds on which the card claims completion.
     /// Written on every accepted move into <c>6-completed</c> and replaced, not
@@ -2109,6 +2122,22 @@ public partial class TaskMutationService
         }
     }
 
+    /// <summary>
+    /// Stores a short brief in the card folder (AGT-5865). False when the card moved or its brief
+    /// changed during the call; the stored one then stays.
+    /// </summary>
+    internal bool PublishShortBrief(TaskInfo card, ShortBrief shortBrief)
+    {
+        using var lane = _laneMutex.Acquire(card.WatchPath);
+        var current = _scanner.FindJob(card.Id, card.WatchPath);
+        if (current is null || current.TaskKey != card.TaskKey
+            || !string.Equals(current.FolderPath, card.FolderPath, StringComparison.Ordinal)
+            || ShortBrief.ReadBrief(current) is not { } brief || !shortBrief.Describes(brief)) return false;
+        (_keyFileWriter ?? new AtomicJsonFileWriter())
+            .ReplaceExisting(Path.Combine(current.FolderPath, ShortBrief.FileName), shortBrief.ToJson());
+        return true;
+    }
+
     internal TaskTextMutationResult WriteShortVersion(string jobId, string? text, string? watchPath)
         => WriteTaskText(jobId, watchPath, "shortVersion", CardShortVersion.Normalize(text));
 
@@ -2850,6 +2879,9 @@ public partial class TaskMutationService
     /// <summary>The stable key a create wrote to task.json, for the create answer.</summary>
     internal string? CreatedTaskKey(string jobId, WatchPathEntry destination)
         => _scanner.FindPublishedJob(jobId, destination.Path)?.Key;
+
+    internal string? CreateSubAppCard(CreateTaskRequest request)
+        => CreateJob(request, initialReferences: null, createExact: true);
 
     internal string? CreateTestFindingCard(CreateTaskRequest request)
         => CreateJob(request, initialReferences: null, createExact: true);
@@ -3886,6 +3918,20 @@ public partial class TaskMutationService
             _logger.LogWarning(ex, "Failed to discard pending intent at {Folder}", jobFolder);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Discards the waiting intent only when it is the one the caller names, in
+    /// one step with the check. True when nothing of it remains.
+    /// </summary>
+    internal bool DiscardPendingIntentWhen(string jobFolder, Func<PendingIntent, bool> matches)
+    {
+        using var pendingIntentLock = AcquireRoutingLock(jobFolder);
+        var path = Path.Combine(jobFolder, "pending-intent.json");
+        return !File.Exists(path)
+            || JsonSerializer.Deserialize<PendingIntent>(File.ReadAllText(path), TaskJsonFile.ReadOpts) is not { } intent
+            || !matches(intent)
+            || DiscardPendingIntent(jobFolder);
     }
 
     /// <summary>

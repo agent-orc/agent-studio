@@ -2843,6 +2843,12 @@ export interface ReviewAttempt {
   buildTestsReason: string | null;
   /** Empty for a local attempt; the local grade step carries no per-aspect breakdown. */
   aspects: ReviewAspectVerdict[];
+  findingRechecks?: {
+    id: string;
+    disposition: 'addressed' | 'still-present' | 'withdrawn' | 'not-rechecked';
+    subject?: string | null;
+    reason?: string | null;
+  }[] | null;
   subjectSha: string | null;
   reportRef: string;
   /**

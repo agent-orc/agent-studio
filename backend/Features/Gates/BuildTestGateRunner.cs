@@ -2479,7 +2479,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         // red tests are findings so other named test commands can still run.
         if (compareFailedTests && command.Kind == VerifyCommandKind.Test)
         {
-            var testOutput = process.StandardOutput + "\n" + process.StandardError;
+            var testOutput = GateTestTiming.StripAnsi(process.StandardOutput + "\n" + process.StandardError);
             if (CompletedNormally(process) && process.ExitCode == 0 && FailedNames(process).Count == 0
                 && !process.FailedTestsObserved
                 && GateShardRunChecks.Abort(process.TestReport, testOutput) is null

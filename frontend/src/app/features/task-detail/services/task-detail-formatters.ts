@@ -78,7 +78,7 @@ export function isCliErrorMessage(message: string | null | undefined): boolean {
 }
 
 /**
- * Commit count for the Changes pane tab and the Proof & code tile (AGT-5021).
+ * Commit count for the Proof & code tile.
  * Reads `TaskInfo.commits` (preferred) and falls back to the legacy
  * singular `TaskInfo.commit` for unmigrated jobs.
  */

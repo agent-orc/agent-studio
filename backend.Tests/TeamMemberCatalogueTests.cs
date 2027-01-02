@@ -24,6 +24,17 @@ public sealed class TeamMemberCatalogueTests
     ];
 
     [Fact]
+    public void The_eight_weekly_budgets_fit_in_the_default_pool()
+    {
+        var catalogue = new TeamMemberCatalogue();
+        string[] roles = [.. AgentStudio.MorningRound.RoundTeam.Roles, "design-lead", "product-manager"];
+        var total = roles.Sum(role => catalogue.Find(role)!.Descriptor.Budget.TokensPerWeek);
+        Assert.Equal(3_450_000, total);
+        Assert.Equal(6_000_000L, TeamMemberSchedulingService.DefaultPool(null));
+        Assert.True(total <= TeamMemberSchedulingService.DefaultPool(null));
+    }
+
+    [Fact]
     [Trait("Category", "Guard")]
     public void Every_starter_descriptor_validates_against_the_schema()
     {
@@ -38,7 +49,7 @@ public sealed class TeamMemberCatalogueTests
             Assert.True(errors.Count == 0, $"{Path.GetFileName(file)}:\n  " + string.Join("\n  ", errors));
             var descriptor = TeamMemberDescriptorJson.Parse(File.ReadAllText(file));
             Assert.Equal(Path.GetFileName(file), descriptor.Id + ".team-member.json");
-            Assert.Empty(TeamMemberDescriptorValidator.Validate(descriptor));
+            Assert.Empty(TeamMemberDescriptorValidator.Validate(descriptor, fromPolicy: true));
         }
     }
 
@@ -55,12 +66,26 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    public void Only_the_operations_warden_can_declare_the_scoped_tool_use_read()
+    {
+        var catalogue = new TeamMemberCatalogue();
+        Assert.Equal("operations-warden", Assert.Single(catalogue.Entries, x =>
+            x.Descriptor.Operations.Contains(OperatorOperationIds.ToolUseRead)).Descriptor.Id);
+        var warden = catalogue.Find("operations-warden")!.Descriptor;
+        Assert.Empty(TeamMemberDescriptorValidator.Validate(warden, fromPolicy: true));
+        Assert.Contains(OperatorOperationIds.ToolUseRead, TeamMemberAutonomy.Grantable(warden, TeamMemberAutonomy.Observe));
+        var other = catalogue.Find("deployment-hosting")!.Descriptor;
+        var refused = other with { Operations = [.. other.Operations, OperatorOperationIds.ToolUseRead] };
+        Assert.NotEmpty(TeamMemberDescriptorValidator.Validate(refused, fromPolicy: true));
+        Assert.DoesNotContain(OperatorOperationIds.ToolUseRead, TeamMemberAutonomy.Grantable(refused, TeamMemberAutonomy.Decide));
+    }
+
+    [Fact]
     public void Starter_defaults_follow_the_dossier_catalogue()
     {
         var entries = new TeamMemberCatalogue().Entries.Select(entry => entry.Descriptor).ToList();
 
-        // The scout joins the catalogue with its former 110,000-token Watcher subceiling.
-        Assert.Equal(1_965_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
+        Assert.Equal(4_820_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
         Assert.Equal(["cost-controller", "deployment-hosting", "operations-warden"],
             entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
         Assert.Equal((23, 1, 2), (entries.Count(d => d.Kind == TeamMemberKinds.TeamMember), entries.Count(d => d.Kind == TeamMemberKinds.Presenter),
@@ -70,12 +95,21 @@ public sealed class TeamMemberCatalogueTests
         Assert.All(entries.Where(d => d.Kind == TeamMemberKinds.Manager), d => Assert.Equal(TeamMemberAutonomy.Decide, d.Attributes.Autonomy));
 
         var warden = entries.Single(descriptor => descriptor.Id == "operations-warden");
-        Assert.Equal(("2026.12.5", "operations", (string?)null, "high"),
+        Assert.Contains("tool-use.outlier", warden.Triggers);
+        Assert.Contains("tool-use.outlier", warden.Alarms!);
+        Assert.Equal(("2027.1.2", "operations", (string?)null, "high"),
             (warden.Revision, warden.Aspect, warden.Model.CapabilityClass, warden.Model.Thinking));
-        Assert.Equal(new TeamMemberBudgetV1(140_000, 10, 4, 2, 15), warden.Budget);
+        Assert.Equal(new TeamMemberBudgetV1(200_000, 13, 6, 3, 15, 1), warden.Budget);
         Assert.Equal(("P1D", "06:30", "P7D"), (warden.Cadence.Report, warden.Cadence.DueAtLocal, warden.Cadence.Window));
-        Assert.Equal(["backups=40", "credentials=25", "exposure=20", "patch-level=15"],
+        Assert.Equal(["backups=35", "credentials=20", "exposure=15", "patch-level=10", "tool-use=20"],
             warden.Attributes.Focus!.Select(pair => $"{pair.Key}={pair.Value}"));
+        Assert.Equal("P7D", warden.Cadence.Investigation);
+        Assert.Contains("runs.tool-use", warden.Scope.Areas);
+        Assert.Contains("skill.required-missing:80", warden.Floors);
+        Assert.Contains("tool-use.timeout-rerun>10%:70", warden.Floors);
+        Assert.Contains("tool-use.finding-not-improved:60", warden.Floors);
+        Assert.Equal(new RoleSkillDeclaration("task-procedure", "studio/tool-use-inspection", "^1.0.0", Required: true),
+            Assert.Single(warden.Skills!));
         Assert.Subset(warden.Floors.ToHashSet(), new HashSet<string>
         {
             "backup.none-scheduled:95", "backup.last-good-age>48h:90", "credential.expired:95", "restore-test.age>35d:70",
@@ -208,7 +242,7 @@ public sealed class TeamMemberCatalogueTests
         var descriptor = WardenFromFile();
         foreach (var category in Enum.GetNames<TokenEconomy.CapabilityTier>())
             Assert.Empty(TeamMemberDescriptorValidator.Validate(
-                descriptor with { Model = descriptor.Model with { CapabilityClass = category } }));
+                descriptor with { Model = descriptor.Model with { CapabilityClass = category } }, fromPolicy: true));
         Assert.Contains(TeamMemberDescriptorValidator.Validate(
             descriptor with { Model = descriptor.Model with { CapabilityClass = "balanced" } }),
             error => error.StartsWith("model", StringComparison.Ordinal));
@@ -221,7 +255,7 @@ public sealed class TeamMemberCatalogueTests
     public void Schema_and_validator_enforce_the_wake_fields(string gap, string alarm, string invalidField)
     {
         var warden = WardenFromFile();
-        var changed = warden with { Cadence = warden.Cadence with { MinGap = gap }, Alarms = [alarm] };
+        var changed = warden with { Skills = null, Cadence = warden.Cadence with { MinGap = gap }, Alarms = [alarm] };
         using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
         var document = JsonSerializer.SerializeToElement(changed, TeamMemberDescriptorJson.Options);
         Assert.Contains(JsonSchemaSubsetValidator.Validate(schema.RootElement, document),
@@ -281,8 +315,8 @@ public sealed class TeamMemberCatalogueTests
         var catalogue = new TeamMemberCatalogue();
         Assert.Equal(new RoleSkillDeclaration("area-best-practice", "studio/design", "^1.0.0"),
             Assert.Single(catalogue.Find("design-lead")!.Descriptor.Skills!));
-        Assert.Null(catalogue.Find("operations-warden")!.Descriptor.Skills);
-        Assert.False(JsonSerializer.SerializeToElement(WardenFromFile(), TeamMemberDescriptorJson.Options)
+        var legacy = WardenFromFile() with { Skills = null };
+        Assert.False(JsonSerializer.SerializeToElement(legacy, TeamMemberDescriptorJson.Options)
             .TryGetProperty("skills", out _));
     }
 
@@ -322,6 +356,63 @@ public sealed class TeamMemberCatalogueTests
     {
         var descriptor = WardenFromFile() with { Skills = [new("role-knowledge", "studio/example", range)] };
         Assert.Empty(TeamMemberDescriptorValidator.Validate(descriptor));
+    }
+
+    [Fact]
+    [Trait("Category", "Guard")]
+    public void Only_shipped_policies_can_require_a_skill()
+    {
+        var skill = new RoleSkillDeclaration("role-knowledge", "studio/example", "^1.0.0", Required: true);
+        var descriptor = WardenFromFile() with { Skills = [skill] };
+        var json = JsonSerializer.SerializeToElement(descriptor, TeamMemberDescriptorJson.Options);
+        using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
+        Assert.Empty(JsonSchemaSubsetValidator.Validate(schema.RootElement, json));
+        var parsed = TeamMemberDescriptorJson.Parse(json.GetRawText());
+        var policy = new TeamMemberCatalogue([parsed], fromPolicy: true);
+        Assert.True(Assert.Single(policy.Find(parsed.Id)!.Descriptor.Skills!).Required);
+        Assert.Contains("skills[0].required", Assert.Throws<InvalidOperationException>(() => new TeamMemberCatalogue([parsed])).Message);
+
+        var role = new AgentRoleDescriptorV1(1, "developer") { Skills = [skill] };
+        var roleJson = JsonSerializer.SerializeToElement(role, TeamMemberDescriptorJson.Options);
+        Assert.True(Assert.Single(AgentRoleDescriptorJson.Read<AgentRoleDescriptorV1>(roleJson, fromPolicy: true).Skills!).Required);
+        AssertRejectedByDescriptorReaders([skill], "skills[0].required");
+    }
+
+    [Fact]
+    public void Optional_skills_preserve_the_old_wire_form_and_digest()
+    {
+        var role = new TeamMemberCatalogue().Find("design-lead")!;
+        var json = JsonSerializer.Serialize(role.Descriptor, TeamMemberDescriptorJson.Options);
+        Assert.DoesNotContain("\"required\"", json);
+        var explicitFalse = json.Replace("\"skills\":[{", "\"skills\":[{\"required\":false,", StringComparison.Ordinal);
+        Assert.NotEqual(json, explicitFalse);
+        var parsed = TeamMemberDescriptorJson.Parse(explicitFalse);
+        Assert.False(Assert.Single(parsed.Skills!).Required);
+        Assert.Empty(TeamMemberDescriptorValidator.Validate(parsed));
+        Assert.Equal(role.Digest, TeamMemberDescriptorDigest.Compute(parsed));
+    }
+
+    [Fact]
+    [Trait("Category", "Guard")]
+    public void Every_required_skill_of_a_shipped_descriptor_fits_the_session_skill_budget()
+    {
+        // AGT-5768: a required skill reaches every team member session within a 3,000 estimated-token
+        // budget. A shipped required declaration whose installed package exceeds it would starve a
+        // session of its other content, so it must never ship.
+        var installed = AgentStudio.Runner.RunSkillSelector.InstalledPackages();
+        var required = new TeamMemberCatalogue().Entries
+            .SelectMany(entry => (entry.Descriptor.Skills ?? [])
+                .Where(skill => skill.Required).Select(skill => (entry.Descriptor.Id, skill.Id)))
+            .ToArray();
+        foreach (var (roleId, skillId) in required)
+        {
+            var package = Assert.Single(installed, p => p.Sidecar?.Id == skillId);
+            Assert.True(package.Bundle is { Length: > 0 }, $"{roleId}'s required skill {skillId} has no delivered text.");
+            var tokens = AgentStudio.Runner.IntakeRunner.EstimateTokens(package.Bundle!.Length);
+            Assert.True(tokens <= AgentStudio.OrchestrationDecisions.TeamMemberSkillPolicy.Budget,
+                $"{roleId}'s required skill {skillId} is {tokens} estimated tokens, over the " +
+                $"{AgentStudio.OrchestrationDecisions.TeamMemberSkillPolicy.Budget}-token session skill budget.");
+        }
     }
 
     private static void AssertRejectedByDescriptorReaders(RoleSkillDeclaration[] skills, string field)
@@ -375,7 +466,8 @@ public sealed class TeamMemberCatalogueTests
         Assert.Contains(RevisionViolations(locked, [unversioned]),
             violation => violation.Contains("changed without a new revision", StringComparison.Ordinal));
 
-        var revision = "2026.12." + (int.Parse(warden.Revision.Split('.')[2]) + 1);
+        var current = warden.Revision.Split('.');
+        var revision = $"{current[0]}.{current[1]}.{int.Parse(current[2]) + 1}";
         var versioned = unversioned with { Revision = revision };
         var pending = Assert.Single(RevisionViolations(locked, [versioned]));
         Assert.Contains("is not recorded", pending, StringComparison.Ordinal);

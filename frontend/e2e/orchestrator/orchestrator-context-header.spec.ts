@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -439,7 +440,7 @@ test.describe('Orchestrator context header · where am I', () => {
     await expect(page.getByTestId('orch-execution-revision')).toHaveText(
       `· develop@${head.slice(0, 8)}`,
     );
-    await expect(execution).toHaveAttribute('title', new RegExp(
+    expect(await readStudioHint(execution)).toMatch(new RegExp(
       `Execution: agent-runner-01[\\s\\S]*Repository: ${repoPath}[\\s\\S]*Branch: develop[\\s\\S]*HEAD: ${head}`,
     ));
 
@@ -828,7 +829,7 @@ test.describe('Orchestrator context header · where am I', () => {
         ),
       ).toBe(true);
       await expect(contextName).toHaveCSS('text-overflow', 'ellipsis');
-      await expect(contextName).toHaveAttribute('title', LONG_CONTEXT_PROJECT);
+      expect(await readStudioHint(contextName)).toBe(LONG_CONTEXT_PROJECT);
 
       await ensureSideSheetOpen();
       await page.screenshot({

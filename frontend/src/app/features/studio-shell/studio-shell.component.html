@@ -1,4 +1,5 @@
 <div class="studio"
+     [class.studio--reading]="taskHeaderShown() && taskReading.active()"
      [class.studio--rail]="uiPrefs.sidebarCollapsed()"
      [class.studio--nav-open]="panelState.mobileNavOpen()"
      [class.studio--telemetry-open]="featureFlags.protocolTelemetryOpen()"
@@ -42,7 +43,7 @@
     </ng-template>
     <ng-template #taskDefaults>
       <button type="button" class="studio-button studio-button--ghost" data-testid="studio-titlebar-defaults"
-              (click)="headerMoreOpen.set(false); openWorkspaceSettingsSection('overview')"
+              (click)="headerMoreOpen.set(false); openWorkspaceSettingsSection('models')"
               cacTooltip="Edit default coding agent in Workspace settings">Task defaults</button>
     </ng-template>
     <ng-template #elevation><app-elevation-control /></ng-template>

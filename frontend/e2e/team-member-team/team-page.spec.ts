@@ -1607,7 +1607,7 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
       json: { workspaceId: 'ws-demo', permissionEndsAtUtc, permissionDuration,
         permissionUntilEnded: permissionDuration === 'until-ended', pausedPermissions, modelCategories: ['Balanced'], teamMembers: members } }));
     await page.route('**/api/workspaces/ws-demo/team-members/budget', route => route.fulfill({ json: {
-      poolTokens: 1_200_000, usedTokens: 29_135, startUtc: '2026-12-21T00:00:00Z', endUtc: '2026-12-28T00:00:00Z',
+      poolTokens: 6_000_000, usedTokens: 29_135, startUtc: '2026-12-21T00:00:00Z', endUtc: '2026-12-28T00:00:00Z',
       teamMembers: Object.fromEntries(members.map((member, i) => [member.id, { allowanceTokens: 61_875, usedTokens: i ? 0 : 29_135 }])) } }));
     await page.route('**/api/workspaces/ws-demo/skills', route => route.fulfill({ json: [] }));
     await page.route('**/api/workspaces/ws-demo/team-templates**', route => route.fulfill({ json: { templates: [], places: [] } }));
@@ -1648,7 +1648,7 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
     const permission = page.getByTestId('manage-permission-row');
     await expect(permission).toContainText('Ends on 3 January, 10:40. Without it no member starts.');
     await expect(page.getByTestId('manage-workspace-row')).toContainText('8 members, last changed on 21 December');
-    await expect(page.getByTestId('manage-budget-row')).toContainText('29,135 of 1,200,000 used, 495,000 allocated to members');
+    await expect(page.getByTestId('manage-budget-row')).toContainText('29,135 of 6,000,000 used, 495,000 allocated to members');
     await expect(page.getByRole('heading', { name: 'Goals by project' })).toHaveCount(0);
     await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
     const view = page.getByTestId('team-page');

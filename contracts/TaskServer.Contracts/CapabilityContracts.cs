@@ -8,6 +8,7 @@ public static class CapabilityProtocol
     public const int LegacySchemaVersion = 1;
 
     public const string CodingExecutor = "executor:coding";
+    public const string CodexRunsPerSignIn = "codex-runs-per-sign-in";
     public const string CodexResultsWrite = "coding:codex-results-write";
     public const string CodingPostMerge = "coding:post-merge";
     public const string ReviewExecutor = "executor:review";
@@ -128,11 +129,13 @@ public sealed record AdvertisedCapabilityDto(
         if (PlacesInUse is null && PlaceLimit is null) return;
         if (Key?.Trim().StartsWith("codex-sign-in:", StringComparison.OrdinalIgnoreCase) != true
             || !string.Equals(Category?.Trim(), "codex-sign-in", StringComparison.OrdinalIgnoreCase)
-            || PlaceLimit is not (>= 1 and <= 6) || PlacesInUse is null or < 0 || PlacesInUse > PlaceLimit
-            || (Signal == "busy") != (PlacesInUse == PlaceLimit))
+            || PlaceLimit is not (>= 1 and <= 6) || PlacesInUse is null or < 0
+            // AGT-5789: a limit lowered on the host can leave more places in use than
+            // the new limit allows for a while. Such a report is full, not invalid.
+            || (Signal == "busy") != (PlacesInUse >= PlaceLimit))
             throw new ArgumentException(
-                "Codex sign-ins require a placeLimit from 1 to 6 and placesInUse from zero to that limit. " +
-                "Report busy exactly when all places are in use.");
+                "Codex sign-ins require a placeLimit from 1 to 6 and placesInUse of zero or more. " +
+                "Report busy exactly when at least as many places are in use as the limit allows.");
     }
 
     // Keep the previous in-process constructor available during rolling
@@ -564,7 +567,15 @@ public sealed record RunnerCapabilitySnapshotDto(
     IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null,
     IReadOnlyList<string>? ProviderAuthorizationVetoes = null,
     IReadOnlyList<PinnedCodingProviderReadinessDto>? PinnedCodingProviders = null,
-    CentralClaimLoadThresholdDto? ClaimLoadThreshold = null);
+    CentralClaimLoadThresholdDto? ClaimLoadThreshold = null,
+    // AGT-5789: how many heavy Codex runs may share one sign-in, echoed here too (not only on the
+    // coding claim planes) so a review- or gate-only host - which never sends a coding claim -
+    // still adopts a changed value from its regular capability advertisement. Null means "no
+    // choice". An older runner ignores it.
+    int? CodexRunsPerSignIn = null,
+    // Until the first policy sync, preserve the runner's last adopted value.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool CodexRunsPerSignInPending = false);
 
 /// <summary>Admission evidence for an explicitly pinned CLI using its default model.</summary>
 public sealed record PinnedCodingProviderReadinessDto(string Provider, DateTime? ReadyUntil, string? Refusal);

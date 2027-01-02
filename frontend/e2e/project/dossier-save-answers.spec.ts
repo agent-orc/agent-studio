@@ -1,3 +1,4 @@
+import { checkStudioHint } from '../helpers/studio-hint';
 import { expect, test } from '@playwright/test';
 import type { Page, Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
@@ -66,6 +67,7 @@ const ITEMS = [
   { title: 'Secret provider', promptMarkdown: 'Secrets', decisionId: 'ip-d10' },
 ];
 
+const NO_REVISION_CARD = 'No source concept card is known for this Dossier, so no card can run the revision.';
 type Promotion = 'no-concept-card' | 'available';
 
 interface Captured {
@@ -156,6 +158,10 @@ async function installMocks(page: Page, promotion: Promotion, decisionEntries?: 
     cards: {
       projectName: PROJECT, dossierKey: WORKBENCH_KEY, dossierPath: ENTRY,
       implementationSlices: ITEMS.length, completedSlices: 0, cards: [],
+    },
+    revisionCard: {
+      available: false, key: null, jobId: null, title: null, lane: null, mode: null,
+      reason: NO_REVISION_CARD,
     },
     promotion: promotion === 'available'
       ? { available: true, reason: null, message: null, sourceTaskKey: CONCEPT_KEY, sourceJobId: 'platform-concept',
@@ -269,6 +275,11 @@ test.describe('AGT-3875 Dossier answers and action panels', () => {
         await save.click();
         await expect(inline.getByTestId('workbench-decision-save-state')).toContainText('Saved in Dossier');
         await expect(save).toBeDisabled();
+        if (theme === 'light' && viewport.width === 1280) {
+          const rework = inline.getByTestId('workbench-decision-rework');
+          await expect(rework).toBeDisabled();
+          await checkStudioHint(rework, NO_REVISION_CARD, 'reason');
+        }
 
         expect(captured.prepares).toHaveLength(1);
         expect(captured.confirms).toHaveLength(1);
@@ -285,6 +296,35 @@ test.describe('AGT-3875 Dossier answers and action panels', () => {
         await shot(page, `dossier-saved-answers-${theme}-${viewport.name}--mocked.png`);
       });
     }
+  }
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`marks only Start one combined task as the primary footer action (${theme})`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await installMocks(page, 'available');
+      await seedTabs(page, theme);
+      await openDossier(page);
+      await answerAll(page);
+
+      const inline = page.getByTestId('workbench-inline-decision-action');
+      await expect(inline.getByTestId('workbench-decision-start')).toBeEnabled();
+      await inline.getByTestId('workbench-decision-start').scrollIntoViewIfNeeded();
+      await shot(page, `dossier-footer-1280-${theme}.png`);
+
+      const buttons = inline.locator('.decision-actions__buttons').getByRole('button');
+      await expect(buttons).toHaveText(['Request rework', 'Save answers', 'Start one combined task']);
+      const accented = await buttons.evaluateAll(elements => {
+        const probe = document.createElement('i');
+        probe.style.color = 'var(--studio-accent-3)';
+        document.body.append(probe);
+        const accent = getComputedStyle(probe).color;
+        probe.remove();
+        return elements
+          .filter(element => getComputedStyle(element).borderTopColor === accent)
+          .map(element => element.textContent?.trim());
+      });
+      expect(accented).toEqual(['Start one combined task']);
+    });
   }
 
   for (const viewport of VIEWPORTS) {

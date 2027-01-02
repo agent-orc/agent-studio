@@ -314,6 +314,9 @@
       }
     </span>
   </div>
+  @if (job().state === '5-human-review') {
+    @defer (on immediate) { <app-acceptance-readiness-note [job]="job()" /> }
+  }
   @if (!compact()) {
     @if (pipelineDots(); as pipe) {
       <div class="task-card__pipeline"
@@ -435,9 +438,6 @@
           </div>
         }
       </div>
-    }
-    @if (job().state === '5-human-review') {
-      @defer (on immediate) { <app-acceptance-readiness-note [job]="job()" /> }
     }
     @if (job().state === '2-ready') {
       <app-server-checkout-notice [projectName]="job().projectName" [compact]="true" />

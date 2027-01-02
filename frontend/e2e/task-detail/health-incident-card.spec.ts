@@ -10,7 +10,7 @@ test('health incident opens as an operations record at desktop and phone widths'
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
   page.on('pageerror', error => pageErrors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text() + ' ' + message.location().url); });
   // The isolated project has no optional Quality Studio connection or host health route.
   await page.route('**/healthz', route => route.fulfill({ status: 200, body: 'ok' }));
   await page.route('**/api/integrations/quality-studio/status?*', route => route.fulfill({
@@ -53,6 +53,13 @@ Control plane health checks failed.
   try {
     const taskUrl = `/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watch.path)}`;
     await page.goto(taskUrl);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.getByTestId('task-header')).toBeVisible();
+      await expect(page.locator('app-health-incident-card')).toBeVisible();
+      await expect(page.getByRole('tablist', { name: 'Task panes' })).toHaveCount(0);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     const card = page.getByTestId('health-incident-card');
     await expect(card).toBeVisible({ timeout: 20_000 });
     await expect(card).toContainText('v1.4.2');

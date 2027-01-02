@@ -106,6 +106,65 @@ public sealed class DailyUpdateEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task A_night_brief_already_told_is_not_repeated_when_the_next_day_is_written_less_than_24_hours_later()
+    {
+        using var factory = Factory();
+        using var client = Client(factory);
+
+        // The first update is written late, at noon, well after its 06:45 schedule (a restart that caught up).
+        _clock.SetUtcNow(new DateTimeOffset(new DateTime(2026, 12, 28, 12, 0, 0, DateTimeKind.Utc)));
+        // Published between the first update's own 24-hour lookback and the moment it is written, so it is told once, today.
+        WriteBrief(new DateTime(2026, 12, 28, 9, 0, 0, DateTimeKind.Utc));
+        await Prepare(factory);
+        var first = Chapters(await Json(client, Route + "/" + Update));
+        Assert.Contains(first, chapter => chapter.GetProperty("kind").GetString() == "news");
+        Assert.Contains("The fleet operator recorded 1 decision in the last night brief.", first[1].GetProperty("text").GetString());
+
+        // The next day's schedule falls under 19 hours later; a lookback counted from "now" instead of from the
+        // last written update would reach back past noon and tell the same brief again.
+        _clock.SetUtcNow(new DateTimeOffset(new DateTime(2026, 12, 29, 6, 45, 0, DateTimeKind.Utc)));
+        await Prepare(factory);
+        var second = Chapters(await Json(client, Route + "/2026-12-29-update"));
+        Assert.DoesNotContain(second, chapter => chapter.GetProperty("kind").GetString() == "news");
+        Assert.All(second.Select(chapter => chapter.GetProperty("text").GetString()!),
+            text => Assert.DoesNotContain("night brief", text));
+    }
+
+    private void WriteBrief(DateTime publishedAtUtc)
+    {
+        var brief = new TeamMemberReportRecordV1("prp_night", "fleet-operator", "fleet-operator", "night", FleetOperatorPolicy.ReportTemplate,
+            "published", "", publishedAtUtc, [new("limit", "Raised the limit to 5", 90) { Body = "applied: 3 → 4 (receipt-5)" }], [], [], 0, 0);
+        Directory.CreateDirectory(Path.Combine(_root, ".metadata", "team-member-reports"));
+        DurableFile.WriteAllText(Path.Combine(_root, ".metadata", "team-member-reports", DefaultWorkspace.Id + ".json"),
+            JsonSerializer.Serialize(new[] { brief }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    }
+
+    [Fact]
+    public async Task The_schedule_keeps_its_local_time_over_the_Berlin_spring_clock_change()
+    {
+        using var factory = Factory();
+        using var client = Client(factory);
+        factory.Services.GetRequiredService<WorkspaceSettingsService>().SetUsageCalendar(DefaultWorkspace.Id, "Europe/Berlin", DayOfWeek.Monday);
+
+        // 2027-03-28 is the day Berlin leaves winter time; local 06:45 is 05:45 UTC the day before and 04:45 UTC that day.
+        _clock.SetUtcNow(new DateTimeOffset(new DateTime(2027, 3, 27, 5, 45, 0, DateTimeKind.Utc)));
+        await Prepare(factory);
+        Assert.True(File.Exists(Path.Combine(Days, "2027-03-27.json")));
+        Assert.False(File.Exists(Path.Combine(Days, "2027-03-28.json")));
+
+        _clock.SetUtcNow(new DateTimeOffset(new DateTime(2027, 3, 28, 4, 44, 0, DateTimeKind.Utc)));
+        await Prepare(factory);
+        Assert.False(File.Exists(Path.Combine(Days, "2027-03-28.json")));
+
+        _clock.SetUtcNow(new DateTimeOffset(new DateTime(2027, 3, 28, 4, 45, 0, DateTimeKind.Utc)));
+        await Prepare(factory);
+        Assert.True(File.Exists(Path.Combine(Days, "2027-03-28.json")));
+        var ids = (await Json(client, Route)).GetProperty("episodes").EnumerateArray()
+            .Select(episode => episode.GetProperty("id").GetString()).ToArray();
+        Assert.Contains("2027-03-28-update", ids);
+    }
+
+    [Fact]
     public async Task A_day_without_news_has_no_second_episode()
     {
         using var factory = Factory();

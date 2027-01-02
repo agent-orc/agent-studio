@@ -85,38 +85,44 @@ public sealed class QualityStudioIntegrationTests : IDisposable
             PermissionTarget.ForProject("PROJ-002")).Allowed);
     }
 
-    [Fact]
-    public async Task Revoke_queue_retries_after_a_quality_studio_restart_and_delivers_once()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Revoke_queue_retries_after_a_quality_studio_restart_and_delivers_once(bool revoked)
     {
         Directory.CreateDirectory(_root);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         { ["TaskRepository"] = _root }).Build();
         var connections = new QualityStudioConnectionStore(configuration);
         connections.Set(new QualityStudioConnection("http://quality.test", "https://quality.test", "agent-studio"));
-        var handler = new RevokeHandler();
+        var handler = new RevokeHandler { FailuresRemaining = revoked ? 0 : 1 };
         using var client = new HttpClient(handler);
         var factory = new FixedClientFactory(client);
-        var secrets = new FixedSecretProvider();
+        var secrets = new FixedSecretProvider { Revoked = revoked };
         var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-11-02T12:00:00Z"));
         using var first = new QualityStudioRevokeOutbox(configuration, connections, secrets, factory, clock,
             NullLogger<QualityStudioRevokeOutbox>.Instance);
         first.EnqueueSid("session-1");
         Assert.True(await first.DeliverDueOnceAsync(CancellationToken.None));
         Assert.Equal(1, first.PendingCount);
+        Assert.Equal(revoked ? 0 : 1, handler.Calls);
+        secrets.Revoked = false;
         using var restarted = new QualityStudioRevokeOutbox(configuration, connections, secrets, factory, clock,
             NullLogger<QualityStudioRevokeOutbox>.Instance);
         Assert.Equal(1, restarted.PendingCount);
         clock.Advance(TimeSpan.FromSeconds(6));
         Assert.True(await restarted.DeliverDueOnceAsync(CancellationToken.None));
         Assert.Equal(0, restarted.PendingCount);
-        Assert.Equal(2, handler.Calls);
+        Assert.Equal(revoked ? 1 : 2, handler.Calls);
         var path = Path.Combine(_root, ".security", "quality-studio-revoke-outbox.json");
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         Assert.Equal(0, document.RootElement.GetArrayLength());
     }
 
-    [Fact]
-    public async Task Verdict_ingest_replays_idempotently_after_restart_and_expires_after_seven_days()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verdict_ingest_replays_idempotently_after_restart_and_expires_after_seven_days(bool revoked)
     {
         Directory.CreateDirectory(_root);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -126,10 +132,10 @@ public sealed class QualityStudioIntegrationTests : IDisposable
         var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-11-02T12:00:00Z"));
         var feed = new AgentMessageBusBridge(new AgentMessageBusStore(), configuration,
             NullLogger<AgentMessageBusBridge>.Instance, clock);
-        var handler = new VerdictHandler { FailuresRemaining = 1 };
+        var handler = new VerdictHandler { FailuresRemaining = revoked ? 0 : 1 };
         using var client = new HttpClient(handler);
         var factory = new FixedClientFactory(client);
-        var secrets = new FixedSecretProvider();
+        var secrets = new FixedSecretProvider { Revoked = revoked };
         using var parsed = JsonDocument.Parse("""
             {"repository":"repo","baseSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
              "headSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -148,6 +154,8 @@ public sealed class QualityStudioIntegrationTests : IDisposable
             Assert.Equal(1, first.PendingCount);
             Assert.True(await first.DeliverDueOnceAsync(CancellationToken.None));
             Assert.Equal(1, first.PendingCount);
+            Assert.Equal(revoked ? 0 : 1, handler.Calls);
+            secrets.Revoked = false;
         }
         using (var restarted = new QualityChangeReviewOutbox(configuration, connections, secrets, factory, clock,
                    feed, NullLogger<QualityChangeReviewOutbox>.Instance))
@@ -156,7 +164,7 @@ public sealed class QualityStudioIntegrationTests : IDisposable
             clock.Advance(TimeSpan.FromSeconds(6));
             Assert.True(await restarted.DeliverDueOnceAsync(CancellationToken.None));
             Assert.Equal(0, restarted.PendingCount);
-            Assert.Equal(2, handler.Calls);
+            Assert.Equal(revoked ? 1 : 2, handler.Calls);
             using var changed = JsonDocument.Parse(document.GetRawText().Replace("\"verdict\":\"pass\"", "\"verdict\":\"block\""));
             // A different key simulates another reviewed range; its endpoint stays down.
             using var other = JsonDocument.Parse(changed.RootElement.GetRawText().Replace(new string('b', 40), new string('c', 40)));
@@ -166,7 +174,7 @@ public sealed class QualityStudioIntegrationTests : IDisposable
             Assert.True(await restarted.DeliverDueOnceAsync(CancellationToken.None));
             Assert.Equal(0, restarted.PendingCount);
             Assert.False(await restarted.DeliverDueOnceAsync(CancellationToken.None));
-            Assert.Equal(2, handler.Calls);
+            Assert.Equal(revoked ? 1 : 2, handler.Calls);
         }
         var feedLines = Directory.GetFiles(AgentMessageBusPaths.BusRoot(_root), "*.jsonl", SearchOption.AllDirectories)
             .SelectMany(File.ReadAllLines)
@@ -193,6 +201,7 @@ public sealed class QualityStudioIntegrationTests : IDisposable
     private sealed class RevokeHandler : HttpMessageHandler
     {
         public int Calls { get; private set; }
+        public int FailuresRemaining { get; set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Assert.Equal("/api/v1/federation/revoke", request.RequestUri?.AbsolutePath);
@@ -200,13 +209,24 @@ public sealed class QualityStudioIntegrationTests : IDisposable
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             Assert.Equal("session-1", body.RootElement.GetProperty("sid").GetString());
             Calls++;
-            return new HttpResponseMessage(Calls == 1 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
+            return new HttpResponseMessage(FailuresRemaining-- > 0 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
         }
     }
 
     private sealed class FixedClientFactory(HttpClient client) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => client;
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("""{"records":[null]}""")]
+    [InlineData("""{"records":[{"decisive":true,"document":null}]}""")]
+    [InlineData("""{"records":[{"decisive":true,"document":{"verdict":42}}]}""")]
+    public void Malformed_range_evidence_yields_no_verdict(string reply)
+    {
+        using var range = JsonDocument.Parse(reply);
+        Assert.Null(QualityReleaseRangeVerdictClient.StoredVerdict(range.RootElement));
     }
 
     [Fact]
@@ -252,8 +272,11 @@ public sealed class QualityStudioIntegrationTests : IDisposable
 
     private sealed class FixedSecretProvider : ISecretProvider
     {
+        public bool Revoked { get; set; }
+
         public Task<ResolvedSecret> GetForPlatformAsync(SecretReference reference, string purpose, CancellationToken ct = default)
-            => Task.FromResult(new ResolvedSecret(reference, reference, "test-" + Guid.NewGuid().ToString("N")));
+            => Revoked ? Task.FromException<ResolvedSecret>(new SecretRevokedException(reference.ToString()))
+                : Task.FromResult(new ResolvedSecret(reference, reference, "test-" + Guid.NewGuid().ToString("N")));
         public Task<SecretListing> ListAsync(SecretScope? scope = null, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<SecretRecord> PutAsync(SecretScope scope, string name, string value, SecretActor actor, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<SecretRecord> RotateAsync(SecretScope scope, string name, string value, SecretActor actor, CancellationToken ct = default) => throw new NotSupportedException();

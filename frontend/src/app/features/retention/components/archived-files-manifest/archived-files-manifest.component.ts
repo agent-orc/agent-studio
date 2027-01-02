@@ -32,16 +32,17 @@ export class ArchivedFilesManifestComponent {
   readonly stateTone = archiveManifestStateTone;
 
   constructor() {
-    effect(() => {
+    effect(onCleanup => {
       const jobId = this.jobId();
+      this.manifest.set(null);
       if (!jobId || !this.archived() || this.retention.restoredTaskId() === jobId) {
-        this.manifest.set(null);
         return;
       }
-      this.retention.getManifest(jobId).subscribe({
+      const request = this.retention.getManifest(jobId).subscribe({
         next: manifest => this.manifest.set(manifest),
         error: () => this.manifest.set(null),
       });
-    }, { allowSignalWrites: true });
+      onCleanup(() => request.unsubscribe());
+    });
   }
 }

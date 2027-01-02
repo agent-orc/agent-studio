@@ -53,7 +53,7 @@
           } @else if (selectedGate(); as gate) {
             <section class="rh__gate"><h3>{{ gate.name }}</h3><p>Gate worker</p>
               <dl><div><dt>Slots</dt><dd>{{ gate.busy }} / {{ gate.slots }}</dd></div>
-                <div><dt>Last contact</dt><dd [title]="gate.lastHeartbeat">{{ gate.lastHeartbeat }}</dd></div></dl>
+                <div><dt>Last contact</dt><dd tabindex="0" [appTooltip]="gate.lastHeartbeat">{{ gate.lastHeartbeat }}</dd></div></dl>
             </section>
           }
         </main>

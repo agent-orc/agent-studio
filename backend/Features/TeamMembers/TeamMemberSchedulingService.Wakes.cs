@@ -1,4 +1,5 @@
 using AgentStudio.Registry;
+using AgentStudio.OrchestrationDecisions;
 
 namespace AgentStudio.TeamMembers;
 
@@ -15,6 +16,10 @@ public sealed partial class TeamMemberSchedulingService
     private const string BaseWake = "base-rhythm";
     private const string SelfWake = "self-set";
     private const string AlarmWake = "alarm";
+
+    private static bool IsToolUseAlarm(string reference) =>
+        reference.StartsWith(ToolUseOutlierPolicy.EventType + ":", StringComparison.Ordinal);
+
     private sealed record WakeCandidate(DateTime At, string Cause, IReadOnlyList<string> Refs, string Key);
 
     internal static TimeZoneInfo WorkspaceZone(WorkspaceSettingsService settings, string workspaceId)
@@ -53,6 +58,7 @@ public sealed partial class TeamMemberSchedulingService
 
     private static bool IsOutstanding(TeamMemberOccurrenceReceipt receipt, DateTime now)
         => receipt.State == TeamMemberOccurrenceStates.Waiting && receipt.WindowEndUtc.AddDays(7) > now
+            && (!receipt.TriggerKinds.Contains(ToolUseOutlierPolicy.EventType) || receipt.WindowEndUtc >= WeekStart(now))
             || receipt.State == TeamMemberOccurrenceStates.Admitted && CanClaimBefore(receipt, now);
 
     /// <summary>Why a session started or starts; a request by a person is <see cref="ManualRunTrigger"/>.</summary>
@@ -87,11 +93,34 @@ public sealed partial class TeamMemberSchedulingService
     /// <summary>Whether this cause is the member's own report rhythm.</summary>
     internal static bool IsBaseRhythm(string? cause) => cause == BaseWake;
 
+    /// <summary>
+    /// AGT-5768: the session kind <see cref="TeamMemberSkillPolicy"/> matches, from the wake reason
+    /// this occurrence recorded (<see cref="TeamMemberSweepCoordinator"/> assembles the triggers that
+    /// become that reason). A person's request is <see cref="Manual"/>; a department alarm or an
+    /// outlier trigger wakes as <see cref="Alarm"/>; the cadence investigation and the investigation
+    /// occurrence kind wake as <see cref="Investigation"/>; an unread event with no alarm or
+    /// investigation cause wakes as <see cref="Trigger"/>; everything else, including the base
+    /// cadence report and self-set wakes, is <see cref="Report"/>.
+    /// </summary>
+    internal static string SessionKind(TeamMemberOccurrenceReceipt receipt) =>
+        receipt.WakeCause == ManualRunTrigger || receipt.TriggerKinds.Contains(ManualRunTrigger, StringComparer.Ordinal)
+            ? Manual
+        : receipt.WakeCause == AlarmWake ? Alarm
+        : IsInvestigation(receipt) ? Investigation
+        : receipt.UnreadEvents.Count > 0 ? Trigger
+        : Report;
+
+    private const string Manual = TeamMemberSessionKindSkills.Manual;
+    private const string Alarm = TeamMemberSessionKindSkills.Alarm;
+    private const string Investigation = TeamMemberSessionKindSkills.Investigation;
+    private const string Trigger = TeamMemberSessionKindSkills.Trigger;
+    private const string Report = TeamMemberSessionKindSkills.Report;
+
     private static IEnumerable<WakeCandidate> WaitingWakes(TeamMemberActivationV1 activation,
         IReadOnlyList<TeamMemberOccurrenceReceipt> history, DateTime now, bool retryWaitingOnly,
         IReadOnlyList<TeamMemberTrigger> triggers)
         => history.Where(r => activation.Continues(r.DescriptorRevision)
-                && r.State == TeamMemberOccurrenceStates.Waiting && r.WindowEndUtc.AddDays(7) > now
+                && r.State == TeamMemberOccurrenceStates.Waiting && IsOutstanding(r, now)
                 && (Cause(r) is not null || r.TriggerKinds.Contains(ManualRunTrigger) || retryWaitingOnly && RoundOccurrence.IsRound(r.WakeCause))
                 && (!GoalOccurrence.IsGoal(r.WakeCause) || retryWaitingOnly ||
                     triggers.Any(trigger => GoalOccurrence.IsGoal(trigger.Type) && trigger.Ref == GoalOccurrence.Target(r)))

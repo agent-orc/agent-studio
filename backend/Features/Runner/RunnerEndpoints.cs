@@ -585,6 +585,29 @@ public static class RunnerEndpoints
                 .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
         }
 
+        const string teamQuestion = "/project:{projectId}/orchestrator-chat/team-question";
+        runnerGroup.MapGet(teamQuestion, (HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+        {
+            if (ResolveFollowUpContext(ctx, scanner, out var key, out _) is { } refused) return refused;
+            return Results.Ok(new { question = turns.TeamQuestion(key) });
+        });
+        runnerGroup.MapPost(teamQuestion, (TeamQuestionRequest request, HttpContext ctx, TaskScannerService scanner,
+            OrchestratorChatTurnService turns) =>
+        {
+            if (ResolveFollowUpContext(ctx, scanner, out var key, out var path) is { } refused) return refused;
+            try
+            {
+                var answer = turns.AskTeam(key.ProjectId!, path, key, request, ctx.Items["ClientId"] as string, ChatSender(ctx));
+                return answer is null
+                    ? Results.Conflict(new { error = "This team question or member is unavailable. Check the latest answers." })
+                    : Results.Ok(new { question = answer });
+            }
+            catch (OrchestratorContextEnvelopeException exception)
+            {
+                return Results.BadRequest(new { code = exception.Code, error = exception.Message });
+            }
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+
         // Rebuild the context key from the route values of the three context
         // route shapes above.
         static string FollowUpContextKey(HttpContext ctx)

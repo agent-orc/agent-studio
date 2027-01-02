@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { PromptDetail } from '../../../../services/prompt-admin.service';
@@ -5,7 +6,7 @@ import { PromptDetail } from '../../../../services/prompt-admin.service';
 @Component({
   selector: 'app-prompt-call-telemetry',
   standalone: true,
-  imports: [DatePipe, DecimalPipe],
+  imports: [AppTooltipDirective, DatePipe, DecimalPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './prompt-call-telemetry.component.html',
   styleUrl: './prompt-call-telemetry.component.scss',

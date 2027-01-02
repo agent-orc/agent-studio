@@ -123,6 +123,35 @@ describe('ArtifactGalleryComponent', () => {
     expect(replacement.nativeElement.textContent).toContain('+survives remount');
   });
 
+  it('retries a missing document when reopened and keeps the recovered preview', async () => {
+    await TestBed.configureTestingModule({
+      imports: [ArtifactGalleryComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ArtifactGalleryComponent);
+    const artifact = documentArtifact('log', 'log');
+    fixture.componentRef.setInput('artifacts', [artifact]);
+    await fixture.whenStable();
+    const toggle = fixture.nativeElement.querySelector('[data-testid="artifact-document-toggle-log"]') as HTMLButtonElement;
+    const http = TestBed.inject(HttpTestingController);
+    toggle.click();
+    http.expectOne(artifact.contentUrl!).flush('missing', { status: 404, statusText: 'Not Found' });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain('Preview unavailable.');
+
+    toggle.click();
+    toggle.click();
+    http.expectOne(artifact.contentUrl!).flush('Recovered output');
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain('Recovered output');
+    toggle.click();
+    toggle.click();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain('Recovered output');
+    http.expectNone(artifact.contentUrl!);
+    http.verify();
+  });
+
   it('opens HTML through the artifact URL instead of embedding another viewer', async () => {
     await TestBed.configureTestingModule({
       imports: [ArtifactGalleryComponent],

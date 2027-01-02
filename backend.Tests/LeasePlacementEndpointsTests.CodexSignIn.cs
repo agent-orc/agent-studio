@@ -3,10 +3,12 @@ extern alias Runner;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Cli;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Runner;
 using AgentStudio.RunnerProtocol;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -26,7 +28,8 @@ namespace AgentStudio.Tests;
 public sealed partial class LeasePlacementEndpointsTests
 {
     private const string SecondRunner = "second-runner";
-    private const string AllInUse = "All places for Codex sign-ins on the connected hosts are in use.";
+    private const string AllInUse = "All places for Codex sign-ins on the connected hosts are in use. "
+        + "On test-host, coding runs use 1 place and reviews use 0 places.";
 
     /// <summary>The clock of the server under test, so a report is fresh when the claim reads it.</summary>
     private TimeProvider? _hostClock;
@@ -173,7 +176,7 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.Null(QuotaFallbackMarker.TryRead(Path.Combine(_watchPath, TaskStates.Ready, "LP-ROUND")));
         var card = await TaskAsync(http, "LP-ROUND");
         Assert.Equal(TaskStates.Ready, (string?)card["state"]);
-        if (codex) Assert.Equal(AllInUse, (string?)card["waitingReason"]);
+        if (codex) Assert.Contains("coding runs use 0 places and reviews use 0 places", (string?)card["waitingReason"]);
         else Assert.Contains(ClaudeParallelCap.Code, (string?)card["waitingReason"], StringComparison.Ordinal);
     }
 
@@ -200,6 +203,105 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.Equal((CliTypes.Claude, ModelIds.ClaudeOpus56), (current.CliType, current.Model));
         Assert.Null(current.PendingIntent);
         Assert.NotNull(QuotaFallbackMarker.TryRead(current.FolderPath));
+    }
+
+    private void SeedQuotaFallback()
+    {
+        SeedReviewedRound(CliTypes.Claude, ModelIds.ClaudeOpus56);
+        var folder = Path.Combine(_watchPath, TaskStates.HumanReview, "LP-ROUND");
+        PatchCard(folder, card =>
+        {
+            card["cliType"] = CliTypes.Codex;
+            card["agent"] = CliTypes.Codex;
+            card["model"] = ModelIds.Gpt62Sol;
+            card["thinkingLevel"] = "high";
+            card["pinMode"] = "preference";
+        });
+        var previous = new SessionEvent
+        {
+            RunAttemptId = "run_earlier", Kind = "start", Cli = "remote-runner", ExecutionCli = CliTypes.Claude,
+            Model = ModelIds.ClaudeOpus56, ThinkingLevel = "medium", CapturedSessionId = "fixture-session",
+            RouteChange = "claude / " + ModelIds.ClaudeOpus56 + " / medium. The previous provider reached its quota.",
+            Result = "done",
+        };
+        var path = TaskPaths.SessionEventsLog(folder);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(previous,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)) + "\n");
+    }
+
+    [Fact]
+    public async Task Review_follow_up_returns_to_Codex_after_a_Claude_quota_fallback()
+    {
+        SeedQuotaFallback();
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseRoundHostAsync(http, client, "ok");
+        await ContinueReviewedRoundAsync(factory, http, null, null);
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, Claim("review-return"));
+
+        Assert.Equal("LP-ROUND", KeyOf(claim));
+        Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"),
+            (claim.RunSpec!.CliType, claim.RunSpec.Model, claim.RunSpec.ThinkingLevel));
+        Assert.Null(claim.PreviousSession);
+        Assert.Equal("card-route-available", claim.FreshRunReason);
+        var run = LatestRun("LP-ROUND");
+        Assert.Contains("codex / " + ModelIds.Gpt62Sol + " / high", run.RouteChange);
+        Assert.Contains("Started a fresh session", run.RouteChange);
+        var replay = await client.ClaimAsync(Claim("review-return"), CancellationToken.None);
+        Assert.Equal(claim.Lease!.AttemptId, replay.Lease!.AttemptId);
+        Assert.Equal(claim.FreshRunReason, replay.FreshRunReason);
+        Assert.Null(replay.PreviousSession);
+    }
+
+    [Fact]
+    public async Task Busy_Codex_continues_the_Claude_substitute_session()
+    {
+        SeedQuotaFallback();
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseRoundHostAsync(http, client, "busy");
+        await ContinueReviewedRoundAsync(factory, http, null, null);
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, Claim("review-busy"));
+
+        Assert.Equal("LP-ROUND", KeyOf(claim));
+        Assert.Equal(CliTypes.Claude, claim.RunSpec!.CliType);
+        Assert.Equal("fixture-session", claim.PreviousSession?.CapturedSessionId);
+        Assert.Null(claim.FreshRunReason);
+    }
+
+    [Fact]
+    public void Quota_hold_keeps_the_substitute_until_the_card_route_passes_admission()
+    {
+        SeedQuotaFallback();
+        using var factory = BuildFactory();
+        var services = factory.Services;
+        var card = services.GetRequiredService<TaskScannerService>().FindJob("LP-ROUND", _watchPath)!;
+        var service = services.GetRequiredService<IModelSelectionService>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var coding = CodingSelectionCalls.For(card, ProjectName, 0, now, null, preview: true);
+        QuotaAdmissionPlan Select(int used) => service.Select(coding with
+        {
+            SnapshotOverride = cli => new QuotaSnapshot
+            {
+                CliType = cli!, FetchedAt = now,
+                Windows = [new QuotaWindow { Label = "Weekly", UsedPct = cli == CliTypes.Codex ? used : 10,
+                    ResetAt = now.AddDays(1) }],
+            },
+        }).Admission;
+
+        var held = Select(100);
+        Assert.True(held.ShouldLaunch, held.Reason);
+        Assert.Equal(CliTypes.Claude, held.CliType);
+        Assert.True(held.ContinuesSession);
+        var recovered = Select(10);
+        Assert.Equal(CliTypes.Codex, recovered.CliType);
+        Assert.True(recovered.ReturnedToCardRoute);
+        Assert.False(recovered.ContinuesSession);
     }
 
     private void SeedReviewedRound(string cli, string model)
@@ -243,15 +345,15 @@ public sealed partial class LeasePlacementEndpointsTests
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         await PrepareSignInHostAsync(client, http, factory);
-        await AdvertiseHostAsync(http, client, RunnerId, [], ["ok"], placesInUse: 2, placeLimit: 3);
+        await AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["ok"], placesInUse: 2, placeLimit: 3);
         var rejected = await Assert.ThrowsAsync<HttpRequestException>(() =>
-            AdvertiseHostAsync(http, client, RunnerId, [], ["busy"], placesInUse: 1, placeLimit: 3));
+            AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["busy"], placesInUse: 1, placeLimit: 3));
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, rejected.StatusCode);
         Assert.Equal("LP-X-1", KeyOf(await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"))));
         Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(Claim("full"), CancellationToken.None)).Status);
-        Assert.Equal(AllInUse, (string?)(await TaskAsync(http, "LP-X-2"))["waitingReason"]);
+        Assert.Contains("coding runs use 1 place and reviews use 0 places", (string?)(await TaskAsync(http, "LP-X-2"))["waitingReason"]);
 
-        await AdvertiseHostAsync(http, client, RunnerId, [], ["ok"], placesInUse: 1, placeLimit: 3);
+        await AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["ok"], placesInUse: 1, placeLimit: 3);
         Assert.Equal("LP-X-2", KeyOf(await client.ClaimAsync(Claim("x2"), CancellationToken.None)));
     }
 
@@ -266,6 +368,10 @@ public sealed partial class LeasePlacementEndpointsTests
         using var client = new RClient(http, RunnerId);
         await PrepareSignInHostAsync(client, http, factory);
         await AdvertiseSignInsAsync(http, client, RunnerId, "ok");
+
+        // The legacy registration has no central limit capability. Its single free place still admits a card.
+        var view = await http.GetFromJsonAsync<CodexRunsPerSignInResponse>(CodexRunsPerSignInEndpoints.Path);
+        Assert.Equal("not-updated", Assert.Single(view!.Hosts).State);
 
         // Both claims read the same capability report, which calls the entry free.
         Assert.Equal("LP-X-1", KeyOf(await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"))));
@@ -299,7 +405,7 @@ public sealed partial class LeasePlacementEndpointsTests
 
         Assert.Equal("LP-X-1", KeyOf(await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"))));
         Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(Claim("busy-host"), CancellationToken.None)).Status);
-        Assert.Equal("All places for Codex sign-ins on test-host are in use. second-host has a free place for Codex and can take the card.",
+        Assert.Equal("All places for Codex sign-ins on test-host are in use. On test-host, coding runs use 1 place and reviews use 0 places. second-host has a free place for Codex and can take the card.",
             (string?)(await TaskAsync(http, "LP-X-2"))["waitingReason"]);
 
         var second = await ClaimWithSuccessfulPreflightAsync(other, Claim("free-host", SecondRunner) with
@@ -341,7 +447,7 @@ public sealed partial class LeasePlacementEndpointsTests
         ClaimCodexReview(authority, "LP-REVIEWED", "test-host");
 
         Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(Claim("full"), CancellationToken.None)).Status);
-        Assert.Equal(AllInUse, (string?)(await TaskAsync(http, "LP-X-1"))["waitingReason"]);
+        Assert.Contains("coding runs use 1 place and reviews use 1 place", (string?)(await TaskAsync(http, "LP-X-1"))["waitingReason"]);
 
         await AdvertiseSignInsAsync(http, client, RunnerId, "ok", "ok", "ok");
         Assert.Equal("LP-X-1", KeyOf(await ClaimWithSuccessfulPreflightAsync(client, Claim("third"))));
@@ -397,6 +503,7 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.Equal("capacity-wait", (string?)status["queue"]!["state"]);
         Assert.Equal("codex-sign-in-busy", (string?)status["queue"]!["reasonCode"]);
         Assert.Equal(since, (DateTime)status["queue"]!["since"]!);
+        Assert.Contains("coding runs use 0 places and reviews use 0 places", (string?)status["queue"]!["reason"]);
 
         // The next heartbeat without a wait ends it.
         await RenewAsync(http, claimed, null);
@@ -494,10 +601,17 @@ public sealed partial class LeasePlacementEndpointsTests
 
     /// <summary>One Codex sign-in entry per signal; no signal is a runner that does not report its sign-ins.</summary>
     private Task AdvertiseSignInsAsync(HttpClient http, RClient client, string runnerId, params string[] signals)
-        => AdvertiseHostAsync(http, client, runnerId, [], signals);
+        => AdvertiseHostAsync(http, client, runnerId,
+        [
+            .. CurrentCodingRoutes(),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt6Sol), "model-acceptance", "ready"),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeSonnet5), "model-acceptance", "ready"),
+        ], signals);
 
     private Task AdvertiseRoundHostAsync(HttpClient http, RClient client, string signal)
-        => AdvertiseHostAsync(http, client, RunnerId,
+        => AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), [signal]);
+
+    private static Contract.AdvertisedCapabilityDto[] CurrentCodingRoutes() =>
         [
             new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready",
                 Version: Contract.ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56)),
@@ -505,7 +619,7 @@ public sealed partial class LeasePlacementEndpointsTests
                 Version: Contract.CodexCliRelease.Gpt62MinimumVersion),
             new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeOpus56), "model-acceptance", "ready"),
             new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol), "model-acceptance", "ready"),
-        ], [signal]);
+        ];
 
     private async Task AdvertiseHostAsync(HttpClient http, RClient client, string runnerId,
         Contract.AdvertisedCapabilityDto[] capabilities, string[] signals, int? placesInUse = null, int? placeLimit = null)
@@ -667,7 +781,130 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.True(renewed!.Granted, renewed.Message);
     }
 
-    private static void ClaimCodexReview(AttemptAuthorityService authority, string key, string host)
+    [Theory]
+    [InlineData(7, 0, true)]
+    [InlineData(6, 1, false)]
+    [InlineData(1, 6, false)]
+    public async Task Only_current_codex_aspects_reserve_places_for_reviews(int reviews, int aspects, bool admitted)
+    {
+        SeedCodexTask("LP-X-1", 1);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["ok"], placesInUse: 0, placeLimit: 6);
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        for (var index = 0; index < reviews; index++)
+        {
+            var claim = ClaimCodexReview(authority, $"LP-REVIEW-{index}", "test-host");
+            var review = claim.ReviewAttempt!;
+            var write = new AttemptWriteReference(review.AttemptId, review.LastFence, review.AuthorityEpoch, "heartbeat");
+            Assert.True(authority.RenewReview(write, "review-identity", 600, aspects).Accepted);
+        }
+
+        var result = admitted
+            ? await ClaimWithSuccessfulPreflightAsync(client, Claim("during-review"))
+            : await client.ClaimAsync(Claim("during-review"), CancellationToken.None);
+        if (admitted) Assert.Equal("LP-X-1", KeyOf(result));
+        else
+        {
+            Assert.Equal(RClaimStatus.Empty, result.Status);
+            Assert.Contains("coding runs use 0 places and reviews use 6", (string?)(await TaskAsync(http, "LP-X-1"))["waitingReason"]);
+        }
+    }
+
+    [Fact]
+    public async Task Ready_and_busy_cards_count_only_coding_runs_that_have_finished_waiting()
+    {
+        SeedCodexTask("LP-X-1", 1);
+        SeedCodexTask("LP-X-2", 2);
+        SeedCodexTask("LP-X-3", 3);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["ok"], placesInUse: 0, placeLimit: 6);
+        var first = await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"));
+        var second = await client.ClaimAsync(Claim("x2"), CancellationToken.None);
+        Assert.Equal("LP-X-2", KeyOf(second));
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var review = ClaimCodexReview(authority, "LP-REVIEW-0", "test-host").ReviewAttempt!;
+        var start = new AttemptWriteReference(review.AttemptId, review.LastFence, review.AuthorityEpoch, "aspects");
+        Assert.True(authority.RenewReview(start, "review-identity", 600, 2).Accepted);
+        for (var index = 1; index < 5; index++)
+            ClaimCodexReview(authority, $"LP-REVIEW-{index}", "test-host");
+
+        var wait = new Wire.RunCapacityWaitDto(Wire.RunCapacityWaitReasons.CodexSignInBusy, _hostClock!.GetUtcNow().UtcDateTime);
+        await RenewAsync(http, first, wait);
+        await RenewAsync(http, second, wait);
+        await CheckCountsAsync("full", "coding runs use 0 places and reviews use 6 places");
+
+        var write = new AttemptWriteReference(review.AttemptId, review.LastFence, review.AuthorityEpoch, "build");
+        Assert.True(authority.RenewReview(write, "review-identity", 600, 0).Accepted);
+        await RenewAsync(http, second, null);
+        // The waiting run still reserves the sixth place ahead of the Ready card.
+        await CheckCountsAsync("resumed", "coding runs use 1 place and reviews use 4 places");
+
+        async Task CheckCountsAsync(string claimId, string expected)
+        {
+            Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(Claim(claimId), CancellationToken.None)).Status);
+            Assert.Contains(expected, (string?)(await TaskAsync(http, "LP-X-3"))["waitingReason"]);
+            var status = (await BoardCardAsync(http, "LP-X-1"))["liveStatus"]!;
+            Assert.Contains(expected, (string?)status["queue"]!["reason"]);
+        }
+    }
+
+    [Theory]
+    [InlineData(6, 0)]
+    [InlineData(4, 2)]
+    [InlineData(4, 0)]
+    public async Task Both_card_views_exclude_a_waiting_review_from_occupied_places(int coding, int running)
+    {
+        SeedCodexTask("LP-BUSY", 1);
+        SeedCodexTask("LP-WAIT", 2);
+        SeedCodexTask("LP-READY", 3);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["ok"], placesInUse: 0, placeLimit: 6);
+        var busy = await ClaimWithSuccessfulPreflightAsync(client, Claim("busy"));
+        Assert.Equal("LP-BUSY", KeyOf(busy));
+        var waiting = await client.ClaimAsync(Claim("waiting"), CancellationToken.None);
+        Assert.Equal("LP-WAIT", KeyOf(waiting));
+        var wait = new Wire.RunCapacityWaitDto(Wire.RunCapacityWaitReasons.CodexSignInBusy, _hostClock!.GetUtcNow().UtcDateTime);
+        await RenewAsync(http, waiting, wait);
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        for (var index = 1; index < coding; index++)
+            Assert.True(authority.AcquireRun($"LP-RUN-{index}", "repo", null, $"worker-{index}", "test-host",
+                600, $"run-{index}", signInPool: CliTypes.Codex).Accepted);
+        var review = ClaimCodexReview(authority, "LP-REVIEW", "test-host").ReviewAttempt!;
+        var lease = review.Lease!;
+        var report = new Contract.ReviewLeaseRenewRequest(lease.ExecutorId, lease.ClientId!, lease.LeaseId,
+            review.LastFence, "waiting", AuthorityEpoch: review.AuthorityEpoch, CodexSteps: running + 1, CodexWaitingSteps: 1);
+        // With four runs and no running aspects, both waiters reserve the last two places.
+        await CheckViewsAsync(report, $"coding runs use {coding} places and reviews use {running} places");
+
+        await RenewAsync(http, busy, wait);
+        var admitted = report with { IdempotencyKey = "admitted", CodexWaitingSteps = 0 };
+        var reviews = running == 0 ? "1 place" : $"{running + 1} places";
+        await CheckViewsAsync(admitted, $"coding runs use {coding - 1} places and reviews use {reviews}");
+
+        async Task CheckViewsAsync(Contract.ReviewLeaseRenewRequest heartbeat, string expected)
+        {
+            var response = new Review.RenewReviewLeaseHandler(authority).Handle(new DefaultHttpContext(),
+                review.AttemptId, heartbeat);
+            Assert.IsType<Contract.ReviewLeaseDto>(Assert.IsAssignableFrom<IValueHttpResult>(response).Value);
+            var claim = await client.ClaimAsync(Claim("ready-" + heartbeat.IdempotencyKey), CancellationToken.None);
+            Assert.Equal(RClaimStatus.Empty, claim.Status);
+            var ready = (string?)(await TaskAsync(http, "LP-READY"))["waitingReason"];
+            var progress = (string?)(await BoardCardAsync(http, "LP-WAIT"))["liveStatus"]!["queue"]!["reason"];
+            Assert.Contains(expected, ready);
+            Assert.Contains(expected, progress);
+        }
+    }
+
+    private static AttemptWriteResult ClaimCodexReview(AttemptAuthorityService authority, string key, string host)
     {
         const string sha = "5481548154815481548154815481548154815481";
         var run = authority.AcquireRun(key, "repo", null, "elsewhere", "elsewhere", 600, "run-" + key).RunAttempt!;
@@ -681,11 +918,13 @@ public sealed partial class LeasePlacementEndpointsTests
         }).Accepted);
         var review = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
             key, run.RepositoryId, sha, run.AttemptId, "requirements", "policy", [], "review-" + key,
-            Plan: new Contract.ReviewPlanDto([new Contract.ReviewCommandDto("semantic", "correctness", "codex", [],
+            Plan: new Contract.ReviewPlanDto([new Contract.ReviewCommandDto("build", "build", "dotnet", ["build"]),
+                new Contract.ReviewCommandDto("semantic", "correctness", "codex", [],
                 ExecutionKind: Contract.ReviewCommandKinds.AgentAspect, Prompt: "Review.", CliType: CliTypes.Codex)],
                 ["correctness"])));
         Assert.True(review.Accepted, review.Message);
         var claimed = authority.ClaimReview(review.AttemptId, "review-identity", host, 600, "claim-" + key);
         Assert.True(claimed.Accepted, claimed.Message);
+        return claimed;
     }
 }

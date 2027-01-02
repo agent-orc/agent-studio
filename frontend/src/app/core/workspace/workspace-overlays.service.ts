@@ -17,14 +17,18 @@ import { ledgerScopeFromHash, type UsageLedgerScope } from '../navigation/usage-
  *   - Workspace defaults: `caps` (the "CLI Management" hub - CLI catalog,
  *     models/routes, usage caps and completion contracts), `prompts`,
  *     `tokens` (now the single usage area), `screenshots`.
- * `overview` is the Models and CLIs landing section.
+ * `overview` shows project overrides across workspaces.
  *
  * The `summary` section was removed (executive summary is a project-level
  * concern); its old deep-links now resolve to `overview` instead of crashing.
  */
 export type WorkspaceSettingsSection =
   | 'overview'
+  | 'standards'
+  | 'changes'
+  | 'models'
   | 'guardrails'
+  | 'codex-runs'
   | 'notifications'
   | 'installation'
   | 'first-run'
@@ -257,6 +261,9 @@ export class WorkspaceOverlaysService {
   private sectionForRoute(route: string): WorkspaceSettingsSection | null {
     if (route === TOKEN_ANALYSIS_ROUTE || TOKEN_USAGE_ROUTE.test(route)) return 'tokens';
     switch (route) {
+      case '/workspace/settings/models': return 'models';
+      case '/workspace/settings/changes': return 'changes';
+      case '/workspace/settings/standards': return 'standards';
       case '/workspace/screenshots': return 'screenshots';
       case '/workspace/settings/screenshots': return 'screenshots';
       // Retired CLI settings aliases resolve to CLI Management.
@@ -289,7 +296,9 @@ export class WorkspaceOverlaysService {
       case '/workspace/settings/remote-hosts': return 'remote-hosts';
       case '/workspace/settings/operations': return 'operations';
       // Retired project-source catalogue: old bookmarks land safely on Overview.
+      case '/workspace/settings/overview': return 'models';
       case '/workspace/settings/project-sources': return 'overview';
+      case '/workspace/settings/codex-runs': return 'codex-runs';
       case '/workspace/settings/guardrails': return 'guardrails';
       case '/workspace/settings/notifications': return 'notifications';
       case '/workspace/settings/orchestrator': return 'orchestrator';
@@ -314,6 +323,9 @@ export class WorkspaceOverlaysService {
 
   private routeForSection(section: WorkspaceSettingsSection): string {
     switch (section) {
+      case 'models': return '/workspace/settings/models';
+      case 'changes': return '/workspace/settings/changes';
+      case 'standards': return '/workspace/settings/standards';
       case 'tokens': return '/workspace/settings/tokens';
       case 'screenshots': return '/workspace/settings/screenshots';
       case 'caps': return '/workspace/settings/caps';
@@ -328,6 +340,7 @@ export class WorkspaceOverlaysService {
       case 'secrets': return '/workspace/settings/secrets';
       case 'installation': return '/installation';
       case 'first-run': return '/installation/setup';
+      case 'codex-runs': return '/workspace/settings/codex-runs';
       case 'guardrails': return '/workspace/settings/guardrails';
       case 'notifications': return '/workspace/settings/notifications';
       case 'github': return '/workspace/settings/github';

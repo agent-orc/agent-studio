@@ -26,6 +26,8 @@ public sealed record ModelSelectionCall(
     Func<string?, QuotaSnapshot?>? SnapshotOverride = null,
     string? TeamMemberCategory = null)
 {
+    public ModelQualificationDecision? Qualification { get; init; }
+    internal bool CheckCardRoute { get; init; }
     internal Func<string, string?, bool>? OneShotHostAccepts { get; init; }
     public Func<string, string?, ModelAcceptanceAdmission>? HostAdmission { get; init; }
 
@@ -285,7 +287,8 @@ public sealed class ModelSelectionService : IModelSelectionService
             preferred = OneShotEffortDial.Primary;
             request = request with { WorkClass = SelectionWorkClasses.Summary };
         }
-        if (!teamMember && !request.IsExplicitPin && preferred is not null)
+        if (!teamMember && !request.IsExplicitPin && call.Qualification is null
+            && request.Continuation is null && preferred is not null)
             request = request with { Pins = new SelectionPins(preferred.CliType, preferred.Model,
                 preferred.ThinkingLevel, request.Pins.Mode) };
         if (projectOverride?.PinMode == "hard")
@@ -389,6 +392,11 @@ public sealed class ModelSelectionService : IModelSelectionService
         if (teamMember)
             return SelectTeamMember(call, request, facts, consumerPolicy, workspacePolicy?.ProviderPreference);
 
+        // A temporary substitute can resume if ordinary fresh admission still blocks the card.
+        // Both plans see the same host and quota evidence. Only the chosen plan gets a receipt.
+        var substitute = call.CheckCardRoute ? request.Continuation : null;
+        if (substitute is not null) request = request with { Continuation = null };
+
         // AGT-4746: a provider preference moves a fresh coding selection to its equivalent on the
         // preferred provider, as the operator switch does for this one call. Without a usable
         // equivalent the card keeps the decision it would get without the preference.
@@ -406,6 +414,11 @@ public sealed class ModelSelectionService : IModelSelectionService
                     + (providerPreference.UntilUsedPercent is { } limit ? $" or {limit} percent quota" : ""),
             }
             : ModelSelectionPlanner.Plan(request, facts);
+        if (substitute is not null && result.Outcome != SelectionOutcome.Primary)
+        {
+            request = request with { Continuation = substitute };
+            result = ModelSelectionPlanner.Plan(request, facts);
+        }
         string? moveRefusal = null;
         CardMove? move = null;
         if (request.Consumer == SelectionConsumers.Coding && request.TaskKey is not null)
@@ -462,6 +475,19 @@ public sealed class ModelSelectionService : IModelSelectionService
                 observed is null ? null : observed.FetchedAt + _quota.AdmissionTtl(observed)) };
         }
         // Temporary distribution selections must not enter fallback hysteresis.
+        var returnedToCardRoute = substitute is not null && request.Continuation is null
+            && result.Outcome == SelectionOutcome.Primary;
+        var retained = returnedToCardRoute && call.Qualification is { } original
+            ? original with { SelectionSource = "task-override" } : call.Qualification;
+        var qualification = retained?.ForLaunch(result.Route.CliType, result.Route.Model, result.Route.ThinkingLevel);
+        if (qualification?.Dial is not null && result.ShouldLaunch)
+        {
+            var reason = result.IsFallback
+                ? $"{qualification.Reason.TrimEnd('.')} after a switch ({result.Reason.TrimEnd('.')})."
+                : qualification.Reason;
+            qualification = qualification with { Reason = reason };
+            result = result with { Reason = reason };
+        }
         var entry = result.Rule == "team-distribution"
             ? new SelectionLedgerEntry(ModelSelectionLedger.NewId(), now, SelectionLedgerKinds.Selected,
                 request.Consumer, request.Host?.HostId, request.Project, request.PipelineType, request.StepId, request.TaskKey,
@@ -499,6 +525,8 @@ public sealed class ModelSelectionService : IModelSelectionService
         {
             entry = entry with
             {
+                Dial = qualification?.Dial,
+                Reason = qualification?.Dial is not null && result.ShouldLaunch ? qualification.Reason : entry.Reason,
                 FromPricePerMTok = facts.PricePerMTok(entry.From.Model),
                 ToPricePerMTok = facts.PricePerMTok(entry.To.Model),
                 AdmissionOutcome = result.Outcome,
@@ -549,7 +577,9 @@ public sealed class ModelSelectionService : IModelSelectionService
 
         var admission = QuotaAdmissionPlan.From(result) with
         {
+            Qualification = qualification,
             ContinuesSession = request.Continuation is not null,
+            ReturnedToCardRoute = returnedToCardRoute,
             BetterCandidates = _betterCandidates.FindRoute(
                 result.Route.Model,
                 result.Route.ThinkingLevel,

@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -24,7 +25,7 @@ describe('AccessPeopleComponent', () => {
   it('shows each person with direct and group roles, the state and the second factor', async () => {
     const { element } = await render();
     const developer = element.querySelector('[data-testid="access-user-dev.user"]')!;
-    const chips = [...developer.querySelectorAll('.chip')].map(chip => chip.getAttribute('title'));
+    const chips = [...developer.querySelectorAll('.chip')].map(chip => studioHint(chip));
 
     expect(developer.textContent).toContain('Dev User');
     expect(developer.textContent).toContain('dev.user');
@@ -34,6 +35,16 @@ describe('AccessPeopleComponent', () => {
     expect(element.querySelector('[data-testid="access-user-status-first.owner"]')!.textContent!.trim()).toBe('Active');
     expect(developer.querySelectorAll('.chip')[1].getAttribute('data-emphasis')).toBe('quiet');
     expect(developer.querySelector('td[data-role="meta"]')!.textContent!.trim()).toBe('None');
+  });
+
+  it('shows no access after the last direct role goes and the group has no role', async () => {
+    const overview = accessOverview({ invitations: [] });
+    const { access, element, fixture } = await render(fakeAccessService(overview));
+    const status = element.querySelector('[data-testid="access-user-status-dev.user"]')!;
+    expect(status.textContent!.trim()).toBe('Active');
+    access.overview.set({ ...overview, bindings: overview.bindings.filter(binding => binding.role === 'owner') });
+    fixture.detectChanges();
+    expect(status.textContent!.trim()).toBe('No access');
   });
 
   it('opens the detail of a person from the row', async () => {

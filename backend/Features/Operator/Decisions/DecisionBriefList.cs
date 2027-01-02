@@ -91,7 +91,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
     StudioDecisionStore records, ProjectRegistry projects, TaskScannerService scanner, AccessSecurityStore security,
     DecisionDeskPersonSteps personSteps, WorkspaceRegistry workspaces, TeamMemberItemStore memberItems,
     TeamMemberActivationStore activations, GoalService goals,
-    DecisionProgressService progress, TimeProvider clock, StudioDesignReferrals referrals)
+    DecisionProgressService progress, TimeProvider clock, StudioDesignReferrals referrals,
+    SubAppReviews reviews)
 {
     private static readonly TimeSpan RecentAnswers = TimeSpan.FromDays(7);
 
@@ -135,7 +136,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
 
     /// <summary>The same list for a reader on the server that needs the items and not the answer (AGT-5599).</summary>
     internal async Task<WaitingDecisions> Waiting(HttpContext context, CancellationToken ct)
-        => Join(context, (await attention.Read(context, ct)).Items, ct);
+        => Join(context, (await attention.Read(context, ct)).Items, ct, includeReviews: true);
 
     /// <summary>
     /// The same list for a person who sends no request (AGT-5446). Null until the task board is
@@ -152,7 +153,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
         return Join(viewer, (await attention.Read(viewer, ct)).Items, ct);
     }
 
-    private WaitingDecisions Join(AccessViewer viewer, IReadOnlyList<OperatorAttentionItem> open, CancellationToken ct)
+    private WaitingDecisions Join(AccessViewer viewer, IReadOnlyList<OperatorAttentionItem> open, CancellationToken ct, bool includeReviews = false)
     {
         var known = new Dictionary<string, IReadOnlyList<GoalView>>(StringComparer.Ordinal);
         var items = open.Where(item => item.IsDecision).Select(item => Item(item, known)).ToList();
@@ -169,6 +170,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                 items.AddRange((questions ?? []).Select(question => Dossier(project, question.Workbench, question.Detail, known)));
             }
             var owner = StudioDecisionContext.Owner(viewer, security) is not null;
+            // Only interactive reads include reviews. The background push reader sends no reminder.
+            if (owner && includeReviews) items.AddRange(reviews.Waiting());
             items.AddRange(StudioDecisionEndpoints.TeamEntries(viewer, records, projects, owner, referrals)
                 .Where(entry => owner && entry.Pinned && (entry.Approval is not null || entry.AddresseeKind == "owner"))
                 .Select(entry => records.Read(entry.Id)).OfType<StudioDecisionRecord>()

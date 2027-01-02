@@ -63,6 +63,58 @@ public sealed partial class QuickChangeServiceTests
     }
 
     [Fact]
+    public async Task Undo_waits_for_a_queued_Beta_change_before_confirming_the_stack()
+    {
+        StaticBeta();
+        await LiveAsync("QC-1");
+        await GreenAsync("QC-2", Second);
+        Live.Advance();
+        Assert.Equal(2, QuickJobs.Count);
+
+        await UndoAsync("QC-1", HttpStatusCode.Conflict);
+        Assert.Null(Quick("QC-1").Reason);
+        OnHost();
+        Live.Advance();
+        await UndoAsync("QC-1", HttpStatusCode.Conflict);
+        await UndoAsync("QC-1", HttpStatusCode.Accepted, "QC-2");
+    }
+
+    [Fact]
+    public async Task Undo_cannot_remove_an_unconfirmed_change_while_the_host_switches_the_link()
+    {
+        StudioMaster();
+        await GreenAsync("QC-1", target: QuickMarkTargets.Master);
+        Work();
+        await GreenAsync("QC-2", Second, QuickMarkTargets.Master);
+        var job = Master.Claim()!;
+        Assert.Equal("switching", Master.Report(job.Id, new("switching", _link)).Value);
+        _link = job.SiteSha256;
+
+        await UndoAsync("QC-1", HttpStatusCode.Conflict);
+        Assert.Null(Quick("QC-1").Reason);
+        Assert.Equal("succeeded", Master.Report(job.Id, new("succeeded", _link)).Value);
+        await UndoAsync("QC-1", HttpStatusCode.Conflict);
+        await UndoAsync("QC-1", HttpStatusCode.Accepted, "QC-2");
+        Assert.Equal("take-back", Work().Kind);
+        Assert.Equal(QuickChangeStates.TakenBack, Quick("QC-2").State);
+    }
+
+    [Fact]
+    public async Task A_late_offer_cannot_switch_on_top_of_an_accepted_Undo()
+    {
+        StudioMaster();
+        await GreenAsync("QC-1", target: QuickMarkTargets.Master);
+        Work();
+        await GreenAsync("QC-2", Second, QuickMarkTargets.Master);
+        var job = Master.Claim()!;
+
+        await UndoAsync("QC-1");
+        Assert.NotEqual(DeployOutcomeKind.Ok, Master.Report(job.Id, new("switching", _link)).Kind);
+        Assert.Equal("take-back", Work().Kind);
+        Assert.Null(_link);
+    }
+
+    [Fact]
     public async Task Undo_of_Studio_waits_for_the_host_and_restores_the_link()
     {
         StudioMaster();

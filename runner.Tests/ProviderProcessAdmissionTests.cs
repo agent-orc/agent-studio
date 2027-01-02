@@ -96,7 +96,7 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
     }
 
     [Fact]
-    public async Task Legacy_worker_holds_exactly_one_place_and_renewal_needs_all_three()
+    public async Task Legacy_worker_holds_exactly_one_place_and_renewal_needs_all_six()
     {
         var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
         File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
@@ -109,10 +109,25 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         second.Dispose();
         Assert.Null(Pool.ReserveCodexSignIn(1));
         third.Dispose();
+        // AGT-5789: creation and renewal reserve every one of the six places, independent of the
+        // current limit (here 3), so even an unrelated fourth place still in use would refuse it.
         using var renewal = Pool.ReserveCodexSignIn(1);
         Assert.NotNull(renewal);
-        Assert.Equal(3, Pool.CodexInventory().Single().PlacesInUse);
+        Assert.Equal(6, Pool.CodexInventory().Single().PlacesInUse);
         Assert.Null(Pool.TryCodexProbe(1));
+    }
+
+    [Fact]
+    public void A_renewal_is_refused_while_only_a_place_beyond_the_current_limit_is_in_use()
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
+        // Place 5 (index 4) is beyond the default limit of 3 but still counts.
+        using var placeFive = File.Open(Path.Combine(home, ".studio-heavy-5.lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+        Assert.Null(Pool.ReserveCodexSignIn(1));
+        placeFive.Dispose();
+        using var renewal = Pool.ReserveCodexSignIn(1);
+        Assert.NotNull(renewal);
     }
 
     [Fact]
@@ -135,7 +150,7 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         using var created = Pool.ReserveCodexSignIn(0);
         Assert.Equal(blocked, created!.SourceHome);
         Assert.Equal("fixture", File.ReadAllText(Path.Combine(blocked, "config.toml")));
-        Assert.Equal(3, Pool.CodexInventory().Single(item => item.Id == 2).PlacesInUse);
+        Assert.Equal(6, Pool.CodexInventory().Single(item => item.Id == 2).PlacesInUse);
     }
 
     [Fact]
@@ -238,6 +253,154 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         Assert.False(unlimited.IsCompleted);
         await timeout.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => unlimited);
+    }
+
+    [Fact]
+    public void Lowering_the_limit_ends_no_run_and_blocks_new_ones_until_enough_places_free()
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
+        var worker = Pool;
+        var probe = Pool;
+        Assert.True(ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(home, 6));
+        var held = new List<FileStream>();
+        try
+        {
+            for (var index = 0; index < 5; index++)
+                held.Add(File.Open(Path.Combine(home, index == 0 ? ".studio-heavy.lock" : $".studio-heavy-{index + 1}.lock"),
+                    FileMode.Create, FileAccess.ReadWrite, FileShare.None));
+            Assert.Equal((5, 6, false), (worker.CodexInventory().Single().PlacesInUse,
+                worker.CodexInventory().Single().PlaceLimit, worker.CodexInventory().Single().Full));
+
+            Assert.True(ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(home, 3));
+            Assert.Equal(3, worker.CodexInventory().Single().PlaceLimit);
+            Assert.Equal(3, probe.CodexInventory().Single().PlaceLimit);
+            // No run already holding one of the five places ends; the lowered limit only blocks
+            // new ones, and the report is accepted and counted as full even though 5 > 3.
+            Assert.Equal(5, worker.CodexInventory().Single().PlacesInUse);
+            Assert.True(worker.CodexInventory().Single().Full);
+            Assert.Null(worker.TryCodexProbe(1));
+            Assert.Null(worker.ReserveCodexSignIn(1));
+
+            held[0].Dispose();
+            held.RemoveAt(0);
+            // Four places are still in use: still not fewer than the limit of 3.
+            Assert.Equal(4, worker.CodexInventory().Single().PlacesInUse);
+            Assert.Null(worker.TryCodexProbe(1));
+
+            held[0].Dispose();
+            held.RemoveAt(0);
+            // Three places in use is still not fewer than the limit of 3.
+            Assert.Equal(3, worker.CodexInventory().Single().PlacesInUse);
+            Assert.Null(worker.TryCodexProbe(1));
+
+            held[0].Dispose();
+            held.RemoveAt(0);
+            // Two places in use is fewer than the limit of 3: a new run may start.
+            using (var gate = File.Open(Path.Combine(home + "-sign-ins", ".admission.lock"),
+                       FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.Null(probe.TryCodexProbe(1));
+            }
+            using var started = probe.TryCodexProbe(1);
+            Assert.NotNull(started);
+            Assert.Null(worker.TryCodexProbe(1));
+        }
+        finally
+        {
+            foreach (var handle in held) handle.Dispose();
+        }
+    }
+
+    [Fact]
+    public void A_runner_adopts_the_written_value_and_falls_back_when_it_is_removed_or_invalid()
+    {
+        Directory.CreateDirectory(_root);
+        var codexHome = Path.Combine(_root, ".codex");
+        Environment.SetEnvironmentVariable(ProviderProcessAdmission.CodexLimitSetting, "5");
+        try
+        {
+            // No adopted file yet: the host's own variable applies.
+            Assert.Equal(5, Pool.CodexInventory().Single().PlaceLimit);
+
+            ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(codexHome, 2);
+            Assert.Equal(2, Pool.CodexInventory().Single().PlaceLimit);
+
+            // A process that reconstructs admission (not a cached instance) sees the change too.
+            Assert.Equal(2, ProviderProcessAdmission.ForHost(_root).CodexInventory().Single().PlaceLimit);
+
+            File.WriteAllText(ProviderProcessAdmission.AdoptedRunsPerSignInPath(codexHome), "not-a-number");
+            var logs = new List<string>();
+            Assert.Equal(5, ProviderProcessAdmission.ForHost(_root, logs.Add).CodexInventory().Single().PlaceLimit);
+            Assert.Single(logs);
+            // Logged once: a second read of the same invalid file does not log again.
+            Assert.Equal(5, ProviderProcessAdmission.ForHost(_root, logs.Add).CodexInventory().Single().PlaceLimit);
+            Assert.Single(logs);
+
+            // "No choice" removes the file; the host's own variable applies again.
+            ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(codexHome, 4);
+            Assert.Equal(4, Pool.CodexInventory().Single().PlaceLimit);
+            ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(codexHome, null);
+            Assert.False(File.Exists(ProviderProcessAdmission.AdoptedRunsPerSignInPath(codexHome)));
+            Assert.Equal(5, Pool.CodexInventory().Single().PlaceLimit);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ProviderProcessAdmission.CodexLimitSetting, null);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_waiting_codex_review_gets_the_next_place_before_a_new_card(bool gateBusy)
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
+        var clock = new FakeTimeProvider();
+        var pool = new ProviderProcessAdmission(home, Path.Combine(_root, ".claude"), clock, codexLimit: 1);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var running = await pool.AcquireAsync("codex", true, null, timeout.Token);
+        using var gate = gateBusy ? File.Open(Path.Combine(home + "-sign-ins", ".admission.lock"),
+            FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null;
+        string? reason = null;
+        var review = pool.AcquireAsync("codex", true, value => reason = value, timeout.Token, reviewAspect: true);
+        Assert.Equal(ProviderProcessAdmission.CodexBusy, reason);
+        Assert.False(review.IsCompleted);
+        running.Dispose();
+        gate?.Dispose();
+
+        // The card makes its first synchronous attempt before the review retries.
+        var cardClock = new FakeTimeProvider();
+        var cards = new ProviderProcessAdmission(home, Path.Combine(_root, ".claude"), cardClock, codexLimit: 1);
+        var card = cards.AcquireAsync("codex", true, null, timeout.Token);
+        Assert.False(card.IsCompleted);
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        using var aspect = await review;
+        Assert.Equal(home, aspect.SourceHome);
+        Assert.True(pool.CodexInventory().Single().Full);
+        Assert.False(card.IsCompleted);
+        aspect.Dispose();
+        cardClock.Advance(TimeSpan.FromMilliseconds(250));
+        using var next = await card;
+        Assert.Equal(home, next.SourceHome);
+    }
+
+    [Fact]
+    public async Task Cancellation_releases_review_priority()
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var stop = new CancellationTokenSource();
+        using var held = Pool.ReserveCodexSignIn(1);
+        var review = Pool.AcquireAsync("codex", true, null, stop.Token, reviewAspect: true);
+        Assert.False(review.IsCompleted);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => review);
+        held!.Dispose();
+        using var card = await Pool.AcquireAsync("codex", true, null, timeout.Token);
+        Assert.Equal(home, card.SourceHome);
     }
 
     public void Dispose()

@@ -15,7 +15,7 @@ namespace AgentStudio.Runner;
 /// "core run finished". Reading the union is deliberate: each signal can be
 /// absent on its own, so no single one is a reliable "run finished" test:
 /// <list type="bullet">
-///   <item>an <c>agent_run_finished</c> row in the unified timeline
+///   <item>an <c>agent_run_finished</c> row after the latest start in the unified timeline
 ///   (<c>logs/timeline.jsonl</c>) - the append-only ledger the runner writes
 ///   the moment the CLI process exits (ProjectRunner, ADR-0049). Written before
 ///   the post-run policy and lane move, so it survives a crash mid-finalise;</item>
@@ -54,23 +54,27 @@ public static class RunFinishedSignal
         if (!File.Exists(path)) return false;
         try
         {
+            var finished = false;
             foreach (var line in File.ReadLines(path))
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 // The timeline kind enum is closed, so the literal value is a
                 // cheap first filter before the per-row parse.
-                if (line.IndexOf(TimelineEventKinds.AgentRunFinished, StringComparison.Ordinal) < 0) continue;
+                if (!line.Contains(TimelineEventKinds.AgentRunFinished, StringComparison.Ordinal)
+                    && !line.Contains(TimelineEventKinds.AgentRunStarted, StringComparison.Ordinal)) continue;
                 try
                 {
                     var evt = JsonSerializer.Deserialize<TimelineEvent>(line, JsonOpts);
-                    if (evt != null && string.Equals(evt.Kind, TimelineEventKinds.AgentRunFinished, StringComparison.Ordinal))
-                        return true;
+                    // Retries append to the same ledger and can reuse the session id.
+                    if (evt?.Kind == TimelineEventKinds.AgentRunStarted) finished = false;
+                    if (evt?.Kind == TimelineEventKinds.AgentRunFinished) finished = true;
                 }
                 catch (Exception __ex)
                 {
                     SilentCatch.Note(__ex, "RunFinishedSignal: torn timeline row - ignore");
                 }
             }
+            return finished;
         }
         catch (Exception __ex)
         {

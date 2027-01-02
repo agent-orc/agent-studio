@@ -75,6 +75,69 @@ public sealed class RunScreenshotRoutesTests : IDisposable
     }
 
     [Fact]
+    public async Task Review_claim_reads_only_the_named_picture_of_its_card_until_the_claim_ends()
+    {
+        const string brief = """
+            ```design-reference
+            {"source":"settings-v7","images":[{"view":"settings","width":1440,"theme":"light","image":"attachments/card.png"}]}
+            ```
+            """;
+        File.WriteAllText(Path.Combine(CardFolder, "prompt.md"), brief);
+        var folder = Directory.CreateDirectory(Path.Combine(CardFolder, "attachments")).FullName;
+        File.WriteAllBytes(Path.Combine(folder, "card.png"), Dark);
+        File.WriteAllBytes(Path.Combine(folder, "private.png"), Light);
+        var run = AcquireRun("design");
+        await UploadAsync(run, ("results/settings-after-1440-light.png", Light));
+        using var client = new RClient(_reviewer.Http, _reviewer.Id);
+        Task<byte[]> Read(string key, string file) => client.ReadTaskAttachmentAsync(key, file,
+            Contract.VisualReviewEvidence.MaximumImageBytes, default);
+        await Assert.ThrowsAsync<Runner::AgentRunner.TaskServerException>(() => Read(Card, "card.png"));
+        await ClaimReviewAsync(run);
+        Assert.Equal(Dark, await Read(Card, "card.png"));
+        var attempt = Path.Combine(_root, "review");
+        using var versioned = new RClient(_reviewer.Http, _reviewer.Id, usesDurableTaskServer: true);
+        await RBundle.CaptureAsync(versioned, run.AttemptId, attempt, error => Assert.Fail(error), default,
+            Contract.CardDesignReference.Parse(brief)! with { TaskKey = Card });
+        var comparison = RBundle.Comparison(attempt)!;
+        Assert.Empty(comparison.Concerns);
+        Assert.Equal("results/settings-after-1440-light.png", Assert.Single(comparison.Pairs).Screenshot);
+        Assert.Equal(Dark, File.ReadAllBytes(Path.Combine(attempt, "visual-evidence", "mockup-01.png")));
+        var local = LocalVisualScreenshotEvidence.Select(CardFolder, null);
+        Assert.Equal(comparison.Pairs.Select(item => item.Picture), local.Comparison!.Pairs.Select(item => item.Picture));
+        Assert.Equal(Dark, Convert.FromBase64String(Assert.Single(local.Mockups).Base64));
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await _reviewer.Http.GetAsync($"/api/tasks/{Card}/attachments/private.png")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await _reviewer.Http.GetAsync("/api/tasks/AGT-2/attachments/card.png")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await _coder.Http.GetAsync($"/api/tasks/{Card}/attachments/card.png")).StatusCode);
+        Assert.Single(_authority.SupersedeOpenReviewAttempts(_ => "another delivery"));
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await _reviewer.Http.GetAsync($"/api/tasks/{Card}/attachments/card.png")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Reviewed_delivery_prioritizes_its_own_pairs_in_both_reviewers()
+    {
+        var run = AcquireRun("listed");
+        var pairs = new[] { new { view = "Detail", width = 390, theme = "light",
+            before = "results/z/before-390-light.png", after = "results/z/after-390-light.png" } };
+        await UploadAsync(run, ("results/a/after.png", Dark), (pairs[0].before, Dark), (pairs[0].after, Light),
+            ("results/test-failed-1.png", Light), ("results/picture-pairs.json", JsonSerializer.SerializeToUtf8Bytes(new { pairs })));
+        await ClaimReviewAsync(run);
+        Assert.DoesNotContain(await ListAsync(run), artifact => artifact.Name.EndsWith(".json", StringComparison.Ordinal));
+        var attempt = Path.Combine(_root, "listed");
+        using var client = new RClient(_reviewer.Http, _reviewer.Id);
+        var prompt = await RBundle.CaptureAsync(client, run.AttemptId, attempt, error => Assert.Fail(error), default);
+        var local = LocalVisualScreenshotEvidence.Select(CardFolder, null, run.CreatedAt);
+        var selected = local.Delivered.Select(path => Path.GetRelativePath(CardFolder, path).Replace('\\', '/')).ToArray();
+        Assert.Equal([pairs[0].after, pairs[0].before, "results/a/after.png"], selected);
+        Assert.StartsWith($"- \"{pairs[0].after}\"", prompt);
+        Assert.DoesNotContain("test-failed-", prompt);
+        Assert.Empty(local.Omitted);
+    }
+
+    [Fact]
     public async Task Review_runner_captures_the_pictures_the_coding_runner_uploaded()
     {
         var run = AcquireRun("first");

@@ -169,6 +169,41 @@ public sealed class RunLivenessMonitorTests : IDisposable
     }
 
     [Fact]
+    public async Task BootAdoption_InterruptedRetry_DoesNotDeliverAnEarlierRun()
+    {
+        const string slug = "interrupted-retry";
+        WriteJobWithSession(TaskStates.Progress, slug, sessionName: "retry", chain: ["retry"]);
+        var folder = Path.Combine(_watchPath, TaskStates.Progress, slug);
+        WriteAgentRunFinishedTimeline(folder);
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        Assert.True(timeline.Append(folder, TimelineEventKinds.AgentRunStarted, TimelineActors.System, "retry"));
+        WriteDeadPickupLock(folder);
+
+        var (monitor, _) = Build();
+        var outcome = Assert.Single(await monitor.AdoptOnBootAsync());
+
+        Assert.Equal(TaskStates.Ready, outcome.TargetState);
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, slug)));
+    }
+
+    [Fact]
+    public async Task BootAdoption_EngineDecisionPending_KeepsFinishedRunInProgress()
+    {
+        const string slug = "waiting-for-engine";
+        WriteJobWithSession(TaskStates.Progress, slug, sessionName: "finished", chain: ["finished"]);
+        var folder = Path.Combine(_watchPath, TaskStates.Progress, slug);
+        WriteAgentRunFinishedTimeline(folder);
+        EngineDecisionWaitMarker.Write(folder, "pending-run");
+
+        var (monitor, _) = Build();
+        Assert.Empty(await monitor.AdoptOnBootAsync());
+        Assert.Equal("pending-run", EngineDecisionWaitMarker.Read(folder));
+
+        Assert.True(EngineDecisionWaitMarker.Clear(folder, "pending-run"));
+        Assert.Equal(TaskStates.AutoReview, Assert.Single(await monitor.AdoptOnBootAsync()).TargetState);
+    }
+
+    [Fact]
     public async Task BootAdoption_FinishedRun_RetriggersPostProcessing_NotDemoted()
     {
         // AGT-1932: the agent run finished (and was merged) and only

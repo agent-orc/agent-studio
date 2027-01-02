@@ -114,6 +114,12 @@ async function mockApplication(page: Page, includePeer = false, benchmark = fals
   })));
   await page.route('**/api/**', route => json(route, []));
   await stubMockedStudioSession(page);
+  await page.route('**/api/v1/management/credential-inventory**', route => json(route, { items: [] }));
+  await page.route('**/api/deploy/run-hosts**', route => json(route, []));
+  await page.route('**/api/operator/coding-capacity**', route => json(route, { projects: [] }));
+  await page.route('**/api/**/milestones**', route => json(route, {
+    milestones: [], days: [], summary: { openCourseCorrections: [], teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] },
+  }));
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
@@ -188,28 +194,6 @@ async function clickCard(page: Page): Promise<void> {
   throw new Error('Card click did not open the task route');
 }
 
-async function selectPromptTab(page: Page, testId: string, label: string): Promise<void> {
-  const tabId = testId.replace('prompt-tab-', '');
-  const body = page.getByTestId('pane-prompt-body');
-  const inline = page.getByTestId(testId);
-  for (let attempt = 0; attempt < 4; attempt++) {
-    if (await body.getAttribute('data-active-tab') === tabId) {
-      const backdrop = page.getByTestId('app-menu-backdrop');
-      if (await backdrop.count()) await page.keyboard.press('Escape');
-      await expect(backdrop).toHaveCount(0);
-      return;
-    }
-    try {
-      if (await inline.isVisible()) await inline.click({ force: true, timeout: 2000 });
-      else {
-        await page.getByTestId('pane-tabs-overflow').click({ force: true, timeout: 2000 });
-        await page.getByRole('menuitem', { name: label, exact: true }).click({ force: true, timeout: 2000 });
-      }
-    } catch { /* Tab widths can change while a response paints; try the current layout. */ }
-  }
-  await expect(body).toHaveAttribute('data-active-tab', tabId);
-}
-
 async function firstHeadPaintMs(page: Page): Promise<number> {
   await page.waitForFunction(() => performance.getEntriesByName('task-core-ready').length > 0);
   return page.evaluate(() => {
@@ -282,7 +266,7 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   await gotoApp(page, '/');
   await dismissDevErrorDialog(page);
   await clickCard(page);
-  await expect(page.getByTestId('pane-prompt-body')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('task-pane-tab-overview')).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
   await expect(page.getByTestId('task-core')).toHaveCount(0);
   expect(seen.filter(url => /\/timeline\?|\/details\/history|\/files\/review.md|\/artifacts|\/screenshots/.test(url))).toEqual([]);
   expect(seen.some(url => url.includes('/details/review') && url.includes('evidence=true'))).toBe(false);
@@ -307,19 +291,19 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   expect(seen.filter(url => url.includes('/timeline?')).length).toBe(timelineReads);
   expect(seen.filter(url => url.includes('/details/history')).length).toBe(historyReads);
 
-  await openPaneTab(page, 'evidence');
+  await openPane(page, 'pictures');
   await expect.poll(() => seen.filter(url => url.includes('/screenshots')).length).toBe(1);
-  await expect(page.getByTestId('evidence-screenshots-error')).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'Screenshots could not load' })).toBeVisible();
   if (process.env.JOB_RESULTS_DIR) {
     await page.screenshot({ path: path.join(process.env.JOB_RESULTS_DIR, 'evidence-screenshots-error-dark.png') });
     await setTheme(page, 'light');
     await page.screenshot({ path: path.join(process.env.JOB_RESULTS_DIR, 'evidence-screenshots-error-light.png') });
     await setTheme(page, 'dark');
   }
-  await page.getByTestId('evidence-screenshots-error').getByRole('button', { name: 'Retry' }).click();
-  await expect(page.getByTestId('evidence-screenshots-error')).toHaveCount(0);
+  await page.getByRole('alert').filter({ hasText: 'Screenshots could not load' }).getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Screenshots could not load' })).toHaveCount(0);
+  await openPaneTab(page, 'evidence');
   await expect(page.getByTestId('evidence-load-error')).toBeVisible();
-  await expect(page.getByTestId('quality-load-error')).toBeVisible();
   if (process.env.JOB_RESULTS_DIR) {
     await page.screenshot({ path: path.join(process.env.JOB_RESULTS_DIR, 'evidence-error-dark.png') });
     await setTheme(page, 'light');
@@ -327,8 +311,10 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
     await setTheme(page, 'dark');
   }
   await page.getByTestId('evidence-load-error').getByRole('button', { name: 'Retry' }).click();
-  await page.getByTestId('quality-retry').click();
   await expect(page.getByTestId('evidence-load-error')).toHaveCount(0);
+  await openPane(page, 'tests');
+  await expect(page.getByTestId('quality-load-error')).toBeVisible();
+  await page.getByTestId('quality-retry').click();
   await expect(page.getByTestId('quality-load-error')).toHaveCount(0);
   const evidenceReads = seen.filter(url => url.includes('/details/review') && url.includes('evidence=true')).length;
   const qualityReads = seen.filter(url => url.includes('/quality-studio')).length;
@@ -338,16 +324,16 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   expect(seen.filter(url => url.includes('/quality-studio')).length).toBe(qualityReads);
   expect(seen.filter(url => url.includes('/screenshots')).length).toBe(2);
 
-  await selectPromptTab(page, 'prompt-tab-code-review', 'Code Review');
+  await openPaneTab(page, 'code-review');
   await expect(page.getByTestId('code-review-error')).toBeVisible();
   await page.getByTestId('code-review-retry').click();
   await expect(page.getByTestId('code-review-error')).toHaveCount(0);
   const codeReviewReads = seen.filter(url => url.includes('/code-review/list')).length;
-  await openPaneTab(page, 'overview');
-  await selectPromptTab(page, 'prompt-tab-code-review', 'Code Review');
+  await openPaneTab(page, 'evidence');
+  await openPaneTab(page, 'code-review');
   expect(seen.filter(url => url.includes('/code-review/list')).length).toBe(codeReviewReads);
 
-  await selectPromptTab(page, 'prompt-tab-description', 'Docs');
+  await openPaneTab(page, 'description');
   await expect.poll(() => seen.filter(url => url.includes('/artifacts')).length).toBe(1);
   await expect(page.getByTestId('docs-artifacts-error')).toBeVisible();
   if (process.env.JOB_RESULTS_DIR) {
@@ -367,8 +353,8 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   await expect(page.getByTestId('file-card-notes.txt')).toContainText('Notes ready');
   const fileReads = seen.filter(url => url.includes('/files/review.md')).length;
   const notesReads = seen.filter(url => url.includes('/files/notes.txt')).length;
-  await openPaneTab(page, 'overview');
-  await selectPromptTab(page, 'prompt-tab-description', 'Docs');
+  await openPaneTab(page, 'prompt');
+  await openPaneTab(page, 'description');
   expect(seen.filter(url => url.includes('/files/review.md')).length).toBe(fileReads);
   expect(seen.filter(url => url.includes('/files/notes.txt')).length).toBe(notesReads);
   expect(seen.filter(url => url.includes('/artifacts')).length).toBe(2);
@@ -448,6 +434,7 @@ test('paints complete bounded core before large documents resolve in both themes
 
     releaseDocuments();
     await expect(page.getByTestId('task-core')).toHaveCount(0);
+    await openPane(page, 'cost');
     await expect(page.getByTestId('task-resource-status')).toContainText('Usage information unavailable');
     await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
   } finally {
@@ -455,7 +442,7 @@ test('paints complete bounded core before large documents resolve in both themes
   }
 });
 
-test('card and chat link the ready delivery preview with its screenshot', async ({ page }) => {
+test('Delivery shows the ready preview screenshot and Activity links to the same build', async ({ page }) => {
   await mockApplication(page);
   const preview = {
     address: 'https://agt-2577.fixture.preview.internal', status: 'ready',
@@ -471,7 +458,7 @@ test('card and chat link the ready delivery preview with its screenshot', async 
   }));
   await page.route(`**/api/tasks/${TASK_ID}/core**`, route => json(route, core()));
   await page.route(`**/api/tasks/${TASK_ID}/details/overview**`, route =>
-    json(route, resource('overview', {})));
+    json(route, resource('overview', { preview })));
   await page.route(`**/api/tasks/${TASK_ID}/details/documents**`, route => {
     const name = new URL(route.request().url()).searchParams.get('name');
     return json(route, resource('documents', { name, markdown: 'Ready', summaryState: null }));
@@ -482,14 +469,9 @@ test('card and chat link the ready delivery preview with its screenshot', async 
       'base64') }));
   await gotoApp(page, '/');
   await dismissDevErrorDialog(page);
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
-  const card = page.getByTestId('task-card-preview');
-  await expect(card).toContainText('ready');
-  await expect(card.getByRole('link', { name: 'Open preview for' })).toHaveAttribute('href', preview.address);
-  await expect(card.getByRole('img')).toBeVisible();
-  await dismissDevErrorDialog(page);
-  await page.locator('app-job-card').filter({ hasText: 'Heavy task with many runs and artifacts' })
-    .dispatchEvent('click');
+  if (!(await page.getByTestId('studio-board').isVisible())) await page.getByTestId('studio-nav-taskboard').click();
+  await clickCard(page);
+  await openPane(page, 'delivery');
   const detailPreview = page.getByTestId('task-detail-preview');
   await expect(detailPreview).toContainText(preview.deliverySha.substring(0, 12));
   await expect(detailPreview.getByRole('link')).toHaveAttribute('href', preview.address);
@@ -695,7 +677,13 @@ test('measures thirty cached-core browser switches without waiting for documents
 
 test('waits for the Git pane and keeps the task usable when Git times out', async ({ page }) => {
   await mockApplication(page);
-  await page.route(`**/api/tasks/${TASK_ID}/core**`, route => json(route, core()));
+  // Human review needs the integration projection for Accept. A Ready card can defer it.
+  const readyCard = { ...task(), state: '2-ready' };
+  await page.route('**/api/tasks', route => json(route, [readyCard]));
+  await page.route('**/api/v1/studio/board**', route => json(route, {
+    ...grouped(), humanReview: [], ready: [readyCard],
+  }));
+  await page.route(`**/api/tasks/${TASK_ID}/core**`, route => json(route, { ...core(), lane: '2-ready' }));
   await page.route(`**/api/tasks/${TASK_ID}/details/documents**`, route => {
     const name = new URL(route.request().url()).searchParams.get('name');
     return json(route, resource('documents', { name,
@@ -716,14 +704,14 @@ test('waits for the Git pane and keeps the task usable when Git times out', asyn
     await gotoApp(page, '/');
     await dismissDevErrorDialog(page);
     await clickCard(page);
-    await expect(page.getByTestId('task-pane-tab-changes')).toBeVisible();
+    await expect(page.getByTestId('task-pane-tab-code')).toBeVisible();
     expect(gitRequested).toBe(0);
     await openPane(page, 'changes');
     await expect.poll(() => gitRequested).toBe(1);
     await expect(page.getByTestId('studio-task')).toBeVisible();
     releaseGit();
     await expect(page.getByTestId('task-resource-status')).toContainText('Git information unavailable');
-    await expect(page.getByTestId('task-pane-tab-changes')).toBeVisible();
+    await expect(page.getByTestId('task-pane-tab-code')).toBeVisible();
     await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
   } finally {
     releaseGit();

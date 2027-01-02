@@ -10,6 +10,9 @@ public static class TeamMemberLeaseProtocol
     public const int SessionMaxOutputTokens = 2_500;
     public const int CardPlanningMaxInputTokens = 48_000;
     public const int CardPlanningMaxOutputTokens = 8_000;
+    // At most 12,000 UTF-16 units of skill text, separators and heading. The lease
+    // estimator allows three UTF-8 bytes per unit, two bytes per token and 20% margin.
+    public const int MaxSessionSkillInputTokens = 26_000;
 
     public static int EstimateInputTokens(string prompt)
     {
@@ -38,4 +41,16 @@ public sealed record TeamMemberHistoryOperation(string Operation, TeamMemberHist
 {
     public const string Id = "history.read";
     public const string RunnerPath = "/api/runner/team-members/history";
+}
+
+public sealed record TeamMemberToolUseQuery(string Kind, string? RunId = null, string? Fingerprint = null, string? FindingId = null);
+
+public sealed record TeamMemberLeaseToolUseRequest(string RunnerId, string WorkspaceId, string Key,
+    string ClaimToken, TeamMemberToolUseQuery Query);
+
+public sealed record TeamMemberToolUseOperation(string Operation, TeamMemberToolUseQuery Query)
+{
+    public const string Id = "tool-use.read";
+    public const string RunnerPath = "/api/runner/team-members/tool-use";
+    public const int MaxReads = 2;
 }

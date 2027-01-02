@@ -63,7 +63,7 @@ export class DossierItemReferenceHydratorService extends RenderedReferenceHydrat
     }
   }
 
-  private hydrate(roots: readonly Root[], index: DossierItemIndex): void {
+  private hydrate(roots: readonly Root[], index: DossierItemIndex, loadDecisions = true): void {
     const occurrences: Occurrence[] = [];
     const needs = new Set<string>();
     const decisions = this.references.loadedDecisions(index.projectName);
@@ -80,10 +80,10 @@ export class DossierItemReferenceHydratorService extends RenderedReferenceHydrat
       }
     }
     this.replaceText(occurrences);
-    if (!needs.size) return;
-    // Decision ids wait for their Dossier's decisions; the next pass links them.
+    // Link successful reads once. Leave failed reads for the next document scan.
+    if (!loadDecisions || !needs.size) return;
     forkJoin([...needs].map(id => this.references.decisions(index.projectName, id)))
-      .subscribe(() => this.hydrate(roots, index));
+      .subscribe(() => this.hydrate(roots, index, false));
   }
 
   private replaceText(occurrences: readonly Occurrence[]): void {

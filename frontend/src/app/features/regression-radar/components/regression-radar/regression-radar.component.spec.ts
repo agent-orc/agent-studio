@@ -24,9 +24,10 @@ const baseResult: RegressionRadarResult = {
   durationMs: 12,
 };
 
-async function renderWith(result: RegressionRadarResult) {
+async function renderWith(result: RegressionRadarResult, scope: 'task' | 'project' = 'task') {
   const taskService = {
     getRegressionRadar: () => of(result),
+    getProjectRegressionRadar: () => of(result),
   };
   await TestBed.configureTestingModule({
     imports: [RegressionRadarComponent],
@@ -40,9 +41,12 @@ async function renderWith(result: RegressionRadarResult) {
   }).compileComponents();
 
   const fixture = TestBed.createComponent(RegressionRadarComponent);
+  fixture.componentRef.setInput('scope', scope);
+  fixture.componentRef.setInput('projectName', 'Alpha');
   fixture.componentRef.setInput('jobId', 'job-1');
   fixture.detectChanges();
   await fixture.whenStable();
+  if (scope === 'project') fixture.componentInstance.toggleDetails();
   fixture.detectChanges();
   return fixture.nativeElement as HTMLElement;
 }
@@ -100,6 +104,27 @@ describe('RegressionRadarComponent empty states', () => {
 });
 
 describe('RegressionRadarComponent status indicators', () => {
+  it('renders long titles as text and falls back to the card ID for empty titles', async () => {
+    const title = '<b>Review & repair</b> ' + '🎯'.repeat(2000);
+    const group = {
+      state: 'completed', intendedCount: 0, atRiskCount: 1, driftCount: 0, totalSpecChanges: 1, entries: [],
+    };
+    const root = await renderWith({
+      ...baseResult,
+      overallStatus: 'AtRisk',
+      totalSpecChanges: 2,
+      atRiskCount: 2,
+      taskGroups: [
+        { ...group, jobId: 'AGT-1', jobTitle: title },
+        { ...group, jobId: 'AGT-2', jobTitle: '' },
+      ],
+    }, 'project');
+
+    const labels = Array.from(root.querySelectorAll('.radar__task-title'), el => el.textContent);
+    expect(labels).toContain(title);
+    expect(labels).toContain('AGT-2');
+  });
+
   it('maps spec categories to tones and falls back to neutral', () => {
     expect(['Intended', 'AtRisk', 'Drift', 'Other'].map(category => specCategoryDisplay(category)))
       .toEqual([

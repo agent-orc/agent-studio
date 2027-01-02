@@ -1,10 +1,52 @@
 # Model Routing Policy
 
-Version: 2026-12-01
+Version: 2026-12-01 (embedded registry). Coding selection uses Token Economy from 29 December 2026.
 
 Status: Canonical policy, initial hypothesis based on the 2026-07-23 historical benchmark
 
 Owner: Pipeline and CLI domains
+
+## Fresh coding starts (AGT-5661)
+
+Every project uses Token Economy's effort dial for automatic Codex and
+Claude coding launches. Studio uses the card's CLI. The local runner and
+remote claim both read the current card and prompt before quota admission.
+A fresh start after a wait reads them again. A retry of the same admitted
+claim replays its run specification.
+
+A hard pin or explicit card model wins first, followed by a queued model
+switch and then the captured route of a continued session. A stored automatic
+preview has the lowest priority. For a fresh automatic run Studio calls
+`EffortDial.Default.Pick` at position 50, or 25 in economy mode. Token Economy
+owns the models and reasoning levels. The following rows apply in order.
+
+| Card evidence | Dial work class | Conditions and escalation |
+|---|---|---|
+| A correctness signal raises the floor to Sol medium or higher | `hard` | `correctness-critical` |
+| Research or concept | `research` | Uses the card's provider |
+| Large chore, bug or feature | `feature-logic` | Take one selectable `Escalate` step |
+| Chore | `mechanical` | `code-change` unless limited to documentation or configuration |
+| Bug or feature | `feature-logic` | Use the selected rung |
+
+A chore marked `docs`, `documentation`, `docs-only`, `documentation-only`,
+`config-only` or `configuration-only`, or explicitly limited to those files
+in the title or brief, omits the code-change condition.
+Intake writes `estimatedSize` as `large` or `small`. An absent estimate counts
+as small. A bug's baseline hard floor still applies to its feature-logic pick.
+Studio checks the selected model and level against the registry's correctness
+floor for that provider and raises the route if needed. The selection service
+then applies provider preference, quota and host acceptance to that route.
+
+The selection ledger and the card's `model-qualification.jsonl` decision
+include the dial evidence and the selected route. The reason shown on the
+card includes the library version, work class, position, rung and admitted
+model and level. The [model selection API](../contracts/model-selection-api.md#automatic-card-routing)
+describes the receipt and how to release a pin.
+
+Other CLIs, including Copilot and Antigravity, use the existing registry policy.
+Review, grading, merge resolution and one-shot work retain their configured
+routes. The following historical defaults explain the registry used by
+those callers and by the fallback and correctness checks.
 
 ## Coding routes since 1 December 2026 (AGT-4659)
 
@@ -24,12 +66,9 @@ follows:
 | Correctness-critical (hard floor) | `sol-high` | GPT-6.2 Sol / high |
 
 Creation normalizes the submitted tag ids and keeps those registered for
-the destination project. Its policy recommendation uses the tags it saves.
-When they include the policy's `largeCardTag` (`size-large`), creation can
-recommend Sol high. Intake estimates size from the saved tags and writes
-`estimatedSize` (`small` or `large`) before recording the verdict.
-Run qualification reads that field and uses the task type's `largeCardTier`
-for a large estimate. Qualification treats a missing estimate as small.
+the destination project. Its preview uses the tags it saves.
+The registry's `largeCardTag` (`size-large`) supplies the preview's size estimate.
+The next launch reads the saved intake estimate.
 
 `astra-high` is listed in `pinOnlyTiers`. It stays in the tier ladder so an
 explicit owner pin on `gpt-6.2-astra` keeps working and still clears the
@@ -64,7 +103,8 @@ On a fresh coding selection, preference pins on `gpt-6-sol` or
 is applied to the effective route at qualification and admission, so stored
 card metadata and historical receipts retain the original pin. Hard pins
 retain the model and reasoning level they specify. A resumed session keeps
-its recorded route. Other superseded models remain available for deliberate
+its recorded route, subject to the temporary fallback rule below.
+Other superseded models remain available for deliberate
 selection and are outside this preference upgrade.
 
 `GET /api/cli/codex/models` reads fresh advertisements from coding and
@@ -287,7 +327,7 @@ instead of a fixed `primary`. Consumer keys include `coding`, `review-aspect`,
 | `GET /api/model-selection/policy/provider-preference` (`workspace.read`) | None. | `{ "preference": ..., "active": ..., "endReason": ..., "usedPercent": ... }`: the [provider preference](#provider-preference-agt-4746) or null, whether it applies now, why it ended, and the preferred provider's most used quota window. |
 | `PUT /api/model-selection/policy/provider-preference` (`workspace.operate`, operation `routing.provider-preference`) | `{ "provider": "claude", "until": "2026-12-08T12:00:00Z", "untilUsedPercent": 80, "keep": ["AGT-12"] }`. `provider` is `claude` or `codex`; at least one of `until` (in the future) and `untilUsedPercent` (1 to 100); at most 500 `keep` keys. | `{ "previous": ..., "state": ... }`; replaces any earlier preference and bumps the policy `revision`. `400 invalid-provider-preference` names the refused field. |
 | `DELETE /api/model-selection/policy/provider-preference` (same) | None. | `{ "ended": true\|false, "previous": ..., "state": ... }`. |
-| `PUT /api/tasks/{jobId}/route` (`project.cards.write`, operation `card.route`) | `{ "cliType": "claude", "model": "claude-opus-5-6", "thinkingLevel": "high", "pinMode": "hard" }`; `pinMode` defaults to `hard`. An operator API token holds the card's attention lease, as for a move. | `200 { "from": ..., "to": ... }` with `cliType`, `model`, `thinkingLevel` and `pinMode`: CLI, model, thinking level and pin in one fenced write, recorded as a `route_changed` timeline event with the previous and new values (AGT-4746). When the CLI differs from the provider of the card's last session, the next run starts fresh on the new route, also with pin mode `preference`; the claim and the continuation ledger carry the reason `route-provider-changed`. A route on the session's provider keeps the session (AGT-5633). `409 card-running` for a running card, `409 card-route-refused` when the routing fence is busy, `404` for a missing card. |
+| `PUT /api/tasks/{jobId}/route` (`project.cards.write`, operation `card.route`) | `{ "cliType": "claude", "model": "claude-opus-5-6", "thinkingLevel": "high", "pinMode": "hard" }`; `pinMode` defaults to `hard`. For [automatic routing](../contracts/model-selection-api.md#automatic-card-routing) send `{"cliType":"codex","pinMode":"auto"}` and omit both model and level. An operator API token holds the card's attention lease, as for a move. | `200 { "from": ..., "to": ... }` with `cliType`, `model`, `thinkingLevel` and `pinMode`: CLI, model, thinking level and pin in one fenced write, recorded as a `route_changed` timeline event with the previous and new values (AGT-4746). When the CLI differs from the provider of the card's last session, the next run starts fresh on the new route, also with pin mode `preference`; the claim and the continuation ledger carry the reason `route-provider-changed`. A route on the session's provider keeps the session (AGT-5633). `409 card-running` for a running card, `409 card-route-refused` when the routing fence is busy, `404` for a missing card. |
 | `PUT /api/tasks/{jobId}/model`, `/thinking-level`, `/cli-type` | Respectively `{ "model": ..., "thinkingLevel": "medium", "pinMode": "preference" }`, `{ "thinkingLevel": ..., "pinMode": "preference" }`, and `{ "cliType": ..., "pinMode": "preference", "useOwnSession": ... }`. `pinMode` may be omitted and then defaults to `preference`. | `200 OK` for a saved card pin, `404` when the card is absent; invalid pin modes return `400`. The CLI route also validates `cliType`. The model update also accepts optional `thinkingLevel` for a joint write. These pins affect later attempts. On a Ready card, these routes and `/route` clear a dispatch refusal that belongs to the model or provider the card leaves; a change of only the thinking level keeps it (AGT-5515). |
 
 The project Pipeline page reads `GET /api/model-selection/effective` for its
@@ -503,7 +543,7 @@ retired on 2026-09-11 and is retained as a historical identifier.
 The machine-readable registry is
 [`backend/Policies/model-routing-policy.v1.json`](../../../backend/Policies/model-routing-policy.v1.json).
 Its `version` must match this page. The registry owns tier ids, concrete Codex
-routes, task-type intake defaults, and correctness floors; appsettings must not
+routes, legacy provider defaults, and correctness floors; appsettings must not
 redefine them.
 
 The registry also lists canonical model ids permitted as explicit continuation
@@ -547,36 +587,9 @@ semantic fallback gets at least Sol/medium on the next fresh claim. Task text
 that names a critical boundary raises the route to Sol/high. The claim carries
 the selected CLI, model, thinking level, and reason to the runner.
 
-When a new task has no explicit model pin (`modelExplicit=false`), model
-qualification starts from this convention:
-
-| Task type | Intake score | Normal tier | Economy mode | Correctness floor | Economy floor |
-|---|---:|---|---|---|---|
-| Chore | 15 | Luna / medium | Luna / medium | None | None |
-| Feature | 51 | Sol / medium | Terra / medium | None | `sonnet-low` |
-| Bug | 51 | Sol / medium | Terra / medium | Terra / medium | None (the correctness floor already exceeds `sonnet-low`) |
-
-This is an intake fallback, not permission to ignore better task evidence.
-Security boundaries, distributed authority, credible data-loss paths, and
-subtle concurrent state machines promote to Sol/high. Public protocols,
-persistent-state migrations, and changes spanning three or more runtime
-subsystems promote to at least Sol/medium. These promotions become correctness
-floors and economy mode cannot lower them.
-
-Added 2026-09-13 (AGT-2808): economy mode's one-step downgrade can never drop
-feature (or any coding/concept/planning/research) work below `sonnet-low`
-(Sonnet 5.6, or `gpt-6.2-sol`, at `low`). Before this floor existed, the
-registry's per-vendor model id fallback for an unrecognized catalogue (e.g. a
-Claude CLI, since this registry's tiers are keyed to `gpt-5.6-*` ids) picked a
-model by position in the catalogue's ranked list; on a Claude catalogue this
-silently resolved to `claude-haiku-4-5`, the cheapest entry, with no
-guaranteed thinking level (AGT-2793, AGT-2807). Every tier now carries an
-explicit per-vendor route (`vendorOverrides` in the JSON) so a known vendor
-never falls through to the positional guess, and `Recommend()` is guaranteed
-to never return a null thinking level. Haiku-class models remain in use only
-on the separate pipeline-support/classification path
-(`ModelFamilyResolver`/`PipelineStepModelDefaults`), which never calls this
-registry.
+The [fresh coding rule](#fresh-coding-starts-agt-5661) applies to automatic
+Codex and Claude choices. The scoring table above remains available to CLIs
+outside the dial. Both paths use the registry's correctness signals.
 
 An explicit pin is also an execution constraint, not a preference. Before a
 local process starts, Studio checks a Claude pin against the model registry's
@@ -607,12 +620,14 @@ result below the 0.8 confidence threshold remains a proposal. See
 
 ### Create-card contract
 
-`TaskCrudEndpoints` uses the configured client route when supplied.
-Otherwise it fills missing model and level choices through
-`ModelRoutingPolicyRegistry.Recommend()`. The request keeps its separate
-`modelExplicit` and `thinkingLevelExplicit` flags, so qualification can
-recognize a caller's choices. Direct product-created cards materialize the
-standard Codex route when neither the caller nor the client supplies a route.
+For Codex and Claude, `POST /api/tasks` stores a preview from
+`ModelRoutingPolicyRegistry.RecommendCard` when the caller leaves the model
+and level open. The preview has `modelExplicit: false` and
+`thinkingLevelExplicit: false`. A submitted model is explicit by default.
+A caller can mark a materialized preview with `modelExplicit: false`.
+Older cards with a model and no provenance flag retain that model.
+The [automatic route write](../contracts/model-selection-api.md#automatic-card-routing)
+returns a card to fresh selection without rewriting other cards.
 
 ### Backfill contract
 
@@ -986,8 +1001,9 @@ explicit published pairs and unavailable-session switching.
 `QuotaAdmissionPlanner`, `CliQuotaFallbackService.Resolve`,
 `ModelRoutingPolicyRegistry.RouteMeetsFloor`/`ProviderRejectionFallback`,
 `MechanicalFreshRunRoutePolicy` and `QuotaAdmissionService` remain as thin
-adapters until MS-6. A hard pin waits with rule `pin`. As of AGT-4035, a healthy same-session
-continuation stays with its session and switches only when that provider cannot accept work.
+adapters until MS-6. A hard pin waits with rule `pin`. A healthy session normally
+continues on its captured route. The next coding round checks the card route
+again after a temporary fallback, as described below.
 
 `ModelSelectionService` (`IModelSelectionService`) collects the facts, asks
 the planner and writes route decisions, including primary selections, through
@@ -1119,8 +1135,21 @@ attempt after two minutes. Calls for short card versions reach the selection led
 not the circuit, neither as failures nor as successes. Host capacity/authentication marks remain authoritative
 for remote work. Running processes are never interrupted. A healthy same-session
 continuation keeps its provider/model/reasoning, ignores conservation preferences
-and projections, and can use the short-step reserve. It switches only when its
-provider cannot accept work. Provider-native session ids never cross providers.
+and projections, and can use the short-step reserve. If its provider cannot
+accept work, ordinary fallback rules apply. Provider-native session ids never
+cross providers.
+
+**Returning after a temporary fallback.** At the next coding round, including
+a review follow-up, Studio checks the card route when the captured run records
+a quota limit, capacity limit or provider refusal as the reason for the switch.
+The usual admission checks for a fresh launch apply. If the card route can
+launch, Studio starts a fresh session there. Run history shows the selected
+route and explains why the session started fresh. The claim and continuation
+ledger use `card-route-available`. If admission still blocks the route, Studio
+continues the substitute session under the usual continuation rules. A session
+already on the card route or a record without a known switch reason keeps
+ordinary continuation. Hard pins and explicit route edits take precedence.
+
 A hard pin waits and names the pin in its receipt.
 
 Set `TaskServer:ModelRouteAdmissionEnabled` to `true` on the standalone Task

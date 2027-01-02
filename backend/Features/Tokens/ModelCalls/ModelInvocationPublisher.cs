@@ -17,9 +17,11 @@ public sealed class ModelInvocationPublisher(
     private readonly ModelInvocationOutbox outbox = new(stateRoot ?? LocalStateRoot.Resolve(), "studio",
         message => logger.LogWarning("{ModelCallDiagnostic}", message));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
-    private readonly Lazy<IDataProtector> grants = new(() =>
+    private readonly Lazy<IDataProtector> grants = CreateGrants(stateRoot ?? LocalStateRoot.Resolve());
+
+    private static Lazy<IDataProtector> CreateGrants(string root) => new(() =>
     {
-        var directory = Path.Combine(stateRoot ?? LocalStateRoot.Resolve(), "model-call-grants");
+        var directory = Path.Combine(root, "model-call-grants");
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
         else Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return DataProtectionProvider.Create(new DirectoryInfo(directory))

@@ -91,6 +91,17 @@ export interface RunTimeCpu {
   p50QuotaPercent: number | null;
 }
 
+export interface RunTimeWorkerResources {
+  kind: 'coding' | 'review';
+  host: string;
+  totalRuns: number;
+  cpu: RunTimeCpu;
+  memoryRuns: number;
+  p50MemoryPeakBytes: number | null;
+  p90MemoryPeakBytes: number | null;
+  meanMemoryPeakBytes: number | null;
+}
+
 export interface RunTimeOutcomeCount {
   outcome: string;
   count: number;
@@ -145,6 +156,7 @@ export interface ProjectRunTimeResponse {
   loadBuckets: RunTimeLoadBucketRow[];
   loadPressure: RunTimeLoadPressureRow[];
   cpu: RunTimeCpu;
+  workerResources?: RunTimeWorkerResources[];
   review: RunTimeReviewSummary;
   integration: RunTimeIntegrationSummary;
   groups: RunTimeGroupRow[];
@@ -191,6 +203,8 @@ export interface RunTimeBreakdown {
   aspectUnionSeconds: number | null;
   preparationSeconds: number | null;
   cpuSeconds: number | null;
+  memoryPeakBytes?: number | null;
+  measurementMethod?: 'cgroup' | 'process-tree' | null;
   cpuQuotaPercent: number | null;
   aspects: RunTimeAspect[] | null;
   checks: RunTimeCheck[];

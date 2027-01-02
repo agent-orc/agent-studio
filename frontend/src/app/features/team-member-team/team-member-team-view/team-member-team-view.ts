@@ -404,14 +404,14 @@ export class TeamMemberTeamViewComponent {
   }
   verificationCompleted(): void { this.verification.set(null); this.error.set(''); this.controlError.set(''); }
   async decide(item: TeamMemberItem, outcome: 'accepted' | 'rejected' | 'deferred' | 'resolved' | 'changed', reason?: string): Promise<void> {
-    const before = this.items();
+    const workspace = this.workspaceId(); const before = this.items();
     this.items.set(before.map(row => row.id === item.id ? { ...row, state: outcome } : row));
     this.busy.set(item.id); this.error.set('');
     try {
-      await firstValueFrom(this.http.post(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/team-members/items/${encodeURIComponent(item.id)}/decision`, { outcome, reason: reason?.trim() || undefined }));
-      this.load();
+      await firstValueFrom(this.http.post(`/api/workspaces/${encodeURIComponent(workspace)}/team-members/items/${encodeURIComponent(item.id)}/decision`, { outcome, reason: reason?.trim() || undefined }));
+      if (workspace === this.workspaceId()) this.load();
     } catch {
-      this.items.set(before); this.error.set('The decision failed. The previous item state has been restored.');
+      if (workspace === this.workspaceId()) { this.items.set(before); this.error.set('The decision failed. The previous item state has been restored.'); }
     } finally { this.busy.set(''); }
   }
   /** The header's way to the renewal row of Manage, which continues paused rights. */

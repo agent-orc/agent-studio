@@ -289,6 +289,29 @@ public sealed class StudioVersionSetTests : IDisposable
     }
 
     [Fact]
+    public async Task Concurrent_settings_writes_keep_both_revisions_and_deduplicate_the_same_digest()
+    {
+        var first = Store(out _);
+        var second = Store(out _);
+        const string kind = StudioVersionKinds.TeamMember;
+        const string id = "prs_concurrent";
+        var numbers = await Task.WhenAll(
+            Task.Run(() => first.Revision(kind, id, "a", At, "first")),
+            Task.Run(() => second.Revision(kind, id, "b", At, "second")));
+
+        Assert.Equal([1, 2], numbers.Order());
+        Assert.Equal("first", first.KeptVersion(kind, id, numbers[0].ToString())!.Content);
+        Assert.Equal("second", second.KeptVersion(kind, id, numbers[1].ToString())!.Content);
+        Assert.Equal("2", first.CurrentVersion(kind, id));
+        Assert.Single(first.ChangeHistory(kind, id));
+        var repeated = await Task.WhenAll(
+            Task.Run(() => first.Revision(kind, id, "c", At, "third")),
+            Task.Run(() => second.Revision(kind, id, "c", At, "third")));
+        Assert.Equal([3, 3], repeated);
+        Assert.Equal(2, second.ChangeHistory(kind, id).Count);
+    }
+
+    [Fact]
     public void Database_settings_get_a_new_revision_only_when_they_change_and_keep_the_old_ones()
     {
         var store = Store(out _);

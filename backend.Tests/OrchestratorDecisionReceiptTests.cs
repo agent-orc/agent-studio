@@ -89,7 +89,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
 
     [Theory]
     [InlineData(SelectionRules.QuotaCap, 99, "ready")]
-    [InlineData(SelectionRules.Capacity, 25, "unavailable")]
+    [InlineData(SelectionRules.HostCapability, 25, "unavailable")]
     [InlineData(SelectionRules.Capacity, 25, "ready")]
     [InlineData(SelectionRules.OperatorSwitch, 25, "ready")]
     public async Task Decision_claim_persists_the_equivalent_and_uses_no_transport_alternate_after_it(

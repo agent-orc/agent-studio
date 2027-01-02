@@ -45,8 +45,8 @@ test.describe('desktop at 1440 px', () => {
     await open(page);
     const next = page.getByTestId('round-setup-next');
     await expect(next).toHaveText('Next run tomorrow, 07:00');
-    await expect(page.getByTestId('round-setup-tokens')).toContainText('68k of 200k tokens used today');
-    await expect(page.getByTestId('round-setup-tokens')).toContainText('132k left for another run');
+    await expect(page.getByTestId('round-setup-tokens')).toContainText('Weekly tokens left');
+    await expect(page.getByTestId('round-setup-tokens')).toContainText('122,000');
     await page.getByTestId('round-setup-start-08').click();
     await expect(next).toHaveText('Next run tomorrow, 08:00');
     await page.getByTestId('round-setup-days-all').click();
@@ -108,21 +108,22 @@ test.describe('desktop at 1440 px', () => {
 
     // The page follows the run until it is finished.
     backend.runs = [{ ...runOf('again', '2026-12-28T08:02:00Z', { only: 'quality-lead', by: 'Alex' }) }, ...backend.runs.slice(1)];
-    backend.settings.tokensUsedToday += 15_000;
+    backend.settings.memberBudgets[3].tokensLeft -= 15_000;
     await expect(page.getByTestId('round-setup-run-TMI-4')).toContainText('Again 09:13, 15k', { timeout: 15_000 });
-    await expect(page.getByTestId('round-setup-tokens')).toContainText('83k of 200k');
+    await expect(page.getByTestId('round-setup-tokens')).toContainText('87,000');
     expectListed(backend);
   });
 
   test('without enough tokens the Owner decides, and any other refusal stands next to the button', async ({ page }) => {
     const backend = await mockSetup(page);
-    backend.settings.tokensUsedToday = 195_000;
+    backend.settings.memberBudgets[1].tokensLeft = 5_000;
     await open(page);
     const again = page.getByTestId('round-setup-again-TMI-2');
     const dialog = page.getByTestId('round-setup-over');
     await again.click();
-    await expect(dialog).toContainText('Casey needs about 14k tokens to write again. 5k are left today.');
-    await store(page, 'over-limit-1440--light');
+    await expect(dialog).toContainText('Casey needs about 13,500 tokens to write again. 5,000 are left this week.');
+    await expect(dialog).toContainText('exceed the budget by 8,500 tokens.');
+    await store(page, 'confirm-1440--light');
     await page.getByTestId('round-setup-over-cancel').click();
     await expect(dialog).toHaveCount(0);
     expect(backend.writes).toHaveLength(1);
@@ -257,7 +258,9 @@ test('a person who is not the Owner gets the message, and nothing is read', asyn
     await expect(page.getByTestId('round-setup')).toHaveCount(0);
   }
   await page.waitForLoadState('networkidle');
-  expect(traffic.sent.filter(request => /\/projects|\/workspaces|\/operator\/|\/usage\//.test(request.path))).toEqual([]);
+  // The frame of every sub-app reads the review dates itself; the setup page reads nothing.
+  const sentByPage = traffic.sent.filter(({ method, path }) => !(method === 'GET' && path === '/api/operator/sub-apps/reviews'));
+  expect(sentByPage.filter(request => /\/projects|\/workspaces|\/operator\/|\/usage\//.test(request.path))).toEqual([]);
 });
 
 for (const theme of ['light', 'dark'] as const) {
@@ -272,6 +275,20 @@ for (const theme of ['light', 'dark'] as const) {
         await expectNoHorizontalOverflow(page, `${name} at ${width} px`, TABLE);
         if (width === 390) await expectTouchTargets(page, name);
         await captureWhole(page, `${name}-${width}--${theme}`);
+        if (name === 'shared') {
+          backend.settings.memberBudgets[1].tokensLeft = 5_000;
+          await page.getByTestId('round-setup-again-TMI-2').click();
+          const confirm = page.getByTestId('round-setup-over');
+          await expect(confirm).toContainText('8,500 tokens');
+          await expectNoHorizontalOverflow(page, 'Confirm the weekly exception', TABLE);
+          const errors = (await page.consoleMessages()).filter(message => message.type() === 'error');
+          // The expected 409 for this write opens the confirmation dialog.
+          expect(errors.filter(message => !message.text().includes('409') || !message.location().url.endsWith('/morning-round/runs'))).toEqual([]);
+          await store(page, `confirm-${width}--${theme}`);
+          await page.getByTestId('round-setup-over-cancel').click();
+          await expect(confirm).toHaveCount(0);
+          backend.settings.memberBudgets[1].tokensLeft = 122_000;
+        }
       }
       if (width === 390) {
         const table = page.locator(TABLE);

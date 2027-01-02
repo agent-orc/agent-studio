@@ -162,19 +162,19 @@ public sealed partial class TelemetryStore
             using var connection = Open(path, create: false);
             if (connection is null) return new(0, 0, 0, 0);
             _series.Remove(path);
-            var minuteCutoff = (now - _options.MetricMinuteRetention).ToUnixTimeSeconds();
-            var hourCutoff = (now - _options.MetricHourRetention).ToUnixTimeSeconds();
+            var minuteCutoff = TelemetryAdmissionPolicy.UnixNanos(now - _options.MetricMinuteRetention);
+            var hourCutoff = TelemetryAdmissionPolicy.UnixNanos(now - _options.MetricHourRetention);
             var logCutoff = TelemetryAdmissionPolicy.UnixNanos(now - _options.LogRetention);
             int minutes, hours, series, logs;
             using (var transaction = connection.BeginTransaction())
             {
-                minutes = Execute(connection, transaction, "DELETE FROM metric_minute WHERE bucket < $cutoff", ("$cutoff", minuteCutoff));
-                hours = Execute(connection, transaction, "DELETE FROM metric_hour WHERE bucket < $cutoff", ("$cutoff", hourCutoff));
+                minutes = DeleteExpiredBuckets(connection, transaction, "metric_minute", minuteCutoff);
+                hours = DeleteExpiredBuckets(connection, transaction, "metric_hour", hourCutoff);
                 series = Execute(connection, transaction, """
                     DELETE FROM series WHERE last_seen < $cutoff
                       AND NOT EXISTS (SELECT 1 FROM metric_hour WHERE series_id = series.id)
                       AND NOT EXISTS (SELECT 1 FROM metric_minute WHERE series_id = series.id)
-                    """, ("$cutoff", hourCutoff * MetricBucketPolicy.NanosPerSecond));
+                    """, ("$cutoff", hourCutoff));
                 var freed = Scalar(connection, transaction, "SELECT COALESCE(SUM(bytes), 0) FROM logs WHERE time < $cutoff", ("$cutoff", logCutoff));
                 logs = Execute(connection, transaction, "DELETE FROM logs WHERE time < $cutoff", ("$cutoff", logCutoff));
                 Execute(connection, transaction, "DELETE FROM spans WHERE start_time < $cutoff", ("$cutoff", logCutoff));
@@ -256,8 +256,8 @@ public sealed partial class TelemetryStore
     {
         if (metrics.Count == 0) return (0, 0);
         var cache = SeriesFor(path, connection, transaction);
-        var minuteCutoff = (now - _options.MetricMinuteRetention).ToUnixTimeSeconds();
-        var hourCutoff = (now - _options.MetricHourRetention).ToUnixTimeSeconds();
+        var minuteCutoff = TelemetryAdmissionPolicy.UnixNanos(now - _options.MetricMinuteRetention);
+        var hourCutoff = TelemetryAdmissionPolicy.UnixNanos(now - _options.MetricHourRetention);
         using var insertSeries = Command(connection, transaction, """
             INSERT INTO series (name, attributes, unit, kind, temporality, last_seen)
             VALUES ($name, $attributes, $unit, $kind, $temporality, $seen) RETURNING id
@@ -293,9 +293,9 @@ public sealed partial class TelemetryStore
             stored++;
             if (contribution is not { } value) continue;
             var minuteBucket = MetricBucketPolicy.BucketStart(sample.TimeUnixNano, MetricResolution.Minute);
-            if (minuteBucket >= minuteCutoff) Upsert(minute, entry.Id, minuteBucket, value);
+            if (sample.TimeUnixNano >= minuteCutoff) Upsert(minute, entry.Id, minuteBucket, value);
             var hourBucket = MetricBucketPolicy.BucketStart(sample.TimeUnixNano, MetricResolution.Hour);
-            if (hourBucket >= hourCutoff) Upsert(hour, entry.Id, hourBucket, value);
+            if (sample.TimeUnixNano >= hourCutoff) Upsert(hour, entry.Id, hourBucket, value);
         }
         using var updateSeries = Command(connection, transaction, """
             UPDATE series SET last_seen = MAX(last_seen, $seen), cum_start = $start, cum_count = $count, cum_sum = $sum, cum_time = $time
@@ -415,6 +415,12 @@ public sealed partial class TelemetryStore
         _series[path] = cache;
         return cache;
     }
+
+    // Use the bucket index to narrow the sweep. Only the last observation can
+    // tell us whether the bucket straddling the cutoff still holds live data.
+    private static int DeleteExpiredBuckets(SqliteConnection connection, SqliteTransaction transaction, string table, long cutoffNanos)
+        => Execute(connection, transaction, $"DELETE FROM {table} WHERE bucket <= $second AND last_time < $cutoff",
+            ("$second", cutoffNanos / MetricBucketPolicy.NanosPerSecond), ("$cutoff", cutoffNanos));
 
     private static SqliteCommand UpsertBucket(SqliteConnection connection, SqliteTransaction transaction, string table)
         => Command(connection, transaction, $"""

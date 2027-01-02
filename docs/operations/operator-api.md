@@ -309,6 +309,77 @@ control-plane audit log; without that entry the change is taken back. Saving the
 value in force again writes nothing. The limit inside each host is separate, see
 [Subscription process admission](../system/cli/supported-clis.md#subscription-process-admission).
 
+## Codex runs per sign-in
+
+In Studio, open Workspace settings, then Quota and Guardrails. The setting
+follows Shared Claude limit. The question mark opens a walkthrough and a
+local guide at `#/workspace/settings/codex-runs`. The guide can simulate
+other limits and slot counts without writing them. The setting previews
+the number of cards before Save. Recommended clears both the global limit
+and every host override.
+
+For each host, multiply valid sign-ins by its chosen limit and take the
+lower of that product and coding slots. If the quota response lacks slots,
+Studio looks up the coding runner by host ID in the execution host registry.
+Hosts with missing counts appear separately from the total. The guide
+estimates weekly usage per hour by dividing the weekly rate from
+`GET /api/cli/quota/history?cli=codex` by occupied Codex places, including
+reviews, and multiplying by simulated cards. Hours left equal the unused
+percentage divided by this hourly estimate. Both estimates need complete
+host counts, a running card, a positive rate and the current weekly share.
+
+`/api/cli/quota/codex-runs-per-sign-in` (AGT-5789) holds how many heavy Codex
+runs may share one sign-in: one optional value for all hosts, and optional
+overrides for named hosts (keyed by the hostname their runners report). A
+missing choice at either scope means "no choice" there: the host keeps its
+own `RUNNER_CODEX_RUNS_PER_SIGN_IN` or the recommendation of 3. The server
+updates this setting before any runner does; a runner adopts a changed value
+from its next poll without a restart, see
+[Subscription process admission](../system/cli/supported-clis.md#subscription-process-admission).
+
+| Route | Right | Body |
+|---|---|---|
+| `GET` | `workspace.read` | None |
+| `PUT` | `workspace.settings.write`, as for `PUT /api/cli/quota/caps` | `{ "limit": 4, "hosts": { "forge-7": 2 }, "version": 1 }` |
+
+Both answer with:
+
+| Field | Content |
+|---|---|
+| `limit` | The value for all hosts without their own override. `null` means no choice. |
+| `recommended`, `minLimit`, `maxLimit` | 3, 1 and 6. |
+| `canChange` | Whether the caller may use `PUT`. |
+| `version` | The stored revision; a `PUT` must name the version it read. |
+| `hosts` | One entry per host with a coding registration, a current Codex report or a stored override: `hostname`, `displayName`, `override`, `limitInForce`, `source` (`host`, `all`, `host-variable` or `recommended`), `validSignIns`, `placesInUse`, `hostSlotsInForce`, `runsAtMost`, and `state` (`applied`, `pending`, `not-updated` or `offline`). |
+
+A coding runner that registers without `codex-runs-per-sign-in` shows
+`not-updated`. It keeps its existing claim behavior. An updated runner shows
+`pending` until its reported limit matches the choice in force.
+`hostSlotsInForce` uses the runner's effective slot limit or, without that
+reading, its registered coding limit. `runsAtMost` is the smaller of this
+slot count and `validSignIns` times `limitInForce`. A host with no valid
+sign-ins has a ceiling of zero. Without a current Codex report the host shows
+`offline` and all four usage and capacity fields are `null`.
+
+`PUT` accepts a whole number from 1 to 6 or an explicit `null` for `limit` and
+for each named host in `hosts`. The body must include `limit`, `hosts` and
+`version`. A host omitted from the replacement map loses its override.
+An empty map or an explicit `null` for `hosts` clears all overrides.
+Each named host must have a coding registration, a current Codex report or a
+stored override. Callers can set an override before the first report or
+keep, change or clear an offline host's override. An unknown
+host, an out-of-range or non-integer value, or an incomplete body returns
+400 with `error` and leaves the stored value as it is. A stale
+`version` answers 409 and changes nothing. A caller without the right gets
+403. Saving the same values again writes nothing; otherwise each change
+writes one `codex-runs-per-sign-in-set` entry with the actor, `previous` and
+the new values to the control-plane audit log, and a change without that
+entry is taken back. Lowering the limit ends no run: a host's reservation
+always counts all six physical places, so a new start only waits until usage
+there drops below the new limit. The host's `placesInUse` counts all reported
+runs on valid sign-ins, including runs above a lowered limit. For example,
+five runs under a new limit of three still count as five.
+
 ## Now
 
 `GET /api/operator/now` (AGT-5398) answers the page Operations of the
@@ -646,6 +717,39 @@ It joins the decisions of the attention list, the open Dossier questions and,
 for the Owner, the open team decisions and the open decision requests of team
 members. Notices are not part of it.
 
+#### Sub-app experiments
+
+On or after the review day (UTC), the Owner sees one item in `questions`
+for each experiment. Its `subjectKind` is `sub-app`, its `subjectKey` is the app
+id and its `occurrenceId` is `sub-app-review|<id>|<yyyy-mm-dd>`. An unanswered
+question stays open. Studio sends no reminder. The page stays available.
+
+Read the options with `POST /api/operator/attention/detail` using these three
+fields, `project: null` and `view: "brief"`. Send the same `occurrenceId` and
+the selected option id as `choice` to `POST /api/operator/attention/sub-app-review`.
+An optional `comment` takes up to 4000 characters. The answer requires the
+Owner and `workspace.administer`. Success returns `choice`, `reviewOn` and `card`.
+
+| Choice | Effect |
+| --- | --- |
+| `extend` | `reviewOn` is the previous review day plus 28 days. `card` is null. A new question appears when the date arrives. |
+| `adopt` | `card` is the id of a Backlog card to set the state to `adopted` and clear the date. `reviewOn` is null. |
+| `remove` | `card` is the id of a Backlog card to remove the page, its entry and its documentation. `reviewOn` is null. |
+
+Both card choices use the Studio instance's source project and require
+`project.cards.write` there. An unavailable source returns 422. Invalid options
+and oversized comments return 400. A closed or early occurrence and conflicting
+answers return 409. Refresh the list after a conflict. After an interrupted card
+write, repeat the reserved option to finish the same card. The record in
+`<TaskRepository>/.metadata/decision-records.sqlite` keeps the choice, comment,
+actor, timestamp, next date and card identity across restarts.
+
+`GET /api/operator/sub-apps/reviews` requires `project.read` and returns an
+object keyed by experiment id. Each value is the effective ISO day
+(`YYYY-MM-DD`) or null after a final answer. Adopted pages are absent.
+
+#### Brief response
+
 ```json
 {
   "counts": { "questions": 6, "accept": 61, "stuck": 14 },
@@ -975,6 +1079,7 @@ The attention list and its counts use their existing path.
 | --- | --- |
 | `card` | Use the attention item's `id`, `cardKey` and `project`. A settled native decision can also be read with its last open occurrence ID. |
 | `attention` | Use the attention item's `id` for both keys. Omit `project` for an installation-wide notice. |
+| `sub-app` | Use the app id and the dated occurrence from the brief list. Omit `project`. Only the Owner can read a due review. |
 | `dossier` | Use the Workbench ID as `subjectKey` and `dossier\|<workbench-id>\|` as the occurrence ID. A single open point is selected automatically. For several points, use a returned `decisionPoints` entry's `occurrenceId` and supply its `id` as `decisionId`. A caller with the point ID can use `dossier\|<workbench-id>\|<decision-id>` directly. |
 
 The first response includes a `revision`. Supply it on a later read to

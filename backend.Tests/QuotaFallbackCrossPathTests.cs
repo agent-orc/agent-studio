@@ -502,6 +502,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
                 .CurrentInstanceId(RunnerId)), CancellationToken.None);
 
         Assert.Equal(RClaimStatus.Empty, claim.Status);
+        Assert.Contains("unavailable", claim.Message, StringComparison.OrdinalIgnoreCase);
         var rejection = RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, taskKey));
         Assert.Equal(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), rejection?.Capability);
     }
@@ -529,9 +530,19 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
             observedAt: clock.GetUtcNow().UtcDateTime);
         await AssignRemoteAsync(http);
         await AddRepositoryUrlAsync(http, "https://github.com/example/quota-evidence.git");
-        clock.Advance(Contract.ModelAcceptanceAdmissionPolicy.UnknownGrace);
         var registry = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
         var instance = registry.CurrentInstanceId(RunnerId);
+        if (!advertiseModel)
+        {
+            var pending = await client.ClaimAsync(new RClaim(
+                RunnerId, ProjectName, "host", 1, "remote-runner",
+                IdempotencyKey: "pending-model", CapabilityInstanceId: instance), CancellationToken.None);
+            Assert.Equal(RClaimStatus.Empty, pending.Status);
+            Assert.Contains("still checking its sign-ins and model access", pending.Message);
+            Assert.Contains(ModelIds.Gpt62Sol, pending.Message);
+        }
+
+        clock.Advance(Contract.ModelAcceptanceAdmissionPolicy.UnknownGrace);
         Assert.Equal(advertiseModel ? Contract.ModelAcceptanceAdmission.Accepted : Contract.ModelAcceptanceAdmission.Refused,
             registry.ModelAdmission(RunnerId, instance, CliTypes.Codex, ModelIds.Gpt62Sol));
 
@@ -575,6 +586,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
             Assert.Equal("host-capability-missing", rejection.Code);
             Assert.Equal(key, rejection.Capability);
             Assert.Contains("10 minutes", rejection.Reason);
+            Assert.Equal(rejection.Reason, claim.Message);
             Assert.Equal(PickupHoldMechanisms.HostCapabilityMissing, held.Hold.Mechanism);
         }
     }
@@ -1035,6 +1047,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
             .WithWebHostBuilder(b =>
             {
                 b.UseEnvironment("Test");
+                b.WithoutAutomaticCheckout();
                 if (services is not null) b.ConfigureTestServices(services);
                 b.ConfigureAppConfiguration((_, cfg) =>
                 {

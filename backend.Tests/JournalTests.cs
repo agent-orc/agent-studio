@@ -637,7 +637,7 @@ public sealed class JournalTests : IDisposable
     }
 
     private WebApplicationFactory<Program> Factory(string[] projects, bool networked = false, string source = "none")
-        => new TestHostFactory().WithWebHostBuilder(builder =>
+        => new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(

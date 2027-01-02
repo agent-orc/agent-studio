@@ -128,6 +128,11 @@ async function stubRouteData(page: Page): Promise<void> {
       id: 'WS-ROUTE', displayName: 'Route workspace', sortOrder: 0, isDefault: true,
       projects: [PROJECT_RECORD],
     }]);
+    if (url.pathname === '/api/deploy/run-hosts') return json([]);
+    if (url.pathname.endsWith('/milestones')) return json({
+      milestones: [], days: [],
+      summary: { unreadCount: 0, openCourseCorrections: [], teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] },
+    });
     if (url.pathname === '/api/v1/projects') return json([PROJECT_RECORD]);
     if (url.pathname === '/api/workspaces/WS-ROUTE/quota/admission') return json({
       workspaceId: 'WS-ROUTE',
@@ -213,6 +218,7 @@ async function stubRouteData(page: Page): Promise<void> {
     if (url.pathname === '/api/runner/queue-starvation') return json({ active: false, items: [] });
     const coreTaskId = /^\/api\/tasks\/([^/]+)\/core$/.exec(url.pathname)?.[1];
     if (coreTaskId === TASK_REFERENCE || coreTaskId === TASK_ID) return json(TASK_CORE);
+    if (url.pathname.endsWith('/details/skills')) return json({ state: 'ready', data: { receipts: [], unreadable: [] } });
     const detailResource = /^\/api\/tasks\/([^/]+)\/details\/([^/]+)$/.exec(url.pathname);
     if (detailResource && [TASK_REFERENCE, TASK_ID].includes(detailResource[1])) {
       const resource = detailResource[2];
@@ -235,6 +241,8 @@ async function stubRouteData(page: Page): Promise<void> {
       return json(TASK_DETAIL);
     }
     if (url.pathname === '/api/tasks') return json([]);
+    if (url.pathname === '/api/operator/coding-capacity') return json({ projects: [] });
+    if (url.pathname === '/api/product-state') return json({ paths: [], documents: [], cards: [], availability: 'complete' });
     if (url.pathname.endsWith('/wiki/tree')) {
       return json({
         projectName: PROJECT,
@@ -440,7 +448,7 @@ test.describe('Studio route restoration', () => {
 
   for (const legacy of [
     { path: '/epics', canonical: '/workbenches', tab: 'workbenches:__all__' },
-    { path: `/projects/${PROJECT_SLUG}/epics`, canonical: `/projects/${PROJECT_SLUG}/workbenches`, tab: `workbenches:${PROJECT}` },
+    { path: `/projects/${PROJECT_SLUG}/epics`, canonical: `/projects/${PROJECT_ID}/workbenches`, tab: `workbenches:${PROJECT}` },
   ]) {
     test(`retired overview ${legacy.path} restores the Dossiers view and canonical URL`, async ({ page }, testInfo) => {
       await page.goto(`/#${legacy.path}`, { waitUntil: 'commit' });
@@ -460,23 +468,22 @@ test.describe('Studio route restoration', () => {
     // is rewritten to that pane's path.
     await page.goto(`/#/tasks/${TASK_REFERENCE}?view=evidence%3Aprotocol`, { waitUntil: 'commit' });
 
-    await expect(page.getByTestId('task-pane-tab-review')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('task-pane-tab-team')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('prompt-tab-evidence')).toHaveAttribute('aria-selected', 'true');
-    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291/review');
+    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291/team');
     await expect(page.getByTestId('error-dialog')).toHaveCount(0);
 
     await page.screenshot({ path: evidencePath(testInfo, 'route-restoration-task-tabs.png') });
     await openPaneTab(page, 'timeline');
-    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291/runs');
+    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291/activity');
     await page.reload({ waitUntil: 'commit' });
-    await expect(page.getByTestId('task-pane-tab-runs')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('inspector-tab-activity')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('task-pane-tab-activity')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('activity-chat-compose')).toBeVisible();
     await expect(page.getByTestId('error-dialog')).toHaveCount(0);
   });
 
   test('Task detail opens a linked document reference', async ({ page }, testInfo) => {
-    await page.goto(`/#/tasks/${TASK_REFERENCE}`, { waitUntil: 'commit' });
-
+    await page.goto(`/#/tasks/${TASK_REFERENCE}/related`, { waitUntil: 'commit' });
     const reference = page.getByTestId(`reference-chip-${WORKBENCH_KEY}`);
     await expect(reference).toBeVisible({ timeout: 30_000 });
     await expect(reference).toContainText(WORKBENCH_KEY);

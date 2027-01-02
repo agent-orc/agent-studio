@@ -263,6 +263,54 @@ The brief check reads only the existing summary and brief.
 `shortVersion`. `studio-op short-version KEY` reads it and
 `studio-op short-version KEY "…"` replaces it.
 
+#### Short brief
+
+The Brief tab opens with a short form of the agent brief (AGT-5865). It sits in
+`short-brief.json` in the card folder. `task.json` and `project.yml` have no field
+for it, so an older server or runner ignores the file. A missing or unreadable
+file means there is no short brief, and Brief shows the full text.
+
+| Field | Meaning |
+| --- | --- |
+| `goal` | The result for people, one or two sentences |
+| `built` | One to six lines |
+| `accepted` | One line for each acceptance condition of the brief, in its order |
+| `leftOut[]` | `line`, and `key` with the card that does it or `null` |
+| `briefHash` | SHA-256 of the brief it describes, without rounds the platform appended |
+| `language` | Reader language it was written in |
+| `source` | `brief` when the lines come from the brief, `model` when a model wrote them |
+| `writtenAt` | UTC time |
+
+Every line and every sentence of the goal has at most 90 characters and names no
+file, class or route. Conditions are the first-level list entries and table rows
+under Acceptance, or its paragraphs when it has neither. A `key` must be named in
+the brief and belong to a card Studio knows.
+
+`CardShortVersionWorker` writes it with the calls, model route, rounds and pauses
+of the short version, one card after another. When the reader language is English
+and the brief has the sections Goal, Do, Not in this card and Acceptance whose
+lines already meet every rule, it takes the lines from the brief without a model.
+Otherwise the prompt `card-short-brief.md` writes the whole short brief. An answer
+that breaks a rule is refused, counts as a failed call and leaves the stored file
+as it was. The next call names the reason. After three refused answers the worker
+leaves this brief alone until the brief changes or the server restarts.
+
+Open cards get a short brief in the rounds, also after a change of the brief or
+of the reader language. A finished card gets one when a person opens its Brief
+tab and none describes the present brief. There is no run over finished cards.
+
+- `GET /api/tasks/{jobId}/short-brief?project=...` (or `watchPath=...`) returns
+  `brief` (the fields above or `null`), `changed` (the stored one describes an
+  earlier brief), `waiting` (a requested one is being written), `canRequest` (a
+  finished card without one, on a host that runs the worker) and `gaveUp`.
+- `POST` on the same address asks for the short brief of a finished card and
+  returns the same fields. It needs the right to read the project. Repeating it is
+  safe: one card has one waiting request, so several open pages share one call.
+  For a card with `canRequest: false` it changes nothing. Requests live in memory.
+
+Both return HTTP 404 for an unknown card. Deleting the file is safe: an open card
+gets a new one in the next round.
+
 ### Brief check
 
 A card that enters `2-ready` waits for its brief check before pickup (AGT-4727).
@@ -551,7 +599,10 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   linked from that HTML. See the
   [Research task delivery convention](../../operations/research-deliverables/index.html).
 - `concept` is document-first. It uses an isolated worktree but may change only
-  one `docs/<slug>/` dossier. The repository dossier is canonical; a copy under
+  one `docs/<slug>/` dossier and add table rows to `docs/start/README.md`
+  with a single link in the first cell and plain text in the second, such as
+  `| [Dossier](../<slug>/index.html) | Topic |`.
+  The repository dossier is canonical; a copy under
   task `results/` is optional. `workbench.json` names the source card in
   `sourceTaskKeys` and remains `status=decision-pending` until sight review.
   The published document, not `status.md`, is the promotion source.
@@ -1629,6 +1680,10 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   historical entry from integration completeness while preserving its audit
   chain. If this attribution write fails, the integration merge is rolled back
   before any push is released.
+  `supersededBySha` alone names the integration of the same delivery: the
+  reviewed result stays the current delivery, and it is integrated when the
+  replacement is on the integration branch. A resolved `supersededByAttempt`
+  names a later delivery, and then the earlier result proves nothing.
 - Startup runs the one-time `superseded-commits-v1` healing sweep over delivered
   and archived cards. It marks only a missing runner salvage fence with a later
   integrated commit from a proven different generation, at least 90 percent
@@ -1706,7 +1761,12 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   the delivery integrated. An explicit operator override remains accepted for
   its recorded delivery; advancing the target branch does not reopen it.
   The reconciler blocks the entire Delivered reopen batch and logs one warning
-  summary when more than 20 cards would leave Delivered in a pass. Archive checks
+  summary when more than 20 cards would leave Delivered in a pass. Human Review
+  has a matching limit for cards whose records say that the same delivery was
+  integrated: when more than three of them would return to Auto Review as
+  `delivery-verdict-stale` in one pass, none of them moves and one
+  `delivery-chain-stale-verdict-return-limit` warning names the count and the
+  card keys. Cards without such a record return as before. Archive checks
   the same integration truth centrally for
   single moves, drag, batch moves, and management sweeps. An owner can override
   one card through the move API with a written reason; the audit and timeline

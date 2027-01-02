@@ -89,27 +89,27 @@ AGT-5020 built the Increment 3 Work views from existing APIs only: the board fee
 
 ## Task detail
 
-AGT-5083 implements the desktop Clarity Flow in `prototype-inc3/task-detail-pro.js`. The task header names the view.
+The fixed two-row header gives operators a way back to Taskboard, a lane pager with a card chooser, a key and linked state, triage and run controls, Reading mode, More actions and Chat. Click the title to rename it. On phones the key and state follow the title and the tab row scrolls horizontally. A health incident shows just its header and record.
 
-- **Header** (`app-task-header`): the way back to the Taskboard, the lane pager and the paging lane, then the run state, the host, the acceptance refusal, the lane's primary action (Accept, Run now, Stop run, …), Run or Stop when the primary is not already that action, and the menu; below them the key, the title (click to rename), the project, the mode and the telemetry chips (model and thinking level, attempt and duration, review round, tokens and cost, created).
-- **Notices** keep their order between the header and the deck: archive, live status, parked blocker, decision card, escalation and the other banners of the header guide.
-- **Deck** (`app-command-deck`, closed by default): project, agent (CLI, model, thinking level), pin mode, worktree and branch; its bar keeps the full CLI log and Open in VS Code one click away.
-- **Summary tiles**: Now (run outcome), Pipeline progress, Proof and code, Cost and relations. Each tile jumps to the section that holds its facts. The pipeline tile previews the first five numbered steps and reports the recorded total and elapsed time.
-- **Desktop sections** share one scroll. Brief, Review, Changes and Result form the reading column. Live protocol and steer, Pipeline and cost, and Version pins and dependencies form the operations column. Sections stack as the available editor width narrows. The feed scrolls inside its section, with the composer below the transcript.
+The underlined tabs share one labelled scroll region. Panels use the full available width with a 16 px gap. Tables scroll within their panel. Known file, test, picture and review counts follow the corresponding labels. Concept cards add Concept after Brief.
 
-| Section | Route | Holds | Previous tab or inspector |
-| --- | --- | --- | --- |
-| Brief | `#/tasks/<key>/brief` | Overview (title block, summary, status, delivery and review panels), Prompt (the prompt, enrichment report, refinements), Docs (all documents, prompt.md editing, attachments, title history, extensions) | Overview, Docs, Task inspector |
-| Concept | `#/tasks/<key>/concept` | The concept review of a concept card (AGT-5018) | Concept |
-| Runs | `#/tasks/<key>/runs` | Pipeline (steps, run switcher, token usage, agent work, runs, regression radar) and Timeline, with Activity (transcript, steer and continue) beside them | Overview pipeline, Timeline, Activity inspector |
-| Review | `#/tasks/<key>/review` | Evidence (quality, screenshots, test evidence, review findings with acknowledge and follow-up) and Code Review | Evidence, Code Review |
-| Changes | `#/tasks/<key>/changes` | Commits, diffs, file tree, previews, commit actions | Git pane |
-| Relations | `#/tasks/<key>/relations` | Recorded instruction versions, dependencies, references, follow-ups, blocking cards, release gate, wiki pages | Overview References |
-| Result | `#/tasks/<key>/result` | The run's result, its outcome and previous results | Result inspector |
+| Tab | Existing content |
+| --- | --- |
+| Overview | Notices in priority order, outcome, summary tiles, operator decision and full result |
+| Brief | Short: goal, what gets built, when it is accepted, what is left out. Full: the brief by section, later orders, documents, attachments, rename history and prompt record. The head shows the brief check |
+| Concept | Concept review |
+| Code | Git commits, file tree, diffs, previews and commit actions |
+| Tests | Test evidence and quality |
+| Delivery | Integration, release gate, environments, preview, batch and quick change |
+| Pictures | Screenshot strip and picture pairs |
+| Team | Review findings, acknowledgement, follow-up and code review |
+| Activity | Live protocol, steer, pipeline, runs and timeline |
+| Cost | Usage by run, step, model and thinking level |
+| Related | Project and model settings, pins, worktree, branch, dependencies, references, skills and wiki links |
 
-`#/tasks/<key>` opens the desktop page at the header. The existing section paths focus the matching region as the page renders. A concept card includes Concept review and omits the Git section. The navigation parser maps old `?view=<tab>:<inspector>` links onto the corresponding section and local tab and rewrites them to the section path.
+### Task addresses
 
-Below 600 px, the lane selects the initial pane. The existing phone tab row offers the other panes through its inline controls and More menu. Each pane grows with its content so the detail can scroll as a page.
+`#/tasks/<key>` opens Overview. A tab writes its lower-case name to `#/tasks/<key>/<tab>` using history replacement. The lane pager retains the current tab if available. A new board selection starts on Overview. A missing Concept tab falls back to Overview. Both legacy path segments and `?view=` values resolve through the same parser. The aliases are `runs` to Activity, `review` to Team, `changes` to Code, `relations` to Related and `result` to Overview. Local selections such as Timeline and Code Review continue to resolve inside their parent tab.
 
 The pins panel reads the included, versioned rules in the recorded prompt-enrichment report. The catalogue tracks instruction revisions separately. The task page has no sync action until a task-scoped drift and update API exists.
 
@@ -139,7 +139,7 @@ AGT-5026 built the Increment 2 update view (`prototype-inc2/evolution-story.js`,
 
 AGT-5028 built the token, cost and decision hover inspector of the Increment 2 update (`prototype-inc2/hover-telemetry.js`) as one shared popover in `frontend/src/app/features/hover-inspector/`. `appHoverInspector` attaches it to any chip; pointing at the chip or focusing it opens the popover, leaving it, Escape (focus returns to the chip), an outside click or scrolling the chip away closes it. It is portaled into the body overlay root and placed by `OverlayPortalService`, which keeps it inside the viewport; one is open at a time. Its data loads on first open and stays cached for the page.
 
-- Where: the token chip of a Taskboard card, the usage chip in the task detail header, the usage of each run in the Runs pane, and the decision record keys (`DEC-<scope>-<number>`) named in a card's summary or brief, listed under the title block of the Brief pane.
+- Where: the token chip of a Taskboard card, the usage chip in the task detail header, the usage of each run in Cost, and the decision record keys (`DEC-<scope>-<number>`) named in a card's summary or brief, listed under the title block of the Brief pane.
 - Card content, from `GET /api/projects/{project}/token-usage/analysis/cards/{jobId}`: total tokens and cost, tokens by kind (input, cache read, cache write, output, and thinking when the provider reports it as part of output), cache share (cache reads over all prompt tokens), calls and the summed duration of timed calls, one row per model with the usage kinds it ran, its tokens, cost and share, and the difference to the median of finished cards of the same project and type with usage in the last 30 days (`GET /api/workspace/tokens/analysis`, at least three cards). A card the analysis has no record of falls back to its own call rollup.
 - Run content, from the run's own `tokenSummary` on the runs route: tokens by kind, cache share, calls, run duration and one row per model with the run's trigger as its role.
 - Decision content, from `GET /api/decision-records/{id}` and `/cost`: question, status, chosen and rejected options, reason, decider and mode (the team decision right, else the decider kind), second opinion, cost of making the decision, decider models, version pins and impact (cards held and for how long, follow-up runs, review outcomes and linked bugs after the decision).

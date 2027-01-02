@@ -184,7 +184,7 @@ public static class TeamMemberGroundsPolicy
     {
         var trimmed = activation.Settings.Scope?.ExcludedSources ?? [];
         return sources.Where(source => (source.Area is null
-            ? source.Kind is "typed-fact" or "prior-outcome"
+            ? source.Kind is "typed-fact" or "prior-outcome" or TeamMemberToolUseDigest.Source
             : activation.Scope.Areas.Contains(source.Area, StringComparer.Ordinal) &&
               activation.Descriptor.Scope.Areas.Contains(source.Area, StringComparer.Ordinal))
             && (!Trimmable(SourceKind(source)) || !trimmed.Contains(SourceKind(source), StringComparer.Ordinal))).ToArray();

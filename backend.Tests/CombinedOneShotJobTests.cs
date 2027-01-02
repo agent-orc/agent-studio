@@ -10,7 +10,6 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -38,10 +37,6 @@ public sealed class CombinedOneShotJobTests : IDisposable
                 services.AddSingleton<IStartupFilter>(new RunnerPrincipalStartupFilter("runner-a"));
                 services.AddHttpClient(TaskServerPlaneProxy.ModelCallLedgerClientName)
                     .ConfigurePrimaryHttpMessageHandler(() => ledgerEndpoint);
-                services.RemoveAll<ModelInvocationPublisher>();
-                services.AddSingleton(sp => new ModelInvocationPublisher(sp.GetRequiredService<IConfiguration>(),
-                    sp.GetRequiredService<IHttpClientFactory>(), sp.GetRequiredService<ProjectRegistry>(),
-                    sp.GetRequiredService<WorkspaceRegistry>(), NullLogger<ModelInvocationPublisher>.Instance, _root, clock));
             });
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>

@@ -272,7 +272,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
     {
         var catalogue = new TeamMemberCatalogue();
         var legacyCatalogue = new TeamMemberCatalogue(catalogue.Entries.Select(entry => entry.Descriptor)
-            .Where(descriptor => descriptor.Id != SteeringPolicy.Id));
+            .Where(descriptor => descriptor.Id != SteeringPolicy.Id), fromPolicy: true);
         var directory = Path.Combine(_root, "team-member-catalogue-upgrade");
         TeamMemberActivationStore Store(TeamMemberCatalogue source) =>
             new(directory, source, _security, id => id == Workspace ? id : null, _clock);
@@ -460,10 +460,10 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
         Assert.Equal(catalogue.Digest, TeamMemberDescriptorDigest.Compute(activation.Descriptor));
         Assert.Equal((Now, Now.AddDays(14), _ownerId), (activation.ActivatedAt, activation.ShadowUntil, activation.ActivatedBy));
         Assert.Equal((5, 20, "A1"), (activation.Attributes.Thoroughness, activation.Attributes.SignalThreshold, activation.Attributes.Autonomy));
-        Assert.Equal((100_000, 10), (activation.Allowance.TokensPerWeek, activation.Allowance.SessionsPerWeek));
+        Assert.Equal((100_000, 13), (activation.Allowance.TokensPerWeek, activation.Allowance.SessionsPerWeek));
         Assert.Equal(new TeamMemberScopeV1(["alpha"], ["operations.backups", "audit.chain"], ["docs/"]), activation.Scope,
             new ScopeComparer());
-        Assert.Equal(["observe", "team-member.item.publish", "team-member.report.publish", "goal.draft", "team-member.proposal.draft", "team-member.decision.request"],
+        Assert.Equal(["observe", "team-member.item.publish", "team-member.report.publish", "goal.draft", "team-member.proposal.draft", "team-member.decision.request", "tool-use.read"],
             activation.Operations);
         Assert.Equal(Warden, activation.RoleId);
         var principal = _security.FindTeamMemberPrincipal(Workspace, Warden)!;
@@ -538,6 +538,25 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
     }
 
     [Fact]
+    public void Fork_and_hire_inherit_every_skill_of_the_shipped_role()
+    {
+        RoleSkillDeclaration[] skills =
+        [
+            new("role-knowledge", "studio/example", "^1.0.0", Required: true),
+            new("task-procedure", "studio/optional", "^2.0.0"),
+        ];
+        var basis = new TeamMemberCatalogue().Find(Warden)!.Descriptor with { Skills = skills };
+        var catalogue = new TeamMemberCatalogue([basis], fromPolicy: true);
+        var fork = Store(catalogue).Fork(Workspace, Warden, new TeamMemberForkRequest("night-warden"), Owner());
+        Assert.Equal(skills, Assert.Single(fork.Revisions).Descriptor.Skills);
+        Assert.Equal(skills, Store(catalogue).List(Workspace).TeamMembers.Single(row => row.Id == fork.Id).Descriptor.Skills);
+
+        var hire = new TeamMemberHiring("list", "balanced", "Focus", "Limits", "model", "medium",
+            14, 10, "owner", "A1", null, _clock.GetUtcNow().UtcDateTime);
+        Assert.Equal(skills, hire.Apply(basis).Skills);
+    }
+
+    [Fact]
     public void A_fork_is_independent_of_later_catalogue_revisions_until_the_owner_adopts_one()
     {
         var current = new TeamMemberCatalogue();
@@ -555,7 +574,8 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
         {
             Revision = "2099.1.1", Floors = [.. warden.Floors, "backup.destination-unset:95"],
         };
-        var upgraded = Store(new TeamMemberCatalogue(current.Entries.Select(entry => entry.Descriptor.Id == Warden ? next : entry.Descriptor)));
+        var upgraded = Store(new TeamMemberCatalogue(current.Entries.Select(entry =>
+            entry.Descriptor.Id == Warden ? next : entry.Descriptor), fromPolicy: true));
 
         var forked = Entry(upgraded, "night-warden");
         Assert.Equal((TeamMemberSources.Fork, "2026.11.1", next.Revision), (forked.Source, forked.Revision, forked.AdoptableRevision));
@@ -597,7 +617,8 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
             store.Fork(Workspace, Warden, new TeamMemberForkRequest("long", Charter: new string('x', 601)), Owner())).Code);
         Assert.Equal("team-member-not-found", Refused(() => store.Fork(Workspace, "nobody", new TeamMemberForkRequest("x"), Owner())).Code);
 
-        store.Fork(Workspace, Warden, new TeamMemberForkRequest("mine"), Owner());
+        var fork = store.Fork(Workspace, Warden, new TeamMemberForkRequest("mine"), Owner());
+        Assert.DoesNotContain("tool-use.read", Assert.Single(fork.Revisions).Descriptor.Operations);
         Assert.Equal("team-member-exists", Refused(() => store.Fork(Workspace, Warden, new TeamMemberForkRequest("mine"), Owner())).Code);
         Assert.Equal("fork-source-not-catalogue", Refused(() =>
             store.Fork(Workspace, "mine", new TeamMemberForkRequest("mine-too"), Owner())).Code);
@@ -616,7 +637,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
             new(new TeamMemberAttributesOverrideV1(Focus: new Dictionary<string, int> { ["weather"] = 100 })),
             new(new TeamMemberAttributesOverrideV1(Focus: new Dictionary<string, int> { ["backups"] = 50, ["credentials"] = 40 })),
             new(new TeamMemberAttributesOverrideV1(Thoroughness: 6)),
-            new(Allowance: new TeamMemberAllowanceOverrideV1(TokensPerWeek: 2_000_000)),
+            new(Allowance: new TeamMemberAllowanceOverrideV1(TokensPerWeek: TeamMemberDescriptorValidator.MaxTokensPerWeek + 1)),
             new(Allowance: new TeamMemberAllowanceOverrideV1(MinutesPerSession: 30)),
             new(Scope: new TeamMemberScopeNarrowingV1(Areas: ["frontend.visual"])),
             new(Scope: new TeamMemberScopeNarrowingV1(Areas: [])),
@@ -628,7 +649,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
 
         // A refused request consumes no step-up. A0 keeps the descriptor's evidence and goal draft grants.
         var observing = store.Activate(Workspace, Warden, new TeamMemberActivateRequest(new TeamMemberAttributesOverrideV1(Autonomy: "A0")), owner);
-        Assert.Equal(["observe", "team-member.item.publish", "team-member.report.publish", "goal.draft"], observing.Operations);
+        Assert.Equal(["observe", "team-member.item.publish", "team-member.report.publish", "goal.draft", "tool-use.read"], observing.Operations);
         var manager = store.Activate(Workspace, "chief-of-staff", new TeamMemberActivateRequest(), SteppedUpOwner());
         Assert.Contains("card.requeue", manager.Operations);
     }

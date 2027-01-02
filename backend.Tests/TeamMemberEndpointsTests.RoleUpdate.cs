@@ -82,7 +82,7 @@ public sealed class TeamMemberEndpointsRoleUpdateTests : TeamMemberEndpointsTest
         {
             services.RemoveAll<TeamMemberCatalogue>();
             services.AddSingleton(new TeamMemberCatalogue(new TeamMemberCatalogue().Entries.Select(entry =>
-                entry.Descriptor.Id == Role ? change(entry.Descriptor) : entry.Descriptor)));
+                entry.Descriptor.Id == Role ? change(entry.Descriptor) : entry.Descriptor), fromPolicy: true));
             services.AddHostedService<TeamMemberRoleUpdateWorker>();
         });
         var worker = Assert.Single(factory.Services.GetServices<IHostedService>().OfType<TeamMemberRoleUpdateWorker>());
