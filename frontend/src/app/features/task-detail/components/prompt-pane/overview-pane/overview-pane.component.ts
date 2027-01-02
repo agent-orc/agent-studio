@@ -117,12 +117,8 @@ export class OverviewPaneComponent {
   readonly formatDuration = formatDuration;
 
   readonly job = input.required<TaskInfo>();
-  /**
-   * Which part of the Overview a pane shows (AGT-5021): `brief` is the title
-   * block and status in the Brief pane, `runs` the pipeline, token usage,
-   * agent work, runs and regression radar in the Runs pane.
-   */
   readonly inlinePipeline = input(false);
+  /** Overview shows status, Activity shows the pipeline and runs, and Cost shows usage and agent work. */
   readonly section = input<'brief' | 'runs' | 'cost'>('brief');
   /** Raw task prompt markdown (`promptMarkdown`), surfaced via the Prompt
    *  popover next to the title. Empty/absent hides the trigger. */

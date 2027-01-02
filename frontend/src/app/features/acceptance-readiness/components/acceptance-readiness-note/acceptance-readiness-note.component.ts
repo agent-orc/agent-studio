@@ -32,7 +32,7 @@ export class AcceptanceReadinessNoteComponent {
   /** F12: the same next step the toolbar and the acceptance grounds name. */
   readonly nextStep = computed(() => acceptancePrimaryReason(this.item())?.nextStep ?? null);
 
-  /** The card's Review pane, where the review report renders (AGT-5021). */
+  /** The Team tab holds the review report. */
   readonly reportHref = computed(() => this.taskHref('team'));
 
   readonly acceptanceHref = computed(() => this.taskHref(null));
