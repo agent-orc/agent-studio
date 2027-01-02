@@ -164,6 +164,16 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
         return ProjectCoverage.Read(latest, store.Coverage(project, latest?.Measurement.Commit));
     }
 
+    /// <summary>The latest measurement with its files and the coverage that belongs to it, each read once.</summary>
+    internal (CodeQualityRecord? Measurement, CoverageUpload? Coverage) Reports(string project)
+    {
+        var latest = store.Latest(project);
+        return (latest, store.Coverage(project, latest?.Measurement.Commit));
+    }
+
+    /// <summary>Changes whenever <see cref="Reports"/> would answer something else.</summary>
+    internal string ReportKey(string project) => store.ReportKey(project);
+
     public CodeQualityLatestResponse Latest(string project)
     {
         var record = store.Summary(project);

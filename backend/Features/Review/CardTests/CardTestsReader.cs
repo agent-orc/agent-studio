@@ -1,6 +1,4 @@
-using System.Text.Json;
 using AgentStudio.CodeQuality;
-using AgentStudio.Integration;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
@@ -16,11 +14,9 @@ namespace AgentStudio.Review;
 /// </summary>
 public sealed class CardTestsReader(
     GitCardFactReader git,
-    TaskListGitProjectionCache projections,
     ProjectSettingsService settings,
     ProjectRegistry projects,
-    TaskScannerService scanner,
-    IntegrationConflictOwnership conflicts,
+    CardIntegrationReader integrations,
     PostMergeRunStore postMerge,
     CodeQualityService quality)
 {
@@ -43,9 +39,9 @@ public sealed class CardTestsReader(
 
         var changes = AddedLines(facts, commits, misses);
         var files = head is null ? [] : Files(facts, head, changes, misses);
-        var (branch, merged, integrated, repairCard) = Integrated(card, facts, head, misses);
-        var develop = Develop(card, facts, branch, merged, integrated, repairCard, misses);
-        var coverage = Coverage(card, facts, integrated, commits.LastOrDefault(), changes, misses);
+        var integration = integrations.Read(card, facts, head, misses);
+        var develop = Develop(card, facts, integration, misses);
+        var coverage = Coverage(card, facts, integration, head, changes, misses);
         var warming = TaskGitFactReads.Queue(git, card, misses);
         return (View(delivery, head, files, rounds, develop, coverage), facts, warming);
     }
@@ -73,9 +69,7 @@ public sealed class CardTestsReader(
             {
                 var patch = manifest is { State: GitDiffObjectManifest.Ready } && TestDeclarations.KindOf(file.Path) is not null
                     ? git.DiffPatches(facts, id, file.Path) : [];
-                // A change without a patch section has no changed lines, such as a pure rename.
-                lines.Apply(file, patch.Any(part => part.Truncated) || patch.Count == 0 && file.Added + file.Removed > 0
-                    ? null : string.Concat(patch.Select(part => part.Patch)));
+                lines.ApplyPatches(file, patch);
             }
         }
         return lines;
@@ -133,30 +127,9 @@ public sealed class CardTestsReader(
         return rounds.OrderBy(round => round.FinishedAt).Select((round, index) => round with { Number = index + 1 }).ToList();
     }
 
-    /// <summary>The integration branch, the commit that carries the card on it, and the repair card that published it.</summary>
-    private (string Branch, bool Merged, GitCommitFact? Commit, string? RepairCard) Integrated(TaskInfo card, GitPublishedFacts facts,
-        string? head, List<GitFactWork> misses)
+    private CardDevelopCheck Develop(TaskInfo card, GitPublishedFacts facts, CardIntegration integration, List<GitFactWork> misses)
     {
-        var status = projections.ReadCacheOnly([card]).Integration.GetValueOrDefault(card.TaskKey);
-        var branch = status?.IntegrationBranch ?? facts.IntegrationBranch;
-        LinkedIntegrationConflict? conflict = null;
-        try { conflict = conflicts.ForDelivery(card, branch); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            SilentCatch.Note(ex, "CardTestsReader: the repair card of a delivery could not be read");
-        }
-        var published = conflict is { Publication: { } publication, RepairCardId: not null }
-            && conflict.OriginalCardId == card.Id ? publication.Sha : null;
-        var sha = published ?? (IntegrationStatuses.IsMerged(status?.Status) ? status!.Sha : null)
-            ?? (head is not null && facts.IsContainedIn(head, branch) ? head : null);
-        if (sha is null) return (branch, false, null, null);
-        return (branch, true, GitCardFactJoins.Facts([sha], facts, misses).FirstOrDefault(),
-            published is null ? null : scanner.FindJob(conflict!.RepairCardId!, card.WatchPath)?.Key ?? conflict.RepairCardId);
-    }
-
-    private CardDevelopCheck Develop(TaskInfo card, GitPublishedFacts facts, string branch, bool merged,
-        GitCommitFact? integrated, string? repairCard, List<GitFactWork> misses)
-    {
+        var (branch, merged, integrated, repairCard) = integration;
         if (!merged) return new(CardDevelopStates.NotIntegrated, branch, repairCard);
         var waiting = new CardDevelopCheck(CardDevelopStates.Waiting, branch, repairCard);
         if (integrated is null || projects.FindByStorageLocation(card.WatchPath) is not { } project) return waiting;
@@ -171,7 +144,7 @@ public sealed class CardTestsReader(
         while (first < end)
         {
             var middle = (first + end) / 2;
-            if (Contains(facts, runs[middle].TipSha, integrated.Sha, misses) is not { } contains) return waiting;
+            if (CardIntegrationReader.Contains(facts, runs[middle].TipSha, integrated.Sha, misses) is not { } contains) return waiting;
             if (contains) end = middle; else first = middle + 1;
         }
         var later = runs.Skip(first).ToList();
@@ -181,8 +154,8 @@ public sealed class CardTestsReader(
                 || string.Equals(id, card.Key, StringComparison.OrdinalIgnoreCase));
     }
 
-    private CardTestCoverage Coverage(TaskInfo card, GitPublishedFacts facts, GitCommitFact? integrated,
-        GitCommitFact? head, CardAddedLines changes, List<GitFactWork> misses)
+    private CardTestCoverage Coverage(TaskInfo card, GitPublishedFacts facts, CardIntegration integration,
+        string? head, CardAddedLines changes, List<GitFactWork> misses)
     {
         var measured = quality.Coverage(card.ProjectName);
         if (!measured.Measured || measured.CoverageCommit is not { } commit) return NoCoverage;
@@ -192,28 +165,7 @@ public sealed class CardTestsReader(
                 file.Counts.Branches.Covered, file.Counts.Branches.Total))
             .OrderByDescending(file => file.Lines - file.CoveredLines).ThenBy(file => file.Path, StringComparer.Ordinal)
             .ToList();
-        var older = files.Count > 0 && (integrated is null
-            ? !string.Equals(commit, head?.Sha, StringComparison.OrdinalIgnoreCase)
-            : Contains(facts, commit, integrated.Sha, misses) == false);
+        var older = files.Count > 0 && CardIntegrationReader.IsOlder(facts, commit, integration, head, misses);
         return new CardTestCoverage(true, commit, measured.MeasuredAtUtc, older, files);
-    }
-
-    /// <summary>
-    /// Whether <paramref name="tip"/> contains <paramref name="sha"/>: no commit
-    /// of <c>sha</c> is missing from it. Null while the facts are not stored yet.
-    /// A tip the repository does not have contains nothing.
-    /// </summary>
-    private static bool? Contains(GitPublishedFacts facts, string tip, string sha, List<GitFactWork> misses)
-    {
-        if (string.Equals(tip, sha, StringComparison.OrdinalIgnoreCase)) return true;
-        if (facts.Catalog.IsMissing(tip)) return false;
-        if (facts.Catalog.Commit(tip) is null)
-        {
-            misses.Add(new GitCommitWork(tip));
-            return null;
-        }
-        if (facts.Catalog.Range(GitCommitRangeKeys.Sha(tip, sha)) is { } range) return range.Count == 0;
-        misses.Add(new GitRangeWork(tip, sha));
-        return null;
     }
 }

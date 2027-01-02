@@ -7,17 +7,19 @@ import { CodeFactsService } from '../code-facts.service';
 import { CodeCommitsComponent } from '../code-commits/code-commits.component';
 import { CodeFileTreeComponent } from '../code-file-tree/code-file-tree.component';
 import { CodeFileViewComponent } from '../code-file-view/code-file-view.component';
+import { CodeStructureComponent } from '../code-structure/code-structure/code-structure.component';
+import { CodeStructureService } from '../code-structure/code-structure.service';
 
 /**
  * The Code tab: read and search the files of a card, see the changes or the
- * whole file, and select the line a question is about.
+ * whole file, see the structure of the change, and select the line a question is about.
  */
 @Component({
   selector: 'app-code-browser',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SegmentedControlComponent, CodeCommitsComponent, CodeFileTreeComponent, CodeFileViewComponent],
-  providers: [CodeBrowserState, CodeFactsService],
+  imports: [SegmentedControlComponent, CodeCommitsComponent, CodeFileTreeComponent, CodeFileViewComponent, CodeStructureComponent],
+  providers: [CodeBrowserState, CodeFactsService, CodeStructureService],
   templateUrl: './code-browser.component.html',
   styleUrl: './code-browser.component.scss',
 })
@@ -33,11 +35,14 @@ export class CodeBrowserComponent {
   readonly state = inject(CodeBrowserState);
   private readonly facts = inject(CodeFactsService);
 
-  /** On a phone the list starts closed and opens above the code. */
-  readonly listOpen = linkedSignal(() => !this.phone());
+  private readonly structure = inject(CodeStructureService);
+
+  /** On a phone the list starts closed and opens above the code. The files of a part start as a list. */
+  readonly listOpen = linkedSignal(() => !this.phone() || this.state.part() !== null);
 
   readonly views = computed(() => [
     { value: 'files' as const, label: `Files ${this.cardFiles().length.toLocaleString('en-US')}`, testid: 'code-view-files' },
+    { value: 'structure' as const, label: 'Structure', testid: 'code-view-structure' },
     { value: 'commits' as const, label: `Commits ${this.git.activeCommitChain().length.toLocaleString('en-US')}`, testid: 'code-view-commits' },
   ]);
   /** The files of the whole card, also while one commit is shown. */
@@ -79,6 +84,13 @@ export class CodeBrowserComponent {
     effect(() => {
       this.facts.project.set(this.project());
       this.facts.path.set(this.state.view() === 'files' ? this.state.path() : null);
+    });
+    effect(() => {
+      // The change names the revision; reading before it is known would read twice.
+      const waits = this.git.viewMode() === 'commit' && !this.git.change() && this.git.commitFilesState() !== 'error';
+      if (!waits && (this.state.view() === 'structure' || this.state.part())) {
+        this.structure.load(this.task(), this.project(), this.git.change()?.headSha ?? null);
+      }
     });
   }
 
