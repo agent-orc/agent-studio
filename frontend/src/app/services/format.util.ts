@@ -76,14 +76,6 @@ export function formatDateTime(dateStr: string): string {
   });
 }
 
-/** Local time of a card's history and cost, for example `28 Dec, 04:33`; `–` when there is none. */
-export function formatDayTime(dateStr: string | null | undefined): string {
-  const date = new Date(dateStr ?? '');
-  if (Number.isNaN(date.getTime())) return '–';
-  const day = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  return `${day}, ${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
-}
-
 export function formatDateTimeUtc(dateStr: string | null | undefined): string {
   if (!dateStr) return '';
   const date = new Date(dateStr);
