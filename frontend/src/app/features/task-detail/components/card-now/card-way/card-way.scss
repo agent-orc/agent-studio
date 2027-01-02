@@ -1,0 +1,26 @@
+:host { display: block; min-width: 0; container-type: inline-size; }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.way { display: flex; margin: 0; padding: 0; list-style: none; }
+.way__step { position: relative; display: flex; flex: 1 1 0; flex-direction: column; gap: var(--studio-spacing-2); min-width: 0; padding-right: var(--studio-spacing-3); }
+.way__step:last-child { padding-right: 0; }
+
+/* The line to the next step: solid once this step is done. */
+.way__step:not(:last-child)::after { content: ''; position: absolute; top: 11px; left: 32px; right: 8px; height: 2px; background: repeating-linear-gradient(90deg, var(--studio-border-strong) 0 6px, transparent 6px 10px); }
+.way__step[data-state='done']:not(:last-child)::after { background: var(--studio-status-success); }
+
+.way__mark { display: grid; flex: none; width: 24px; height: 24px; place-items: center; border: 2px solid var(--studio-border-strong); border-radius: 50%; box-sizing: border-box; background: var(--studio-card-bg); }
+.way__step[data-state='done'] .way__mark { border-color: var(--studio-status-success); background: var(--studio-status-success); color: var(--studio-card-bg); }
+.way__step[data-state='now'] .way__mark { border: 5px solid var(--studio-chart-data); }
+.way__mark app-studio-icon { display: grid; }
+.way__text { display: grid; gap: var(--studio-spacing-1); min-width: 0; }
+.way__label { color: var(--studio-fg-strong); font-weight: 600; }
+.way__step[data-state='open'] .way__label { color: var(--studio-fg-muted); font-weight: 500; }
+.way__note { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
+.way__step[data-state='now'] .way__note { color: var(--studio-fg-strong); font-weight: 600; }
+
+/* On a phone: two rows of three, each with its own line. */
+@container (width < 36rem) {
+  .way { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: var(--studio-spacing-4); }
+  .way__step:nth-child(3n)::after { display: none; }
+}

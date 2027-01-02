@@ -45,7 +45,7 @@ export function splitPath(path: string): { name: string; folder: string } {
 }
 
 /** Why a card has no test files or coverage to show; null when it has a readable delivery. */
-export function missingDelivery(view: CardTestsView): string | null {
+export function missingDelivery(view: Pick<CardTestsView, 'delivery'>): string | null {
   if (view.delivery === 'none') return 'This card has no delivery yet.';
   return view.delivery === 'unavailable' ? 'The commits of this card are no longer in the repository.' : null;
 }

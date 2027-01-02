@@ -14,7 +14,7 @@ import { cardShortVersion } from '../../../../models/card-short-version';
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import { WEB_AND_CHANGES_SENTENCE, cardMayReadWebAndChangeFiles } from '../../../../domain/tasks/web-access';
 import {
-  cliTypeLabel, formatDateTime, formatRelativeTime, formatTokens, stateLabel, taskModeIcon, taskModeLabel,
+  cliTypeLabel, formatDateTime, formatRelativeTime, formatTokens, taskModeIcon, taskModeLabel,
 } from '../../../../services/format.util';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { TaskService } from '../../../../services/task.service';
@@ -31,6 +31,7 @@ import { TaskLanePagerComponent } from '../task-lane-pager/task-lane-pager.compo
 import { AcceptanceRefusalComponent } from '../acceptance-refusal/acceptance-refusal.component';
 import { TaskGoalLinkComponent } from '../task-goal-link/task-goal-link.component';
 import { TASK_DETAIL_PRIMARY_SHORTCUT } from '../../task-detail-keyboard.util';
+import type { CardNow } from '../card-now/card-now.model';
 import { runActivityTone, type TaskToolbar } from '../../state/task-toolbar.model';
 import { HoverInspectorDirective, cardUsageTarget } from '../../../hover-inspector';
 import { IconComponent } from '../../../../components/icon/icon.component';
@@ -92,23 +93,11 @@ export class TaskHeaderComponent {
     source: () => this.info().taskKey,
     computation: () => false,
   });
-  readonly state = computed(() => {
-    const info = this.info();
-    if (info.parkedBlocker) return 'Parked';
-    if (info.state === TaskState.Escalated) return stateLabel(info.state);
-    if (info.blockedBy?.length) return 'Blocked';
-    if (info.needsInput) return 'Needs input';
-    if (info.state === TaskState.HumanReview) return 'You decide: accept or send back';
-    return stateLabel(info.state);
-  });
+  /** The state of the card, from the one function the page has for it (AGT-5867). */
+  readonly now = input.required<Pick<CardNow, 'label' | 'labelTone'>>();
+  readonly state = computed(() => this.now().label);
   /** The part before the colon while the head is folded; the full text stays in the tooltip and the accessible name. */
   readonly shownState = computed(() => this.folded() ? this.state().split(':')[0] : this.state());
-  readonly stateTone = computed(() => {
-    const info = this.info();
-    if (info.parkedBlocker || info.blockedBy?.length || info.needsInput || info.state === TaskState.Escalated) return 'warning' as const;
-    if (info.state === TaskState.Completed) return 'success' as const;
-    return 'info' as const;
-  });
   /** Actions of the head that moved into the menu because the row is short. */
   private readonly foldedItems = computed<MenuItem[]>(() => {
     if (!this.folded()) return [];
@@ -142,7 +131,7 @@ export class TaskHeaderComponent {
 
   readonly primaryShortcut = TASK_DETAIL_PRIMARY_SHORTCUT;
   readonly runActivityTone = runActivityTone;
-  private readonly now = inject(NowTickService).now;
+  private readonly clock = inject(NowTickService).now;
 
   readonly overflowOpen = signal(false);
   readonly overflowAnchor = signal<HTMLElement | null>(null);
@@ -199,7 +188,7 @@ export class TaskHeaderComponent {
 
   readonly created = computed(() => {
     const createdAt = this.info().createdAt;
-    const relative = formatRelativeTime(createdAt, this.now());
+    const relative = formatRelativeTime(createdAt, this.clock());
     return relative ? { label: `created ${relative}`, tooltip: formatDateTime(createdAt) } : null;
   });
 

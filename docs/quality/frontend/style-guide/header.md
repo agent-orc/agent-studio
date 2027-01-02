@@ -42,7 +42,8 @@ projected from `app.html` before `app-task-detail`. Navigation is the sidebar
 | Task 18 | `app-decision-blocked-notice` | Pending decision blocking this task | Pending decision exists | Notice; AGT-2795 (`f6ba50863`). |
 | Task 19 | `app-escalation-summary` | Escalation and recovery actions | Escalated or needs input | Status narrative and action row; `3abe490ad`. |
 | Task 20 | `app-command-deck` | Project, pin mode, worktree, branch, full log and editor | Related open | One full-width settings panel. |
-| Task 21 | `app-task-summary-tiles` | Current run, pipeline, proof and cost | Overview open | Each tile opens the owning tab. |
+| Task 21 | `app-card-now` | What happens now, who has to act, since when, and the way of the card in six steps | Overview open | First panel of Overview. It holds Tasks 7 to 9 and 16 to 19 without a frame of their own, because they say what stops the card. The head shows the same state from `cardNow`. Accept follows the button of the head. AGT-5867. |
+| Task 21a | `app-card-figures` | Six figures: code, tests, test coverage, delivery, cost and time | Overview open | Each figure is a link to its tab. Notices that only inform stand below it, such as Task 6. AGT-5867. |
 | Task 22 | `app-pane-tabs` | Overview, Brief, optional Concept, Code, Tests, Delivery, Pictures, Team, Activity, Cost, Related | All ordinary cards | Fixed below the title. Every tab is as wide as its label and count, with one gap between all of them. The active tab stays in reach when the row scrolls. |
 
 Environment health incident cards replace the normal task detail with an

@@ -26,3 +26,7 @@
 
   a { color: var(--studio-accent); }
 }
+
+/* The state panel of Overview has room for the whole reason. */
+:host-context(.now__stops) { color: var(--studio-fg); font-size: var(--studio-font-size-md); }
+:host-context(.now__stops) .waiting-line { overflow: visible; white-space: normal; }

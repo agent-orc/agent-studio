@@ -4,7 +4,7 @@ import type { CardTestsView } from '../../../models/card-tests.model';
 import { TaskService } from '../../../services/task.service';
 
 /**
- * The tests of the open card (AGT-5863), shared by the Tests tab and its count.
+ * The tests of the open card (AGT-5863), read when the Tests tab opens.
  * Provided by the card page, so it ends with it.
  */
 @Injectable()
@@ -35,14 +35,6 @@ export class CardTestsService {
       next: view => this.shown.set(view),
       error: () => this.failed.set(true),
     });
-  }
-
-  /** Forgets the card, so nothing of it stays on the next one. */
-  clear(): void {
-    this.request?.unsubscribe();
-    this.card = this.revision = '';
-    this.shown.set(null);
-    this.failed.set(false);
   }
 
   retry(id: string, project: string): void {

@@ -71,6 +71,8 @@
 }
 
 .status-indicator__label {
+  // A headline keeps its own text colour; the icon carries the tone.
+  color: var(--status-label-color, inherit);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

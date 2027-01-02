@@ -694,7 +694,6 @@
     "src/app/features/task-detail/components/escalation-summary/escalation-summary.util.ts#escalationCategoryLabel",
     "src/app/features/task-detail/components/gate-queue-release/gate-queue-release.component.ts#queueReleaseOutcomeTone",
     "src/app/features/task-detail/components/generated-file-provenance.util.ts#generationCost",
-    "src/app/features/task-detail/components/human-review-decision-panel/human-review-decision-panel.component.ts#MAX_REVIEW_NOTE_LENGTH",
     "src/app/features/task-detail/components/parked-blocker/parked-blocker.component.ts#parkedRecallStatusTone",
     "src/app/features/task-detail/components/prompt-pane/overview-pane/pipeline-groups.util.ts#PipelineRowStatusLike",
     "src/app/features/task-detail/components/prompt-pane/overview-pane/pipeline-groups.util.ts#groupDefaultCollapsed",

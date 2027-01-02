@@ -252,8 +252,7 @@ test('Auto Review watchdog park links its receipt and retries the same delivery'
   await page.addStyleTag({ content: HIDE_DEV_DIALOG });
   await dismissDevErrorDialog(page);
   await expect(page.getByTestId('parked-blocker-type')).toHaveText('Environmental · Auto Review watchdog', { timeout: 30_000 });
-  await expect(page.getByTestId('task-live-current')).toContainText('Operator decision needed');
-  await expect(page.getByTestId('task-live-next')).toContainText('Operator decision');
+  await expect(page.getByTestId('card-now-headline')).toHaveText('Stopped: Environmental · Auto Review watchdog');
   await expect(page.getByTestId('parked-blocker-statement')).toContainText('Parked by the Auto Review watchdog.');
   await expect(page.getByTestId('parked-blocker-statement')).toContainText('ExecutorRestarted');
   await expect(page.getByTestId('parked-blocker-statement')).toContainText('retry 1 of 2 was due at 2026-11-09 08:17:00 UTC');

@@ -2,7 +2,7 @@
   [focus]="isHealthIncident() ? null : 'card:' + (detail().info.key ?? detail().info.id)">
 <div class="detail" [attr.data-dossier-item-project]="detail().info.projectName" [attr.data-pane]="activePane()">
   <app-task-header
-    [info]="detail().info"
+    [info]="detail().info" [now]="now()"
     [chatOpen]="chatOpen()" (chatToggle)="chatToggle.emit()"
     (jump)="jumpToCard($event)"
     (showOverview)="selectPane('overview')"

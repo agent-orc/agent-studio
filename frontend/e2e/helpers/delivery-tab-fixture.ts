@@ -151,7 +151,7 @@ export async function mockDeliveryTab(page: Page, delivery: { document: boolean 
     runtime: { attemptId: null, runnerId: null, runnerName: null, hostname: null, executionStatus: null, location: 'none',
       heartbeatAt: null, leaseState: 'none', leaseId: null }, runtimeVersion: 'v1',
     statusSummary: { state: 'ready', text: 'Delivered.', originalBytes: 10, hash: 'status', cursor: null },
-    ...card, prompt: { state: 'ready', text: '# Fixture', originalBytes: 9, hash: 'prompt', cursor: null, continuationUrl: null },
+    ...card, state: 'ready', prompt: { state: 'ready', text: '# Fixture', originalBytes: 9, hash: 'prompt', cursor: null, continuationUrl: null },
     timeline: { state: 'ready', events: [], cursor: null, continuationUrl: null } });
   await on(`${api}/details/documents**`, resource('documents', { name: 'status', markdown: 'Delivered.', summaryState: null }));
   await on(`${api}/details/usage**`, { error: 'offline' }, 503);

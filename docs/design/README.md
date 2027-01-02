@@ -95,7 +95,7 @@ The underlined tabs share one labelled scroll region. Panels use the full availa
 
 | Tab | Existing content |
 | --- | --- |
-| Overview | Notices in priority order, outcome, summary tiles, operator decision and full result |
+| Overview | What happens now and who has to act, with the actions and the way in six steps; six figures that open their tab; notices that only inform; run outcome and full result |
 | Brief | Short: goal, what gets built, when it is accepted, what is left out. Full: the brief by section, later orders, documents, attachments, rename history and prompt record. The head shows the brief check |
 | Concept | Concept review |
 | Code | File tree with search, changes or whole file of each file, line selection for the chat, previews, commits and commit actions |

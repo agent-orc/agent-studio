@@ -1,4 +1,3 @@
-import { CardWaitingLineComponent } from '../../../../../../components/card-waiting-line/card-waiting-line';
 import {
   ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, output, signal,
 } from '@angular/core';
@@ -12,7 +11,6 @@ import { ConceptDossierNoticeComponent } from '../../../concept-dossier-notice/c
 import { PlanningSpawnPanelComponent } from '../../../planning-spawn-panel/planning-spawn-panel.component';
 import { DeliveryClaimPanelComponent } from '../../../delivery-claim-panel/delivery-claim-panel.component';
 import { ContinueRoundPanelComponent } from '../../../continue-round-panel/continue-round-panel.component';
-import { HumanReviewDecisionPanelComponent } from '../../../human-review-decision-panel/human-review-decision-panel.component';
 import { OffStableGradeNoticeComponent } from '../../../off-stable-grade-notice/off-stable-grade-notice.component';
 import { ArchiveRequestNoticeComponent } from '../../../archive-request-notice/archive-request-notice.component';
 import { ReviewerSession } from '../../../../../../services/reviewer-session.service';
@@ -50,14 +48,12 @@ function makeAttachmentId(): string {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CardWaitingLineComponent,
     TooltipDirective,
     ConceptDossierNoticeComponent,
     ConceptPromotionComponent,
     PlanningSpawnPanelComponent,
     DeliveryClaimPanelComponent,
     ContinueRoundPanelComponent,
-    HumanReviewDecisionPanelComponent,
     OffStableGradeNoticeComponent,
     ArchiveRequestNoticeComponent,
     DisclosureMarkerComponent,

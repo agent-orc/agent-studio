@@ -25,13 +25,11 @@ public sealed class CardCostService(
         if (task is null) return null;
 
         var sums = tokens.WorkspacePerJob(projectName, watchPath);
-        var summary = Summary(sums, task);
-        var sessions = string.IsNullOrWhiteSpace(task.FolderPath) ? [] : TaskSessionLog.ReadSessionEventsInFolder(task.FolderPath);
-        var rows = Rows(ledger.LoadSnapshot(projectName, watchPath).Entries, task, summary, sessions);
+        var (summary, rows, started) = Usage(projectName, watchPath, task, sums);
         var records = CardCostFold.Records(pricing, rows);
         var cost = summary?.EstimatedApiCostUsd ?? 0m;
         var lines = ChangedLines(task);
-        return new CardCostResponse(task.Id, sessions.Count > 0 || rows.Count > 0, cost, summary?.AllModelsPriced ?? true,
+        return new CardCostResponse(task.Id, started, cost, summary?.AllModelsPriced ?? true,
             rows.Any(row => row.Run is not null
                 && subscriptionClis.Contains(TokenAnalysisFold.Cli(row.Call.CliType, row.Call.ParticipantId, row.Call.Model))),
             rows.Count == 0 ? null : CardCostFold.Per100Lines(cost, lines), lines,
@@ -40,6 +38,23 @@ public sealed class CardCostService(
             records.Where(record => record.Part == CardCostParts.Reviews).ToList(),
             records.Where(record => record.Part == CardCostParts.Reviews).Sum(record => record.CostUsd ?? 0m),
             cost > 0 ? Compared(task, cost, cards, sums) : [], ComparedDays);
+    }
+
+    /// <summary>The sum and its coding runs alone, without the finished cards it is compared with.</summary>
+    internal CardCostFigure ReadFigure(TaskInfo task)
+    {
+        var (summary, rows, started) = Usage(task.ProjectName, task.WatchPath, task, tokens.WorkspacePerJob(task.ProjectName, task.WatchPath));
+        return new CardCostFigure(started, rows.Count == 0 ? null : summary?.EstimatedApiCostUsd ?? 0m, summary?.AllModelsPriced ?? true,
+            CardCostFold.Runs(rows), rows.Where(row => row.Run is null).Sum(row => row.Call.EstimatedApiCostUsd));
+    }
+
+    private (TaskTokenSummary? Summary, IReadOnlyList<CardCostRow> Rows, bool Started) Usage(string projectName, string watchPath,
+        TaskInfo task, IReadOnlyDictionary<string, TaskTokenSummary> sums)
+    {
+        var summary = Summary(sums, task);
+        var sessions = string.IsNullOrWhiteSpace(task.FolderPath) ? [] : TaskSessionLog.ReadSessionEventsInFolder(task.FolderPath);
+        var rows = Rows(ledger.LoadSnapshot(projectName, watchPath).Entries, task, summary, sessions);
+        return (summary, rows, sessions.Count > 0 || rows.Count > 0);
     }
 
     private IReadOnlyList<CardCostNeighbour> Compared(TaskInfo task, decimal cost, IReadOnlyList<TaskInfo> cards,

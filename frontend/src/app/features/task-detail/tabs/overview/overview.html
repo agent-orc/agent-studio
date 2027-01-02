@@ -1,28 +1,28 @@
-<app-archived-task-notice [taskId]="card().detail().info.id" [lane]="card().detail().info.state"
-    [archiveState]="card().detail().info.archiveState ?? null" (restored)="card().fileSaved.emit()" />
-
-<app-task-live-status [task]="card().liveRunInfo()" variant="detail" />
-<app-remote-dispatch-rejection [execution]="card().detail().info.executionLocation" />
-@if (card().detail().info.state === '4-auto-review') {
+<app-card-now [info]="card().detail().info" [now]="card().now()" [way]="way()" [triage]="card().toolbar()?.triage ?? null"
+    [runHeld]="card().startDisabledReason()" [starting]="card().starting() || card().triageActingId() === 'run-now'" [disabled]="card().mutationsBlocked()"
+    (accept)="card().triagePrimaryRequested.emit()" (decided)="card().fileSaved.emit()" (run)="card().runNow()" (stop)="card().stopNow()" (openBrief)="card().selectPane('brief')">
+  <app-card-waiting-line [task]="card().detail().info" [detail]="true" />
+  <app-remote-dispatch-rejection [execution]="card().detail().info.executionLocation" />
+  @if (card().detail().info.state === '4-auto-review') {
     <app-review-capability-blockers [projectName]="card().detail().info.projectName"
       [taskKey]="card().detail().info.key ?? card().detail().info.taskKey"
       [mutationsBlocked]="card().mutationsBlocked()" (replanned)="card().fileSaved.emit()" />
-}
-
-<app-cause-breaker-recheck [job]="card().detail().info" />
-
-<app-parked-blocker [detail]="card().detail()" />
-
-<app-decision-card-panel [job]="card().detail().info" (changed)="card().fileSaved.emit()" />
-<app-decision-blocked-notice [job]="card().detail().info" />
-@if (card().isEscalated() || card().detail().info.needsInput) {
+  }
+  <app-cause-breaker-recheck [job]="card().detail().info" />
+  <app-parked-blocker [detail]="card().detail()" />
+  <app-decision-card-panel [job]="card().detail().info" (changed)="card().fileSaved.emit()" />
+  <app-decision-blocked-notice [job]="card().detail().info" />
+  @if (card().isEscalated() || card().detail().info.needsInput) {
     <app-escalation-summary
       [detail]="card().detail()"
       [mutationsBlocked]="card().mutationsBlocked()"
       [triageActingId]="card().triageActingId()"
       (triageAction)="card().onTriageAction($event)" />
-}
-<app-task-summary-tiles [info]="card().detail().info" [outcome]="card().runOutcomePresentation()" [running]="card().effectiveRunActive()"
-    [elapsed]="card().elapsedTime()" [commits]="card().gitCommitCount()" [pipeline]="card().pipeline()" (openPane)="card().selectPane($event)" (openPipeline)="card().selectPane('activity')" />
+  }
+  @if (inWork()) { <app-task-live-status [task]="card().liveRunInfo()" variant="detail" /> }
+</app-card-now>
+<app-card-figures [info]="card().detail().info" [tiles]="tiles()" (openPane)="card().selectPane($event)" />
+<app-archived-task-notice [taskId]="card().detail().info.id" [lane]="card().detail().info.state"
+    [archiveState]="card().detail().info.archiveState ?? null" (restored)="card().fileSaved.emit()" />
 <app-task-prompt-section [card]="card()" heading="Run outcome" />
 <app-task-protocol-section [card]="card()" inspector="protocol" />

@@ -1,0 +1,11 @@
+<ol class="way" aria-label="The way of this card" data-testid="card-way">
+  @for (step of steps(); track step.id) {
+    <li class="way__step" [attr.data-testid]="'card-way-' + step.id" [attr.data-state]="step.state" [attr.aria-current]="step.state === 'now' ? 'step' : null">
+      <span class="way__mark" aria-hidden="true">@if (step.state === 'done') { <app-studio-icon name="check" [size]="14" [strokeWidth]="2" /> }</span>
+      <span class="way__text">
+        <span class="way__label">{{ step.label }}<span class="visually-hidden">, {{ words[step.state] }}</span></span>
+        @if (step.note; as note) { <span class="way__note">{{ note }}</span> }
+      </span>
+    </li>
+  }
+</ol>

@@ -397,6 +397,29 @@ team as `task.json.improvement.lesson`, with the same rights. Fields,
 refusals and rules:
 [improvements](../../operations/improvements.md#improvement-of-a-card).
 
+### Figures of a card
+
+`GET /api/tasks/{id}/figures?project=<project>` answers the six figures of
+Overview in one read (AGT-5867). `watchPath` is accepted instead of `project`.
+Each figure comes from the service behind its tab, so both show the same value.
+The read starts no Git process and calls no model. An unknown card, or a card
+outside a registered project, answers 404.
+
+| Field | Content |
+|---|---|
+| `revision` | Changes when a shown value changes |
+| `code` | `files`, `added`, `removed`, and `kinds` (`interface`, `server`, `tests`, `other`) that add up to `files` |
+| `tests` | `newTests`, `tests` (all tests in the changed test files), `kinds`, `delivery`, and `check`: the check after the merge with its `branch`, else the latest `round` |
+| `coverage` | `measured`, `coveredLines` of `lines` in the changed `files`, and `kinds` |
+| `delivery` | `state` (`none`, `delivered`, `merged`, `live`), `branch`, `since`, `document`, `deploys`, `nothingToMerge` and the number of `stops` at the merge |
+| `cost` | `costUsd`, the cost of each coding run in `runs`, and `otherUsd` for reviews and every other call. `complete` is false when a model has no price |
+| `time` | `seconds` since the card was first ready, `open` while the time still runs, and `totals` by phase |
+
+A figure without a record is null. `cost` is also null for a Product session,
+which may not read the usage of a card. While Git facts are missing the reply
+is 202 with `state: "warming"`: `code`, `tests` and `coverage` are null until
+they are complete, the other figures are final. Ask again after a moment.
+
 ### Card connections
 
 `GET /api/tasks/{id}/details/connections?project=<project>` answers the cards

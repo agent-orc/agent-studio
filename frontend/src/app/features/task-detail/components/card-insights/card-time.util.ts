@@ -11,7 +11,7 @@ const AFTER_START = 28;
 const BEFORE_END = 42;
 const BETWEEN_DAYS = 18;
 
-const PHASES: readonly { phase: CardPhase; label: string; work: boolean }[] = [
+export const PHASES: readonly { phase: CardPhase; label: string; work: boolean }[] = [
   { phase: 'building', label: 'Building', work: true },
   { phase: 'review', label: 'Review', work: true },
   { phase: 'waiting', label: 'Waiting', work: false },

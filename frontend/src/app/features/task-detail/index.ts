@@ -1,7 +1,7 @@
 /**
  * Task-detail feature public API. Cycle 9h / ADR-0034.
  *
- * Sub-components (task-header, command-deck, task-summary-tiles, git-pane,
+ * Sub-components (task-header, card-now, card-figures, git-pane,
  * hygiene-strip, log-overlay, prompt-pane, protocol-pane, relations-pane)
  * are private to the feature.
  * The lane-action primary button + overflow menu render inside the

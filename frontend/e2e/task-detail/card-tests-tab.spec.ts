@@ -6,6 +6,7 @@ import { createJob, getJob, moveJob } from '../helpers/jobs';
 import { openPane } from '../helpers/task-panes';
 import { setSettledTheme } from '../helpers/theme';
 import { cardTests, deliveredCardTests } from '../../src/app/features/task-detail/components/card-tests/testing/card-tests-fixtures';
+import { cardFigures } from '../../src/app/features/task-detail/components/card-figures/testing/card-figures-fixtures';
 
 /** AGT-5863: the Tests tab with fixture data; the read itself has server tests over a real repository. */
 test.setTimeout(180_000);
@@ -21,6 +22,9 @@ test('the Tests tab switches new and all tests, links to the code and fits a pho
   await moveJob(created.id, watchPath.path, '5-human-review');
   let view = deliveredCardTests();
   await page.route(/\/api\/tasks\/[^/]+\/tests(?:\?|$)/, route => route.fulfill({ json: view }));
+  // The count beside the tab comes from the figures of Overview (AGT-5867).
+  await page.route(/\/api\/tasks\/[^/]+\/figures(?:\?|$)/, route => route.fulfill({
+    json: cardFigures({ tests: { ...cardFigures().tests!, tests: view.totals.tests } }) }));
 
   const open = async () => {
     await page.goto(`/?job=${encodeURIComponent(created.id)}&watchPath=${encodeURIComponent(watchPath.path)}`);

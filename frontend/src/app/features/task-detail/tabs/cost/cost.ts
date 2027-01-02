@@ -28,10 +28,6 @@ export class TaskCostTabComponent {
 
   readonly costs = cardRead<CardCost, CardCost>(
     () => this.card().detail().info, (project, card) => `/api/projects/${project}/token-usage/analysis/cards/${card}/cost`, answer => answer);
-  readonly modelName = computed(() => {
-    const id = this.card().modelDraft();
-    return this.card().availableModels().find(model => model.id === id)?.label ?? id;
-  });
   readonly moreOpen = signal(false);
   /** The same rule as the model entry of the page menu. */
   readonly modelFixed = computed(() => {
