@@ -9,7 +9,7 @@ import { CardFocusService } from '../../../../services/card-focus.service';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import type { CardSelection } from '../../../../models/card-focus.model';
 import { GitPaneService } from '../../services/git-pane.service';
-import { CardFocusService as CardChatFocusService } from '../../state/card-focus.service';
+import { CardChatFocusService } from '../../state/card-chat-focus.service';
 import { CodeStructureService } from './code-structure/code-structure.service';
 import { fileMark, filterFiles, firstFileToOpen, previewKindOf, type CodeArea } from './code-files.model';
 import { parseFileDiff, rowIndexOf, wholeFileRows, type CodeRow } from './code-rows.model';

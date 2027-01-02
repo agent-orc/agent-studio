@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TaskInfo } from '../../../../../models/task.model';
 import { CardFocusService } from '../../../../../services/card-focus.service';
 import type { GitFileChange } from '../../../../git';
-import { CardFocusService as CardChatFocusService } from '../../../state/card-focus.service';
+import { CardChatFocusService } from '../../../state/card-chat-focus.service';
 import { GitPaneService } from '../../../services/git-pane.service';
 import { CodeBrowserComponent } from './code-browser.component';
 
