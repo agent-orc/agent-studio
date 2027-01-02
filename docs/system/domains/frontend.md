@@ -943,6 +943,7 @@ stylesheet. Angular counts 1 kB as 1,000 bytes.
 | 11 November 2026 (AGT-3745), after | AGT-3745 delivery | 1,922,039 B | 1,980 kB | 2,114 kB |
 | 28 November 2026 (AGT-4272) | Direction 4 synthesis | 1,998,675 B | 2,060 kB | 2,114 kB |
 | 15 December 2026 (AGT-5115) | Projects page Work area deferred | 2,041,394 B | 2,060 kB | 2,116 kB |
+| 2 January 2027 (AGT-5859) | Progress & Story view deferred | 2,057,760 B | 2,060 kB | 2,116 kB |
 
 The rule: `maximumWarning` sits about 3 % and `maximumError` about 10 %
 above the last measured initial total. Ordinary growth from several
