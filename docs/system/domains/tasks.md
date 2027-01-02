@@ -263,6 +263,54 @@ The brief check reads only the existing summary and brief.
 `shortVersion`. `studio-op short-version KEY` reads it and
 `studio-op short-version KEY "…"` replaces it.
 
+#### Short brief
+
+The Brief tab opens with a short form of the agent brief (AGT-5865). It sits in
+`short-brief.json` in the card folder. `task.json` and `project.yml` have no field
+for it, so an older server or runner ignores the file. A missing or unreadable
+file means there is no short brief, and Brief shows the full text.
+
+| Field | Meaning |
+| --- | --- |
+| `goal` | The result for people, one or two sentences |
+| `built` | One to six lines |
+| `accepted` | One line for each acceptance condition of the brief, in its order |
+| `leftOut[]` | `line`, and `key` with the card that does it or `null` |
+| `briefHash` | SHA-256 of the brief it describes, without rounds the platform appended |
+| `language` | Reader language it was written in |
+| `source` | `brief` when the lines come from the brief, `model` when a model wrote them |
+| `writtenAt` | UTC time |
+
+Every line and every sentence of the goal has at most 90 characters and names no
+file, class or route. Conditions are the first-level list entries and table rows
+under Acceptance, or its paragraphs when it has neither. A `key` must be named in
+the brief and belong to a card Studio knows.
+
+`CardShortVersionWorker` writes it with the calls, model route, rounds and pauses
+of the short version, one card after another. When the reader language is English
+and the brief has the sections Goal, Do, Not in this card and Acceptance whose
+lines already meet every rule, it takes the lines from the brief without a model.
+Otherwise the prompt `card-short-brief.md` writes the whole short brief. An answer
+that breaks a rule is refused, counts as a failed call and leaves the stored file
+as it was. The next call names the reason. After three refused answers the worker
+leaves this brief alone until the brief changes or the server restarts.
+
+Open cards get a short brief in the rounds, also after a change of the brief or
+of the reader language. A finished card gets one when a person opens its Brief
+tab and none describes the present brief. There is no run over finished cards.
+
+- `GET /api/tasks/{jobId}/short-brief?project=...` (or `watchPath=...`) returns
+  `brief` (the fields above or `null`), `changed` (the stored one describes an
+  earlier brief), `waiting` (a requested one is being written), `canRequest` (a
+  finished card without one, on a host that runs the worker) and `gaveUp`.
+- `POST` on the same address asks for the short brief of a finished card and
+  returns the same fields. It needs the right to read the project. Repeating it is
+  safe: one card has one waiting request, so several open pages share one call.
+  For a card with `canRequest: false` it changes nothing. Requests live in memory.
+
+Both return HTTP 404 for an unknown card. Deleting the file is safe: an open card
+gets a new one in the next round.
+
 ### Brief check
 
 A card that enters `2-ready` waits for its brief check before pickup (AGT-4727).
@@ -346,6 +394,40 @@ measures the loss again, stores the result in the field and writes one
 team as `task.json.improvement.lesson`, with the same rights. Fields,
 refusals and rules:
 [improvements](../../operations/improvements.md#improvement-of-a-card).
+
+### Card connections
+
+`GET /api/tasks/{id}/details/connections?project=<project>` answers the cards
+connected with one card (AGT-5868). It reads records only: it starts no Git
+process and calls no model. Each card has `key`, `title` and `lane`; title and
+lane are null when no card with the key exists.
+
+| Field | Cards |
+|---|---|
+| `neededFirst` | The `dependsOn` targets of the card |
+| `buildsOn` | The cards whose `dependsOn` names this card |
+| `repairs` | The repair cards of a stopped delivery; `broughtDelivery` marks the one that brought it to the integration branch |
+| `others` | Every other recorded relation in both directions, with `relation`. A card of a list above is not repeated, and a specific relation wins over `related` |
+| `sameFiles` | The cards that changed the same files, most shared files first, with `files` |
+| `subCards` | The cards created from a planning or concept card |
+
+`hidden` counts the cards the person may not read. They are in no list and
+their keys are not in the reply. `integrationBranch`, `branch`, `createdAt` and
+`dossier` describe the card itself.
+
+`sameFiles.rule` names where the files come from:
+
+- `stops`: the card stopped at the merge. Its files are those of the
+  [recorded stops](pipeline.md#stops-at-the-merge-agt-5864). `files` is null
+  when a stop names a card but no record holds the files.
+- `time`: the card never stopped. Its source files are compared with the cards
+  that reached the integration branch between its start and its first merge, or
+  until now while it is not merged.
+
+A file that more than 40 cards changed in the last 60 days is left out under
+both rules; `busyFiles` counts those files. Repair cards are not in the list,
+because they carry the same change. `sameFiles.gap` says why the record cannot
+answer: `not-started`, `no-files` or `no-merge-time`.
 
 ### Moving a batch member out of Auto Review
 

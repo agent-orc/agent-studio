@@ -1,9 +1,8 @@
 import { ChangeDetectionStrategy, Component, ViewChild, computed, effect, inject, input, linkedSignal, output, signal } from '@angular/core';
 import { LayoutPanesService } from '../../services/layout-panes.service';
-import type { CliType, PromptEnrichmentReport, TaskArtifact, TaskArtifactKind, TaskInfo, TaskPromptHistoryEntry, TaskTitleHistoryEntry, ReviewEvidenceEntry, ReviewEvidenceSource } from '../../../../models/task.model';
+import type { CliType, PromptEnrichmentReport, TaskArtifact, TaskArtifactKind, TaskInfo, TaskTitleHistoryEntry, ReviewEvidenceEntry, ReviewEvidenceSource } from '../../../../models/task.model';
 import type { CliModelInfo } from '../../../cli';
 import type { TaskRefinementEntry } from '../../../run-timeline';
-import type { TaskScreenshot } from '../../../screenshots/models/screenshots.model';
 import { ReviewEvidencePanelComponent } from '../protocol-pane/review-evidence-panel/review-evidence-panel.component';
 import { CodeReviewPanelComponent } from '../protocol-pane/code-review-panel/code-review-panel.component';
 import { PaneHeaderComponent } from '@studio/ui/components/pane-header/pane-header.component';
@@ -50,11 +49,9 @@ export class PromptPaneComponent {
   private keyboardSurface?: DetailKeyboardSurfaceDirective;
 
   readonly markdown = input<string>('');
-  readonly history = input<TaskPromptHistoryEntry[]>([]);
   readonly titleHistory = input<TaskTitleHistoryEntry[]>([]);
   readonly reviewEvidence = input<ReviewEvidenceEntry[]>([]);
   readonly otherReviewEvidence = computed(() => this.reviewEvidence().filter(entry => !entry.id.startsWith('quality-studio:')));
-  readonly screenshots = input<TaskScreenshot[]>([]);
   readonly artifacts = input<TaskArtifact[]>([]);
   readonly job = input<TaskInfo | null>(null);
   /** The tabs of the pane this instance renders, first tab first. */
@@ -90,9 +87,7 @@ export class PromptPaneComponent {
   readonly referencesChanged = output<void>();
   readonly activeTabChange = output<PromptPaneTabId>();
   readonly retryResource = output<ResourceName>();
-  readonly retryScreenshots = output<void>();
   readonly retryArtifacts = output<void>();
-  readonly screenshotsLoadError = input(false);
   readonly artifactsLoadError = input(false);
   readonly resourceStates = input<ResourceStates>(idleResources());
   readonly reviewAttemptRequested = output<string>();
@@ -185,10 +180,6 @@ export class PromptPaneComponent {
     this.keyboardSurface?.focus();
   }
 
-  /** Total visual-evidence count for the Evidence-tab badge. */
-  readonly visualEvidenceCount = computed(() => this.screenshots().length);
-
-
   /** Total document count for the Docs-tab badge (only shown when > 1). */
   readonly filesCount = computed(() => this.artifacts().length);
 
@@ -200,7 +191,7 @@ export class PromptPaneComponent {
    * access to every supported source file in the job folder.
    */
   readonly promptTabs = computed<readonly PaneTabDef[]>(() =>
-    buildPromptTabs(this.tabIds(), this.filesCount(), this.visualEvidenceCount()));
+    buildPromptTabs(this.tabIds(), this.filesCount()));
 
   /** Evidence entries grouped into the reference's Evidence-tab sections. */
   readonly evidenceSections = computed<EvidenceSection[]>(() => {

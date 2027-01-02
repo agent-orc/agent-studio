@@ -25,6 +25,7 @@ public sealed partial class RuntimePromptService
     public const string RunnerReissueControlV1 = "runner-reissue-control-v1.md";
     public const string RunnerReissueTreatmentV1 = "runner-reissue-treatment-v1.md";
     public const string CardShortVersion = "card-short-version.md";
+    public const string CardShortBrief = "card-short-brief.md";
     public const string MorningRoundVoice = "morning-round-voice.md";
     public const string PhoneVoice = "phone-voice.md";
     public const string SummaryProtocol = "summary-protocol.md";

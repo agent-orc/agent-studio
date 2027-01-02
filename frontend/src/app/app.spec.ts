@@ -464,6 +464,41 @@ describe('App active project scope on task open', () => {
     expect(app.routeDetailTab()).toBeNull();
   });
 
+  it('starts every card opened from the board on Overview after another card was open on Cost (AGT-5859)', async () => {
+    const app = await configure();
+    const selection = TestBed.inject(TaskSelectionService);
+    vi.spyOn(selection, 'openDetailAfterPaint').mockImplementation(() => undefined);
+    vi.spyOn(selection, 'openDetailByTaskKey').mockImplementation(() => undefined);
+    const show = (task: TaskInfo) => {
+      selection.selected.set({ info: task } as TaskDetail);
+      TestBed.tick();
+    };
+    const first = boardTask({});
+    const second = boardTask({ id: 'task-b', taskKey: 'C:/watch::task-b' });
+    seedJobs(app, [first, second]);
+    app.studioRouteReady.set(true);
+    TestBed.tick();
+
+    app.openDetail(first);
+    show(first);
+    app.onTaskPaneChange('cost');
+    expect(app.routeTaskPane()).toBe('cost');
+
+    app.studioTabState.open({ kind: 'board', projectName: '__all__' });
+    TestBed.tick();
+    app.openDetail(second);
+    show(second);
+    expect(app.routeTaskPane()).toBeNull();
+
+    // A dependency chip or a notice on the board opens the tab without `openDetail`.
+    app.onTaskPaneChange('tests');
+    app.studioTabState.open({ kind: 'board', projectName: '__all__' });
+    TestBed.tick();
+    app.studioTabState.open({ kind: 'task', taskKey: first.taskKey });
+    show(first);
+    expect(app.routeTaskPane()).toBeNull();
+  });
+
   it('leaves the active scope on All projects when a task is opened from the cross-project board', async () => {
     const app = await configure();
     const task = boardTask({});

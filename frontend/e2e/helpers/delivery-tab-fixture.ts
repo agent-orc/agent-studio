@@ -2,7 +2,7 @@ import type { Page, Route } from '@playwright/test';
 
 /** A fully mocked card for the Delivery tab (AGT-5864), opened through `#/tasks/<key>`. */
 const WATCH_PATH = 'C:/fixtures/delivery-tab';
-const TASK_ID = 'agt-7010-delivery';
+export const TASK_ID = 'agt-7010-delivery';
 export const TASK_REF = 'AGT-7010';
 const TASK_KEY = `${WATCH_PATH}::${TASK_ID}`;
 const SHA = 'abcdef0123456789abcdef0123456789abcdef01';
@@ -11,10 +11,10 @@ const FILES = ['backend/Features/Runner/RunLeaseService.cs', 'backend/Features/R
 /** fixed-date: every time below is fixture data. */
 const at = (time: string, day = 28) => `2026-12-${day}T${time}:00Z`;
 
-const json = (route: Route, body: unknown, status = 200) =>
+export const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
-const resource = (name: string, data: unknown) => ({ id: TASK_ID, taskKey: TASK_KEY, projectId: 'fixture', attemptId: null,
+export const resource = (name: string, data: unknown) => ({ id: TASK_ID, taskKey: TASK_KEY, projectId: 'fixture', attemptId: null,
   coreVersion: '3', resource: name, version: 'v1', computedAt: at('13:00'), state: 'ready', data, reason: null });
 
 const deploy = (name: string, start: string, live: string, cards: number, check: string | null, seconds: number, extra = {}) => ({
@@ -93,8 +93,9 @@ function task(document: boolean) {
     commit, commits: [commit], integration: { status: 'integrated', integrationBranch: 'develop', sha: SHA }, estimatedTokens: 0 };
 }
 
-export async function mockDeliveryTab(page: Page, delivery: { document: boolean }): Promise<void> {
-  const info = task(delivery.document);
+/** @param card Fields of the card that differ from the fixture, such as a goal. */
+export async function mockDeliveryTab(page: Page, delivery: { document: boolean }, card: Record<string, unknown> = {}) {
+  const info = { ...task(delivery.document), ...card };
   const on = (pattern: string | RegExp, body: unknown, status = 200) => page.route(pattern, route => json(route, body, status));
   await on('**/api/**', []);
   await on('**/hubs/v1/studio/negotiate**', { connectionId: 'mock', connectionToken: 'mock', negotiateVersion: 1,
@@ -123,13 +124,13 @@ export async function mockDeliveryTab(page: Page, delivery: { document: boolean 
   await on('**/api/tasks', [info]);
   await on('**/api/v1/studio/board**', { backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [],
     codeNotComplete: [], autoReview: [], humanReview: [info], escalated: [], completed: [], archive: [] });
-  const card = `**/api/tasks/${TASK_ID}`;
-  await on(`${card}/runs**`, { runCount: 0, firstStartedAt: null, lastActivityAt: null, hasActiveRun: false, runs: [], promptEntries: [], refinements: [], runnerEvents: [] });
-  await on(`${card}/session-events**`, { events: [], sessionChain: [] });
-  await on(`${card}/plan**`, { hasPlan: false, source: null, snapshotCount: 0, activeItemId: null, items: [], unassignedSubActions: [] });
-  await on(`${card}/pipeline**`, { pipeline: { id: 'fixture', displayName: 'Fixture', version: 1, pre: [], core: [], post: [], allSteps: [] },
+  const api = `**/api/tasks/${TASK_ID}`;
+  await on(`${api}/runs**`, { runCount: 0, firstStartedAt: null, lastActivityAt: null, hasActiveRun: false, runs: [], promptEntries: [], refinements: [], runnerEvents: [] });
+  await on(`${api}/session-events**`, { events: [], sessionChain: [] });
+  await on(`${api}/plan**`, { hasPlan: false, source: null, snapshotCount: 0, activeItemId: null, items: [], unassignedSubActions: [] });
+  await on(`${api}/pipeline**`, { pipeline: { id: 'fixture', displayName: 'Fixture', version: 1, pre: [], core: [], post: [], allSteps: [] },
     execution: null, executions: [], config: {}, cost: null });
-  await on(`${card}/provenance**`, { branch: 'task/AGT-7010', base: 'base0000', transitions: [], merge: null, landedState: 'merged-to-develop', commits: [],
+  await on(`${api}/provenance**`, { branch: 'task/AGT-7010', base: 'base0000', transitions: [], merge: null, landedState: 'merged-to-develop', commits: [],
     ladder: { branch: 'task/AGT-7010', branchTip: SHA, integrationBranch: 'develop', integrationHead: SHA, mergedToIntegration: true,
       releaseBranch: 'main', releaseHead: 'mainhead', releasedToRelease: false } });
   await on(new RegExp(`/api/tasks/${TASK_ID}/commits?(/[0-9a-f]+/files)?(\\?|$)`), { commit: info.commit,
@@ -148,16 +149,17 @@ export async function mockDeliveryTab(page: Page, delivery: { document: boolean 
     runtime: { attemptId: null, runnerId: null, runnerName: null, hostname: null, executionStatus: null, location: 'none',
       heartbeatAt: null, leaseState: 'none', leaseId: null }, runtimeVersion: 'v1',
     statusSummary: { state: 'ready', text: 'Delivered.', originalBytes: 10, hash: 'status', cursor: null },
-    prompt: { state: 'ready', text: '# Fixture', originalBytes: 9, hash: 'prompt', cursor: null, continuationUrl: null },
+    ...card, prompt: { state: 'ready', text: '# Fixture', originalBytes: 9, hash: 'prompt', cursor: null, continuationUrl: null },
     timeline: { state: 'ready', events: [], cursor: null, continuationUrl: null } });
-  await on(`${card}/details/documents**`, resource('documents', { name: 'status', markdown: 'Delivered.', summaryState: null }));
-  await on(`${card}/details/usage**`, { error: 'offline' }, 503);
-  await on(`${card}/details/review**`, resource('review', { reviewProjection: null, evidence: null }));
-  await on(`${card}/details/git**`, resource('git', { mergeSignal: null, integration: info.integration, publishSignal: null,
+  await on(`${api}/details/documents**`, resource('documents', { name: 'status', markdown: 'Delivered.', summaryState: null }));
+  await on(`${api}/details/usage**`, { error: 'offline' }, 503);
+  await on(`${api}/details/review**`, resource('review', { reviewProjection: null, evidence: null }));
+  await on(`${api}/details/git**`, resource('git', { mergeSignal: null, integration: info.integration, publishSignal: null,
     testEvidence: null, commit: info.commit, commits: info.commits, provenance: null }));
-  await on(`${card}/details/overview**`, resource('overview', { decision: null, planningSpawn: null, conceptDossier: null,
+  await on(`${api}/details/overview**`, resource('overview', { decision: null, planningSpawn: null, conceptDossier: null,
     olderBriefDelivery: null, relatedWikiPages: [], creationSource: 'operator', completionClaim: null, parkedBlocker: null, needsInput: null,
     references: { dependsOn: [], relatedTo: [], blockedBy: [], supersedes: [] }, waitsOn: null, acceptanceAttemptGap: null }));
-  await on(`${card}/details/delivery**`, resource('delivery', delivery));
+  await on(`${api}/details/delivery**`, resource('delivery', delivery));
   await on(new RegExp(`/api/tasks/(?:${TASK_REF}|${TASK_ID})(\\?|$)`), { info });
+  return info;
 }

@@ -1,0 +1,22 @@
+@use '../../delivery/delivery-panel' as d;
+@include d.panel;
+@include d.table;
+
+.all { margin-left: auto; font-variant-numeric: tabular-nums; }
+.empty { margin: 0; padding: 0 var(--studio-spacing-4) var(--studio-spacing-4); color: var(--studio-fg-muted); }
+.table { min-width: 620px; }
+.table th:first-child { width: 110px; }
+.table th:last-child { width: 32%; }
+// On a phone the numbers stay in view: the bar is short and the long heading wraps.
+@media (width <= 600px) {
+  .table { min-width: 0; }
+  .table th:first-child { width: auto; }
+  .table thead th { white-space: normal; }
+  .table th, .table td { padding-inline: var(--studio-spacing-3); }
+}
+.key { white-space: nowrap; }
+.measure { display: flex; align-items: center; gap: var(--studio-spacing-3); }
+.measure .number { min-width: 3ch; }
+.track { flex: 1; height: 8px; border-radius: 2px; background: var(--studio-chart-track); }
+.bar { display: block; height: 100%; min-width: 3px; border-radius: 2px; background: var(--studio-chart-data); }
+@media (forced-colors: active) { .bar { forced-color-adjust: none; } }

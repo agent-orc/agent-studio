@@ -61,13 +61,13 @@
           }
 
           <span class="file-card__spacer"></span>
-          @if (isPromptFile(file.name) && isExpanded(file.name) && !isEditing()) {
+          @if (isPromptFile(file.name) && (isExpanded(file.name) || briefFirst()) && !isEditing()) {
             <button type="button"
                     class="file-card__action"
                     data-testid="file-card-prompt-edit"
                     [disabled]="isRunning()"
                     [cacTooltip]="isRunning() ? 'Stop the CLI first to edit prompt.md' : 'Edit prompt.md'"
-                    (click)="beginEditPrompt($event)">{{ briefFirst() ? 'Edit prompt.md' : 'Edit' }}</button>
+                    (click)="beginEditPrompt(file.name, $event)">{{ briefFirst() ? 'Edit prompt.md' : 'Edit' }}</button>
           }
           @if (isPromptFile(file.name) && isExpanded(file.name) && isEditing()) {
             <button type="button"

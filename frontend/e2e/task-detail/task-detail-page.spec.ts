@@ -112,8 +112,9 @@ test('the card loads evidence on demand and sends a follow-up from Activity', as
     const expensive: string[] = [];
     page.on('request', request => {
       const url = new URL(request.url());
-      if (url.pathname.includes('/tasks/') &&
-        /(?:commits|commit|git)\/diff|\/(output|log|logs)(\/|$)|token-usage\/analysis|details\/usage/.test(url.pathname)) expensive.push(url.pathname);
+      // The usage analysis of a card lives below /projects/, not below /tasks/.
+      if (/\/tasks\/.*(?:(?:commits|commit|git)\/diff|\/(?:output|log|logs)(?:\/|$)|details\/usage)|\/token-usage\/analysis(?:\/|$)/
+        .test(url.pathname)) expensive.push(url.pathname);
     });
     await page.goto(detailUrl);
     const detail = page.getByTestId('detail-panes');

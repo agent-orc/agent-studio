@@ -55,6 +55,46 @@ public sealed partial class MergeIntoDevelopRunnerTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "MachineBound")]
+    public async Task MergeAttempts_ShareOneFullCheck_AndNeverMergeInADamagedCheckout(bool damaged)
+    {
+        var (repo, _) = SeedDevelopWithOriginAndTask("one-full-check-" + damaged, "task/70");
+        if (damaged)
+        {
+            RunGit(repo, "checkout -q -b lost");
+            File.WriteAllText(Path.Combine(repo, "lost.txt"), "lost work");
+            Commit(repo, "feat: lost work");
+            var lost = RunGit(repo, "rev-parse HEAD").Out.Trim();
+            RunGit(repo, "checkout -q develop");
+            File.Delete(Path.Combine(repo, ".git", "objects", lost[..2], lost[2..]));
+        }
+        var entries = new List<(LogLevel Level, string Message)>();
+        var (git, log, settings) = BuildWithSettings(repo, new CollectingLogger<GitService>(entries));
+        settings.SetBuildProfile("Fixture", new BuildProfile { BuildCmds = ["cd ."] });
+        var gate = new CapturingBuildTestGateRunner(
+            new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 20, "", "", true, false));
+        var runner = new MergeIntoDevelopRunner(git, log, NullLogger<MergeIntoDevelopRunner>.Instance,
+            pushQueue: new IntegrationPushQueue(), projectSettings: settings,
+            preDevelopBuildGate: new PreDevelopBuildGate(gate), preDevelopTimeout: TimeSpan.FromSeconds(30));
+
+        for (var attempt = 0; attempt < (damaged ? 2 : 1); attempt++)
+        {
+            var outcome = await runner.RunAsync(
+                "Fixture", "70", BeginRun(log, repo, jobId: "70"), repo, "develop", CancellationToken.None);
+            if (damaged)
+                Assert.Equal(AcceptedIntegrationFailureCodes.ServerCheckoutDamaged, outcome.FailureCode);
+            else Assert.Equal(MergeIntoIntegrationOutcome.Merged, outcome.Outcome);
+        }
+        Assert.Equal(damaged ? 0 : 1, gate.Invocations);
+
+        // Damage: one check, and one that verifies the failed repair.
+        Assert.Equal(damaged ? 2 : 1, entries.Count(entry =>
+            entry.Message.StartsWith("checkout-full-check ", StringComparison.Ordinal)));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void LaneDivergence_NetChangeAlreadyOnOrigin_RestartsAndKeepsBackup(bool legacySubject)

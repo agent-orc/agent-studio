@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
-import { openPane } from '../helpers/task-panes';
+import { openPane, openPaneTab } from '../helpers/task-panes';
 
 /**
  * F31: <cac-markdown> is the canonical surface for client-side markdown
@@ -76,7 +76,8 @@ test.describe('<cac-markdown> central component', () => {
     const target = await plantJobWithHistory();
     try {
       await openDetail(page, target.id, target.watchPath);
-      const entry = page.getByTestId(/prompt-history-entry-/).first();
+      await openPaneTab(page, 'description');
+      const entry = page.getByTestId('brief-order').first();
       if (!(await entry.isVisible().catch(() => false))) {
         test.skip(true, 'No prompt-history extension entries available in this dev workspace');
         return;

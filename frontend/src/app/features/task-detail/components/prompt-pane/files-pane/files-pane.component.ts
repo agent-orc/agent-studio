@@ -137,7 +137,7 @@ export class FilesPaneComponent {
       for (const file of this.orderedArtifacts()) {
         if (this.initialized.has(file.name)) continue;
         this.initialized.add(file.name);
-        if (isResultDocument(file) || (this.briefFirst() && file.kind === 'prompt')) {
+        if (isResultDocument(file)) {
           nextExpanded.add(file.name);
           changed = true;
         }
@@ -349,9 +349,10 @@ export class FilesPaneComponent {
 
   isEditing(): boolean { return this.editingPrompt(); }
 
-  beginEditPrompt(event: Event): void {
+  beginEditPrompt(name: string, event: Event): void {
     event.stopPropagation();
     if (this.isRunning()) return;
+    if (!this.isExpanded(name)) this.toggleExpanded(name);
     this.editingPrompt.set(true);
   }
 

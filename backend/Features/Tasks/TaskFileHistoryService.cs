@@ -155,13 +155,13 @@ public sealed class TaskFileHistoryService
             if (size.RunnerFailed || budget.IsExhausted || budget.HasTimedOutCall) return null;
             if (size.Code != 0)
             {
-                objects.Add(new GitFileObjectFact(sha, candidate.RequestPath, "", "missing", true));
+                objects.Add(new GitFileObjectFact(sha, candidate.RequestPath, "", GitFileObjectFact.Missing, true));
                 continue;
             }
             if (!long.TryParse(size.Out.Trim(), CultureInfo.InvariantCulture, out var length)) return null;
-            if (length > 256 * 1024)
+            if (length > GitFileObjectFact.MaxBytes)
             {
-                objects.Add(new GitFileObjectFact(sha, candidate.RequestPath, "", "oversized", true));
+                objects.Add(new GitFileObjectFact(sha, candidate.RequestPath, "", GitFileObjectFact.Oversized, true));
                 continue;
             }
             var show = RunGit(budget, candidate.GitRoot, "show", spec);

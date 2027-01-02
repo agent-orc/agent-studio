@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { signal } from '@angular/core';
 import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
+import { TaskService } from '../../services/task.service';
 import { TaskDetailComponent } from './task-detail';
 
 /**
@@ -37,6 +38,55 @@ describe('TaskDetailComponent (smoke)', () => {
     });
     fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
+
+    // AGT-5859: the model is set on Cost, and Delivery owns the release gate.
+    const shown = (testId: string) => fixture.nativeElement.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+    fixture.componentInstance.changeModel();
+    await fixture.whenStable();
+    expect(fixture.componentInstance.activePane()).toBe('cost');
+    expect(shown('overview-agent')).not.toBeNull();
+    expect(shown('chat-compose-model')?.getAttribute('aria-expanded')).toBe('true');
+
+    const dependents = vi.spyOn(TestBed.inject(TaskService), 'getTaskDependents').mockReturnValue(of([
+      { sourceJobId: 'task-2', sourceKey: 'DEMO-2', sourceTitle: 'Waits', sourceState: '2-ready', sourceWatchPath: '/workspace', kind: 'dependsOn', releaseGate: true },
+    ]));
+    const detail = fixture.componentInstance.detail();
+    fixture.componentRef.setInput('detail', { ...detail, info: { ...detail.info, key: 'DEMO-1', state: '6-completed' } });
+    fixture.componentInstance.selectPane('delivery');
+    await fixture.whenStable();
+    expect(dependents).toHaveBeenCalledWith('task-1', 'dependsOn', '/workspace');
+    expect(shown('release-gate-toggle')?.textContent).toContain('Release for dependents');
+    fixture.componentInstance.selectPane('related');
+    await fixture.whenStable();
+    expect(shown('overview-agent')).toBeNull();
+    expect(shown('release-gate-section')).toBeNull();
+  });
+});
+
+describe('TaskDetailComponent tests of the card', () => {
+  async function open(commits: { sha: string }[]) {
+    await TestBed.configureTestingModule({
+      imports: [TaskDetailComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(TaskDetailComponent);
+    fixture.componentRef.setInput('detail', {
+      info: { id: 'DEMO-7', taskKey: 'demo::DEMO-7', projectName: 'demo', watchPath: '/demo', state: '5-human-review', commits },
+    });
+    TestBed.tick();
+    const reads = TestBed.inject(HttpTestingController).match(request => request.url.endsWith('/tasks/DEMO-7/tests'));
+    return { reads, count: () => fixture.componentInstance.paneTabs().find(tab => tab.id === 'tests')?.badge };
+  }
+
+  it('counts all tests in the changed test files of a delivered card', async () => {
+    const { reads, count } = await open([{ sha: 'abcdef12' }]);
+    expect(reads).toHaveLength(1);
+    reads[0].flush({ totals: { tests: 172 } });
+    expect(count()).toBe(172);
+  });
+
+  it('reads nothing for a card without a commit until its Tests tab opens', async () => {
+    expect((await open([])).reads).toHaveLength(0);
   });
 });
 
@@ -73,6 +123,17 @@ describe('TaskDetailComponent pending follow-up line', () => {
     expect(card.activePane()).toBe('activity');
     fixture.componentRef.setInput('routePane', 'concept');
     expect(card.activePane()).toBe('overview');
+  });
+
+  it('shows no Tests count while nobody knows the number (AGT-5859)', async () => {
+    const card = (await build(null, false)).componentInstance;
+    const commit = { sha: 'a1', filesChanged: 0, files: [] };
+    const info = { ...card.detail().info, commit, commits: [commit] };
+    expect(card.paneTabs().find(tab => tab.id === 'tests')?.badge).toBeNull();
+    const fixture = TestBed.createComponent(TaskDetailComponent);
+    fixture.componentRef.setInput('detail', { info });
+    expect(fixture.componentInstance.paneTabs().find(tab => tab.id === 'code')?.badge).toBe(0);
+    expect(fixture.componentInstance.paneTabs().find(tab => tab.id === 'tests')?.badge).toBeNull();
   });
 
   it('shows the line while an unconsumed intent sits on the card', async () => {

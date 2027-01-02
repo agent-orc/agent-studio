@@ -80,7 +80,7 @@
         "steps": [
           "Open /.",
           "Open the pinned DEMO-9 task card.",
-          "Wait for overview-tab.",
+          "Wait for task-pane-tab-overview and overview-tab.",
           "Capture docs/assets/images/detail-overview--pinned.png."
         ]
       },
@@ -110,15 +110,16 @@
         "caption": "Outcome-first Docs tab from a pinned DEMO-9 task."
       },
       "state": {
-        "route": "/tasks/DEMO-9",
+        "route": "/tasks/DEMO-9/brief",
         "viewport": "1440x900",
-        "relevantState": "The task detail is open and the Docs tab is selected.",
+        "relevantState": "The task detail is open on Brief with Docs selected.",
         "dataSource": "Pinned DEMO-9 task selected by the Playwright spec."
       },
       "capture": {
         "test": "readme screenshots - board and task detail states",
         "steps": [
           "Open pinned DEMO-9.",
+          "Click task-pane-tab-brief.",
           "Click prompt-tab-description.",
           "Wait for files-pane.",
           "Capture docs/assets/images/detail-files--pinned.png."
@@ -150,15 +151,16 @@
         "caption": "Timeline tab from a pinned DEMO-9 task."
       },
       "state": {
-        "route": "/tasks/DEMO-9",
+        "route": "/tasks/DEMO-9/activity",
         "viewport": "1440x900",
-        "relevantState": "The task detail is open and the Timeline tab is selected.",
+        "relevantState": "The task detail is open on Activity with Timeline selected.",
         "dataSource": "Pinned DEMO-9 task selected by the Playwright spec."
       },
       "capture": {
         "test": "readme screenshots - board and task detail states",
         "steps": [
           "Open pinned DEMO-9.",
+          "Click task-pane-tab-activity.",
           "Click prompt-tab-timeline.",
           "Wait for timeline-tab.",
           "Capture docs/assets/images/detail-timeline--pinned.png."
@@ -190,15 +192,16 @@
         "caption": "Evidence tab from a pinned DEMO-9 task."
       },
       "state": {
-        "route": "/tasks/DEMO-9",
+        "route": "/tasks/DEMO-9/team",
         "viewport": "1440x900",
-        "relevantState": "The task detail is open and the Evidence tab is selected.",
+        "relevantState": "The task detail is open on Team with Evidence selected.",
         "dataSource": "Pinned DEMO-9 task selected by the Playwright spec."
       },
       "capture": {
         "test": "readme screenshots - board and task detail states",
         "steps": [
           "Open pinned DEMO-9.",
+          "Click task-pane-tab-team.",
           "Click prompt-tab-evidence.",
           "Wait for evidence-view.",
           "Capture docs/assets/images/detail-evidence--pinned.png."
@@ -230,15 +233,16 @@
         "caption": "Code Review tab from a pinned DEMO-9 task."
       },
       "state": {
-        "route": "/tasks/DEMO-9",
+        "route": "/tasks/DEMO-9/team",
         "viewport": "1440x900",
-        "relevantState": "The task detail is open and the Code Review tab is selected.",
+        "relevantState": "The task detail is open on Team with Code Review selected.",
         "dataSource": "Pinned DEMO-9 task selected by the Playwright spec."
       },
       "capture": {
         "test": "readme screenshots - board and task detail states",
         "steps": [
           "Open pinned DEMO-9.",
+          "Click task-pane-tab-team.",
           "Click prompt-tab-code-review.",
           "Wait for code-review-panel.",
           "Capture docs/assets/images/detail-code-review--pinned.png."
@@ -270,16 +274,16 @@
         "caption": "Activity tab from a pinned DEMO-9 task."
       },
       "state": {
-        "route": "/tasks/DEMO-9",
+        "route": "/tasks/DEMO-9/activity",
         "viewport": "1440x900",
-        "relevantState": "The task detail is open and the Activity tab is selected in the protocol pane.",
+        "relevantState": "The task detail is open and the Activity tab is selected.",
         "dataSource": "Pinned DEMO-9 task selected by the Playwright spec."
       },
       "capture": {
         "test": "readme screenshots - board and task detail states",
         "steps": [
           "Open pinned DEMO-9.",
-          "Click inspector-tab-activity.",
+          "Click task-pane-tab-activity.",
           "Wait for activity-panel.",
           "Capture docs/assets/images/detail-activity--pinned.png."
         ]
@@ -306,13 +310,13 @@
       "image": {
         "sourceClass": "pinned",
         "path": "../../assets/images/detail-protocol--pinned.png",
-        "alt": "Task detail page with overview and protocol panes visible for one Agent Software Studio task.",
+        "alt": "Task detail page on Overview with its result section visible for one Agent Software Studio task.",
         "caption": "Task detail protocol view from a pinned DEMO-9 task."
       },
       "state": {
         "route": "/tasks/DEMO-9",
         "viewport": "1440x900",
-        "relevantState": "A pinned DEMO-9 task is open and the protocol pane is visible.",
+        "relevantState": "A pinned DEMO-9 task is open and the result section of Overview is visible.",
         "dataSource": "Pinned DEMO-9 task selected by the Playwright spec."
       },
       "capture": {
@@ -346,13 +350,13 @@
       "image": {
         "sourceClass": "pinned",
         "path": "../../assets/images/detail-three-panes--pinned.png",
-        "alt": "Task detail on its Changes pane, under the task header and summary tiles.",
+        "alt": "Task detail on its Code tab, under the task header and the tab row.",
         "caption": "Task detail with its Git evidence one pane tab away from the brief and the result."
       },
       "state": {
-        "route": "/tasks/DEMO-9",
+        "route": "/tasks/DEMO-9/code",
         "viewport": "1440x900",
-        "relevantState": "A pinned DEMO-9 task is open on its Changes pane.",
+        "relevantState": "A pinned DEMO-9 task is open on its Code tab.",
         "dataSource": "Pinned DEMO-9 task selected by the Playwright spec."
       },
       "capture": {
@@ -360,7 +364,7 @@
         "steps": [
           "Open /.",
           "Open the pinned DEMO-9 task card.",
-          "Open the Changes pane (task-pane-tab-changes).",
+          "Open the Code tab (task-pane-tab-code).",
           "Wait for pane-git.",
           "Capture docs/assets/images/detail-three-panes--pinned.png."
         ]
@@ -391,17 +395,17 @@
         "caption": "Git focus view from a pinned DEMO-9 task."
       },
       "state": {
-        "route": "/tasks/DEMO-9",
+        "route": "/tasks/DEMO-9/code",
         "viewport": "1440x900",
-        "relevantState": "The task detail is open with Git visible and the prompt and protocol panes hidden.",
+        "relevantState": "The task detail is open on its Code tab.",
         "dataSource": "Pinned DEMO-9 task selected by the Playwright spec."
       },
       "capture": {
         "test": "readme screenshots - board and task detail states",
         "steps": [
           "Open pinned DEMO-9.",
-          "Enable the Git pane.",
-          "Hide the prompt and protocol panes.",
+          "Open the Code tab (task-pane-tab-code).",
+          "Wait for pane-git.",
           "Capture docs/assets/images/detail-git-focus--pinned.png."
         ]
       },
@@ -433,14 +437,14 @@
       "state": {
         "route": "/tasks/DEMO-9",
         "viewport": "1440x900",
-        "relevantState": "A pinned DEMO-9 task with protocol, pipeline, and review context is visible.",
+        "relevantState": "A pinned DEMO-9 task is open on Overview with its outcome, pipeline tile and result.",
         "dataSource": "Pinned DEMO-9 task selected by the Playwright spec."
       },
       "capture": {
         "test": "readme screenshots - board and task detail states",
         "steps": [
           "Open the pinned DEMO-9 task card.",
-          "Restore prompt and protocol panes after the Git focus capture.",
+          "Open the Overview tab (task-pane-tab-overview).",
           "Wait for pane-protocol.",
           "Capture docs/assets/images/detail-quality-gate--pinned.png."
         ]
@@ -513,14 +517,14 @@
       "state": {
         "route": "/tasks/DEMO-9",
         "viewport": "1920x1080 CSS pixels at device scale factor 2",
-        "relevantState": "DEMO-9 is open in Escalated with Evidence and Result visible, including the Decision required surface.",
+        "relevantState": "DEMO-9 is open in Escalated on Overview, including the Decision required surface.",
         "dataSource": "scripts/presentation-capture/pinned-seed.json; no live workspace read."
       },
       "capture": {
         "test": "presentation still 08 - landing task decision detail",
         "steps": [
           "Open pinned DEMO-9.",
-          "Select Evidence and Result.",
+          "Stay on Overview (task-pane-tab-overview).",
           "Wait for the decision contract and attached screenshot.",
           "Render at most three capture annotations and capture both themes at 3840x2160."
         ]

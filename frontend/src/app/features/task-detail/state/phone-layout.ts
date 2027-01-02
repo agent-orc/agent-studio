@@ -1,13 +1,12 @@
 import { DestroyRef, inject, signal, type Signal } from '@angular/core';
 
 /** The width below which the task detail renders its full-width phone primary. */
-export const TASK_PHONE_QUERY = '(max-width: 599px)';
+const TASK_PHONE_QUERY = '(max-width: 599px)';
 
 /**
  * AGT-3830: whether the task detail uses its phone layout, kept current as
- * the viewport changes. The toolbar and the phone primary each render the
- * acceptance refusal only in their own layout, so one refusal (with its
- * test ids and focus target) exists at a time instead of a CSS-hidden twin.
+ * the viewport changes. The head stacks the acceptance refusal on the phone,
+ * and the banner and toast that repeat it elsewhere step back (AGT-5859).
  * Call it in an injection context.
  */
 export function taskPhoneLayout(): Signal<boolean> {

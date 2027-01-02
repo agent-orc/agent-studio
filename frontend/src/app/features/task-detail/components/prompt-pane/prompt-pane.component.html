@@ -89,7 +89,7 @@
               [job]="j"
               (acknowledge)="evidenceAcknowledge.emit($event)"
               (createFollowup)="evidenceCreateFollowup.emit($event)" />
-          } @else if (evidenceSections().length === 0 && screenshots().length === 0) {
+          } @else if (evidenceSections().length === 0) {
             <div class="evidence-view__empty">
               No review evidence captured for this task yet.
               Security audits, code-review passes, task checks, and other findings land here as they run.
@@ -124,7 +124,7 @@
             <button type="button" (click)="retryArtifacts.emit()">Retry</button>
           </div>
         }
-        <app-docs-tab [job]="job()" [markdown]="markdown()" [history]="history()" [titleHistory]="titleHistory()"
+        <app-docs-tab [job]="job()" [markdown]="markdown()" [titleHistory]="titleHistory()"
                       [artifacts]="artifacts()" [briefFirst]="!!sectionHeading()" [active]="activeTab() === 'description'" [jobId]="jobId()" [archived]="archived()"
                       [watchPath]="watchPath()" [isRunning]="isRunning()" [focusRequest]="docFocusRequest()"
                       (documentRequested)="openDocument($event)" (save)="save.emit($event)" />

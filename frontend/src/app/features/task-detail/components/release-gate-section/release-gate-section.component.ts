@@ -21,8 +21,8 @@ import {
 } from './release-gate.model';
 
 /**
- * AGT-2709 — the operator affordance for the release gate, rendered inside the
- * detail-view References section so both ends of a `releaseGate` edge are
+ * AGT-2709: the operator affordance for the release gate, rendered on
+ * the Delivery tab so both ends of a `releaseGate` edge are
  * actionable from wherever the operator happens to be looking:
  *
  * - **Target side**: a terminal task with release-gated dependents shows its
@@ -51,7 +51,7 @@ export class ReleaseGateSectionComponent {
   private readonly notifications = inject(NotificationService);
 
   readonly info = input.required<TaskInfo>();
-  /** Incoming `dependsOn` links for this task, as loaded by the references section. */
+  /** Incoming `dependsOn` links for this task, as loaded by the Delivery tab. */
   readonly dependents = input<readonly TaskReferenceLink[]>([]);
 
   /** Emitted after a successful write so the parent re-fetches the detail. */
