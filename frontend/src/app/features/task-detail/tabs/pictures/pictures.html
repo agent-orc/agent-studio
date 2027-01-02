@@ -50,7 +50,7 @@
     </div>
     @if (shown.marks.length) { <app-picture-marks class="marks" [marks]="shown.marks" /> }
   } @else if (all.loadState() === 'error') {
-    <div class="empty" role="alert">
+    <div class="empty" role="alert" data-testid="pictures-failed">
       <p>The pictures could not be read.</p>
       <button type="button" class="button" (click)="all.refresh()">Retry</button>
     </div>

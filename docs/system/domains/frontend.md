@@ -1820,8 +1820,11 @@ occur. It is not a claim about tunnel transfer time.
   shortened refs, copyable SHAs, a concise cause, and collapsed raw tool output;
   the source and file history remain available. The follow-up can fill the
   viewport for reading. Standalone task keys become microcards, while paths,
-  refs, URLs, and code stay literal. Long artifact blocks scroll within their
-  own container. The park block has a per-task persisted disclosure and keeps
+  refs, URLs, and code stay literal. The council reaction and follow-up does
+  not scroll in a container of its own: it shows up to 12 lines, and
+  "Show all" opens the rest in place (AGT-5867). The findings, each grade
+  document and the reissue history keep a bounded scroll area. The park block
+  has a per-task persisted disclosure and keeps
   its badge, age, and one-line reason visible when closed. Continue (reissue)
   opens a confirmation with selectable findings, an optional owner note, and
   the next agent's instructions before the move to Ready. The saved selection

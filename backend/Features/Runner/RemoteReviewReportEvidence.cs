@@ -52,13 +52,22 @@ internal static class RemoteReviewReportEvidence
     internal const string ReviewedPicturesField = "reviewedPictures";
     internal const string PictureSeparator = " | ";
 
-    /// <summary>A carried verdict judged nothing in this round; its own round has the pictures.</summary>
+    internal static bool IsCarriedOver(Contract.ReviewVerdictDto verdict) => !string.IsNullOrWhiteSpace(verdict.CarriedOverFrom);
+
+    /// <summary>
+    /// The pictures a verdict judged in the round that reports it. A carried verdict judged none: its own, earlier
+    /// round has them. Null when the reviewer did not name them.
+    /// </summary>
+    internal static IReadOnlyList<string>? JudgedPictures(Contract.ReviewVerdictDto verdict)
+        => IsCarriedOver(verdict) ? [] : verdict.Pictures;
+
+    /// <summary>Null, and so no entry in the grade file, when no verdict of this round recorded its pictures.</summary>
     private static string[]? ReviewedPictures(Contract.ReviewReportRequest request)
     {
         var recorded = request.Verdicts
-            .Where(verdict => verdict.Pictures is not null && string.IsNullOrWhiteSpace(verdict.CarriedOverFrom)).ToArray();
+            .Where(verdict => !IsCarriedOver(verdict)).Select(JudgedPictures).OfType<IReadOnlyList<string>>().ToArray();
         return recorded.Length == 0 ? null
-            : recorded.SelectMany(verdict => verdict.Pictures!).Distinct(StringComparer.Ordinal).ToArray();
+            : recorded.SelectMany(pictures => pictures).Distinct(StringComparer.Ordinal).ToArray();
     }
 
     private static string Render(

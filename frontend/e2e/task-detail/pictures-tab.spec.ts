@@ -161,6 +161,28 @@ test('says why a card has no pictures', async ({ page }) => {
   await expect(page.getByTestId('pictures-empty')).toHaveText('This card changes no interface, so it has no pictures.');
 });
 
+for (const [size, theme] of [[DESKTOP, 'light'], [PHONE, 'light'], [DESKTOP, 'dark'], [PHONE, 'dark']] as const)
+  test(`keeps Retry at the message when the pictures could not be read, at ${size.width} px in ${theme}`, async ({ page }, info) => {
+    let broken = true;
+    await open(page, 'pictures', { broken: () => broken }, size);
+    const failed = page.getByTestId('pictures-failed');
+    const retry = failed.getByRole('button', { name: 'Retry' });
+    await expect(failed).toContainText('The pictures could not be read.');
+    await setSettledTheme(page, theme);
+    await capture(page, info, 'pictures-error', `after-${size.width}-${theme}`);
+    // Extra height of the panel must neither stretch the button nor move it away from its message.
+    for (const height of ['auto', '640px']) {
+      await failed.evaluate((panel, value) => { panel.style.height = value; }, height);
+      const [message, button] = [(await failed.locator('p').boundingBox())!, (await retry.boundingBox())!];
+      expect(button.height).toBeLessThanOrEqual(44);
+      expect(button.width).toBeLessThan(120);
+      expect(button.y).toBeLessThanOrEqual(message.y + message.height + 16);
+    }
+    broken = false;
+    await retry.click();
+    await expect(title(page)).toHaveText('Board with its filter');
+  });
+
 test('a phone begins with the phone picture and never scrolls sideways', async ({ page }) => {
   for (const pane of ['overview', 'pictures']) {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
