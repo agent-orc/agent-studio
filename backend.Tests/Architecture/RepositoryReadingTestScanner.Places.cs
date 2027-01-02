@@ -59,10 +59,21 @@ internal static partial class RepositoryReadingTestScanner
 
     private sealed partial class Project
     {
-        /// <summary>Where a value that holds the repository root is read, from its consumer.</summary>
-        private Trace RootUse(Member member, ExpressionSyntax value, HashSet<SyntaxNode> visited)
+        /// <summary>
+        /// Where a value that holds the repository root is read, from its consumer. The
+        /// open set holds only the uses on the way here, because every call of a shared
+        /// helper fills its parameters anew. A use that leads back to itself cannot be followed.
+        /// </summary>
+        private Trace RootUse(Member member, ExpressionSyntax value, HashSet<SyntaxNode> open)
         {
-            if (!visited.Add(value)) return Trace.Nothing;
+            if (!open.Add(value)) return Trace.Unknown;
+            var trace = ConsumerOf(member, value, open);
+            open.Remove(value);
+            return trace;
+        }
+
+        private Trace ConsumerOf(Member member, ExpressionSyntax value, HashSet<SyntaxNode> open)
+        {
             switch (value.Parent)
             {
                 case ArgumentSyntax { Parent: BaseArgumentListSyntax { Parent: InvocationExpressionSyntax call } arguments } argument:
@@ -70,16 +81,16 @@ internal static partial class RepositoryReadingTestScanner
                     if (IsPathJoin(call))
                         return Continuation(member, arguments.Arguments.Skip(arguments.Arguments.IndexOf(argument) + 1)
                             .Select(next => (SyntaxNode)next.Expression).ToArray());
-                    if (method == "GetFullPath") return RootUse(member, call, visited);
-                    if (RootChecks.Contains(call.Expression.ToString()) || PathArithmetic.Contains(method)
+                    if (method == "GetFullPath") return RootUse(member, call, open);
+                    if (RootChecks.Contains(call.Expression.ToString()) || PathArithmetic.Contains(method) && !Callees(member, call).Any()
                         || NonReadingConsumers.Any(type => call.Expression.ToString().Split('.').Contains(type)))
                         return Trace.Nothing;
-                    return ListsOnlyDotNet(call) || ListsFoldersForDotNetFiles(call) ? Trace.Nothing : PassedTo(member, call, argument, visited);
+                    return ListsOnlyDotNet(call) || ListsFoldersForDotNetFiles(call) ? Trace.Nothing : PassedTo(member, call, argument, open);
                 case ExpressionElementSyntax { Parent: CollectionExpressionSyntax { Parent: ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax call } } list } element
                     when IsPathJoin(call):
                     return Continuation(member, list.Elements.SkipWhile(next => next != element).Skip(1).Select(ElementValue).ToArray());
                 case EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax variable } when variable != member.Body:
-                    return UsesOf(member, variable.Identifier.ValueText, visited);
+                    return UsesOf(member, variable.Identifier.ValueText, open);
                 case InterpolationSyntax { Parent: InterpolatedStringExpressionSyntax text } hole:
                     var index = text.Contents.IndexOf(hole);
                     return index + 1 < text.Contents.Count && text.Contents[index + 1] is InterpolatedStringTextSyntax after
@@ -94,24 +105,27 @@ internal static partial class RepositoryReadingTestScanner
             }
         }
 
-        private Trace UsesOf(Member member, string name, HashSet<SyntaxNode> visited)
+        private Trace UsesOf(Member member, string name, HashSet<SyntaxNode> open)
             => Union(member.Names.Where(use => use.Identifier.ValueText == name && IsPlainName(use))
                 .Select(use => (ExpressionSyntax)use)
                 .Where(use => use.Parent is not AssignmentExpressionSyntax assignment || assignment.Left != use)
-                .Select(use => RootUse(member, Outermost((SimpleNameSyntax)use), visited)));
+                .Select(use => RootUse(member, Outermost((SimpleNameSyntax)use), open)));
 
         /// <summary>The root goes into a helper of the project: the helper's own uses of that parameter.</summary>
-        private Trace PassedTo(Member member, InvocationExpressionSyntax call, ArgumentSyntax argument, HashSet<SyntaxNode> visited)
+        private Trace PassedTo(Member member, InvocationExpressionSyntax call, ArgumentSyntax argument, HashSet<SyntaxNode> open)
         {
             var targets = Callees(member, call).Where(target => target.Syntax is MethodDeclarationSyntax method && Accepts(method, call)).ToArray();
             if (targets.Length == 0) return Trace.Unknown;
             var result = Trace.Nothing;
             foreach (var target in targets)
             {
-                var parameters = ((MethodDeclarationSyntax)target.Syntax).ParameterList.Parameters;
+                var method = (MethodDeclarationSyntax)target.Syntax;
+                // An heir or another part of the class holds the body that runs.
+                if (method.Body is null && method.ExpressionBody is null || method.Modifiers.Any(SyntaxKind.VirtualKeyword)) return Trace.Unknown;
+                var parameters = method.ParameterList.Parameters;
                 var parameter = parameters.FirstOrDefault(candidate => ArgumentsFor(call, parameters, candidate.Identifier.ValueText).Contains(argument.Expression));
                 if (parameter is null) return Trace.Unknown;
-                result |= Substitute(member, call, target, UsesOf(target, parameter.Identifier.ValueText, visited));
+                result |= Substitute(member, call, target, UsesOf(target, parameter.Identifier.ValueText, open));
             }
             return result;
         }

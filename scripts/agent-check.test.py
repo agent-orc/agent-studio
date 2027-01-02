@@ -664,7 +664,8 @@ class AgentCheckTests(unittest.TestCase):
         checkout = self.results / "inputs"
         (checkout / "app").mkdir(parents=True)
         (checkout / "app/App.csproj").write_text(
-            '<Project><ItemGroup><None Include="../docs/a/**/*.md;..\\docs\\one.md" /><Content Update="$(Root)shared/?.txt" />'
+            '<Project><PropertyGroup><Root>../frontend/</Root></PropertyGroup>'
+            '<ItemGroup><None Include="../docs/a/**/*.md;..\\docs\\one.md" /><Content Update="$(Root)shared/?.txt" />'
             '<EmbeddedResource Include="$(MSBuildThisFileDirectory)../docs/two.md" /></ItemGroup><!-- docs/comment.md -->'
             '<Target Name="T"><Exec Command="git log -- docs/stamp.md" /></Target></Project>')
         taken = {Path(path) for path in ("docs/a/b/c.md", "docs/a/d.md", "docs/one.md", "docs/two.md",
@@ -673,7 +674,60 @@ class AgentCheckTests(unittest.TestCase):
         cwd = os.getcwd()
         os.chdir(checkout)
         try:
-            self.assertEqual(agent_check.scope.project_inputs(taken | other, {Path("app/App.csproj")}), taken)
+            self.assertEqual(agent_check.scope.project_inputs(taken | other, {Path("app/App.csproj")}), (taken, None))
+        finally:
+            os.chdir(cwd)
+
+    def test_project_inputs_resolve_known_properties_and_report_unknown_ones(self):
+        checkout = self.results / "properties"
+        (checkout / "app").mkdir(parents=True)
+        (checkout / "Directory.Build.props").write_text(
+            '<Project><PropertyGroup><SharedRoot>$(MSBuildThisFileDirectory)docs</SharedRoot>'
+            "<Framework>net10.0</Framework></PropertyGroup></Project>")
+        routes, other = Path("docs/routes/list.json"), Path("docs/guide.md")
+        own = "<PropertyGroup><SomeRoot>../docs</SomeRoot></PropertyGroup>"
+        optional = "<PropertyGroup Condition=\"'$(CI)' == ''\"><SomeRoot>../frontend</SomeRoot></PropertyGroup>"
+        computed = '<Target Name="T"><Exec Command="x"><Output TaskParameter="ConsoleOutput" PropertyName="SomeRoot" /></Exec></Target>'
+        cases = [
+            # (project content, Include, the unresolved expression or None)
+            (own, "$(SomeRoot)/routes/*.json", None),
+            (own, "$(someroot)\\routes\\*.json", None),
+            (own + optional, "$(SomeRoot)/routes/*.json", None),
+            ("", "$(SharedRoot)/routes/*.json", None),
+            ("", "$(MSBuildProjectDirectory)/../docs/routes/*.json", None),
+            ("<PropertyGroup><Files>x.txt;../docs/routes/*.json</Files></PropertyGroup>", "$(Files)", None),
+            ("", "$(SomeRoot)/routes/*.json", "$(SomeRoot)"),
+            ("", "../lib/$(SomeRoot)/*.json", "$(SomeRoot)"),
+            (optional, "$(SomeRoot)/routes/*.json", "$(SomeRoot)"),
+            (own + computed, "$(SomeRoot)/routes/*.json", "$(SomeRoot)"),
+            ("<PropertyGroup><A>$(B)</A><B>$(A)</B></PropertyGroup>", "$(A)/routes/*.json", "$(A)"),
+            ("", "$([System.IO.Path]::GetFullPath('x'))/*.json", "$([System.IO.Path]"),
+        ]
+        cwd = os.getcwd()
+        os.chdir(checkout)
+        try:
+            files = {Path("app/App.csproj"), Path("Directory.Build.props")}
+            for content, include, unknown in cases:
+                with self.subTest(content=content, include=include):
+                    Path("app/App.csproj").write_text(
+                        f'<Project>{content}<ItemGroup><Content Include="{include}" /></ItemGroup></Project>')
+                    taken, unresolved = agent_check.scope.project_inputs({routes, other}, files)
+                    places, reason = agent_check.scope.read_scope({routes, other}, files, False, False)
+                    self.assertIsNone(places)
+                    if unknown is None:
+                        self.assertEqual((taken, unresolved), ({routes}, None))
+                    else:
+                        self.assertEqual(taken, set())
+                        self.assertIn(f"app/App.csproj names an input through {unknown}", reason)
+            # A build output path of known parts takes no document.
+            Path("app/App.csproj").write_text(
+                '<Project><ItemGroup><None Include="../lib/bin/$(Configuration)/$(Framework)/a.dll" /></ItemGroup></Project>')
+            self.assertEqual(agent_check.scope.read_scope({routes}, files, False, False), (["docs"], None))
+            # An item of an imported file starts in the folder of the project.
+            Path("app/App.csproj").write_text("<Project />")
+            Path("Directory.Build.props").write_text(
+                '<Project><ItemGroup><Content Include="../docs/routes/*.json" /></ItemGroup></Project>')
+            self.assertEqual(agent_check.scope.project_inputs({routes, other}, files), ({routes}, None))
         finally:
             os.chdir(cwd)
 
