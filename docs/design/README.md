@@ -95,13 +95,13 @@ The underlined tabs share one labelled scroll region. Panels use the full availa
 
 | Tab | Existing content |
 | --- | --- |
-| Overview | What happens now and who has to act, with the actions and the way in six steps; six figures that open their tab; notices that only inform; run outcome and full result |
+| Overview | What happens now and who has to act, with the actions and the way in six steps; six figures that open their tab; the Result panel with the first picture, its before, width and theme switches, and what was done; notices that only inform; run outcome and full result |
 | Brief | Short: goal, what gets built, when it is accepted, what is left out. Full: the brief by section, later orders, documents, attachments, rename history and prompt record. The head shows the brief check |
 | Concept | Concept review |
 | Code | File tree with search, changes or whole file of each file, line selection for the chat, previews, commits and commit actions |
 | Tests | Test evidence and quality |
 | Delivery | Integration, release gate, environments, preview, batch and quick change |
-| Pictures | Screenshot strip and picture pairs |
+| Pictures | One gallery: a scene for each view with before and after, desktop and phone, light and dark; fit, actual size and full screen; small pictures of all scenes; whether the reviewer saw the picture and when it was taken; numbered marks on the differences |
 | Team | Review findings, acknowledgement, follow-up and code review |
 | Activity | Live protocol, steer, pipeline, runs and timeline |
 | Cost | Model and thinking level of the card, and usage by run, step, model and thinking level |

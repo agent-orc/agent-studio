@@ -274,7 +274,7 @@ public sealed class RemotePipelineReviewEvidenceProjector
         {
             EvidenceChecked = remoteVerdict?.EvidenceChecked,
             Conditions = remoteVerdict?.Conditions,
-            Pictures = remoteVerdict?.Pictures,
+            Pictures = remoteVerdict is null ? null : RemoteReviewReportEvidence.JudgedPictures(remoteVerdict),
         };
         var markdownName = $"aspect-{aspectId}.md";
         var jsonName = $"aspect-{aspectId}.json";

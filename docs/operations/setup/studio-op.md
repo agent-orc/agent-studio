@@ -226,8 +226,8 @@ one level, stored in Studio, not in code
 
 | Level | What happens |
 |---|---|
-| `free` | Runs at once and is audited. Defaults: create, edit, move, requeue, steer, archive, route or model, prompt append, accept with green evidence, review step models, provider preference, gate rerun, host drain and resume, service restart, stage deploy with full gate evidence, Dossier create, publish, set and move (archiving a Dossier included). |
-| `click` | Waits until you approve it with a click in Studio. Defaults: accept override without green evidence, archive of a card with unintegrated delivery, production promote, host configuration and certificates. |
+| `free` | Runs at once and is audited. Defaults: create, edit, move, requeue, steer, archive (unintegrated delivery included), route or model, prompt append, accept with green evidence, review step models, provider preference, gate rerun, host drain and resume, service restart, stage deploy with full gate evidence, Dossier create, publish, set and move (archiving a Dossier included). |
+| `click` | Waits until you approve it with a click in Studio. Defaults: accept override without green evidence, production promote, host configuration and certificates. |
 | `second-factor` | Waits until you approve it with your second factor. Defaults: secrets, keys, access, exposure, data deletion, history rewrite, gate bypass, host enrollment, grants, changing a level, deploy blocker override. |
 
 A waiting request prints its confirmation link at once, as the first line on
@@ -594,7 +594,7 @@ The existing advanced operator commands remain available:
 | `accept <card> [--reason <text>]` | `GET /api/tasks/{card}`, `GET .../review-projection`, `.../attention`, `.../move`, `POST /api/operator/log` | See [Accept](#accept). |
 | `accept --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Override acceptances for the Owner's confirmation; needs an elevated operator session with `cards.accept-override`. Each item is `{ "card", "reason", "reservation", "project" }`; see [Archive](#archive) for the batch flow. |
 | `archive <card>... --reason <text>` | `.../attention`, `POST /api/tasks/{card}/move` per card | See [Archive](#archive). |
-| `archive --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Protected cards only, for the Owner's confirmation; needs an elevated operator session with `cards.archive-override`. See [Archive](#archive). |
+| `archive --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Only cards whose archive discards unintegrated delivery, for the Owner's confirmation; needs an elevated operator session with `cards.archive-override`. See [Archive](#archive). |
 | `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type bug\|feature\|chore] [--cli <cli>] [--mode <mode>] [--allow-web-access true\|false] [--model <model>] [--thinking <level>] [--depends-on <key>]... [--id <slug>] [--summary <text>] [--short-version <text>]` | `GET /api/watch-paths`, `POST /api/tasks/`, on an older Studio without `taskKey` `GET /api/tasks/{id}`, with `--depends-on` also `PUT .../references` and a fenced `.../move` | `--ready` creates in `2-ready`, otherwise `0-backlog`. `--mode`, `--model` and `--thinking` are the bulk file's `mode`, `model` and `level`. `--allow-web-access` sets `allowWebAccess` at creation. Research cards default to web access on. Every `--depends-on` card must exist; a card with dependencies is created in Backlog, gets its edges, and only then moves to Ready. `--short-version` sets the first text readers see, up to three sentences and 280 characters. `--summary` sets the planning summary (at most 1,000 characters). Prints the new card key, from the answer's `taskKey` or the detail's `info.key`. |
 | `title <card> <title>` | `.../attention`, `PUT /api/tasks/{card}/title` | |
 | `attempts <card> [--project <p>]` | `GET /api/attempts/tasks/{card}`; for a legacy card without attempts under its key, the same route with its task key or id | Current (`*`) and earlier run and review attempts: state, outcome, runner, start, lease expiry, pending completion and since when, result branch, terminal reason. See [Single-card operations](#single-card-operations). Needs `workspace.operate`. |
@@ -977,19 +977,25 @@ with `archive-reason-required` before any request. `studio-op move <card>
 7-archive --reason <text>` does the same for one card. Restore with a plain
 move back, for example `studio-op move AGT-3116 0-backlog`.
 
-The only exception is a card whose delivery is not in the integration branch:
-archiving it discards work. Studio refuses that card with 409
-`archive-needs-owner` and, for a Completed card, records the request on the
-card (`ownerRequested: true` in the result). The Owner confirms it on the card
-detail or from the attention view; nothing else is needed from the operator.
-The command archives every other card, prints one line per card, and exits
-with the code of the first refused card (6 for `archive-needs-owner`).
+Any card can be archived from any lane, also when its delivery is not in the
+integration branch (Owner decision 02.01.2027, AGT-5883). Studio then records
+an archive override that names the actor, the reason, the integration status
+and the delivery ref. The delivered commits stay on their branch only for the
+retention window of the project's branch sweep.
+
+The Owner can raise `card.archive-override` to `click` or `second-factor` in
+Settings > Access > Confirmation levels. Studio then refuses a card with
+unintegrated delivery with 409 `archive-needs-owner` and, for a Completed card,
+records the request on the card (`ownerRequested: true` in the result). The
+Owner confirms it on the card detail or from the attention view. The command
+archives every other card, prints one line per card, and exits with the code of
+the first refused card (6 for `archive-needs-owner`).
 `--json` returns `results` with `card`, `archived`, `error`, `message` and
-`ownerRequested` per card. An operator session needs a standing grant for the
-T1 operation `card.archive`; see
+`ownerRequested` per card. No standing grant is needed; see
 [operator agent](operator-agent.md#overrides-accept-or-archive-a-card-with-a-written-reason).
 
-`--batch <items.json>` is the protected path only; see
+`--batch <items.json>` asks the Owner to confirm cards with unintegrated
+delivery in one dialog; at level `free` it is not needed. See
 [Override batches](#override-batches). A batch item that needs no Owner says
 so and names the routine command.
 

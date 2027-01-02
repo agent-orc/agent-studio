@@ -93,10 +93,13 @@
 
 .marks { padding: var(--studio-spacing-3) var(--studio-spacing-4) var(--studio-spacing-4); border-top: 1px solid var(--studio-border); }
 
+/* One row at the top, as in the other tabs: a higher panel never stretches the button. */
 .empty {
-  display: grid;
-  justify-items: start;
-  gap: var(--studio-spacing-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  gap: var(--studio-spacing-3);
   padding: var(--studio-spacing-4);
   color: var(--studio-fg-muted);
 

@@ -997,6 +997,9 @@ public sealed class AccessSecurityMiddleware
             {
                 level = operation is not null && OperatorConfirmationLevels.Applies(operation.Id)
                     ? _store.OperatorConfirmationLevel(operation.Id) : null;
+                // AGT-5883: an archive override is an archive too, so its flag never lowers a raised card.archive.
+                if (level is not null && operation!.Id == OperatorOperationIds.CardArchiveOverride)
+                    level = OperatorConfirmationLevels.Stricter(level, _store.OperatorConfirmationLevel(OperatorOperationIds.CardArchive));
                 awaitsOwner = breakGlass is null && level is OperatorConfirmationLevels.Click or OperatorConfirmationLevels.SecondFactor
                     && !IsTokenDeniedRoute(path);
                 // An uncatalogued write stays refused to an operator session and is left to a token's role.

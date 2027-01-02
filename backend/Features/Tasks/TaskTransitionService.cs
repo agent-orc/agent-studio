@@ -222,7 +222,8 @@ public sealed class TaskTransitionService
         bool requireVerifiedPublication = false,
         Func<TaskInfo, IDisposable?>? acquireMoveGuard = null,
         PreparedPublication? preparedPublication = null,
-        bool revokeRun = false)
+        bool revokeRun = false,
+        FreeArchiveAdmission? archiveAdmission = null)
     {
         // AGT-5318: self time of this span is the preflight; the lane write
         // and the follow-up work have spans of their own.
@@ -248,11 +249,12 @@ public sealed class TaskTransitionService
                 MoveJobStatus.Failure,
                 "operatorOverride is valid only for a move to 6-completed.");
         }
-        if (archiveOverride && (info.State != TaskStates.Completed
-            || targetState != TaskStates.Archive
-            || !ArchiveOverrideActorPolicy.Admits(cause)
+        if (archiveOverride && (targetState != TaskStates.Archive
+            || !ArchiveOverrideActorPolicy.Admits(cause, archiveAdmission)
             || !CompletionContractPolicy.IsUsableReason(reason?.Trim())))
-            return new MoveJobOutcome(MoveJobStatus.Failure, ArchiveOverrideActorPolicy.Refusal);
+            return new MoveJobOutcome(MoveJobStatus.ArchiveOverrideRefused, ArchiveOverrideActorPolicy.Refusal);
+        // A repeated archive changes nothing, so it writes no second override record.
+        archiveOverride = archiveOverride && info.State != TaskStates.Archive;
 
         if (engineContinuationBase is not null && !engineDecisionRequeue)
             return new MoveJobOutcome(MoveJobStatus.Failure, "A continuation base requires an engine requeue.");
@@ -472,7 +474,8 @@ public sealed class TaskTransitionService
                 expectedSourceTaskJsonWriteTicks: expectedSourceTaskJsonWriteTicks,
                 recutArchive: recutArchive, operationId: operationId,
                 acquireMoveGuard: acquireMoveGuard, acceptedResearchFields: magazineFields,
-                designBlockers: designBlockers, revokeRun: revokeRun);
+                designBlockers: designBlockers, revokeRun: revokeRun,
+                archiveAdmission: archiveAdmission);
             if (!archiveOverride || moved.Status != MoveJobStatus.Success)
                 return moved;
 
@@ -492,7 +495,7 @@ public sealed class TaskTransitionService
                     timelineLength = File.Exists(timelinePath) ? new FileInfo(timelinePath).Length : 0;
                     auditLength = File.Exists(auditPath) ? new FileInfo(auditPath).Length : 0;
                     evidenceSnapshotTaken = true;
-                    if (RecordArchiveOverride(archived, archived.FolderPath, cause!, reason!)
+                    if (RecordArchiveOverride(archived, archived.FolderPath, cause!, reason!, archiveAdmission)
                         && WriteArchiveOverrideAudit(archived, cause!, reason!))
                         return moved;
                 }
@@ -506,7 +509,7 @@ public sealed class TaskTransitionService
                     TruncateOverrideEvidence(timelinePath, timelineLength);
                     TruncateOverrideEvidence(auditPath, auditLength);
                 }
-                var restored = _states.MoveJob(archived.Id, TaskStates.Completed,
+                var restored = _states.MoveJob(archived.Id, fromState,
                     archived.WatchPath, "system", expectedSourceState: TaskStates.Archive,
                     archiveOverrideRollback: true);
                 if (restored.Status == MoveJobStatus.Success)
@@ -519,7 +522,7 @@ public sealed class TaskTransitionService
                         info.TaskKey, restored.Status);
                 return new MoveJobOutcome(MoveJobStatus.Failure,
                     restored.Status == MoveJobStatus.Success
-                        ? "Archive override evidence could not be persisted; the card remains completed."
+                        ? $"Archive override evidence could not be persisted; the card remains in {fromState}."
                         : "Archive override evidence failed and the archive rollback needs operator recovery.",
                     restored.NewFolderPath ?? archived.FolderPath);
             }
@@ -2511,11 +2514,15 @@ public sealed class TaskTransitionService
         }
     }
 
-    private bool RecordArchiveOverride(TaskInfo card, string folder, string actor, string reason)
+    private bool RecordArchiveOverride(TaskInfo card, string folder, string actor, string reason,
+        FreeArchiveAdmission? admission)
     {
         var status = _integrationStatus?.BuildLookup([card]).GetValueOrDefault(card.TaskKey);
         return _timeline?.Append(folder, "archive_override", actor,
-            ArchiveOverrideActorPolicy.IsApprovedOperatorSession(actor)
+            admission is not null
+                ? "An operator principal archived this card with a written reason at confirmation level free. "
+                    + $"{OperatorArchivePolicy.DescribeDelivery(status)}"
+                : ArchiveOverrideActorPolicy.IsApprovedOperatorSession(actor)
                 ? "Operator session archived this card with a written override the Owner approved."
                 : "Owner requested a written archive override for this card.",
             details: new Dictionary<string, string>

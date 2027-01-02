@@ -208,7 +208,7 @@ describe('card move rows follow the lane guard (AGT-3624)', () => {
     const item = row(makeJob({ state: TaskState.HumanReview, integration: pending }), TaskState.Archive);
     expect(item?.disabled).toBe(false);
     expect(item?.tooltip).toBe("This card's work is not in develop yet. Integrate its work first, "
-      + 'or archive it anyway with a written reason. The delivered commits stay on their branch.');
+      + 'or archive it anyway with a written reason. The delivered commits stay on their branch for a limited time; the branch cleanup may delete them later.');
   });
 
   it('disables Archive on an unrun card whose work must integrate', () => {

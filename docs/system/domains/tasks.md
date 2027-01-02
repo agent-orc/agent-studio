@@ -1867,13 +1867,16 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   audited command, and restores the accepted claim without re-running the newer
   content gate. Do not run the apply command before this fix is deployed.
 - `PUT /api/tasks/{jobId}/state` and `POST /api/tasks/{jobId}/move` accept
-  `archiveOverride: true` only for a single move from `6-completed` to
-  `7-archive`. The caller must be an owner and supply a usable written `reason`.
+  `archiveOverride: true` only for a single move to `7-archive`, from every
+  lane the card may leave (AGT-5883). The caller must hold
+  `project.cards.override` (Owner or Admin), or be an operator principal under
+  the archive rule below, and supply a usable written `reason`. Any other
+  automated actor gets 403 `archive-override-refused`.
   A batch move or management sweep cannot supply this override. Its audit row
   and card timeline event record the actor, time, delivery epoch, result SHA,
   target branch, current integration status, and recovery reference. If either
   evidence write fails, the archive move fails and the card is restored to
-  Completed.
+  the lane it came from.
 - The task move accepts optional `expectedSourceState` on
   `POST /api/tasks/{jobId}/move` and
   `POST /api/v1/projects/{projectId}/tasks/{taskIdentity}/move`. The lane is
@@ -1889,12 +1892,17 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
 - The optional `targetIndex` of the board move (`POST /api/tasks/{id}/move`) is
   the zero-based position in the target lane, applied both for a change of lane
   and inside the lane.
-- AGT-4743: archive is routine for operator principals (API tokens and operator
-  sessions). Their plain move into `7-archive` needs a one-line `reason` of 8
-  to 500 characters (400 `archive-reason-required`), is recorded on the lane
-  change row and in the operator log, and is refused with 409
-  `archive-needs-owner` when the delivery guard would refuse it or Git reach is
-  unavailable. For a Completed card that refusal stores `archiveRequest`
+- AGT-4743: archive is routine for operator principals (API tokens, operator
+  and team member sessions, and service accounts with the Admin or Operator
+  agent role in the project). Their plain move into `7-archive` needs a one-line
+  `reason` of 8 to 500 characters (400 `archive-reason-required`) and is
+  recorded on the lane change row and in the operator log. When the delivery
+  guard would refuse it or Git reach is unavailable, the level of
+  `card.archive-override` decides (AGT-5883, Owner decision 02.01.2027). At
+  `free`, the default, the card is archived as an archive override whose
+  timeline event names the integration status and delivery ref. At `click` or
+  `second-factor` the move is refused with 409 `archive-needs-owner`. For a
+  Completed card that refusal stores `archiveRequest`
   (`requestedBy`, `reason`, `requestedAt`, `integrationStatus`) in `task.json`
   and appends `archive_requested`; the card detail and the attention view offer
   the Owner the archive override. The guard admits an archive from Backlog,
@@ -3796,7 +3804,8 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
 - Human Review accepts an already integrated delivery. Post Processing does
   not infer human acceptance or move directly to `6-completed`.
 - Archive is server guarded for every move path. A non-integrated delivery is
-  blocked unless an owner supplies a written per-card override.
+  blocked unless a person with `project.cards.override`, or an operator
+  principal at the level the Owner set, archives the card with a written reason.
 - Only `2-ready` and `3-progress` tasks can be started. A `2-ready` card is
   additionally held back from auto-pickup while its `references.dependsOn`
   ("waits-on") targets are unfulfilled (AGT-2029); see the waits-on gate in

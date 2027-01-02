@@ -84,7 +84,8 @@ function cardHasStarted(job: TaskInfo): boolean {
 }
 
 const ARCHIVE_ANYWAY = 'archive it anyway with a written reason';
-const COMMITS_STAY = 'The delivered commits stay on their branch.';
+// The retention window is a per-project setting this guard does not load.
+const COMMITS_STAY = 'The delivered commits stay on their branch for a limited time; the branch cleanup may delete them later.';
 
 function integrationBranch(job: TaskInfo): string {
   return job.integration?.integrationBranch || 'develop';

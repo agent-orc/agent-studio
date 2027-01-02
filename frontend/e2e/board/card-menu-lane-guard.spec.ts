@@ -330,7 +330,7 @@ test.describe('Card menu refusals and delete with the API mocked', () => {
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('Cannot move to Archive');
     await expect(page.getByTestId('error-dialog-next-action')).toHaveText(
-      'Integrate its work first, or archive it anyway with a written reason. The delivered commits stay on their branch.');
+      'Integrate its work first, or archive it anyway with a written reason. The delivered commits stay on their branch for a limited time; the branch cleanup may delete them later.');
     await expect(dialog).not.toContainText('delete the card');
     await captureThemes(page, 'agt5128-archive-refusal', async () => undefined);
 

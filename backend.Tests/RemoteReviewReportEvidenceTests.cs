@@ -263,6 +263,22 @@ public sealed class RemoteReviewReportEvidenceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(null, "board.png", "board.png")]
+    [InlineData(" ", "board.png", "board.png")]
+    [InlineData(null, null, null)]
+    [InlineData("review_earlier", "board.png", "")]
+    [InlineData("review_earlier", null, "")]
+    public void A_verdict_judged_pictures_only_in_its_own_round(string? carriedOverFrom, string? recorded, string? expected)
+    {
+        var verdict = new ReviewVerdictDto("visual-review", "pass", "review", "Clean.", CarriedOverFrom: carriedOverFrom)
+            { Pictures = recorded is null ? null : [recorded] };
+
+        var judged = RemoteReviewReportEvidence.JudgedPictures(verdict);
+
+        Assert.Equal(expected, judged is null ? null : string.Join(",", judged));
+    }
+
+    [Theory]
     [InlineData(null, true)]
     [InlineData("review_earlier", false)]
     public async Task Grade_keeps_the_pictures_its_own_round_judged(string? carriedOverFrom, bool recorded)

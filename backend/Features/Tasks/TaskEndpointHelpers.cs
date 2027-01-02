@@ -187,6 +187,9 @@ internal static class TaskEndpointHelpers
                 message = outcome.Message,
             },
             statusCode: StatusCodes.Status500InternalServerError),
+        MoveJobStatus.ArchiveOverrideRefused => Results.Json(
+            new { error = "archive-override-refused", message = outcome.Message },
+            statusCode: StatusCodes.Status403Forbidden),
         MoveJobStatus.DirectoryLocked => Results.Json(
             new { error = outcome.Message ?? "Task folder is temporarily locked by another process. Retry after the active process releases its file handles." },
             statusCode: StatusCodes.Status423Locked),

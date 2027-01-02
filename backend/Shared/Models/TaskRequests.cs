@@ -186,7 +186,9 @@ public enum MoveJobStatus
     /// <summary>An operator move would take a member of an active batch out of Auto Review (AGT-3719).</summary>
     ActiveBatchMember,
     MagazinePublicationRefused,
-    DesignDecisionRequired
+    DesignDecisionRequired,
+    /// <summary>An archive override from an actor nothing admitted, or without a usable reason (AGT-5883).</summary>
+    ArchiveOverrideRefused
 }
 
 public sealed record TaskDesignDecision(string Id, string Kind, string Question, string? Choice, bool BlocksAcceptance)

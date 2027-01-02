@@ -37,7 +37,7 @@ public static class OperatorConfirmationLevels
     /// <summary>
     /// The Owner's defaults of 06.12.2026. Card work, review step models,
     /// gate reruns, host drain and resume, service restarts and stage deploys
-    /// with full gate evidence run at once; overrides, protected archives and
+    /// with full gate evidence run at once; override acceptances and
     /// production promotion wait for a click; secrets, keys, access, exposure,
     /// deletion, history, gate bypass, enrollment and grants need a second
     /// factor. An operation the Owner's list does not name keeps its old
@@ -55,6 +55,8 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.CardSteer] = Free,
         [OperatorOperationIds.CardAttention] = Free,
         [OperatorOperationIds.CardArchive] = Free,
+        // AGT-5883 (Owner decision 02.01.2027): archiving is not an Owner matter, unintegrated delivery included.
+        [OperatorOperationIds.CardArchiveOverride] = Free,
         [OperatorOperationIds.CardAccept] = Free,
         [OperatorOperationIds.CardRoute] = Free,
         [OperatorOperationIds.CardExclusive] = Free,
@@ -87,7 +89,6 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.DeployRecord] = Free,
 
         [OperatorOperationIds.CardAcceptOverride] = Click,
-        [OperatorOperationIds.CardArchiveOverride] = Click,
         [OperatorOperationIds.ProductionPromote] = Click,
         [OperatorOperationIds.HostConfigurationApply] = Click,
         [OperatorOperationIds.HostCertificateIssue] = Click,
@@ -125,7 +126,7 @@ public static class OperatorConfirmationLevels
 
     /// <summary>
     /// The lowest level an operation may take, because its handler acts only
-    /// on an Owner's approval of the exact request: an override gains
+    /// on an Owner's approval of the exact request: an override acceptance gains
     /// <c>project.cards.override</c> only from it (ES-D8 A), a gate bypass and
     /// a blocker override record the approving Owner, and only the Owner lifts
     /// a develop stop (AGT-4760).
@@ -133,7 +134,6 @@ public static class OperatorConfirmationLevels
     private static readonly IReadOnlyDictionary<string, string> Floors = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [OperatorOperationIds.CardAcceptOverride] = Click,
-        [OperatorOperationIds.CardArchiveOverride] = Click,
         [OperatorOperationIds.GateBypass] = Click,
         [OperatorOperationIds.DeployBlockerOverride] = Click,
         [OperatorOperationIds.PostMergeStopLift] = Click,
