@@ -130,7 +130,7 @@ public static class DesignReviewReferences
     /// an absolute path).
     /// </summary>
     public static string PromptSection(SoftRuleSet rules, IReadOnlyList<ReferenceImage> references,
-        Func<int, ReferenceImage, string> locate)
+        Func<int, ReferenceImage, string> locate, bool cardDesign = false)
     {
         var lines = new List<string>
         {
@@ -145,6 +145,11 @@ public static class DesignReviewReferences
             lines.AddRange(rules.Rules.Select(rule => $"- {rule.Id}: {rule.Statement}"));
         }
         lines.Add(string.Empty);
+        if (cardDesign)
+        {
+            lines.Add("For soft-rule violations cite the rule id, screenshot and region. Compare each approved pair independently of the soft rules.");
+            return string.Join('\n', lines) + "\n";
+        }
         lines.Add("## Increment 3 reference images");
         if (references.Count == 0)
             lines.Add($"No reference image is attached: no delivered after screenshot names a view mapped in {RouteMapPath}, or the image limit leaves no room.");
@@ -179,6 +184,9 @@ public static class DesignReviewReferences
             return [];
         }
     }
+
+    internal static string? MatchCardView(string name, IEnumerable<string> views)
+        => MatchView(name, views.Distinct().Select(view => new RouteView(view, null, null, null)).ToArray())?.View;
 
     private static RouteView? MatchView(string screenshotName, IReadOnlyList<RouteView> views)
     {

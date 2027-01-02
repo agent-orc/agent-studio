@@ -11,6 +11,7 @@ namespace AgentRunner.Tests;
 public sealed class ModelSelectionPlannerReferenceTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public void Runner_takes_the_claim_route_rule_from_the_contracts_planner()
     {
         var contracts = typeof(ModelSelectionPlanner).Assembly.GetName().Name;

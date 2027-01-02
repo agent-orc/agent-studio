@@ -16,7 +16,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         try
         {
             StudioDataRepository.CheckPath(path);
-            return CheckStructure(TeamScope.FromPath(path)!, TeamDefinition.Parse(content)).FirstOrDefault()?.Message;
+            return CheckStructure(TeamScope.FromPath(path)!, TeamDefinition.Parse(content)).FirstOrDefault(IsError)?.Message;
         }
         catch (IOException error) { return error.Message; }
         catch (JsonException error)
@@ -28,6 +28,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
     public StudioDataValidationError? CandidateError(IReadOnlyDictionary<string, string> previous,
         IReadOnlyDictionary<string, string> candidate)
     {
+        if (PortraitError(previous, candidate) is { } missing) return missing;
         var changed = candidate.Keys.Union(previous.Keys, StringComparer.Ordinal)
             .Where(path => Matches(path) && candidate.GetValueOrDefault(path) != previous.GetValueOrDefault(path))
             .Select(path => TeamScope.FromPath(path)!).ToHashSet();
@@ -42,7 +43,8 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             if (!candidate.TryGetValue(scope.Path, out var changedContent)) continue;
             var before = previous.TryGetValue(scope.Path, out var previousContent) ? TeamDefinition.Parse(previousContent) : null;
             if (CheckChatModels(TeamDefinition.Parse(changedContent), before, chatModels).FirstOrDefault() is { } chatIssue)
-                return new(scope.Path, chatIssue.Message);
+                return new(scope.Path, (services.GetService<TeamMemberActivationStore>() is { } store
+                    ? Named(chatIssue, Members(store, scope.WorkspaceId, validatingCommit: true)) : chatIssue).Message);
         }
 
         var affected = candidate.Keys.Select(TeamScope.FromPath).OfType<TeamScope>()
@@ -56,8 +58,22 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             foreach (var scope in workspace)
                 if (CheckMembers(TeamDefinition.Parse(candidate[scope.Path]), members, workspaceTeam)
                     .Issues.FirstOrDefault(IsError) is { } issue)
-                    return new(scope.Path, issue.Message);
+                    return new(scope.Path, Named(issue, members).Message);
         }
+        return null;
+    }
+
+    // A changed team needs its portraits, and a stored portrait stays while a team names it.
+    private StudioDataValidationError? PortraitError(IReadOnlyDictionary<string, string> previous,
+        IReadOnlyDictionary<string, string> candidate)
+    {
+        var removed = previous.Keys.Where(path => TeamPortrait.WorkspaceOf(path) is not null && !candidate.ContainsKey(path))
+            .Select(TeamPortrait.WorkspaceOf).ToHashSet(StringComparer.Ordinal);
+        foreach (var (path, content) in candidate)
+            if (TeamScope.FromPath(path) is { } scope && (removed.Contains(scope.WorkspaceId) || previous.GetValueOrDefault(path) != content)
+                && TeamPresentationPolicy.MissingPortraits(scope.WorkspaceId, TeamDefinition.Parse(content), candidate).FirstOrDefault() is { } issue)
+                return new(path, (services.GetService<TeamMemberActivationStore>() is { } store
+                    ? Named(issue, Members(store, scope.WorkspaceId, validatingCommit: true)) : issue).Message);
         return null;
     }
 
@@ -103,6 +119,8 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             else if (settings.Chat is { } chat && (string.IsNullOrWhiteSpace(chat.Cli) || string.IsNullOrWhiteSpace(chat.Model)))
                 issues.Add(ValidationError("member-chat-model", $"The chat model of team member '{member}' needs a CLI and a model.", member));
         }
+
+        issues.AddRange(TeamPresentationPolicy.CheckLimits(team));
 
         var relations = new List<TeamRelation>();
         foreach (var relation in team.Relations)
@@ -240,7 +258,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
                     issues.Add(ValidationError("team-top-required", "Only the team top can hold a team hiring or editing grant.", id));
                 return;
             }
-            if (entry.DecisionKind == ReleaseManagerRole.PromoteProd && (member is null || !ReleaseManagerRole.Is(member)))
+            if (ReleaseManagerRole.ReleaseDecisions.Contains(entry.DecisionKind) && (member is null || !ReleaseManagerRole.Is(member)))
                 issues.Add(ValidationError("role-limit", $"Only the Release manager may hold '{entry.DecisionKind}'.", id));
             else if (member is null || !CanDelegate(entry.DecisionKind))
                 issues.Add(ValidationError("owner-only-operation", $"'{entry.Holder}' cannot hold '{entry.Right}' for the owner-only operation '{entry.DecisionKind}'.", id));
@@ -258,9 +276,20 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         var operations = TeamMemberAutonomy.Grantable(member.Descriptor, member.Attributes.Autonomy);
         if (!operations.Contains(OperatorOperationIds.TeamMemberDecisionRequest)) return operations;
         return ReleaseManagerRole.Is(member)
-            ? [.. operations, OperatorOperationIds.CardAcceptance, ReleaseManagerRole.PromoteProd]
+            ? [.. operations, OperatorOperationIds.CardAcceptance, .. ReleaseManagerRole.ReleaseDecisions]
             : [.. operations, OperatorOperationIds.CardAcceptance];
     }
+
+    /// <summary>
+    /// The issue as people read it: a member's name instead of its instance ID. <c>MemberIds</c> keeps the
+    /// IDs. An ID that matches no member of the workspace has no name and stays as the only reference.
+    /// </summary>
+    internal static TeamDefinitionIssue Named(TeamDefinitionIssue issue,
+        IReadOnlyDictionary<string, TeamMemberActivationV1> members) => issue with
+        {
+            Message = InstanceIdPattern().Replace(issue.Message, match =>
+                members.GetValueOrDefault(match.Value) is { } member ? member.DisplayName ?? member.Descriptor.Title : match.Value),
+        };
 
     internal static bool IsError(TeamDefinitionIssue issue) => issue.Severity == "error";
 
@@ -271,7 +300,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
     internal static bool CanDelegate(string kind) =>
         (TeamMemberAutonomy.AllOperations.Contains(kind) || OperatorOperationCatalog.ScopedTeamMemberOperations.Contains(kind))
             && OperatorOperationCatalog.Find(kind) is { Tier: OperatorTier.T0 or OperatorTier.T1 }
-        || kind is "dispatch.shadow.record" or ReleaseManagerRole.PromoteProd;
+        || kind == "dispatch.shadow.record" || ReleaseManagerRole.ReleaseDecisions.Contains(kind);
 
     private static void CheckCycles(IReadOnlyList<TeamRelation> relations, string kind, List<TeamDefinitionIssue> issues)
     {
@@ -311,4 +340,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
 
     [GeneratedRegex(@"\A[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*\z")]
     private static partial Regex DecisionKindPattern();
+
+    [GeneratedRegex(@"\bprs_[A-Za-z0-9_-]+")]
+    private static partial Regex InstanceIdPattern();
 }

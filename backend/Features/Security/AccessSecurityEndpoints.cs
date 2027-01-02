@@ -13,6 +13,7 @@ public static class AccessSecurityEndpoints
     public static void MapAccessSecurityEndpoints(this WebApplication app)
     {
         var auth = app.MapGroup("/api/auth");
+        auth.MapConfirmingDevices();
 
         auth.MapGet("/status", (HttpContext context, AccessSecurityStore store, IConfiguration configuration) =>
         {
@@ -178,17 +179,23 @@ public static class AccessSecurityEndpoints
         auth.MapPost("/passkeys/assertion-options", (PasskeyAssertionOptionsRequest request, HttpContext context, AccessSecurityStore store) =>
             Execute(() => Results.Ok(new { challenge = store.BeginPasskeyAssertion(request.Username,
                 ClientThrottleKey(context.Connection.RemoteIpAddress)), rpId = context.Request.Host.Host })));
-        auth.MapPost("/passkeys/step-up-options", (HttpContext context, AccessSecurityStore store) =>
-            Execute(() => Results.Ok(new { challenge = store.BeginPasskeyStepUp(RequireHuman(context, store)),
-                rpId = context.Request.Host.Host })));
-
-        auth.MapPost("/step-up", (StepUpRequest request, HttpContext context, AccessSecurityStore store) =>
-            Execute(() =>
+        auth.MapPost("/passkeys/step-up-options", (StepUpOptionsRequest request, HttpContext context, AccessSecurityStore store) =>
+            ExecuteAsync(async () =>
             {
                 var principal = RequireHuman(context, store);
+                var purpose = await StepUpPurposeRequest.ResolveAsync(request.Purpose, context.RequestAborted);
+                return Results.Ok(new { challenge = store.BeginPasskeyStepUp(principal, purpose), rpId = context.Request.Host.Host });
+            }));
+
+        auth.MapPost("/step-up", (StepUpRequest request, HttpContext context, AccessSecurityStore store) =>
+            ExecuteAsync(async () =>
+            {
+                var principal = RequireHuman(context, store);
+                // A passkey answers the challenge that already carries its purpose.
                 if (request.Passkey is not null)
                     store.VerifyPasskeyStepUp(principal, request.Passkey, RequestOrigin(context), context.Request.Host.Host);
-                else store.VerifyStepUp(principal, request.Code);
+                else store.VerifyStepUp(principal, request.Code,
+                    await StepUpPurposeRequest.ResolveAsync(request.Purpose, context.RequestAborted));
                 return Results.NoContent();
             }));
 
@@ -238,7 +245,7 @@ public static class AccessSecurityEndpoints
             Execute(() =>
             {
                 var owner = RequireOwner(context, store);
-                var result = store.CreateUser(request, owner.User.Id);
+                var result = store.CreateUser(request, owner);
                 return Results.Ok(new { user = ToResponse(result.User), temporaryPassword = result.TemporaryPassword, mustChangePassword = true });
             }));
 
@@ -246,7 +253,7 @@ public static class AccessSecurityEndpoints
             Execute(() =>
             {
                 var owner = RequireOwner(context, store);
-                var invitation = store.InviteUser(request, owner.User.Id);
+                var invitation = store.InviteUser(request, owner);
                 return Results.Ok(new
                 {
                     user = ToResponse(invitation.User),
@@ -260,7 +267,7 @@ public static class AccessSecurityEndpoints
             Execute(() =>
             {
                 var owner = RequireOwner(context, store);
-                var updated = store.UpdateUser(id, request, owner.User.Id);
+                var updated = store.UpdateUser(id, request, owner);
                 revokes.EnqueueSub(id);
                 return Results.Ok(ToResponse(updated));
             }));
@@ -270,7 +277,7 @@ public static class AccessSecurityEndpoints
             Execute(() =>
             {
                 var owner = RequireOwner(context, store);
-                var reset = store.ResetPassword(id, request, owner.User.Id);
+                var reset = store.ResetPassword(id, request, owner);
                 revokes.EnqueueSub(id);
                 return Results.Ok(new PasswordResetResponse(reset.User.Id, reset.TemporaryPassword, true));
             }));
@@ -279,9 +286,9 @@ public static class AccessSecurityEndpoints
             AgentStudio.Registry.ProjectRegistry projects) =>
             Execute(() =>
             {
-                RequireOwner(context, store);
+                var owner = RequireOwner(context, store);
                 RequireKnownProjects(request.Projects, projects);
-                var created = store.CreateEnrollment(request);
+                var created = store.CreateEnrollment(request, owner);
                 context.Response.Headers.CacheControl = "no-store";
                 return Results.Ok(new OneTimeEnrollmentResponse(created.Code, created.Enrollment.Name, created.Enrollment.Scopes,
                     created.Enrollment.ExpiresAt, created.Enrollment.Projects));
@@ -314,7 +321,7 @@ public static class AccessSecurityEndpoints
             Execute(() =>
             {
                 var owner = RequireOwner(context, store);
-                var created = store.CreateApiToken(request, owner.User.Id);
+                var created = store.CreateApiToken(request, owner);
                 return Results.Ok(new CreatedApiTokenResponse(ToApiTokenResponse(created.Token), created.Secret));
             }));
 
@@ -375,17 +382,17 @@ public static class AccessSecurityEndpoints
         auth.MapPut("/runners/{id}/renewal", (string id, RunnerRenewalPolicyRequest request,
             HttpContext context, AccessSecurityStore store) => Execute(() =>
         {
-            RequireOwner(context, store);
+            var owner = RequireOwner(context, store);
             var enabled = request.Enabled
                 ?? throw new SecurityOperationException(400, "renewal-policy-required", "Set automatic renewal to on or off.");
-            return Results.Ok(ToRunnerResponse(store.SetRunnerRenewal(id, enabled), store));
+            return Results.Ok(ToRunnerResponse(store.SetRunnerRenewal(id, enabled, owner), store));
         }));
 
         auth.MapPost("/runners/{id}/credentials", (string id, RunnerRotateRequest request, HttpContext context, AccessSecurityStore store) =>
             Execute(() =>
             {
-                RequireOwner(context, store);
-                var rotated = store.RotateRunner(id, request);
+                var owner = RequireOwner(context, store);
+                var rotated = store.RotateRunner(id, request, owner);
                 context.Response.Headers.CacheControl = "no-store";
                 return Results.Ok(new OneTimeSecretResponse(rotated.Runner.Id, rotated.Runner.Name, rotated.Credential.Id,
                     rotated.Secret, rotated.Credential.Scopes, rotated.Credential.ExpiresAt));
@@ -395,9 +402,9 @@ public static class AccessSecurityEndpoints
             AgentStudio.Registry.ProjectRegistry projects) =>
             Execute(() =>
             {
-                RequireOwner(context, store);
+                var owner = RequireOwner(context, store);
                 RequireKnownProjects(request.Projects, projects);
-                return Results.Ok(ToRunnerResponse(store.UpdateRunnerProjects(id, request.Projects), store));
+                return Results.Ok(ToRunnerResponse(store.UpdateRunnerProjects(id, request.Projects, owner), store));
             }));
 
         auth.MapDelete("/runners/{id}/credentials/{credentialId}", (string id, string credentialId, HttpContext context, AccessSecurityStore store) =>
@@ -427,6 +434,12 @@ public static class AccessSecurityEndpoints
     {
         try { return operation(); }
         catch (SecurityOperationException ex) { return Results.Json(new { error = ex.Code, message = ex.Message }, statusCode: ex.Status); }
+    }
+
+    private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> operation)
+    {
+        try { return await operation(); }
+        catch (SecurityOperationException ex) { return Execute(() => throw ex); }
     }
 
     private static void MapRunnerEnrollmentRequests(WebApplication app, RouteGroupBuilder auth)
@@ -493,7 +506,7 @@ public static class AccessSecurityEndpoints
 
     internal static HumanPrincipal RequireHuman(HttpContext context, AccessSecurityStore store)
         => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal
-           ?? store.AuthenticateSession(ReadSessionToken(context))
+           ?? WithRequestDigest(context, store.AuthenticateSession(ReadSessionToken(context)))
            ?? throw new SecurityOperationException(401, "authentication-required", "A human session is required.");
 
     private static HumanPrincipal RequireOwner(HttpContext context, AccessSecurityStore store)
@@ -509,10 +522,21 @@ public static class AccessSecurityEndpoints
         if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal principal)
             return principal;
         var token = ReadSessionToken(context);
-        return store.AuthenticateSession(token, touch);
+        return WithRequestDigest(context, store.AuthenticateSession(token, touch));
     }
 
-    private static string? ReadSessionToken(HttpContext context)
+    /// <summary>Names the running request on the principal, for the store's step-up check.</summary>
+    internal static HumanPrincipal? WithRequestDigest(HttpContext context, HumanPrincipal? principal)
+        => principal is null ? null
+            : principal with
+            {
+                RequestDigest = context.Items[AccessSecurityMiddleware.RequestDigestItem] as string,
+                ConfirmationContent = context.Items[AccessSecurityMiddleware.ConfirmationContentItem] as StepUpPurposeRequest,
+                DeviceHash = context.Request.Cookies[ConfirmingDeviceEndpoints.Cookie] is { Length: > 0 } secret
+                    ? PasswordSecretHasher.HashSecret(secret) : null
+            };
+
+    internal static string? ReadSessionToken(HttpContext context)
     {
         var secureToken = context.Request.Cookies[AccessSecurityStore.SessionCookieName];
         if (SecurityProfiles.IsNetworked(context.RequestServices.GetRequiredService<IConfiguration>()))

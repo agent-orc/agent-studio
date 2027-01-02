@@ -1,0 +1,16 @@
+# Record the CPU time of the live Studio containers. After a switch, the watch compares the new
+# version with the hour before. Changes no container. Started by studio-deploy-load.timer.
+# Runbook: docs/operations/setup/studio-deploy.md, "Checks and watch".
+[Unit]
+Description=Record the load of the Agent Studio containers
+After=docker.service
+
+[Service]
+Type=oneshot
+User=studio-deploy
+WorkingDirectory=/opt/agent-studio-deploy/current
+StateDirectory=agent-studio-deploy
+StateDirectoryMode=0700
+ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --sample-load --config /etc/agent-studio/studio-deploy.json
+TimeoutStartSec=2min
+NoNewPrivileges=true

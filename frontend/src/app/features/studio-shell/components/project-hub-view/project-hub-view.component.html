@@ -56,6 +56,18 @@
         (openTask)="openTask.emit($event)" />
     }
   </div>
+} @else if (activeRail() === 'code-quality') {
+  <div class="project-area" data-testid="project-shell-panel-code-quality">
+    @defer (on immediate) {
+      <app-code-quality (followUp)="qualityFollowUp.emit($event)" [projectName]="projectName()" />
+    }
+  </div>
+} @else if (activeRail() === 'improvements') {
+  <div class="project-area" data-testid="project-shell-panel-improvements" data-rail-key="improvements">
+    @defer (on immediate) {
+      <app-improvements-page [projectName]="projectName()" />
+    }
+  </div>
 } @else {
 <app-project-shell class="hub-shell"
   [projectName]="projectName()"
@@ -147,10 +159,9 @@
         (actionQueuedEvent)="onUxuiActionQueued($event)" />
     }
   }
-  @defer (when activeRail() === 'test-quality') {
-    @if (activeRail() === 'test-quality') {
+  @defer (when activeRail() === 'builds-tests') {
+    @if (activeRail() === 'builds-tests') {
       <app-project-test-runs-panel [projectName]="projectName()" />
-      <app-regression-radar scope="project" [projectName]="projectName()" />
     }
   }
   @if (activeRail() === 'quality-studio') {
@@ -192,13 +203,7 @@
   }
   @defer (when isSettingsRail(activeRail())) {
     @if (isSettingsRail(activeRail())) {
-      <app-project-settings-panel [projectName]="projectName()" appSettingFocus [focusSettingKey]="settingKey()" />
-      @if (activeRail() === 'settings') {
-        <!-- AGT-5019: per-project CLI permission modes, formerly in the retired Agents / CLI sidebar panel. -->
-        <section class="project-hub__cli-modes" data-testid="studio-cli-permission-modes" aria-label="CLI permission modes">
-          <app-project-detail [projectName]="projectName()" view="cli" />
-        </section>
-      }
+      <app-project-settings-panel [projectName]="projectName()" [section]="activeRail()" appSettingFocus [focusSettingKey]="settingKey()" />
     }
   }
   @defer (when activeRail() === 'orchestrator') {

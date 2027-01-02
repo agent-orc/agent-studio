@@ -62,19 +62,15 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
-                services.RemoveAll<AgentStudio.Gates.TestQuarantineStore>();
-                services.AddSingleton(new AgentStudio.Gates.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
         using var railDefaults = JsonDocument.Parse(await client.GetStringAsync("/api/projects/demo/acceptance-rail"));
         Assert.False(railDefaults.RootElement.GetProperty("enabled").GetBoolean());
-        Assert.Equal(10, railDefaults.RootElement.GetProperty("dailyCap").GetInt32());
+        Assert.False(railDefaults.RootElement.TryGetProperty("dailyCap", out _));
         Assert.False(railDefaults.RootElement.GetProperty("canEdit").GetBoolean());
-        using var railForbidden = await client.PutAsJsonAsync("/api/projects/demo/acceptance-rail", new { enabled = true, dailyCap = 10 });
+        using var railForbidden = await client.PutAsJsonAsync("/api/projects/demo/acceptance-rail", new { enabled = true });
         Assert.Equal(HttpStatusCode.Forbidden, railForbidden.StatusCode);
         var password = $"test-{Guid.NewGuid():N}!";
         using var bootstrap = await client.PostAsJsonAsync("/api/auth/bootstrap", new
@@ -84,14 +80,19 @@ public sealed partial class DeployServiceTests
         bootstrap.EnsureSuccessStatusCode();
         var auth = await bootstrap.Content.ReadFromJsonAsync<AuthStatusResponse>();
         client.DefaultRequestHeaders.Add("X-CSRF-Token", auth!.CsrfToken);
-        using var railInvalid = await client.PutAsJsonAsync("/api/projects/demo/acceptance-rail", new { enabled = true, dailyCap = 0 });
+        using var railInvalid = await client.PutAsJsonAsync("/api/projects/demo/acceptance-rail", new { dailyCap = 3 });
         Assert.Equal(HttpStatusCode.BadRequest, railInvalid.StatusCode);
-        using var railSaved = await client.PutAsJsonAsync("/api/projects/demo/acceptance-rail", new { enabled = true, dailyCap = 3 });
+        using var railSaved = await client.PutAsJsonAsync("/api/projects/demo/acceptance-rail", new { enabled = true });
         railSaved.EnsureSuccessStatusCode();
         using var railUpdated = JsonDocument.Parse(await client.GetStringAsync("/api/projects/demo/acceptance-rail"));
         Assert.True(railUpdated.RootElement.GetProperty("canEdit").GetBoolean());
         Assert.True(railUpdated.RootElement.GetProperty("enabled").GetBoolean());
-        Assert.Equal(3, railUpdated.RootElement.GetProperty("dailyCap").GetInt32());
+        Assert.False(railUpdated.RootElement.TryGetProperty("dailyCap", out _));
+        using var legacy = await client.PutAsJsonAsync("/api/projects/demo/acceptance-rail", new { enabled = false, dailyCap = 0 });
+        legacy.EnsureSuccessStatusCode();
+        using var disabled = JsonDocument.Parse(await legacy.Content.ReadAsStringAsync());
+        Assert.False(disabled.RootElement.GetProperty("enabled").GetBoolean());
+        Assert.False(disabled.RootElement.TryGetProperty("dailyCap", out _));
         using var defaults = JsonDocument.Parse(await client.GetStringAsync("/api/projects/demo/deploy/settings"));
         Assert.Equal("K2", defaults.RootElement.GetProperty("deployClass").GetString());
         Assert.True(factory.Services.GetRequiredService<ProjectEnvironmentService>()
@@ -361,10 +362,6 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
-                services.RemoveAll<AgentStudio.Gates.TestQuarantineStore>();
-                services.AddSingleton(new AgentStudio.Gates.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -433,10 +430,6 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
-                services.RemoveAll<AgentStudio.Gates.TestQuarantineStore>();
-                services.AddSingleton(new AgentStudio.Gates.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -508,10 +501,6 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
-                services.RemoveAll<AgentStudio.Gates.TestQuarantineStore>();
-                services.AddSingleton(new AgentStudio.Gates.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });

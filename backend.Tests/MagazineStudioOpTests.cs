@@ -4,8 +4,6 @@ using AgentStudio.Magazine;
 using AgentStudio.Registry;
 using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +18,7 @@ namespace AgentStudio.Tests;
 /// local profile serves plain HTTP on loopback; token scopes are covered by
 /// <see cref="MagazineEndpointTests"/>.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class MagazineStudioOpTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "magazine-studio-op-" + Guid.NewGuid().ToString("N"));
@@ -44,10 +43,7 @@ public sealed class MagazineStudioOpTests : IDisposable
                 ["AllowedHosts"] = "*",
             }));
         });
-        factory.UseKestrel(0);
-        factory.StartServer();
-        var url = factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!
-            .Addresses.First().Replace("[::]", "127.0.0.1", StringComparison.Ordinal).Replace("localhost", "127.0.0.1", StringComparison.Ordinal);
+        var url = factory.StartOnFreePort();
         var workspaces = factory.Services.GetRequiredService<WorkspaceRegistry>();
         workspaces.EnsureLoaded();
         var project = factory.Services.GetRequiredService<ProjectRegistry>().EnsureProjectForStorage(

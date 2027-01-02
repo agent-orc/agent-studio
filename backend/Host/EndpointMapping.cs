@@ -7,6 +7,7 @@ using AgentStudio.Deploy;
 using AgentStudio.GitHubApp;
 using AgentStudio.Projects.HostedGit;
 using AgentStudio.Management;
+using AgentStudio.Improvements;
 using AgentStudio.Integration;
 using AgentStudio.Search;
 using AgentStudio.Design;
@@ -52,6 +53,7 @@ public static class EndpointMapping
         tasks.MapTaskAttentionEndpoints();
         tasks.MapTaskCoreEndpoint();
         tasks.MapTaskDetailResources();
+        tasks.MapShortBriefEndpoints();
         tasks.MapBriefCheckTaskEndpoints();
         tasks.MapBatchMoveEndpoints();
         tasks.MapAcceptanceReadinessEndpoints();
@@ -91,6 +93,12 @@ public static class EndpointMapping
         app.MapWatcherEndpoints();
         app.MapOperatorEndpoints();
         app.MapOperatorCapacityEndpoints();
+        app.MapOperatorNowEndpoints();
+        app.MapOperatorCardBriefEndpoints();
+        app.MapOperatorPushEndpoints();
+        app.MapProjectBriefEndpoints();
+        app.MapServersBriefEndpoints();
+        AgentStudio.Journal.JournalEndpoints.MapJournalEndpoints(app);
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();
         app.MapOperatorHostsEndpoints();
@@ -116,6 +124,7 @@ public static class EndpointMapping
             app.MapReviewPackagePlaneEndpoints();
             app.MapMonolithOrchestrationEndpoints();
             app.MapMonolithGateEndpoints();
+            app.MapFailureFingerprintEndpoints();
             app.MapGitHubAppEndpoints();
             app.MapHostSetupEndpoints();
         }
@@ -134,21 +143,26 @@ public static class EndpointMapping
         {
             app.MapLocalFirstRunRepositoryEndpoints();
             app.MapLocalFirstRunGitSetupEndpoints();
-            app.MapProjectServerCheckoutEndpoints();
         }
+        if (!SecurityProfiles.IsPublicDemo(app.Configuration))
+            app.MapProjectServerCheckoutEndpoints();
         app.MapWorkspaceEndpoints();
         app.MapWorkspaceSettingsEndpoints();
         app.MapWorkspaceQuotaEndpoints();
         AgentStudio.TeamMembers.TeamMemberEndpoints.MapTeamMemberEndpoints(app);
         AgentStudio.TeamMembers.TeamDefinitionEndpoints.MapTeamDefinitionEndpoints(app);
         AgentStudio.TeamMembers.TeamDefinitionEditorEndpoints.MapTeamDefinitionEditorEndpoints(app);
+        AgentStudio.TeamMembers.TeamPortraitEndpoints.MapTeamPortraitEndpoints(app);
         AgentStudio.TeamMembers.TeamTemplateEndpoints.MapTeamTemplateEndpoints(app);
         AgentStudio.TeamMembers.SkillLibraryEndpoints.MapSkillLibraryEndpoints(app);
+        AgentStudio.TeamMembers.ProjectSkillPinEndpoints.MapProjectSkillPinEndpoints(app);
+        AgentStudio.TeamMembers.SkillLibraryEndpoints.MapWorkspaceSkillEndpoints(app);
         AgentStudio.TeamMembers.InstallationModelWatchEndpoints.Map(app);
         AgentStudio.TeamMembers.InstallationDutyEndpoints.Map(app);
         AgentStudio.TeamMembers.InstallationAssignmentEndpoints.Map(app);
         AgentStudio.TeamMembers.InstallationTeamEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
+        app.MapGreenDeployReleaseSettingEndpoints();
         app.MapStepRouteEndpoints();
         app.MapDispatchEndpoints();
         app.MapOperatorBatchTriageEndpoints();
@@ -168,6 +182,12 @@ public static class EndpointMapping
         app.MapStudioRevertProposalEndpoints();
         app.MapStudioVersionEndpoints();
         AgentStudio.Milestones.MilestoneEndpoints.MapMilestoneEndpoints(app);
+        AgentStudio.CodeQuality.CodeQualityEndpoints.MapCodeQualityEndpoints(app);
+        AgentStudio.MorningRound.MorningRoundEndpoints.MapMorningRoundEndpoints(app);
+        AgentStudio.Speech.GeminiEndpoints.MapGeminiEndpoints(app);
+        AgentStudio.MorningRound.RoundSpeechEndpoints.MapRoundSpeechEndpoints(app);
+        AgentStudio.Speech.SpeechEndpoints.MapSpeechEndpoints(app);
+        AgentStudio.DailyUpdate.DailyUpdateEndpoints.MapDailyUpdateEndpoints(app);
         AgentStudio.Benchmarks.BenchRunEndpoints.MapBenchRunEndpoints(app);
         AgentStudio.TeamMembers.DesignWalkEndpoints.MapDesignWalkEndpoints(app);
         AgentStudio.TeamMembers.ChangeImpactEndpoints.MapChangeImpactEndpoints(app);
@@ -201,7 +221,9 @@ public static class EndpointMapping
         app.MapProjectOperatorDashboardEndpoints();
         app.MapDeployEndpoints();
         app.MapDeployRecordEndpoints();
+        app.MapStudioVersionStartEndpoints();
         app.MapInstanceDeployEndpoints();
+        app.MapQuickMasterEndpoints();
         app.MapProdPromotionEndpoints();
         app.MapStudioReleasesEndpoints();
         app.MapProductStateEndpoints();
@@ -212,13 +234,16 @@ public static class EndpointMapping
         if (app.Configuration.GetValue<bool?>("Telemetry:Enabled") != false)
             app.MapTelemetryEndpoints();
         app.MapProjectCycleTimeEndpoints();
+        app.MapImprovementLossEndpoints();
         app.MapProjectBugsEndpoints();
         app.MapTestRunEndpoints();
+        app.MapImpactedTestsEndpoints();
         app.MapProjectGraphEndpoints();
         app.MapPublishEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapFilesystemLayerEndpoints();
         app.MapSystemEndpoints();
         AgentStudio.Readiness.ServerReadinessEndpoints.MapServerReadinessEndpoints(app);
+        AgentStudio.Diagnostics.HostRecovery.HostRecoveryEndpoints.MapHostRecoveryEndpoints(app);
         app.MapCliEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapDevToolsEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapUpdateServiceTokenEndpoints();
@@ -232,6 +257,7 @@ public static class EndpointMapping
         app.MapApiStallEndpoints();
         app.MapApiLatencyEndpoints();
         app.MapApiMemoryEndpoints();
+        app.MapPageSpeedEndpoints();
         app.MapCpuSampleEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapInternalProbeEndpoints();
         app.MapTitleGenerationEndpoints();

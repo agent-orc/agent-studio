@@ -125,7 +125,9 @@ public sealed record ExecutionRawFacts(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? SkillDeliveryFailure = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? WorkflowDeliveryFailure = null);
+    string? WorkflowDeliveryFailure = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? CodexSandboxFailure = null);
 
 /// <summary>
 /// Safe provider refusal evidence. The request and raw response are deliberately
@@ -302,6 +304,10 @@ public static class ExecutionOutcomeAdapter
             return Decide(facts, ExecutionOutcomeKind.AuthenticationFailure, OutcomeConfidence.High, null, infrastructure: true);
         if (!honestTerminal && InvalidConfiguration.IsMatch(diagnostic))
             return Decide(facts, ExecutionOutcomeKind.InvalidModelOrConfiguration, OutcomeConfidence.High, null, infrastructure: true);
+        if (facts.AttemptKind == ExecutionAttemptKind.Coding && facts.EffectiveCliType == "codex"
+            && facts.CodexSandboxFailure is { } sandboxFailure)
+            return Decide(facts, ExecutionOutcomeKind.LaunchFailure, OutcomeConfidence.High,
+                null, infrastructure: true, detail: sandboxFailure);
         if (facts.LaunchFailed)
             return Decide(facts, ExecutionOutcomeKind.LaunchFailure, OutcomeConfidence.High, null, infrastructure: true);
 

@@ -11,7 +11,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Team_resolution_finds_the_published_owner_of_design_rule_paths()
@@ -132,7 +132,8 @@ public sealed partial class TeamMemberEndpointsTests
         var blocked = Assert.ThrowsAny<IOException>(() => data.Write(projectVersion,
             new Dictionary<string, string?> { [projectScope.Path] = JsonSerializer.Serialize(invalid, TeamDefinition.Json) },
             StudioDataAuthor.Studio, "Test invalid update"));
-        Assert.Contains("team.edit", blocked.Message);
+        // AGT-4971 made team.edit grantable, but only to the team top.
+        Assert.Contains("Only the team top can hold a team hiring or editing grant.", blocked.Message);
         Assert.Equal(projectVersion, GitNotes(data.Root, "rev-parse HEAD"));
         WriteTeam(projectScope, invalid);
         Assert.Equal(projectVersion, (await Resolve(owner, projectRoute, request)).TeamVersion);

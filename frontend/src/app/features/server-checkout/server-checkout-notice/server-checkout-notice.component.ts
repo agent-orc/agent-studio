@@ -1,17 +1,18 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, untracked } from '@angular/core';
+import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ServerCheckoutStore } from '../server-checkout.store';
 
 /**
  * AGT-3809 - the one actionable notice for a URL project without a server
- * checkout. The full variant (Settings, create flow, board) shows progress
+ * checkout. The full variant (Settings, first-run checklist) shows progress
  * and the resulting path; the compact variant on a Ready card only offers
  * the action and its progress.
  */
 @Component({
   selector: 'app-server-checkout-notice',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [StatusIndicatorComponent, PendingButtonDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './server-checkout-notice.component.html',
   styleUrl: './server-checkout-notice.component.scss',

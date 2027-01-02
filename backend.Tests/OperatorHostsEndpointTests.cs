@@ -115,6 +115,29 @@ public sealed class OperatorHostsEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Hosts_read_names_the_throttled_worker_of_an_open_gate()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await client.RegisterAsync(RunnerId, "service", CancellationToken.None);
+        await RegisterAsync(http, client);
+        await AdvertiseAsync(factory, http, client, new Contract.ClaimLoadGateDto("open", 0.6, 9.0, 0, null, 1)
+        {
+            Reason = Contract.ClaimGateReasons.WorkerThrottled,
+            ThrottledWorker = "agent-runner.service/worker-heavy",
+        });
+
+        var hosts = await http.GetFromJsonAsync<JsonElement>("/api/operator/hosts");
+        var gate = hosts.GetProperty("runners").EnumerateArray()
+            .Single(row => row.GetProperty("runnerId").GetString() == RunnerId).GetProperty("loadGate");
+
+        Assert.Equal("open", gate.GetProperty("state").GetString());
+        Assert.Equal("worker-throttled", gate.GetProperty("reason").GetString());
+        Assert.Equal("agent-runner.service/worker-heavy", gate.GetProperty("throttledWorker").GetString());
+    }
+
+    [Fact]
     public async Task Reprobe_queues_one_capability_of_a_runner_identity()
     {
         using var factory = BuildFactory();
@@ -147,13 +170,13 @@ public sealed class OperatorHostsEndpointTests : IDisposable
     }
 
     private static async Task<Contract.RunnerCapabilitySnapshotDto> AdvertiseAsync(
-        WebApplicationFactory<Program> factory, HttpClient http, RClient client)
+        WebApplicationFactory<Program> factory, HttpClient http, RClient client, Contract.ClaimLoadGateDto? gate = null)
     {
         // The registry judges freshness on the host's clock.
         var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var probed = new DateTime(2026, 12, 6, 23, 40, 0, DateTimeKind.Utc);
         var telemetry = new Contract.HostTelemetrySnapshotDto(now, 90, 18.04, 17, 16, 8_000_000_000, 16_000_000_000,
-            0, 0, 0, 0, 4, 1, ClaimLoadGate: new Contract.ClaimLoadGateDto("closed", 4.51, 9.0, 130,
+            0, 0, 0, 0, 4, 1, ClaimLoadGate: gate ?? new Contract.ClaimLoadGateDto("closed", 4.51, 9.0, 130,
                 now.AddMinutes(-2), 1, Contract.ClaimLoadThresholds.Bootstrap));
         var response = await http.PutAsJsonAsync($"/api/v1/runners/{RunnerId}/capabilities",
             new Contract.CapabilityAdvertisementRequest(RunnerId, client.RunnerInstanceId,

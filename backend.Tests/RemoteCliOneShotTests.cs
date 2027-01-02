@@ -66,7 +66,7 @@ public sealed class RemoteCliOneShotTests
 
         Assert.Equal(AutoTagOutcome.CapacityDeferred, result.Outcome);
         Assert.Null(result.Usage);
-        Assert.Contains("\"claudeMaxOutputTokens\":512", handler.PostBody);
+        Assert.Contains("\"claudeMaxOutputTokens\":4096", handler.PostBody);
         using var body = System.Text.Json.JsonDocument.Parse(handler.PostBody!);
         var ledger = body.RootElement.GetProperty("ledger");
         Assert.Equal(creation, ledger.GetProperty("creationId").GetString());
@@ -117,6 +117,28 @@ public sealed class RemoteCliOneShotTests
         Assert.Equal(AgentStudio.TaskServer.Contracts.OneShotJobErrors.OutputTokenLimit, result.Error);
         Assert.Equal(512, result.Usage?.OutputTokens);
         Assert.Equal(400, result.Usage?.ReasoningTokens);
+        // This job has no cause, as from an older Task Server.
+        Assert.Equal(AgentStudio.TaskServer.Contracts.ProviderCallCauses.OutputLimitReached,
+            result.Cause ?? AgentStudio.TaskServer.Contracts.ProviderOutagePolicy.ForError("claude", result.Error));
+    }
+
+    [Theory]
+    [InlineData("sign-in-rejected", "sign-in-rejected")]
+    [InlineData("added-later", "unknown")]
+    public async Task A_failed_remote_job_keeps_the_cause_its_runner_reported(string reported, string expected)
+    {
+        using var client = new HttpClient(new RecordingHandler { Complete = true, FailedCause = reported })
+            { BaseAddress = new Uri("http://task-server/") };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskServer:BaseUrl"] = "http://task-server/",
+        }).Build();
+
+        var result = await new RemoteCliOneShot("claude", new ClientFactory(client), config, pollInterval: TimeSpan.Zero)
+            .RunAsync(new("claude", "claude-haiku-4-5", "Classify this card."));
+
+        Assert.False(result.Ok);
+        Assert.Equal(expected, result.Cause);
     }
 
     [Fact]
@@ -140,6 +162,27 @@ public sealed class RemoteCliOneShotTests
         Assert.True(result.Ok);
         Assert.Equal("Late summary", result.ParsedText);
         Assert.Equal(3, handler.Polls);
+    }
+
+    [Fact]
+    public async Task Capacity_wait_pauses_remote_run_budget_until_admission_resumes()
+    {
+        var clock = new FakeTimeProvider();
+        using var client = new HttpClient(new LateClaimHandler(clock, capacityWait: true))
+            { BaseAddress = new Uri("http://task-server/") };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskServer:BaseUrl"] = "http://task-server/",
+        }).Build();
+        var oneShot = new RemoteCliOneShot("codex", new ClientFactory(client), config,
+            timeProvider: clock, pollInterval: TimeSpan.Zero);
+        var result = await oneShot.RunAsync(new("codex", "gpt-6-sol", "Review this card.")
+        {
+            Timeout = TimeSpan.FromSeconds(1),
+            SelectionConsumer = AgentStudio.TaskServer.Contracts.SelectionConsumers.ReviewAspect,
+        });
+        Assert.True(result.Ok);
+        Assert.Equal("Late summary", result.ParsedText);
     }
 
     [Fact]
@@ -176,6 +219,7 @@ public sealed class RemoteCliOneShotTests
     {
         public bool Complete { get; init; }
         public bool Truncated { get; init; }
+        public string? FailedCause { get; init; }
         public string? PostBody { get; private set; }
         public string? Path { get; private set; }
         public string Body { get; private set; } = string.Empty;
@@ -189,6 +233,8 @@ public sealed class RemoteCliOneShotTests
             var responseBody = Complete
                 ? request.Method == HttpMethod.Post
                     ? """{"jobId":"job-1","status":"pending","capability":"model-acceptance:codex:gpt-6-sol"}"""
+                    : FailedCause is not null
+                        ? $$"""{"jobId":"job-1","status":"failed","capability":"model-acceptance:claude:claude-haiku-4-5","error":"Claude reported is_error=true.","cause":"{{FailedCause}}"}"""
                     : Truncated
                         ? """{"jobId":"job-1","status":"failed","capability":"model-acceptance:claude:claude-haiku-4-5","error":"One-shot output reached the token limit.","usage":{"inputTokens":12,"outputTokens":512,"cacheReadTokens":10,"cacheCreationTokens":6,"model":"claude-haiku-4-5","reasoningTokens":400}}"""
                         : """{"jobId":"job-1","status":"completed","capability":"model-acceptance:codex:gpt-6-sol","text":"Remote summary","usage":{"inputTokens":12,"outputTokens":3,"cacheReadTokens":0,"cacheCreationTokens":0,"model":"gpt-6-sol"}}"""
@@ -202,7 +248,7 @@ public sealed class RemoteCliOneShotTests
         }
     }
 
-    private sealed class LateClaimHandler(FakeTimeProvider clock) : HttpMessageHandler
+    private sealed class LateClaimHandler(FakeTimeProvider clock, bool capacityWait = false) : HttpMessageHandler
     {
         public int Polls { get; private set; }
 
@@ -217,7 +263,13 @@ public sealed class RemoteCliOneShotTests
             else
             {
                 Polls++;
-                body = Polls switch
+                body = capacityWait ? Polls switch
+                {
+                    1 or 4 => """{"jobId":"job-1","status":"claimed","capability":"model-acceptance:codex:gpt-6-sol"}""",
+                    2 or 3 => """{"jobId":"job-1","status":"claimed","capability":"model-acceptance:codex:gpt-6-sol","error":"codex-sign-in-busy"}""",
+                    5 => """{"jobId":"job-1","status":"completed","capability":"model-acceptance:codex:gpt-6-sol","text":"Late summary"}""",
+                    _ => throw new InvalidOperationException("Unexpected extra poll."),
+                } : Polls switch
                 {
                     1 => """{"jobId":"job-1","status":"pending","capability":"model-acceptance:codex:gpt-6-sol"}""",
                     2 => """{"jobId":"job-1","status":"claimed","capability":"model-acceptance:codex:gpt-6-sol"}""",
@@ -226,7 +278,7 @@ public sealed class RemoteCliOneShotTests
                 };
                 // The claim occurs just before the queue deadline, but its
                 // response arrives just after it. Completion uses the run budget.
-                clock.Advance(Polls switch
+                clock.Advance(capacityWait ? TimeSpan.FromSeconds(Polls is 3 or 4 ? 60 : 1) : Polls switch
                 {
                     1 => TimeSpan.FromMilliseconds(30_500),
                     2 => TimeSpan.FromMilliseconds(600),

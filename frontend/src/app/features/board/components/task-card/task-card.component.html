@@ -73,18 +73,21 @@
             [attr.aria-label]="'Open ' + (job().title ? issueLabel() + ' ' + job().title : job().id)">{{ job().title || job().id }}</button>
   </h3>
   <app-task-card-lane-facts [job]="job()" part="reason" />
+  @if (shortVersion(); as summary) {
+    <p class="task-card__summary" data-testid="task-card-summary"
+       [attr.data-dossier-item-scope]="job().projectName">{{ summary }}@if (job().shortVersionGenerated) { <small> · Generated</small> }</p>
+  }
   @if (compact()) {
     @if (compactReason(); as reason) {
       <app-status-indicator class="task-card__compact-reason" [tone]="reason.tone" [label]="reason.label"
-                            [detail]="reason.detail" [compact]="true" testId="task-card-compact-reason" />
+                            [detail]="reason.detail" [compact]="true" [wrap]="reason.wrap ?? false" testId="task-card-compact-reason" />
+      @if (reason.note) { <p class="task-card__compact-note" data-testid="task-card-compact-note">{{ reason.note }}</p> }
     } @else if (job().state === '4-auto-review') {
       <app-post-processing-activity [job]="job()" />
     }
+    <app-release-wait-link [task]="job()" />
+    <app-runner-access-link [task]="job()" />
   } @else {
-    @if (job().summary; as summary) {
-      <p class="task-card__summary" data-testid="task-card-summary"
-         [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
-    }
     @if (!showManualPickupStatus()) {
       <app-card-waiting-line [task]="job()" />
     }
@@ -92,6 +95,8 @@
         || (!job().waitingReason && (job().waitsOn?.blocked || job().pickupHold || job().liveStatus?.queue?.reasonCode))) {
       <app-task-live-status [task]="job()" [dense]="compact()" />
     }
+    <app-release-wait-link [task]="job()" />
+    <app-runner-access-link [task]="job()" />
     @if (job().betterCandidates; as note) {
       <app-better-candidate-lines class="task-card__better-candidates" [note]="note" prefix="" />
     }
@@ -131,7 +136,7 @@
               data-testid="task-card-mode"
               [attr.data-mode]="mb.mode"
               [cacTooltip]="mb.tooltip">
-          <span class="task-card__mode-glyph" aria-hidden="true">{{ mb.icon }}</span> {{ mb.label }}
+          <app-icon class="task-card__mode-glyph" [name]="mb.icon" /> {{ mb.label }}
         </span>
       }
       <app-task-card-decision-chips [job]="job()" />
@@ -272,7 +277,7 @@
             [pinMode]="job().pinMode"
             testId="task-card-model-migration" />
         }
-        <app-run-disposition-badges [execution]="displayedExecutionLocation()" [hostNamedElsewhere]="statusNamesHost()" [state]="job().state" [olderBriefPending]="job().olderBriefDelivery?.status === 'pending'" />
+        <app-run-disposition-badges [execution]="displayedExecutionLocation()" [hostNamedElsewhere]="statusNamesHost()" [waiting]="capacityWait()" [state]="job().state" [olderBriefPending]="job().olderBriefDelivery?.status === 'pending'" />
         @if (integrationStatus(); as integ) {
           @defer (on immediate) {
             <app-integration-status-badge
@@ -309,6 +314,9 @@
       }
     </span>
   </div>
+  @if (job().state === '5-human-review') {
+    @defer (on immediate) { <app-acceptance-readiness-note [job]="job()" /> }
+  }
   @if (!compact()) {
     @if (pipelineDots(); as pipe) {
       <div class="task-card__pipeline"
@@ -342,7 +350,7 @@
                 [attr.data-tag-id]="tg.id"
                 [attr.data-testid]="tg.concern ? 'task-card-concern-chip' : (tg.unparseable ? 'task-card-unparseable-chip' : null)"
                 [style.--tag-color]="tg.color"
-                [cacTooltip]="tg.tooltip">@if (tg.concern) { <span class="task-card__tag-chip-warn" aria-hidden="true">⚠</span> } @else if (tg.unparseable) { <span class="task-card__tag-chip-unparseable-glyph" aria-hidden="true">📝</span> }{{ tg.label }}</span>
+                [cacTooltip]="tg.tooltip">@if (tg.concern) { <app-icon class="task-card__tag-chip-warn" name="alert-triangle" /> } @else if (tg.unparseable) { <app-icon class="task-card__tag-chip-unparseable-glyph" name="file-text" /> }{{ tg.label }}</span>
         }
       </div>
     }
@@ -383,7 +391,7 @@
             <span class="task-card__change-ref-icon"
                   [cacTooltip]="ch.refTooltip"
                   role="img"
-                  [attr.aria-label]="ch.refTooltip">{{ ch.refIcon }}</span>
+                  [attr.aria-label]="ch.refTooltip">@if (ch.kind === 'archive') { <app-icon name="tag" /> } @else { ⎇ }</span>
             @if (ch.value) {
               <span class="task-card__change-ref-value" data-truncatable>{{ ch.value }}</span>
             }
@@ -430,9 +438,6 @@
           </div>
         }
       </div>
-    }
-    @if (job().state === '5-human-review') {
-      @defer (on immediate) { <app-acceptance-readiness-note [job]="job()" /> }
     }
     @if (job().state === '2-ready') {
       <app-server-checkout-notice [projectName]="job().projectName" [compact]="true" />

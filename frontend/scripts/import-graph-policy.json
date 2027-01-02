@@ -30,6 +30,9 @@
     "cli": [
       "features/cli/index.ts"
     ],
+    "decide": [
+      "features/decide/index.ts"
+    ],
     "deployments": [
       "features/deployments/index.ts"
     ],
@@ -54,8 +57,14 @@
     "hover-inspector": [
       "features/hover-inspector/index.ts"
     ],
+    "member-presentation": [
+      "features/member-presentation/index.ts"
+    ],
     "operator-attention": [
       "features/operator-attention/index.ts"
+    ],
+    "improvements": [
+      "features/improvements/index.ts"
     ],
     "orchestrator": [
       "features/orchestrator/index.ts"
@@ -66,6 +75,7 @@
     "project-cycle-time": [
       "features/project-cycle-time/index.ts"
     ],
+    "quick-wish": ["features/quick-wish/index.ts"],
     "project-detail": [
       "features/project-detail/index.ts"
     ],
@@ -77,6 +87,9 @@
     ],
     "progress-story": [
       "features/progress-story/index.ts"
+    ],
+    "journal": [
+      "features/journal/index.ts"
     ],
     "quota": [
       "features/quota/index.ts"
@@ -90,8 +103,14 @@
     "remote-hosts": [
       "features/remote-hosts/index.ts"
     ],
+    "report-widgets": [
+      "features/report-widgets/index.ts"
+    ],
     "retention": [
       "features/retention/index.ts"
+    ],
+    "round-player": [
+      "features/round-player/index.ts"
     ],
     "run-timeline": [
       "features/run-timeline/index.ts"
@@ -101,6 +120,9 @@
     ],
     "server-checkout": [
       "features/server-checkout/index.ts"
+    ],
+    "host-recovery": [
+      "features/host-recovery/index.ts"
     ],
     "server-readiness": [
       "features/server-readiness/index.ts"
@@ -113,6 +135,20 @@
     ],
     "studio-releases": [
       "features/studio-releases/index.ts"
+    ],
+    "member-menu": [
+      "features/member-menu/index.ts"
+    ],
+    "member-pictures": [
+      "features/member-pictures/lazy.ts"
+    ],
+    "mobile": [
+      "features/mobile/index.ts",
+      "features/mobile/lazy.ts"
+    ],
+    "sub-apps": [
+      "features/sub-apps/index.ts",
+      "features/sub-apps/lazy.ts"
     ],
     "studio-shell": [
       "features/studio-shell/index.ts"
@@ -153,8 +189,15 @@
     "visible-cli-task": [
       "features/visible-cli-task/index.ts"
     ],
+    "voice-conversation": [
+      "features/voice-conversation/index.ts"
+    ],
     "watcher": [
       "features/watcher/index.ts"
+    ],
+    "secrets": [
+      "features/secrets/index.ts",
+      "features/secrets/lazy.ts"
     ],
     "run-area": [
       "features/run-area/index.ts"

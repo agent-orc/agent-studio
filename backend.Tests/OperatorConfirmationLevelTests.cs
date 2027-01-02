@@ -38,6 +38,7 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
     [InlineData(OperatorOperationIds.CardAccept, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardRoute, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardExclusive, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.CardImprovement, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardPromptAppend, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.StepRouteSet, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.ProviderPreferenceSet, OperatorConfirmationLevels.Free)]
@@ -48,6 +49,7 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
     [InlineData(OperatorOperationIds.HostResume, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.ServiceRestart, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.StageDeploy, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.ToolUseRead, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.DeployRecord, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.OperatorLogAppend, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.DossierCreate, OperatorConfirmationLevels.Free)]
@@ -130,6 +132,41 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
         var tokenEvent = Assert.Single(events, evt => evt.Actor == tokenActor && evt.Kind == TimelineEventKinds.LaneChanged);
         Assert.Equal(TimelineActors.Human(ownerId), tokenEvent.DelegatedBy);
         Assert.Contains(events, evt => evt.Actor == sessionActor && evt.Kind == TimelineEventKinds.LaneChanged);
+    }
+
+    /// <summary>AGT-5509: studio-op improvement works with an operator session, inside the projects of its role only.</summary>
+    [Fact]
+    public async Task An_operator_session_sets_and_removes_the_improvement_of_a_card_in_its_project_without_an_approval()
+    {
+        using var factory = BuildFactory();
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        using var client = BearerClient(factory, StartSession(factory).Secret);
+        var auditStart = store.ControlPlaneAudit.HeadSequence + 1;
+        var body = new { lossKey = "coding.build", targetMinutesPerCard = 20 };
+
+        await ReadOk(client.PutAsJsonAsync("/api/tasks/alpha-card/improvement?project=alpha", body));
+        var stored = scanner.FindJob("alpha-card", ProjectPath("alpha"))!.Improvement;
+        Assert.Equal(("coding.build", 20d), (stored!.LossKey, stored.TargetMinutesPerCard));
+
+        await ReadOk(client.DeleteAsync("/api/tasks/alpha-card/improvement?project=alpha"));
+        Assert.Null(scanner.FindJob("alpha-card", ProjectPath("alpha"))!.Improvement);
+
+        var entries = store.ControlPlaneAudit.Read(auditStart, 10_000)
+            .Where(entry => entry.Operation.EndsWith("/api/tasks/alpha-card/improvement", StringComparison.Ordinal)).ToList();
+        Assert.Equal(["PUT", "DELETE"], entries.Select(entry => entry.Operation.Split(' ')[0]));
+        Assert.All(entries, entry => Assert.Equal((OperatorOperationIds.CardImprovement, OperatorConfirmationLevels.Free),
+            (entry.Details!.Value.GetProperty("operation").GetString(), entry.Details.Value.GetProperty("level").GetString())));
+
+        // The role covers alpha only: the catalogue entry adds no right in another project.
+        using var put = await client.PutAsJsonAsync("/api/tasks/beta-card/improvement?project=beta", body);
+        using var delete = await client.DeleteAsync("/api/tasks/beta-card/improvement?project=beta");
+        foreach (var refused in new[] { put, delete })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.Equal("project-scope-denied", await Error(refused));
+        }
+        Assert.Null(scanner.FindJob("beta-card", ProjectPath("beta"))!.Improvement);
     }
 
     [Theory]
@@ -255,12 +292,17 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
         using var factory = BuildFactory();
         var (_, tokenSecret) = OperatorToken(factory);
         var (_, sessionSecret) = StartSession(factory);
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var ordinary = store.CreateApiToken(new CreateApiTokenRequest("reader", StudioRoles.Viewer, ["alpha"]), OwnerId(store));
+        using (var viewer = BearerClient(factory, ordinary.Secret))
+            await AssertRefused(viewer.DeleteAsync("/api/auth/iam/bindings/rb_owner"), "token-route-denied");
         foreach (var secret in new[] { tokenSecret, sessionSecret })
         {
             using var client = BearerClient(factory, secret);
             await AssertRefused(client.PutAsJsonAsync("/api/auth/iam/operator-confirmation-levels/" + OperatorOperationIds.DataDelete,
                 new { level = OperatorConfirmationLevels.Free }), "token-route-denied");
             await AssertRefused(client.GetAsync("/api/auth/iam/operator-confirmation-levels"), "token-route-denied");
+            await AssertRefused(client.DeleteAsync("/api/auth/iam/bindings/rb_owner"), "token-route-denied");
             await AssertRefused(client.PostAsJsonAsync("/api/auth/api-tokens",
                 new { name = "second", role = StudioRoles.Operator, projects = new[] { "alpha" } }), "token-route-denied");
             await AssertRefused(client.PostAsJsonAsync("/api/auth/iam/operator-approvals/apr_x/approve", new { }), "token-route-denied");
@@ -392,8 +434,7 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
 
     private async Task<HttpClient> OwnerClientAsync(WebApplicationFactory<Program> factory)
     {
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
-        { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        var client = factory.CreateStepUpClient();
         client.DefaultRequestHeaders.Add("Origin", "https://studio.test");
         var response = await client.PostAsJsonAsync("/api/auth/login", new
         {
@@ -421,7 +462,11 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
         var factory = new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
-            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(_clock));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<TimeProvider>(_clock);
+                services.AddSingleton(provider => LowCostPasswordHashes.Store(provider, _clock));
+            });
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _workspace,

@@ -1,0 +1,32 @@
+@use '../../../../styles/mixins' as studio;
+
+/* What the blocks of the Work tab share. */
+@mixin card($inset: 0) { @include studio.deck-panel($inset); min-width: 0; }
+
+@mixin heading {
+  h2 { margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-lg); font-weight: 600; }
+}
+
+@mixin list { margin: 0; padding: 0; list-style: none; }
+
+@mixin muted { margin: 0; color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); }
+
+@mixin avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--studio-bg-muted);
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+}
+
+@mixin link {
+  color: inherit;
+  text-decoration: none;
+  &:hover { text-decoration: underline; text-underline-offset: .15em; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}

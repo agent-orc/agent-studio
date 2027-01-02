@@ -13,10 +13,8 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-4977 (owner decision E55): the consequences of a watched change before it is saved.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
-    private static readonly JsonSerializerOptions PreviewJson = new(JsonSerializerDefaults.Web);
-
     [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Retiring_a_dispute_decider_reports_the_unheld_relation_and_only_a_fixed_limit_blocks()
@@ -86,6 +84,7 @@ public sealed partial class TeamMemberEndpointsTests
     [Trait("Category", "MachineBound")]
     public async Task A_model_change_reports_the_weekly_cost_before_and_after_and_its_change_record_keeps_the_preview()
     {
+        _clock.Advance(TimeSpan.FromDays(14));
         using var factory = BuildFactory();
         using var owner = await OwnerClientAsync(factory);
         var project = RegisterAlpha(factory);
@@ -166,8 +165,13 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Empty(preview.Violations);
         Assert.Null(preview.WeeklyCost);
     }
+}
 
-    private static async Task<StudioChangePreview> Preview(HttpClient client, ChangePreviewRequest request)
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static readonly JsonSerializerOptions PreviewJson = new(JsonSerializerDefaults.Web);
+
+    private protected static async Task<StudioChangePreview> Preview(HttpClient client, ChangePreviewRequest request)
     {
         using var response = await client.PostAsJsonAsync(ChangeImpactEndpoints.Path, request);
         var body = await response.Content.ReadAsStringAsync();

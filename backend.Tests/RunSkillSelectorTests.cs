@@ -15,6 +15,19 @@ public sealed class RunSkillSelectorTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("run-skill-selector-").FullName;
 
+    [Fact]
+    public void Session_only_sidecars_are_excluded_by_mode_on_cards()
+    {
+        var package = SkillCatalogueRelationTests.Package("studio/dotnet");
+        var sidecar = package.Sidecar! with { SchemaVersion = 2, Triggers = new([], [], ["report"]) };
+        Assert.Empty(SkillSidecarValidator.Validate(sidecar));
+        var selection = RunSkillSelector.Select("T-1", "coding", null, ["backend/App.cs"],
+            [package with { Sidecar = sidecar }]);
+
+        Assert.Equal("excluded-mode", Assert.Single(selection.Receipt.Candidates).Reason);
+        Assert.Empty(selection.PromptText);
+    }
+
     [Theory]
     [InlineData("coding", "frontend/src/app/x.component.scss|backend/Features/Tasks/Y.cs", "studio/dotnet|studio/angular|studio/design")]
     [InlineData("coding", "backend/Features/Tasks/Y.cs|Root.cs", "studio/dotnet")]
@@ -110,6 +123,51 @@ public sealed class RunSkillSelectorTests : IDisposable
         Assert.Equal(first.PromptText, fix.PromptText);
         Assert.Equal(new[] { "included", "excluded-trigger", "excluded-trigger" },
             fix.Receipt.Candidates.Select(entry => entry.Reason));
+    }
+
+    [Fact]
+    public void Pin_without_retained_text_records_source_missing_and_refuses_a_required_skill()
+    {
+        var digest = new string('c', 64);
+        var pinned = new Dictionary<string, AgentStudio.TeamMembers.PinnedSkillText>
+        {
+            ["studio/dotnet"] = new("1.0.0", digest, null),
+        };
+        var selection = RunSkillSelector.Select("T-1", "coding", Forecast(["backend/Features/Tasks/Y.cs"]), [],
+            pinned: pinned);
+
+        var entry = selection.Receipt.Candidates.Single(candidate => candidate.SkillId == "studio/dotnet");
+        Assert.Equal(("1.0.0", digest, (int?)null, RunSkillSelection.SourceMissing),
+            (entry.Version, entry.ContentDigest, entry.TokenCount, entry.Reason));
+        Assert.Null(selection.Packages.Single(package => package.SkillId == "studio/dotnet").Text);
+        var failure = AiOperatorDecisionGateway.AdmitSkills(selection, selection.Receipt.Candidates);
+        Assert.Equal(RunSkillSelection.PinMissing, failure?.Code);
+
+        var task = Card();
+        RunSkillSelector.Bind(task, selection, "refused", failure);
+        Assert.Null(RunSkillSelector.ReadPin(task));
+        var evidence = Assert.Single(Directory.GetFiles(Path.Combine(_folder, "results"), "skill-delivery-*-failed.json"));
+        using var json = JsonDocument.Parse(File.ReadAllText(evidence));
+        Assert.Equal(RunSkillSelection.PinMissing, json.RootElement.GetProperty("reason").GetString());
+
+        // Without the pin the same missing source is not a pin refusal.
+        Assert.Null(RunSkillPolicy.AdmissionFailure(selection with { PinnedSkillIds = [] }, selection.Receipt.Candidates));
+    }
+
+    [Fact]
+    public void Missing_pinned_text_of_an_optional_skill_does_not_refuse_admission()
+    {
+        var selection = Selection(("procedure", "task-procedure", 100), ("dotnet", "area-best-practice", 100));
+        selection = selection with
+        {
+            PinnedSkillIds = ["procedure"],
+            Receipt = selection.Receipt with
+            {
+                Candidates = [selection.Receipt.Candidates[0] with { Reason = RunSkillSelection.SourceMissing, TokenCount = null },
+                    selection.Receipt.Candidates[1]],
+            },
+        };
+        Assert.Null(RunSkillPolicy.AdmissionFailure(selection, selection.Receipt.Candidates));
     }
 
     [Fact]
@@ -234,6 +292,29 @@ public sealed class RunSkillSelectorTests : IDisposable
         var entries = RunSkillPolicy.Delivery(selection, ["changed.cs"]);
         Assert.Equal(RunSkillSelection.OmittedBudget, Assert.Single(entries).Reason);
         Assert.Null(RunSkillPolicy.AdmissionFailure(selection, entries));
+    }
+
+    [Fact]
+    public void Three_extensions_are_available_and_a_failure_names_the_missing_skills()
+    {
+        var selection = Selection(("initial", "area-best-practice", 10), ("late", "area-best-practice", 10),
+            ("optional", "task-procedure", 10));
+        foreach (var expected in new int?[] { 1, 2, 3, null })
+        {
+            Assert.Equal(expected, RunSkillPolicy.NextExtension(selection));
+            selection = selection with { Receipt = selection.Revise([]) };
+        }
+
+        var entries = new[]
+        {
+            selection.Receipt.Candidates.Single(entry => entry.SkillId == "late") with { Reason = RunSkillSelection.Extension },
+            selection.Receipt.Candidates.Single(entry => entry.SkillId == "optional") with { Reason = RunSkillSelection.OmittedBudget },
+        };
+        Assert.Equal("code (missing skills: late)", RunSkillPolicy.DeliveryFailure("code", entries));
+        var overflow = entries[0] with { Reason = RunSkillSelection.OmittedBudget };
+        Assert.Equal("code (missing skills: late)", RunSkillPolicy.DeliveryFailure("code", [overflow, entries[1]],
+            new("code", "detail", [overflow])));
+        Assert.Equal("code", RunSkillPolicy.DeliveryFailure("code", [entries[1]]));
     }
 
     [Fact]

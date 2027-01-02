@@ -1,3 +1,5 @@
+import type { TeamLook } from '../../domain/team/team-presentation';
+
 export interface TeamScope {
   workspaceId: string;
   projectId?: string | null;
@@ -44,9 +46,14 @@ export interface TeamRight {
   right: RightMode;
   holder: string;
   team: TeamScope;
+  /** Only `card.acceptance`: absent means `shadow`, the members advise. */
+  mode?: 'shadow' | 'act' | null;
+  /** Only `card.acceptance`: cards of these kinds, modes or types always stay with the Owner. */
+  ownerKeptCardKinds?: string[] | null;
 }
 
-export interface TeamDefinition {
+/** Look and voice stay in the object, so that a save of the editor keeps them. */
+export interface TeamDefinition extends TeamLook {
   schemaVersion: number;
   members: string[];
   relations: TeamRelation[];

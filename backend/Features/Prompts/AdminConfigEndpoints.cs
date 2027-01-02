@@ -8,9 +8,8 @@ namespace AgentStudio.Prompts;
 /// uses the attribution registration boundary in
 /// <see cref="AgentStudio.Clients.ClientIdentityMiddleware"/>. The networked
 /// profile requires an authenticated human session and applies role checks.
-/// All flags require a backend restart to take effect; the response
-/// surfaces that explicitly so the frontend can render the
-/// "saved and active" state.
+/// Flags are resolved live at operation boundaries; the response
+/// describes their saved and active state.
 /// </summary>
 public static class AdminConfigEndpoints
 {

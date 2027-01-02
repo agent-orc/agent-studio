@@ -1,0 +1,47 @@
+<section class="ask" aria-labelledby="round-ask-title" data-testid="morning-round-ask">
+  <header class="ask__head">
+    <h2 id="round-ask-title">Ask {{ team() ? 'the team' : member().name }}</h2>
+    @if (asks().length || questions.question()) {
+      <button type="button" class="btn btn--ghost" data-testid="morning-round-ask-chat" (click)="openChat()">Open in the chat</button>
+    }
+  </header>
+
+  @if (questions.restoring()) {
+    <sui-loading-surface kind="rows" label="Loading team answers…" />
+  } @else if (questions.question(); as question) {
+    <app-round-team-answers [question]="question" [context]="context()" [pending]="questions.pending()"
+      (changeQuestion)="questions.send($event)" />
+  }
+  @if (questions.error(); as error) {
+    <p class="ask__hint" role="alert">{{ error }} <button class="btn" type="button"
+      [appPendingButton]="questions.reading()" pendingLabel="Refreshing…" (click)="questions.refresh()">Refresh</button></p>
+  }
+
+  @if (asks().length) {
+    <ol class="ask__list">
+      @for (ask of asks(); track ask.id) {
+        <li><app-round-ask-item [ask]="ask" [open]="lastOf(ask)" [context]="context()" (goOn)="goOn($event)" /></li>
+      }
+    </ol>
+  }
+
+  @if (refusal(); as reason) {
+    <p class="ask__hint" data-testid="morning-round-ask-refusal">{{ reason }}</p>
+  } @else if (preview.hasValue()) {
+    <form class="ask__form" (submit)="$event.preventDefault(); ask()">
+      <label for="round-ask-text">Your question</label>
+      <textarea id="round-ask-text" rows="2" maxlength="4000" enterkeyhint="send" aria-describedby="round-ask-hint" data-testid="morning-round-ask-text"
+                [value]="draft()" (input)="write($event)" (keydown.enter)="onEnter($event)"></textarea>
+      <div class="ask__send">
+        <p id="round-ask-hint" class="ask__hint">{{ hint() }}</p>
+        <button type="submit" class="btn" [class.btn--primary]="team()" data-testid="morning-round-ask-send"
+          [appPendingButton]="submitting()" pendingLabel="Asking…" [disabled]="!canAsk()">Ask</button>
+      </div>
+    </form>
+  } @else if (preview.status() === 'error') {
+    <p class="ask__hint" data-testid="morning-round-ask-unknown">Studio could not read whether {{ team() ? 'the team' : member().name }} can answer.
+      <button type="button" class="btn" (click)="preview.reload()">Try again</button></p>
+  } @else {
+    <p class="ask__hint" aria-busy="true">Checking whether {{ team() ? 'the team' : member().name }} can answer</p>
+  }
+</section>

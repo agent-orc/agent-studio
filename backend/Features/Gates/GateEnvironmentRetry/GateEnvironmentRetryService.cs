@@ -209,9 +209,10 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     public async Task<GateEnvironmentRetrySweep> RunOnceAsync(CancellationToken ct = default)
     {
         var options = Options;
-        if (!options.Enabled) return new GateEnvironmentRetrySweep(0, 0, 0, 0);
-
+        // AGT-5438: disabled retries still end a gate host wait, whose replay is
+        // then refused for good. Nothing else runs while they are disabled.
         await ResumeHostWaitsAsync(ct).ConfigureAwait(false);
+        if (!options.Enabled) return new GateEnvironmentRetrySweep(0, 0, 0, 0);
         var recoveredHosts = await ReconcileHostRepairsAsync(ct).ConfigureAwait(false);
         await ReturnTransportEscalationsAsync(ct).ConfigureAwait(false);
         // AGT-3792: a replay cannot reach an unreachable gate host; it would
@@ -553,7 +554,9 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         try
         {
             var result = await replay.WaitAsync(ct).ConfigureAwait(false);
-            if (!owned && _transitions is not null && _authority.GetReview(reviewId) is { } review
+            // AGT-5487: a delivery whose card left its lane has no result to record.
+            if (!owned && result.FailureCode != AcceptedIntegrationFailureCodes.CardLeftLane
+                && _transitions is not null && _authority.GetReview(reviewId) is { } review
                 && _authority.IsReviewedDeliveryCurrent(reviewId)
                 && _scanner.FindJob(job.Id, job.WatchPath) is { } current && current.State == job.State)
             {
@@ -606,7 +609,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     /// <summary>
     /// Replays current transport waits in park order after the monitor confirms
     /// reachability. Re-reading the receipt under the existing replay guard
-    /// keeps a settled or superseded delivery from being replayed again.
+    /// keeps a settled or superseded delivery from being replayed again. A
+    /// refused replay is recorded on the wait, and a final refusal ends it.
     /// </summary>
     private async Task<int> ResumeHostWaitsAsync(CancellationToken ct)
     {
@@ -703,6 +707,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                     || liveWait.MergeCompletedAt != wait.MergeCompletedAt || liveWait.Route != wait.Route)
                     return false;
                 job = current;
+                wait = liveWait;
             }
             var status = _integrationStatus.BuildLookup([job]).GetValueOrDefault(job.TaskKey);
             if (wait is not null && !GateEnvironmentRetryFactsReader.IsTransportFailure(status)) return false;
@@ -713,6 +718,10 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             if (MonolithTransitionAdapter.GateEnvironmentRetryPolicyOperatorReplayRefusal(evaluation.Facts) is { } refusal)
             {
                 LogRefusal(job, evaluation, refusal);
+                if (wait is not null)
+                    GateFailureRouter.RecordReplayRefusal(job.FolderPath, wait,
+                        MonolithTransitionAdapter.GateEnvironmentRetryPolicyRefusalKind(refusal) == GateReplayRefusalKind.Final,
+                        Refused(evaluation, refusal).Reason!, _time.GetUtcNow().UtcDateTime);
                 return false;
             }
             var replayId = wait is null ? null : $"host-wait:{wait.RoutedAt.Ticks}:{wait.MergeCompletedAt?.Ticks}";

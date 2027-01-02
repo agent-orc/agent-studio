@@ -224,6 +224,33 @@ continuation base when the claim supplies one. A resumed checkout whose
 repository preparation fails is also moved aside. The runner logs
 `worktree-retained-preparation-retry` and runs preparation once on its replacement.
 
+The runner writes a creation marker before `git worktree add` and deletes it
+when the command has succeeded. The marker is
+`<project-cache>/worktrees/.leases/<task-key>.json.creating.json`, next to the
+lease, with `taskKey`, `projectId`, `runAttemptId`, `worktreePath` and
+`startedAtUtc`. The lease is written after the marker is gone, and an agent
+starts only after that. A marker without a lease therefore names a partial
+checkout that holds no work:
+
+- When `git worktree add` fails or its deadline stops it, the runner waits until
+  its processes have ended. It then deletes the folder, the registration under
+  `.git/worktrees/` with its `index.lock`, and the marker, and logs
+  `worktree-create-incomplete-removed task=... reason=...`.
+- When a preparation finds the marker of an earlier run or runner start, it does
+  the same before it creates the folder. A Git process that still creates the
+  folder is stopped first (`worktree-create-process-stop`).
+- The removal has its own budget of 5 minutes and does not hold the repository
+  gate. If it fails after a failed creation, the runner logs
+  `worktree-create-incomplete-removal-failed`, keeps the marker for the next
+  preparation, and still reports the error of the creation.
+- A teardown leaves a marked folder alone (`worktree-create-incomplete-not-salvaged`),
+  because securing it would publish its missing files as deletions.
+- A folder without a marker, or with both a marker and a lease, keeps the normal
+  salvage and quarantine.
+
+After three failed attempts, the failure text names the first error, such as
+`runner-git-timeout`, and the last error if it differs.
+
 When a coding continuation merge leaves an active conflict, the runner logs
 `worktree-continuation-preparation outcome=Conflicted` with the delivery and
 integration SHAs and unresolved paths. Every coding claim with this checkout
@@ -245,11 +272,98 @@ Other eligible hosts can claim the card throughout. An operator lane move, a
 new continuation round or a changed continuation base clears the hold for
 the next pickup. The server keeps this state across restarts. Existing cards
 without a record start with the full budget.
+On the Studio API, failures of several different cards pause the host itself
+and leave no hold on the cards; see
+[Pause of a host after failed preparations](../../operations/remote-hosts.md#pause-of-a-host-after-failed-preparations).
 
 Standalone host reports omit held work permits for that host. Attempting to
 accept an earlier permit during the hold returns HTTP 409 with code
 `coding-preparation-held`. Fenced release replay acknowledges the existing
 release without spending another retry.
+
+## Codex research sandbox admission
+
+A coding daemon advertises `coding:codex-results-write` on its coding role
+and includes its current write check in the claim. The check applies to Codex
+research with web access. See [Codex results folder check](cli.md#codex-results-folder-check)
+for the claim fields, refusal, retry and recovery.
+
+## Codex sign-in admission and the ten-minute wait
+
+AGT-5481: `POST /api/runner/claim` offers a coding card with a Codex route only
+to a runner whose host has a free place on a valid Codex sign-in. `CodexSignInGate` reads
+the `codex-sign-in:<id>` entries of the last capability report and the active
+leases of the host, and `CodexSignInAdmissionPolicy` decides. Coding leases
+record their provider in `signInPool`; a lease without this field counts by the
+CLI of its card. A refused card stays in Ready with code `codex-sign-in-busy` or `codex-sign-in-required` and pickup
+hold `sign-in-wait`, and the claim goes on with the next card. A runner that
+reports no such entry claims as before.
+
+AGT-5792: the review worker counts each parallel Codex aspect from the time it
+requests a place until it releases the place. Builds, tests and other providers
+contribute zero. The daemon reads the worker's atomic `review-codex-steps` count
+on lease renewal. A missing or unreadable count leaves one place reserved for
+a review with a Codex agent in its plan. The next accepted heartbeat replaces
+that estimate. A card waiting for a busy host lists the places used by coding
+runs and by reviews on that host.
+
+Each host uses its own sign-ins. Each entry has three places by default.
+`RUNNER_CODEX_RUNS_PER_SIGN_IN` accepts 1 through 6. Only Codex sign-in entries
+can report `placesInUse` and `placeLimit`. An older entry without counts has
+one place, occupied when its signal is `busy`.
+
+Both capability handlers require the counts together, a `placeLimit` from 1
+through 6 and a nonnegative `placesInUse`. The signal must be `busy` exactly
+when `placesInUse >= placeLimit`. After a reduction, five places in use with
+a limit of three is a valid busy report. The entry contributes zero free
+places until usage falls below three. Both handlers reject inconsistent
+reports before replacing the previous one. The Task Server stores both
+counts across restarts. The gate sums valid
+limits and compares the sum with the greater of two counts. One counts coding
+leases and current Codex review steps. The other counts reported occupancy
+plus coding and review reservations on leases acquired after the report.
+Execution Hosts disables
+renewal as soon as one place is in use. A full host reports that all places for
+its Codex sign-ins are in use. Coding slots, CPU and memory still apply.
+
+The runner selects the least occupied valid entry, breaking ties by entry
+number. The first place uses `.studio-heavy.lock`, and places 2 through 6 use
+`.studio-heavy-2.lock` through `.studio-heavy-6.lock` as configured. A status
+probe reserves one place. Device login reserves every place on the selected
+entry. Task, probe and review homes require an `auth.json` symbolic link to
+the entry. At runner start and before a place is taken, an entry whose
+`auth.json` has more than one hard link gets a file of its own, but only while
+all its places are free. A worker compares the credential at launch with the
+file after an authentication failure. It retries once after a concurrent
+renewal, or excludes the unchanged credential until a fresh sign-in.
+
+A Codex review aspect waits for a place on the selected provider for as long
+as the review is live. While it waits, it holds a shared lock on
+`.review-wait.lock` in the host's sign-in pool. A new heavy coding process
+must pass an exclusive check on this file under the admission lock. This gives
+the next place to a waiting aspect even between reports. Taking a place,
+cancellation and process exit release priority. The per-entry locks still
+enforce the configured limit.
+
+The detached worker writes its wait to `provider-admission.json` in its worker
+directory. The lease heartbeat sends it as `capacityWait` (reason and start
+time), and a heartbeat without the field ends the wait. The card then shows
+queue state `capacity-wait` instead of an active step. The wait changes no
+lease and still holds the slot.
+
+After ten minutes without a sign-in, the first worker ends before any agent
+process, and the runner releases the lease with outcome
+`provider-capacity-wait-expired`. The slot is free again. The backend moves the
+card back to Ready with its old lane time and order. It also restores the start
+inputs that the claim had consumed (`claim-return.json`), and leaves the claim
+failure budget as it was. An operator follow-up is acknowledged only after the
+worker has its sign-in, so an expired run keeps it. A release without an
+acknowledgement is sent again; the backend answers a repeated release without a
+second move.
+
+The standalone Task Server accepts the outcome and keeps its infrastructure
+failure count. Its claim does not check Codex sign-ins, and it does not store
+or show the wait.
 
 ## Clean context storage
 
@@ -374,8 +488,30 @@ PT-D4, PT-D5 and PT-D8 use the Dossier's recommended option B. The Watcher
 sweep admits an occurrence through PT-3's workspace-week ledger. A runner host
 claims its fenced team member lease, receives a bounded `TeamMemberGroundsV1` pack and
 runs one read-only digest call. The grounds pack contains only in-scope project
-references, Watcher cases, cards and prior item outcomes; it is capped at
-12,000 input tokens. Completion validates every reference and scope before
+references, Watcher cases, cards and prior item outcomes. Standard sessions
+allow 24,000 input tokens and 2,500 output tokens. The Improvement scout keeps
+its 9,000-byte source budget, of which at most 3,500 bytes hold the
+[measured losses and improvement cards](../../operations/improvements.md#the-improvement-scout)
+and at most 1,500 bytes the lessons of the last 90 days.
+Fleet diagnosis, Design walk and card planning
+keep their separate limits.
+
+Before claiming an occurrence, the server estimates the complete session prompt,
+including skills, instructions, the card-writing guide and serialized grounds.
+`TeamMemberLeaseProtocol.EstimateInputTokens` takes the larger of half the UTF-8
+byte count rounded up and the number of non-alphanumeric characters, then adds
+20 percent rounded down or 256 tokens, whichever is larger. The server removes
+the lowest-ranked source until the prompt fits and records each removed reference
+in the run log's `omittedSources`. If the prompt still exceeds the limit with
+no sources, the occurrence fails with `session-instructions-too-long` before
+a runner receives a lease. The runner checks the declared limits and applies
+the same estimate at admission and after each history read. A lease above the
+allowed limits or a prompt above its declared input allowance fails with
+`team-member-ground-cap-exceeded`. Older leases with smaller allowances use
+their declared limits. Upgrade runners before enabling the larger leases on
+the server.
+
+Completion validates every reference and scope before
 writing a completed or failed receipt. Valid items enter the application-owned
 team member item store, then the Agent Message Bus as `Team member` messages. The
 importance service owns factor scoring, confidence caps, floors and urgency
@@ -399,6 +535,33 @@ categories respectively. The receipt records the selected `cliType`,
 `model`, `thinkingLevel` and `modelRouting` evidence (tier, release date, list
 price and reason) in the same write as the claim token. Older receipts can
 load with these evidence fields absent.
+
+A claim that passes over an admitted session stores the condition as a code
+in `noCalls` of the receipt (AGT-5416) and appends a `no-call` entry with
+`reason` to the member's log. A repeat of the last code moves only
+`lastNoCallAtUtc`.
+
+| Code | Condition | Ends the session |
+|---|---|---|
+| `member-not-running` | The member is neither active nor in shadow. | yes |
+| `member-version-changed` | The member has a newer revision than the session. A revision the member took over by itself does not count; the session then runs with it. | yes |
+| `no-project-in-scope` | No project is left in the scope of the member. | yes |
+| `investigation-not-allowed` | The member may not investigate. | yes |
+| `goal-not-open` | The goal is gone, paused or finished. | yes |
+| `goal-lead-changed` | Another member leads the goal; the [sweep](../../operations/goals.md#journal) also sets it. | yes |
+| `member-not-onboarded` | The hiring is not finished. | no |
+| `no-model-route` | The host offers no model that the member may use. | no |
+| `card-planning-not-supported` | The host cannot plan cards. | no |
+| `fleet-diagnosis-not-supported` | The host cannot run fleet diagnoses. | no |
+| `design-walk-not-supported` | The host cannot run a design walk or the member lacks the right. | no |
+| `design-walk-material-missing` | Pictures or prompt of the walk are missing. | no |
+| `goal-not-readable` | The goal store could not be read. | no |
+
+A code with "yes" sets the session to `failed` with the code as `reason` and
+frees its place and reserved tokens in the same write; the claim then offers
+the next admitted session. A code with "no" leaves the session admitted.
+After 30 minutes it fails with `runner-lease-unclaimed` and keeps the code as
+its last `noCalls` entry.
 
 PT-18 adds `decisions` to runner grounds when entries fit. The builder
 selects open decisions belonging to this team member and within its scope first,
@@ -433,7 +596,7 @@ digest, with the chain length and head stored alongside it. Older scheduler
 files open with an empty chain. See the [Owner read API](tasks.md#team-member-catalogue-and-workspace-activation-pt-1).
 
 The runner uses `POST /api/runner/team-members/claim`,
-`POST /api/runner/team-members/history` and
+`POST /api/runner/team-members/history`, `POST /api/runner/team-members/tool-use` and
 `POST /api/runner/team-members/complete`. The corresponding
 `/api/runner/personas/` paths use the same runner identity, scopes,
 fenced claim token and lease key. Each legacy response carries the
@@ -472,7 +635,13 @@ record the physical `executionHostId`. For older claims, the server resolves
 the recorded runner ID against the host registry.
 
 [Owner decisions E22 and E23](../../persona-team/index.html#wake-contract)
-set the standard workspace lease wake contract. The Watcher records matching
+set the standard workspace lease wake contract. The base rhythm runs at
+`cadence.dueAtLocal` in the workspace time zone. When `cadence.report` is a
+period of whole weeks and `cadence.days` names weekdays, the named days set the
+rhythm: each is first due at or after the activation and then once per period,
+whatever weekday the activation fell on. Any other cadence counts whole periods
+from the activation day and, with `cadence.days`, runs only when such a day is
+a named one. The scheduler does not catch up on past weeks. The Watcher records matching
 descriptor `triggers` in the team member's inbox in the scheduling ledger.
 Claim grounds include the oldest 50 in-scope unread events when present, as
 `unreadEvents` entries with `at`, `type`, `ref`, `floor` and an optional
@@ -488,8 +657,8 @@ All three causes use the same runner admission and weekly allowance checks.
 
 [Owner decisions E24, E26 and E27](../../persona-team/index.html#department-owner-decisions)
 apply to reports that use `department-v1`. The built-in Cost, Quality,
-Reliability, Security, Design, Documentation, Product, Production and Review
-roles select this template and allow a project place. Existing instances keep
+Reliability, Security, Design, Performance, Documentation, Product, Production
+and Review roles select this template and allow a project place. Existing instances keep
 their descriptor revision until the Owner adopts a new one. Project instances
 on the earlier topic templates already use `department-v1`.
 
@@ -526,10 +695,16 @@ Escalated. Where evidence exists, they include mean rounds per reviewed card
 in the window and median elapsed time from the last matched remote claim to
 its verdict. These measurements do not grant any review decision authority.
 
+Performance engineer grounds use the last ten measured deploys of
+[page speed](../../operations/page-speed.md), one source per page. A finished
+deploy of Studio itself, taken from the deploy records, is the alarm of this
+role. See [Performance engineer](../contracts/team-definition.md#performance-engineer).
+
 For these roles, when the lease grounds include `measuredFigures`, the
 completion handler publishes that saved figure set in place of figures in
 the model response. When grounds include `departmentWatchReason`, the
-handler uses it with status `watch`. The model can use the grounds,
+handler uses it with status `watch`; `departmentGoodReason` does the same with
+status `good`. The model can use the grounds,
 published history and goals to explain the report in its own words.
 
 Published reports and their figures share one atomic occurrence write.
@@ -553,6 +728,163 @@ as evidence in the next model turn. It supports two reads before the final
 report, shares the lease timeout across turns and totals their token usage.
 A response too large for the run context asks for a coarser or narrower read.
 Runners that omit the flag keep the single-turn protocol.
+
+#### Tool-use evidence and reads
+
+Only the Operations warden role may declare `tool-use.read`. This T0 read has
+a fixed free level and cannot be delegated through standing grants. A report
+session whose activation holds it receives the measured source
+`tool-use-digest`. Its `toolUseDigest.current` and `toolUseDigest.previous` fold
+the two consecutive seven-day windows ending at the occurrence window end.
+The fold covers the active projects allowed by both the role and the activation
+in the claimed workspace, limited to the assigned project for project placements.
+The whole source fits 10 KiB within the 18,000-byte source budget. The lowest
+ranks drop first across both windows and both rankings.
+
+The shipped warden receives `studio/tool-use-inspection` as a required skill
+on the weekly investigation and on alarm. Studio selects the skill by the scheduled wake
+even when the lease has no repository checkout. Both the activation and its
+descriptor must cover `runs.tool-use`. A fork gets its own role id and loses
+the warden-only read. Existing activations use their adopted descriptor revision.
+
+The investigation writes one `report-line` titled `tool-use` after
+`security-posture`. It records coverage, gaps, the most costly findings,
+proposals and draft cards, and work deferred this week. A measured timeout
+rerun share above 10% supplies a separate fact with an importance floor of 70
+for items that cite it. The next daily prompt carries the published line from
+the same instance and activation revision. A failed daily run leaves the line
+available for retry. Later daily prompts omit the section. The warden stays
+at A1 with up to six proposals and three draft cards per week.
+
+**Finding publication and measurement (D7).** The weekly source supplies
+`current.findingKeys` and `current.openFindings`. Copy the supplied
+`findingId` onto a finding and its proposal (including a draft card) and
+cite `tool-use-digest`. Other items omit this optional property. Studio
+rejects an unsupported kind, unknown ID or missing measured citation with
+`tool-use-finding-invalid`. Each ID uses `tuf-<class>-<hash>`. The hash is
+the first eight lowercase hex digits of SHA-256 over the UTF-8 class,
+a newline and the classifier's check family. A wrapper change keeps the ID.
+
+The ledger links published item IDs in the workspace and evidence scope.
+Promotion supplies the card key. At the next digest the integration claim
+supplies the carrying merge and its time. The baseline uses the seven
+days immediately before that time, backfilled from run-time evidence as
+needed. The first full investigation week after the merge with at least
+20 distinct attempts using the family supplies the comparison. Attempts
+belong to the half-open window containing their start. G5 counts the
+family's timeout reruns over its checks. G1 counts failed calls over calls.
+G4 uses the runner's repeated-status share for attempts containing the
+family and reporting commands. G7 divides the family's check wall time by
+total attempt wall time. Family `all` covers the whole attempt population.
+
+The entry moves from `new` to `proposed` to `fix-landed`. If the baseline
+cannot be measured, Studio records `missing-baseline` and retries the baseline
+on subsequent folds while the fix is current. A qualifying follow-up moves
+that fix into history with its reason and no verdict. Each fix uses its own
+baseline and first qualifying week. Sparse weeks keep the comparison pending.
+Studio records
+`improved` for a share at most half the baseline or strictly below the
+class threshold (G5 10%, G4 30%, G1 15%, G7 85%). Otherwise it records
+`not-improved` and publishes `tool-use.finding-not-improved` with floor 60.
+The weekly report carries the measured comparison in `tool-use`. The current
+view lists the ID, class, family, metric, before and after shares and state
+for open findings. Resolving the finding once all linked items are decided
+closes it. A later proposal preserves the prior comparison.
+
+#### Tool-use outlier alarms
+
+After each recent digest append, Studio counts distinct attempts for that
+project started in the preceding 24 hours, through the evaluation instant.
+At 20 or more attempts, each share strictly above its threshold produces a
+`tool-use.outlier` event with the project, class, unrounded value, threshold
+and attempt count. The four ratios are timeout reruns over checks (10%),
+repeated status calls over status calls (30%), failed calls over calls (15%)
+and check wall time over total attempt wall time (85%). All classes from one
+evaluation share one alarm reference.
+
+During the first 14 days from deployment, Studio records crossings only.
+The weekly `tool-use` line carries cumulative counts by class for allowed
+projects through the first investigation covering the end of calibration.
+The next daily report copies that line. Later crossings wake the scoped warden
+through the descriptor's `triggers` and `alarms` entries. The alarm source
+carries the affected project and the 24-hour measurements. The weekly digest
+provides context. Each warden may use two such sessions per Monday UTC budget
+week, subject to normal admission, grant, session and token limits. Additional
+crossings stay recorded. The next week starts with fresh events.
+
+#### Tool-use follow-up reads
+
+A runner advertises `toolUseReadSupported: true` on claim. Only a lease returning
+that flag offers follow-up reads. Omitted flags default to false. The runner
+posts `runnerId`, `workspaceId`, `key`, `claimToken` and `query` to
+`POST /api/runner/team-members/tool-use` with its Claim credential and adds
+the JSON response as evidence on the next turn. The two successful reads
+allowed per claim have a separate count from history reads. The same deadline,
+prompt limit and accumulated usage apply across turns. A third request fails
+the runner session with `team-member-tool-use-turn-limit`.
+
+- `{"operation":"tool-use.read","query":{"kind":"sequence","runId":"...","fingerprint":"..."}}`
+  uses a value from a group's `runIds` with that group's `fingerprint`.
+  The server checks the saved grounds and current project scope. It reads
+  up to ten calls around the first match in that attempt, in order.
+  Each entry in `calls` has only `fingerprint`, `toolClass`, `exitCode`,
+  `durationMs` and `outputBytes`. Missing measurements are null.
+- `{"operation":"tool-use.read","query":{"kind":"finding","findingId":"..."}}`
+  accepts 1 to 128 ASCII letters, digits, periods, underscores or hyphens.
+  The server matches both the saved and live project set in the workspace.
+  `history` contains the matching ledger record with its item IDs, card key,
+  fix commit and time, state, earlier fixes and the two measurements. For
+  `missing-baseline`, both `before` and `after` are null. Each
+  measurement gives `since`, `until`, `attempts` and `share`. A missing or
+  out-of-scope ID returns empty history. Both response arrays are present,
+  with the unused one empty.
+
+A missing or mismatched runner identity returns 401. A stale claim or exhausted
+read budget returns 409. A missing lease capability, activation right or live
+member grant returns 403. An invalid query returns 400 and a sequence outside
+the supplied evidence or unavailable in the log returns 404. The runner
+passes a 400 or 404 error code to the next turn. The server records only
+source references and digests for these reads. Call arguments and result
+text stay out of responses and receipts.
+
+#### Second try for an answer with a wrong format
+
+Completion reads the answer of a member session as `TeamMemberOccurrenceResponseV1`
+and the answer of a goal session as `GoalOccurrenceResponse`. Invalid JSON, an
+unknown field, a missing field or a value of another type is a wrong format.
+The answer of a morning round session is a wrong format too when
+`RoundTextValidator` refuses it; its `detail` has at most 1,200 characters.
+For the first one in a session the server keeps the run `claimed` and answers
+HTTP 422 with `{ "accepted": false, "error": "response-schema-invalid",
+"retry": true, "detail": "$.figures[0].value: number expected" }`. `detail`
+names the path of the field and the expected type in at most 300 characters.
+
+The runner then runs one more turn with the same checkout and time limit. Its
+prompt is the prompt of the refused turn, the previous answer, the `detail` and
+"Return only the corrected JSON object." It passes the same size check as the
+first turn. The runner completes the run again with the token sum of all turns.
+If the prompt is too large, the runner makes no call and completes with
+`response-schema-invalid`. If the second call fails, the run ends with the error
+of that call. A second wrong format ends the run with `response-schema-invalid`
+and HTTP 422 without `retry`. A runner that ignores `retry` leaves the run
+claimed until its time limit ends it with `team-member-lease-expired`; the
+receipt keeps the tokens of the first turn. A fleet diagnosis gets no second try
+when twice its metered input exceeds its input limit. Errors in the content of
+an answer, such as the number of items, still end the run at once.
+
+The server stores each refused answer with its `detail` and time in
+`.metadata/team-member-grounds/<claim-token>.refused-answer-<id>.json`. It cuts
+the text at 16 KB. The receipt lists the refused answers, also when the second
+try succeeds, and the member sheet shows them. Readers of the member's reports
+open the text with
+`GET /api/workspaces/{id}/team-members/{teamMemberId}/refused-answers/{answerId}`
+(`workspace.read`, `text/plain`). If the text cannot be stored, the session
+continues and the sheet shows the `detail` without a link.
+
+Codex can write several messages in one turn. For team member sessions,
+decision jobs and one-shot jobs the runner takes the last non-empty message as
+the answer and ignores the messages before it. It does not search for JSON
+inside that message. The project chat keeps all messages of a turn.
 
 The query requires exactly one `figure` name or `source` reference.
 Optional `from` and `to` are inclusive ISO 8601 timestamps that default to
@@ -661,8 +993,8 @@ fields beside it. A successful request resets the sequence.
    setup block below, then run the activation block in the same console.
    The confirmation asks for a fresh authenticator code to authorize the
    installation Cost controller in shadow. If you just used a code to sign
-   in, wait for the next code. The step-up is valid for five minutes and
-   activation consumes it once. A successful activation returns
+   in, wait for the next code. The step-up names the activation it confirms,
+   is valid for five minutes, and activation consumes it once. A successful activation returns
    `state: "shadow"` and an activation revision.
 
    ```js
@@ -683,13 +1015,18 @@ fields beside it. A successful request resets the sequence.
      if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
      return response.status === 204 ? undefined : response.json();
    }
+   async function confirmTeamMemberRequest(code, path, body = {}) {
+     await modelWatchRequest('/api/auth/step-up', { code, purpose: {
+       action: 'team-member.change', method: 'POST', path, query: '', body: JSON.stringify(body)
+     } });
+   }
    ```
 
    ```js
    {
      const code = window.prompt('Enter your current authenticator code to activate the installation Cost controller in shadow.');
      if (code?.trim()) {
-       await modelWatchRequest('/api/auth/step-up', { code: code.trim() });
+       await confirmTeamMemberRequest(code.trim(), modelWatchPath + '/activate');
        console.log(await modelWatchRequest(modelWatchPath + '/activate'));
      }
    }
@@ -739,8 +1076,10 @@ The remaining work belongs to the following cards or slices.
 
 The installation Owner reads Quality lead receipts with
 `GET /api/team-members/installation/duties/integration-tests`. Use the
-signed-in console helper above with a fresh step-up to send
-`POST /api/team-members/installation/duties/integration-tests/activate`.
+signed-in console helpers above: confirm the path
+`/api/team-members/installation/duties/integration-tests/activate` with
+`confirmTeamMemberRequest(code, path)`, then send it with
+`modelWatchRequest(path)`.
 
 To stop the duty, run
 `await modelWatchRequest('/api/team-members/installation/duties/integration-tests/stop')`.
@@ -1112,6 +1451,8 @@ The quota lease shares fresh readings with other polling daemons on that
 subscription. A changed reset time or lower used share releases the quota
 wait and schedules temporary model refusals for the next probe refresh. The daemon starts
 the probe after receiving server routes in its first capability response.
+The coding daemon publishes new model verdicts on the next claim poll.
+These updates keep the regular probe schedule and the same host acceptance checks.
 A completed host device login invalidates that provider's cached model verdicts
 before the next advertisement; an in-flight probe from the old login cannot
 restore them.
@@ -1121,10 +1462,20 @@ Task Server claims and work-permit offers and acceptances require fresh
 acceptance of the effective named model when the host advertises the
 `model-acceptance` protocol. A host with no entries is a legacy daemon: its
 primary route remains claimable while Execution Hosts raises an upgrade warning.
-An advertised `unavailable` verdict refuses the claim. An advertised `unknown`
-verdict, missing model entry, or stale verdict waits for the two-minute startup
-grace, then refuses the claim as `host-capability-missing`, without a quota reset
-date. A blank model uses the CLI default.
+An advertised `unavailable` verdict refuses the route immediately. An unknown,
+missing or stale model verdict gets 10 minutes from runner instance registration.
+Repeated claims, advertisements and registration of the same instance keep that
+deadline. A blank model uses the CLI default. After the deadline, a claim that
+requires the named model and has no usable alternative reports
+`host-capability-missing` without a quota reset date.
+
+For coding starts, a missing or inconclusive sign-in check gets the same deadline.
+The card stays Ready while that host checks its sign-ins. Each host evaluates
+its own evidence on every claim, so another verified host can take the card
+immediately. A fresh positive report lets the preferred route start on the next
+attempt. A refusal or an expired check allows the usual
+[model fallback rules](model-routing-policy.md#host-checks-at-coding-start).
+
 A remote coding claim that has model acceptance but lacks current quota
 evidence and has no permitted equivalent leaves the card in Ready with
 `quota-evidence-missing` and the selector's recovery reason. No quota wait
@@ -1313,19 +1664,26 @@ preview links are bounded result artifacts. The Connector remains the browser
 edge, and the native host manager owns installation and service lifecycle. The
 Task Server remains the sole claim, lease, and report authority.
 
-For a claimed continuation, `RemoteTaskRunner` reads attachment references from
-the claimed follow-up prompt, downloads each task attachment through the
-task-key-based `GET /api/v1/runner/tasks/{taskKey}/attachments/{fileName}` read,
-and places it under `attachments/` in the prepared worktree before starting the
-CLI. Studio resolves the versioned URL through the same file handler and active
+Before the CLI starts on the first run and each later round, `RemoteTaskRunner`
+scans the card brief (`prompt.md`), claimed follow-up and mode framing for
+`attachments/<fileName>` references. It fetches each distinct name once per run
+through `GET /api/v1/runner/tasks/{taskKey}/attachments/{fileName}`. The log counts
+delivered files by the first source that names them, in that order. Fresh and
+resumed sessions on server and workstation runners use the same prepared worktree.
+
+Studio resolves the versioned URL through the same file handler and active
 lease check as the legacy `GET /api/tasks/{taskKey}/attachments/{fileName}` read.
 The response contains the attachment bytes and media type. A missing attachment
 returns HTTP 404. In networked Studio, a runner needs `runner.claim` and the
 card's current lease. The standalone Task Server continues to serve the
-versioned route directly. The runner adds exact paths to the checkout's Git
-exclude file so feedback crops remain available during the run without entering
-the result commit. A missing attachment fails preparation rather than launching
-an agent with an unreadable reference.
+versioned route directly.
+
+The runner adds each delivered path to the checkout's Git exclude file before
+publishing the bytes under `attachments/`. It reuses identical untracked files
+and replaces stale untracked copies. It preserves Git-tracked paths and symbolic
+links. For those conflicts and HTTP 404 responses, the runner logs the name,
+adds an unavailable-file notice to the CLI prompt and continues with the other
+references. Other download failures stop preparation before launch.
 
 The Environment view's `/api/v1/management/environment` read remains on the
 backend control host in both local and standalone Task Server deployments. Its
@@ -1334,12 +1692,23 @@ control host's installation, gate slots, and engine readiness.
 
 ### Scheduled coverage run
 
-`agent-host coverage-run` (`runner/CoverageRunCommand.cs`, AGT-3074) is an
-offline subcommand started by `agent-coverage-run.timer`. It never claims work
+`agent-host coverage-run` (`runner/CoverageRunCommand.cs`, AGT-3074) is a
+scheduled command started by `agent-coverage-run.timer`. It never claims work
 from the Task Server. `CoverageRunPlanner` turns `.agent-studio/project.yml`
 into prepare, build and the `release`-category suites; `CoverageRunAdmission`
 skips the run while the host holds coding, review or gate claims or load, and
 measures each integration-branch commit once. `--dry-run` prints the commands.
+A live run requires `COVERAGE_RUN_PROJECT`, `RUNNER_SERVER_URL` and the
+enrolled host's credential file or certificate. The scheduled Git settings
+still apply. The command records which reports each release suite produced,
+merges their executable lines, branches
+and methods, then [publishes to Studio](../contracts/filesystem.md#scheduled-coverage).
+The optional Quality Studio scan runs separately. Only a complete publication
+and any configured scan mark the commit measured. Old history entries from
+before Studio delivery leave the tip eligible for its first upload.
+An incomplete run keeps the other suites' counts, names the affected suites
+in the summary and exits 1. A failed delivery also exits 1. The next timer
+activation may retry either case. `--force` remeasures a completed tip.
 Setup: [Scheduled coverage run](../../operations/setup/linux-runner-host.md#scheduled-coverage-run).
 
 ### Claimable gate host and Task API
@@ -1693,8 +2062,9 @@ unreported claim expires with its lease and is queued again.
   exact runner, instance, lease id, and fence. A completed lease needs no later
   release request.
   The runner selects bounded files, excludes Playwright traces, videos,
-  dependency trees, and build output, then uploads one manifest-bound file per
-  request. The attempt-scoped host evidence copy survives a later task results
+  dependency trees, and build output, then uploads the manifest-bound files in
+  packages (see [Result file packages](#result-file-packages)). The
+  attempt-scoped host evidence copy survives a later task results
   reset. Deterministic skips are
   written to `results/deliverables.md` before the manifest is created. A legacy
   repository-root `status.md` edited by a coding run is copied to the card's
@@ -1733,6 +2103,46 @@ unreported claim expires with its lease and is queued again.
   deploy helper's post-restart completion check fails with
   `reason=artifacts-rejected` when the first accepted task's uploads were
   refused with 409 ([runbook](../../operations/setup/linux-runner-host.md)).
+<a id="result-file-packages"></a>
+
+- **Result file packages** (AGT-5484): `runner/ArtifactPackagePlanner.cs`,
+  `runner/ResultFileTransfer.cs`, `runner/ArtifactAcknowledgementJournal.cs`,
+  `backend/Features/RunnerProtocol/ArtifactPackage.cs`, and
+  `task-server/TaskServerArtifactPackages.cs`. The live run and the recovery in
+  `runner/DurableHandoffRecovery.cs` use the same transfer.
+  - **Size.** One request carries up to 50 files or 6 MiB of file content,
+    whichever comes first (`ArtifactPackageProtocol`). A small request budget
+    lowers the content limit to half of `maxRequestBodyBytes`, because base64
+    expands the content. A larger file travels alone; on the v1 plane that
+    starts at 4 MiB, where the file goes in chunks.
+  - **Which server.** The limits response states `maxFilesPerRequest`. A server
+    that omits it gets one file per request. A server that states it still
+    accepts requests with one file from an older runner.
+  - **Route.** The legacy plane takes a package on `POST /api/runner/artifacts`
+    (more than one entry in `artifacts`). The v1 plane takes it on
+    `POST /api/v1/runs/{runId}/artifacts/package`.
+  - **Digest and refusal.** Each file carries its own SHA-256, and the server
+    checks it. The answer names the stored files and, in `refused`, each refused
+    file with the status code and reason it gets when it is sent alone. The other
+    files count. A lost lease or fence refuses the whole package.
+  - **Repetition.** The legacy idempotency key of a package covers every path
+    and digest in it. On the v1 plane every file keeps the key it has when it is
+    sent alone. A repeated package therefore stores no file twice. After three
+    failed deliveries of a package the runner sends its files one by one.
+  - **Restart.** The runner appends each acknowledged path and digest to
+    `acknowledged.jsonl` beside the evidence copy of the attempt. A restarted
+    runner sends only the files that are missing there.
+  - **Once per package.** The server resolves the card, checks the lease, and
+    makes one workspace commit (legacy) or one store transaction (v1) for each
+    request. The `runner-artifact-ingest` log line states `resolveMs`,
+    `storeMs`, `documentMs`, and `gitMs`. `gitMs` includes the wait for the
+    repository lock that all workspace commits share.
+  - **Progress.** On the legacy plane each request states how many files the
+    server already has and how many the run sends. The board returns them as
+    `executionLocation.resultUpload` while the run is live, and the card shows
+    "Sending results: 120 of 397 files". The value is kept in memory; after a
+    server restart the next package states it again. The v1 board has no run
+    facts, so it shows no count.
 - [`backend/Features/Runner/TaskRunnerService.cs`](../../../backend/Features/Runner/TaskRunnerService.cs): project runner ownership and public
   start, stop, continue, and mode surface.
 - `runner/FinalizationRetryPolicy.cs`, `runner/CodingFinalizationReconciler.cs`,
@@ -1751,6 +2161,10 @@ unreported claim expires with its lease and is queued again.
   active run protects its card. The sweep runs on its own daemon timer and
   reports `telemetry.salvageStore` in the remote-hosts report. See
   [Salvage store retention](../../operations/setup/linux-runner-host.md#salvage-store-retention).
+- `runner/SharedRepositoryMaintenance.cs`: removes interrupted transfers from
+  the shared project repositories and runs `git gc` at most once in 24 hours,
+  on the salvage retention timer (AGT-5445). See
+  [Shared project repositories](../../operations/temp-and-cache-hygiene.md#5-shared-project-repositories-one-pack-no-interrupted-transfers).
 - `runner/TaskServerConnectivityMonitor.cs`, `DaemonIdleWatchdog.cs`,
   `RemoteRunnerDaemon.cs`, and `RemoteReviewDaemon.cs`: host-side Task Server
   route and loop liveness. Poll failures use bounded backoff and transition
@@ -1838,7 +2252,7 @@ unreported claim expires with its lease and is queued again.
   may use the authored prompt only after a `fallback-unenriched` report has been
   persisted. Developer skill selection uses dispatcher and brief paths and
   records a per-attempt receipt. The delivery path checks the completed diff
-  before review and resumes the same session once for missing skills. See
+  before review and resumes the same session for missing skills, at most three times. See
   the [role skills contract](../contracts/role-skills.md#run-selection-and-receipts).
 - An applied operator Raise or Cut answer on a decision receipt supplies the
   card's `RunSpec.RunTimeoutSeconds` for later remote rounds. The runner passes
@@ -1867,8 +2281,17 @@ unreported claim expires with its lease and is queued again.
   their downstream consumers, and all projects required by the tests and guards
   in one MSBuild solution-filter invocation. Configuration and ambiguous changes
   select the full solution. `--full` also selects the full solution. Focused
-  tests and guards use `--no-build` and must match tests for each filter. The
-  wrapper runs frontend lint and writes a JSON receipt with the source snapshot,
+  tests and guards use `--no-build` and exclude MachineBound tests. When a
+  named filter matches zero tests, `verify` lists the matching MachineBound
+  tests from the same build without running them. A positive count means the
+  summary marks the class as skipped. Its JSON test step records `testClass`,
+  `skipReason: "MachineBound"`, `excludedTests`, `matchedTests: 0` and
+  `exitCode: 0`. Mixed classes run their eligible tests. Unknown names, failed
+  discovery and empty guard filters fail verification. If every named filter
+  was skipped, the receipt sets `allNamedTestsSkipped` to true and fails with
+  "No named test ran" even when guards pass. With no `--test` arguments,
+  the build, guards and lint determine the result.
+  The wrapper runs frontend and repository lint and writes a JSON receipt with the source snapshot,
   selected projects, per-step timing and test counts, alongside the log. Changes
   to tracked or non-ignored source inputs during the run invalidate the receipt.
   Interrupted checks and checks that observe input changes leave a recovery
@@ -2246,9 +2669,23 @@ unreported claim expires with its lease and is queued again.
   `base { ref, sha, source, resultAttemptId }`. `ContinueJobRequest.BaseRef`
   names another of the card's refs (full or short form); a ref the card does
   not own is refused with `400 base-ref-not-on-card` before any write. A fix
-  round keeps its reviewed delivery unless `BaseRef` names another ref, and a
-  base another round already saved (salvage, older-brief starting point) is
-  kept and reported as `existing`. A round that starts locally, or that joins
+  round defaults to the reviewed delivery. An explicit `BaseRef` still selects
+  the named result. Salvage and older-brief starting points keep their existing
+  precedence.
+
+  On a delivered card the default for a gate repair or an operator follow-up
+  from Auto Review or Human Review compares the latest settled result with the
+  saved delivery. Git checks whether the saved commit is an ancestor of the
+  candidate in the project repository. A descendant replaces the saved ref,
+  SHA and attempt together before Ready and inherits `retainUntilIntegrated`.
+  The same commit keeps its saved base. A delivery outside that history or
+  an unavailable check keeps the saved base and reports `existing`. The
+  `continuation_base_recorded` row names the selected commit in `sha`, the
+  proposed commit in `candidateSha` and the reason in `ancestry`
+  (`not-ancestor` or `ancestry-check-failed`). Review finding rounds and
+  integration recovery check their graded delivery against the same protection.
+
+  A round that starts locally, or that joins
   a run still live on the card, keeps today's checkout and names no base; an
   explicit `BaseRef` there is refused with `409 base-ref-not-applicable`. The
   runner treats the base like a salvage base: required, with the integration
@@ -2347,6 +2784,29 @@ unreported claim expires with its lease and is queued again.
   delegation, killing only what is attributable to a generation it is not
   adopting and older than the run timeout. Membership in the unit cgroup is the
   only signal, never a process name.
+- **Coding and review worker accounting.** Verified workers report cgroup
+  counters. A review places its worker leaf and command leaves under one
+  attempt parent. Its hierarchical CPU and memory peak counters include
+  commands whose leaves have already been removed. Without a verified
+  attachment, `WorkerProcessAccounting` runs in
+  the detached Linux worker at launch, every five seconds and before publishing
+  the result. It atomically replaces `worker-usage-<pid>.json` in the attempt
+  directory. A replacement daemon reads the same PID's totals while the
+  detached worker continues sampling. Missing or unreadable values stay unknown.
+  `WorkerCgroup.ObserveWorker` supplies both `worker-envelope` lines. Coding
+  ships the line in the system log. Review saves the optional measurement in
+  the slot before cleanup and includes it in the fenced report. See the
+  [report contract](../contracts/review-plane.md#two-phase-report-hand-off-agt-2762)
+  and [run-time report](../../concepts/cycle-time-stage-model.md#run-time).
+- `runner/WorkerMemoryThrottleWatch.cs`, `runner/WorkerMemoryThrottle.cs`,
+  `runner/WorkerCommandTree.cs`, and `runner/WorkerPressureObserver.cs`: what
+  the daemon does about a worker the kernel slows down at `memory.high`
+  (AGT-5623). One watch per running coding or review worker raises its limit at
+  most twice or ends the largest command of the agent; the policy is pure. The
+  observer reads the worker cgroups of all role units for
+  `HostMemoryAdmission`, which keeps the claim gate open when one throttled
+  worker explains the host's memory pressure. See the
+  [per-worker resource envelope](../../operations/setup/linux-runner-host.md#per-worker-resource-envelope).
 - `deploy/agent-host/agent-runner-deploy`, its configuration policy, and
   `scripts/harden-agent-runner-host.sh`: the root-owned least-privilege release
   and role-configuration boundary. Release promotion retains its fixed
@@ -2912,6 +3372,35 @@ unreported claim expires with its lease and is queued again.
   work is admitted by the Review Executor and does not consume a Coding RUN
   slot.
 
+- A heavy Codex run uses the Studio limit for its host, then the Studio
+  limit for all hosts, then `RUNNER_CODEX_RUNS_PER_SIGN_IN`, then the
+  recommendation of 3 (`ProviderProcessAdmission.RecommendedCodexRunsPerSignIn`).
+  Update the server before the runners.
+
+  Both granted and empty coding claims return the Studio choice in
+  `codexRunsPerSignIn`. A number from 1 through 6 sets the limit. To clear
+  the choice, `POST /api/runner/claim` omits the field and
+  `POST /api/v1/runners/{id}/claims` returns `null`. Review-only and gate-only
+  hosts receive the same number or `null` on
+  `PUT /api/v1/runners/{id}/capabilities`. Older runners ignore these fields.
+
+  The Task Server reloads its last synchronized policy after a restart. If
+  it has no readable policy yet, v1 claims and capability responses carry
+  `codexRunsPerSignInPending: true`. The runner keeps its last adopted value
+  until synchronization succeeds. The pending flag is absent once the server
+  can supply a value or an authoritative reset.
+
+  Coding runners register `codex-runs-per-sign-in` to signal support. Each
+  runner compares every authoritative answer with the shared file in
+  `<CODEX_HOME>-sign-ins`. It replaces a different limit or removes the file
+  on reset, restoring the host variable or recommendation. Poll answers carry
+  no policy version, so the next current answer repairs a late write by another
+  service on the host. A matching file stays untouched.
+  A failed update is retried on the next poll. Coding and review runners,
+  backend runs and existing workers read the shared value on each admission
+  decision. Lowering the limit lets running work finish and blocks new runs
+  until usage drops below the new limit.
+
 - Linux host resource enforcement belongs to agent-host-managed systemd units,
   separately for Coding and Review. Host-level cgroups are the hard CPU and I/O
   boundary; AIMD slot admission reacts within that envelope. A slot count is
@@ -2953,7 +3442,10 @@ unreported claim expires with its lease and is queued again.
   identity. Each persisted Coding slot emits one startup reconciliation line:
   `reattached`, `purged` with the process-proof reason, or fail-closed
   `retained`. Missing or mismatched coding processes are actively released and
-  returned to Ready. A review whose worker is gone while its lease is still
+  returned to Ready. Their unfinished files are saved on a branch first, and the
+  next run's prompt names it
+  ([saved work](../../concepts/platform-architecture/fencing-leases-and-authority.md#work-of-a-run-that-died-with-its-host)).
+  A review whose worker is gone while its lease is still
   valid is relaunched within the same attempt and resumes from
   `review-progress.json`; a stop during workspace preparation hands the slot
   over and the replacement prepares again (AGT-3647). Only after
@@ -3259,6 +3751,24 @@ unreported claim expires with its lease and is queued again.
   subscription for individual use. Configuring `codex` with `gpt-*` alone
   restores the GPT-only mode. Further changes to the list belong in the card
   "Record the provider-terms decision and extend the chat model allow-list".
+- A lookup (AGT-5519, decided 27 December 2026) is a chat turn beside the
+  conversation, not a second dispatch path: `ChatLookupService` starts it through
+  `OrchestratorChatTurnService` and `OrchestratorChatService.SendAsync`, so
+  local and remote routing, quota admission, stop, events and usage stay in one
+  place. It has a queue of its own (three per project) and takes no chat turn
+  slot, because a person asks while a chat answer is still being written. It
+  runs one-shot, never in the member's CLI session, which could hold other
+  conversation text. The usual local Claude one-shot skips permission checks;
+  a lookup replaces that with `CliLookupPosture` (reading tools only) and
+  refuses to start when the launch arguments are not the expected ones. A
+  Runner has no card store, so `ChatLookupEvidence` puts cards, goals and host
+  state into the prompt instead of giving the model a tool. Studio returns
+  only a result that `ChatLookupParser` accepted; the alternative, showing the
+  raw answer when the block is invalid, was rejected because a voice surface
+  cannot mark it as unchecked. Contract:
+  [Lookups](../../concepts/orchestrator-chat.md#lookups-agt-5519). Files:
+  `backend/Features/Runner/ChatLookups/` and
+  `backend/Features/Cli/Routing/OneShot/CliLookupPosture.cs`.
 - Remote project-chat Runners run Claude and Codex turns. An agy turn on a
   project with a Runner fails visibly with the reason; agy chat runs on the
   workstation. In the networked profile the chat readiness check asks the
@@ -3392,7 +3902,11 @@ unreported claim expires with its lease and is queued again.
   before attempting the immutable result ref and before removing the worktree.
   Clean runs publish the fence as well, so an envelope failure can always name a
   durable recovery ref. If the fence cannot be published and verified, teardown
-  stops and retains the checkout.
+  stops and retains the checkout. After the result is verified, removing the
+  worktree no longer affects the run outcome: a slow or failed removal is left
+  to the card's next preparation or to `RunnerWorktreeRetention` through a
+  `secured` cleanup marker. See
+  [Runner Git deadlines and recovery](../../operations/setup/linux-runner-host.md#runner-git-deadlines-and-recovery).
   The canonical protocol 2 Task Server continues to reject completion until the
   matching envelope handoff is acknowledged.
 - The Task Server stores one result envelope per RunAttempt with repository ID
@@ -3585,7 +4099,16 @@ admission records the Runner identity, a stable reason code, readable detail,
 and timestamp in `task.json.remoteDispatchRejection`. Task reads expose the
 current Ready-lane value as `executionLocation.lastRejection`; the card and
 detail header render it inline. Successful dispatch clears it, and a later lane
-generation cannot inherit it. Missing repository registration is also projected
+generation cannot inherit it. A route change of a Ready card also clears it when
+the refusal names a model or provider that the new route no longer uses
+(`DispatchRejectionRoutePolicy`, AGT-5515): a model or provider sign-in
+or CLI capability, a Claude limit wait, a Codex sign-in wait, or an unsupported
+model. A quota wait of the previous provider is cleared by any change of provider
+or model, because a refused hard pin is stored as such a wait. Routing writes
+drop it in the same `task.json` write; applying or ending a quota distribution
+card move clears it before the move receipt is confirmed.
+Disk pressure, a pending completion, project gates, and a change of only the
+thinking level keep the refusal. Missing repository registration is also projected
 as a failed project preflight in Execution Hosts before a Runner polls.
 
 Model-pin admission runs before both local spawn and remote lease acquisition.
@@ -3622,7 +4145,12 @@ progress window debounces normal serial queue processing, including snapshots
 between claim polls. The snapshot published by
 `GET /api/runner/queue-starvation` includes the latest successful claim time,
 the stalled-progress verdict, and whether any returned card has rejection
-evidence. The board mentions a latest rejection only when that evidence exists.
+evidence. The banner at the top of Studio groups the returned cards by
+`blockReasonCode`, else `lastRejection.code`. Its headline names the largest
+group and a second line the others. `queue-wait-reasons.ts` in the banner
+component holds one sentence per code, whether a person has to act, and the
+place to act (the host in Remote hosts, or the card). A code without an entry
+there shows the server's reason text, so add the entry together with a new code.
 The watchdog emits the rate-limited `remote-ready-starvation` warning event and
 clears the acute signal when claim progress, the queue, or capacity recovers.
 For aged Ready cards without a more specific refusal, a current coding
@@ -3632,6 +4160,11 @@ reason and start time. A held runner contributes zero available slots, and
 its hold can explain starvation even when the fleet reports zero free slots.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
+A project that the credential of no assigned live runner allows is a block with
+code `runner-project-binding` at once, also without free slots, and its
+`causes=` entry is the sentence of the
+[pickup hold](../../concepts/pickup-hold-visibility.md#2-the-card-names-the-state-not-only-the-wait)
+(AGT-5675).
 A claim refusal that holds on the next poll (`linked-integration-conflict`,
 `host-capability-missing`, or `lease-acquire-refused` with `Held:`, see
 `RemoteClaimDurableRefusal`) marks a passed-over queue as soon as a live Runner
@@ -3741,7 +4274,9 @@ therefore move to Ready while its claim remains live. Board and detail
 execution projections continue to show that live lease outside Progress.
 Manual operator moves with a live remote claim instead require an explicit
 `runIntent` value: `revoke` fences and stops the old attempt; `steer` is admitted
-only when a queued follow-up exists. An edited authored brief changes the
+only when a queued follow-up exists. Without a live claim, `revoke` can also
+[take back a queued integration round](../../operations/setup/studio-op.md#take-back-a-queued-integration-round)
+whose delivery is already integrated. An edited authored brief changes the
 claim's brief version. A later result against that older version is parked for
 the three operator choices described in the
 [fencing contract](../../concepts/platform-architecture/fencing-leases-and-authority.md).
@@ -3798,6 +4333,64 @@ card), promotes the card to the top of `2-ready` with transition detail
 A manual start carries no prompt, so nothing is persisted; the promotion alone
 carries the intent.
 
+### Coding route precedence
+
+Local launches, capacity forecasts and remote coding claims collect session
+evidence in `CodingSelectionCalls.For`. The shared `CodingRoutePolicy` uses that
+evidence to select a route. An explicit continue request calls
+`SetJobRoute`, just like `PUT /api/tasks/{jobId}/route`. Under the routing fence
+Studio publishes the CLI, model, thinking level, pin mode and UTC
+`nextRoundRouteSetAt` together before promotion. The pending intent saves
+`useCardRoute: true` with the prompt. The card keeps the route when a later
+queue write fails. A retry can publish the prompt with that route.
+
+1. A hard pin holds its route. A follow-up with `useCardRoute: true` pins the
+   requested route for admission and lease redelivery. A new explicit follow-up
+   clears the previous quota marker after saving its prompt. During cleanup,
+   replay reads the stashed intent and ignores that marker.
+2. An explicit card model takes priority over a queued provider-refusal or
+   quota fallback. For an automatic card, the queued fallback selects the
+   next attempt's route. Quota and host admission may also switch an eligible
+   preference for one launch. A fallback leaves the card's round choice intact.
+3. Until a session is captured on the chosen route at or after the recorded
+   time, the card's route takes priority over an older session and temporary
+   preferences. With `pinMode: "auto"`, the dial supplies the model and level
+   for that fresh start. A worker start consumes the prompt only. Worker loss, timeout
+   with salvage, revocation, a move to Ready and a backend restart all retry
+   the same choice. A claim or a ledger row without a session id cannot
+   satisfy it. The CLI, model and thinking level must match the saved choice.
+   A blank model or level accepts the provider default. A torn ledger row
+   keeps the next attempt fresh. A later model, CLI or level edit supersedes
+   the choice. Saving the existing values preserves it.
+4. A fallback session applies to one attempt. On the next coding round,
+   selection starts from the current card route and checks availability again.
+   This applies to review findings, integration recovery, lost workers and
+   operator follow-ups without a route. A fallback capture cannot satisfy a
+   pending route choice. Integration recovery keeps the card's route and pins
+   when the delivery used a fallback.
+5. After admission, a fallback session is eligible for reuse only if the
+   selected CLI, model and thinking level match the session. The usual resume
+   checks still apply. A fresh-run reason suppresses continuation. Sessions
+   on the primary route and older records without routing evidence follow the
+   existing continuation rules.
+
+For Task Server claims and work permits, the server saves `routeOrigin` in
+the `run.model-selection` event at admission. When the external selector is
+disabled, the server saves the origin directly on the run and omits the
+selection event. The server copies that attempt's origin to
+`session.continuation` at completion. Permit acceptance and replay use the
+same saved selection to check session reuse. The next claim or permit returns
+`previousSession` only when the session is eligible for the admitted route.
+The saved delivery reference and SHA remain available for a fresh checkout.
+See the [session evidence fields](../contracts/filesystem.md#coding-session-route-evidence).
+
+When the effective route differs from the card, the Runs detail shows the
+CLI, model, thinking level and reason recorded at launch. For example, a
+claim that follows the previous session's route names that session choice
+even when quota admission approved the primary.
+
+### Remote pickup
+
 For remote execution, Run now queues the Ready card, but the assigned runner
 claims only while project pickup is Auto. The Ready card's CURRENT line uses the
 runner-level `manual-mode` reason and offers Switch to Auto inline. A reasonless
@@ -3812,6 +4405,14 @@ settles its result without moving the queued card out of Ready. Its commits
 remain on the remote work branch, and the immutable delivery ref and commit
 become the queued follow-up's continuation base unless a newer base was already
 selected. The next claim consumes the prompt and starts from that delivery.
+
+A Ready card routed to Claude is skipped with `claude-parallel-cap` while as many
+heavy Claude attempts as the shared limit allows (six by default, AGT-5482) hold
+a lease for the same sign-in on any host (AGT-5225).
+The refusal is recorded as a `quota_admission_decision` with
+`reasonCode: claude-parallel-cap`; its source names the claim path. The card
+shows the pickup hold `claude-parallel-cap`, "Waiting for a free Claude slot".
+Counting rules: [Subscription process admission](../cli/supported-clis.md#subscription-process-admission).
 
 A Ready card whose current attempt still owns a pending completion (AGT-4774)
 is skipped the same way. The attempt authority refuses a new lease until the
@@ -4078,8 +4679,8 @@ Proposals and escalations are recorded in every mode except `off`.
 | `host-offline`, `idle-capacity` of a review daemon or pull gate worker | Restart the allowlisted service through the Operations Server (`service.restart`) only while the host is drained and waiting work is claimable. Review needs fresh zero-slot telemetry and no host-owned review lease; a pull gate worker needs zero claimed jobs and a queued pull gate job. When SSH fallback uses the same host, its remote slot sample must also be fresh and empty. Pending batch members do not count | A1 | The Operations Server attempt reports `restarted` |
 | The same with running or unknown work, or nothing claimable (pending batch gate members wait for the batch plan, not for the gate worker) | Proposal to restart once the work finished or to check the worker | A2 | None |
 | Gate host reports every slot busy while this Studio holds none and runs no batch or per-task gate (orphaned gate workers after a Studio restart) | Proposal to stop the orphaned workers (`propose-release-gate-slots`; the automatic release is AGT-3237) | A2 | None |
-| `provider-auth-invalid` on a review host with healthy hosts | Route the provider away from the host until its login works again, and propose the renewal | A1 + A2 | The review registry no longer admits `provider-auth:<provider>` on the host |
-| `provider-auth-invalid` on a coding host | Proposal to renew the login | A2 | None |
+| `provider-auth-invalid` on a review host with healthy hosts | Route the provider away from the host until its login works again. The Owner also gets the shared sign-in request below | A1 + A2 | The review registry no longer admits `provider-auth:<provider>` on the host |
+| `provider-auth-invalid` on a coding host, or on a review host without a healthy one | One sign-in request to the Owner for all machines that lost the provider together | A2 | Every named machine reports a valid sign-in |
 | `provider-rate-limited` | For each affected card in Ready whose last run ended on a rate limit and whose next run would start without a base or from an empty salvage: pin the last completed, reviewed delivery (immutable result ref and SHA) as `continuation-base.json` | A1 | The pin reads back, or the card already started from it |
 | `batch-gate-stuck` | Drop the frozen review attempts whose card (found by its authority key) is completed or positively left review; close the forming batch when its oldest Auto Review member waits past `GateMemberDeadlineHours` (6). A member with no readable card holds; Human Review and Escalated members stay with the pilot | A1 | No dropped attempt is still pending |
 | `deploy-drift` with a start error and no known missing variable | Start the service again through the Operations Server, which validates the compose configuration first | A1 | The attempt reports `restarted` |
@@ -4109,6 +4710,41 @@ case is resolved and the host reported after the proposal was decided
 (`ProposalRecoveryPolicy`); the receipt keeps its text, gains the outcome "The
 host reported after this proposal was decided." and no longer reads as a
 current proposal.
+
+**Sign-in requests (AGT-5480).** Only the Owner can renew a provider sign-in,
+so the request does not wait for a failed card. The registry remembers, for
+each runner role and provider, since when the `provider-auth:<provider>`
+reports say the same (`ProviderSignInTracker`), and `ProviderSignInPolicy`
+reads coding and review roles by the same rules:
+
+- A sign-in is confirmed invalid after 3 minutes and at least two fresh
+  reports in a row. A single failed check, a rate limit, a network failure, an
+  unverified probe, a stale report and a missing capability confirm nothing.
+  The roles of one host are joined, so a host that codes and reviews gives one
+  `auth-invalid` fact. While a host's reports tell its state, a card's
+  `CredentialInvalid` claim failure adds cards to the fact but never makes one.
+- Each pass (`IntervalSeconds`, 60) reads the reports directly and not the
+  Watcher case, so the request appears within 5 minutes of the first invalid
+  report. Machines that lost the same provider within 15 minutes of the first
+  one share a request, also when they follow later. A machine that an open
+  request names is never asked for twice.
+- The request lists the machines by display name with the time since when, and
+  the number of waiting cards that need the provider: cards in Ready with that
+  CLI, and pending reviews whose plan runs a step with it. The number is kept
+  current and can be 0. The text comes from these values only. It never
+  contains a report's detail, a token or the path of a token file.
+- It is an intervention record with the action `propose-provider-login` and the
+  machines in `signInHosts`. The decision stream publishes it as
+  `provider.sign-in-required`, so it is in Needs you and on the phone page
+  Decide, with a link to the page of the first machine. The Watcher drafts no
+  card for the same finding.
+- It closes as `superseded` with the outcome "sign-in works again" when every
+  named machine reports a valid sign-in twice in a row. A machine that is still
+  invalid or silent keeps it open. A later failure opens a new request.
+- The report history is in memory. After a restart of the Studio backend the 3
+  minutes start again, while open requests stay on disk. With
+  `StallIntervention:Mode` `off` no request opens, but open ones still close.
+
 An admission reduction also checks fresh overload or memory pressure immediately
 before the side effect. Both lowering and restoring admission use an atomic
 compare-and-set against the planned before-value, so a capacity edit made by a
@@ -4344,9 +4980,10 @@ completion scope. It maintains dedicated clones under
 its state root, observes every eligible window before and during sequential execution,
 and reuses the existing Runner credential. Window observations are durable
 facts in `PostMergeRunStore`, independent of green/red receipts, and flow to
-`/api/develop-states` and the project Operations alert. Nightly routine checks
-are retried between 02:15 and 06:15 UTC and deduplicated by terminal receipts
-for the UTC day. [Bounded coding execution and checkout progress](../contracts/post-merge-api.md#bounded-coding-execution) apply to the scheduled post-merge path. Review and post-merge project commands use the shared RT-6 test envelope in
+`/api/develop-states` and the project Operations alert. Routine nightlies follow windows between
+02:15 and 06:15 UTC. An [overdue nightly](../contracts/post-merge-api.md#nightly-admission-and-testing-status)
+takes the next free turn once the active run ends and can start later that UTC day.
+[Bounded coding execution and checkout progress](../contracts/post-merge-api.md#bounded-coding-execution) apply to the scheduled post-merge path. Review and post-merge project commands use the shared RT-6 test envelope in
 TaskServer.Contracts, also used by the build-test gate. Each command has a fresh
 Linux worker leaf with one token of CPU (3 cores by default), and the same
 `DOTNET_PROCESSOR_COUNT`. Configure `TEST_ENVELOPE_CORES` consistently on the

@@ -101,21 +101,49 @@ public sealed partial class TaskServerStore
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
-            SELECT status, capability, text, error, usage_json, expires_at
+            SELECT status, capability, text, error, usage_json, expires_at, cause
               FROM one_shot_jobs WHERE id = $id;
             """, ("$id", id));
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
         var status = reader.GetString(0);
         var error = reader.IsDBNull(3) ? null : reader.GetString(3);
+        var cause = reader.IsDBNull(6) ? null : reader.GetString(6);
         if (status is "pending" or "claimed" && Parse(reader.GetString(5)) <= UtcNow)
         {
             status = "failed";
             error = "one-shot job timed out";
+            // The runner reports a provider timeout itself. An expired job had no host or lost it.
+            cause = ProviderCallCauses.Unknown;
         }
         return new(id, status, reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2),
-            error, reader.IsDBNull(4) ? null : JsonSerializer.Deserialize<OneShotJobUsage>(reader.GetString(4)));
+            error, reader.IsDBNull(4) ? null : JsonSerializer.Deserialize<OneShotJobUsage>(reader.GetString(4)), cause);
     }
+
+    // Both selection and the fenced update evaluate eligibility at their own timestamp.
+    private const string OneShotRunnerEligible = """
+        EXISTS (
+            SELECT 1 FROM runners r
+            JOIN runner_capabilities c ON c.runner_id = r.id AND c.capability_key = j.capability
+            WHERE r.id = $runner AND r.instance_id = $instance AND r.status = 'active'
+              AND c.advertised_instance_id = r.instance_id
+              AND c.advertised_status = 'ready' AND c.health_state = 'healthy' AND c.fresh_until > $now
+              AND (
+                  NOT EXISTS (
+                      SELECT 1 FROM runner_capabilities a
+                      WHERE a.runner_id = r.id AND a.capability_key GLOB 'provider-auth:*'
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM runner_capabilities a
+                      WHERE a.runner_id = r.id
+                        AND a.capability_key = 'provider-auth:' || json_extract(j.request_json, '$.Cli')
+                        AND a.advertised_instance_id = r.instance_id
+                        AND a.advertised_status = 'ready' AND a.health_state = 'healthy'
+                        AND a.fresh_until > $now
+                  )
+              )
+        )
+        """;
 
     public async Task<OneShotJobWork?> ClaimOneShotJobAsync(OneShotJobClaimRequest request, CancellationToken ct,
         string principal = "local", bool relayUsage = false)
@@ -125,15 +153,11 @@ public sealed partial class TaskServerStore
         OneShotJobWork? result = null;
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
-            await using var command = Command(connection, """
+            await using var command = Command(connection, $"""
                 SELECT j.id, j.capability, j.request_json FROM one_shot_jobs j
-                JOIN runners r ON r.id = $runner AND r.status = 'active'
-                JOIN runner_capabilities c ON c.runner_id = r.id AND c.capability_key = j.capability
                 WHERE j.status IN ('pending', 'claimed') AND j.expires_at > $now
                   AND (j.status = 'pending' OR j.claim_expires_at <= $now)
-                  AND c.advertised_status = 'ready' AND c.health_state = 'healthy'
-                  AND c.fresh_until > $now AND c.advertised_instance_id = r.instance_id
-                  AND r.instance_id = $instance
+                  AND {OneShotRunnerEligible}
                 ORDER BY j.created_at;
                 """, transaction, ("$runner", request.RunnerId), ("$now", Iso(UtcNow)),
                 ("$instance", request.InstanceId));
@@ -153,23 +177,15 @@ public sealed partial class TaskServerStore
             var token = Guid.NewGuid().ToString("N");
             var jobRequest = JsonSerializer.Deserialize<OneShotJobRequest>(payload)!;
             var claimedAt = UtcNow;
-            var claimed = await ExecuteAsync(connection, """
+            var claimed = await ExecuteAsync(connection, $"""
                 UPDATE one_shot_jobs AS j SET status = 'claimed', runner_id = $runner,
                     claim_instance_id = $instance,
-                    claim_token = $token, claim_expires_at = $claimExpires,
+                    claim_token = $token, claim_expires_at = $claimExpires, error = NULL,
                     expires_at = $jobExpires
                 WHERE j.id = $id AND j.status IN ('pending', 'claimed')
                   AND j.expires_at > $now
                   AND (j.status = 'pending' OR j.claim_expires_at <= $now)
-                  AND EXISTS (
-                      SELECT 1 FROM runners r
-                      JOIN runner_capabilities c ON c.runner_id = r.id
-                       AND c.capability_key = j.capability
-                      WHERE r.id = $runner AND r.instance_id = $instance
-                        AND r.status = 'active' AND c.advertised_instance_id = r.instance_id
-                        AND c.advertised_status = 'ready' AND c.health_state = 'healthy'
-                        AND c.fresh_until > $now
-                  );
+                  AND {OneShotRunnerEligible};
                 """, ct, transaction, ("$runner", request.RunnerId),
                 ("$instance", request.InstanceId), ("$token", token),
                 ("$claimExpires", Iso(claimedAt.AddSeconds(jobRequest.TimeoutSeconds + 20))),
@@ -179,10 +195,51 @@ public sealed partial class TaskServerStore
             {
                 var capture = await RecordOneShotClaimAsync(connection, transaction, id, token, request,
                     jobRequest, principal, claimedAt, ct);
+                jobRequest = jobRequest with { Heavy = jobRequest.Heavy || SelectionConsumers.IsReview(jobRequest.Ledger?.Consumer) };
                 result = new(id, token, relayUsage ? jobRequest : jobRequest with { Ledger = null }, capture);
             }
         }, ct);
         return result;
+    }
+
+    public async Task<bool> UpdateOneShotJobCapacityAsync(OneShotJobCapacityUpdate update, CancellationToken ct)
+    {
+        RequireWritable();
+        if (string.IsNullOrWhiteSpace(update.InstanceId)) return false;
+        var accepted = false;
+        await InWriteTransactionAsync(async (connection, transaction) =>
+        {
+            var now = UtcNow;
+            var payload = await ScalarAsync(connection, """
+                SELECT j.request_json FROM one_shot_jobs j JOIN runners r ON r.id = j.runner_id
+                WHERE j.id = $id AND j.runner_id = $runner AND j.claim_instance_id = $instance
+                  AND r.instance_id = $instance AND r.status = 'active'
+                  AND j.claim_token = $token AND j.status = 'claimed'
+                  AND j.claim_expires_at > $now AND j.expires_at > $now;
+                """, ct, transaction, ("$id", update.JobId), ("$runner", update.RunnerId),
+                ("$instance", update.InstanceId), ("$token", update.ClaimToken), ("$now", Iso(now))) as string;
+            if (payload is null) return;
+            var request = JsonSerializer.Deserialize<OneShotJobRequest>(payload)!;
+            if (!request.Heavy && !SelectionConsumers.IsReview(request.Ledger?.Consumer)) return;
+            if (update.Reason is not null && !(request.Cli switch
+                {
+                    "codex" => update.Reason is "codex-sign-in-busy" or "codex-sign-in-required",
+                    "claude" => update.Reason == "claude-parallel-cap",
+                    _ => false,
+                })) return;
+            var deadline = now.AddSeconds(request.TimeoutSeconds + 20);
+            await ExecuteAsync(connection, """
+                UPDATE one_shot_jobs SET error = $reason, claim_expires_at = $claimExpires,
+                    expires_at = $jobExpires WHERE id = $id;
+                UPDATE one_shot_call_claim SET authority_json = json_set(authority_json, '$.DeadlineMs', $deadline),
+                    expires_at = $ledgerExpires WHERE job_id = $id AND token_hash = $tokenHash;
+                """, ct, transaction, ("$reason", update.Reason), ("$claimExpires", Iso(deadline)),
+                ("$jobExpires", Iso(now.AddSeconds(request.TimeoutSeconds + 30))), ("$id", update.JobId),
+                ("$deadline", new DateTimeOffset(deadline).ToUnixTimeMilliseconds()),
+                ("$ledgerExpires", Iso(deadline.AddDays(180))), ("$tokenHash", OneShotTokenHash(update.ClaimToken)));
+            accepted = true;
+        }, ct);
+        return accepted;
     }
 
     public async Task<bool> CompleteOneShotJobAsync(OneShotJobCompletion completion, CancellationToken ct)
@@ -208,7 +265,7 @@ public sealed partial class TaskServerStore
             var successful = completion.Success && !oversized && !string.IsNullOrWhiteSpace(completion.Text);
             accepted = await ExecuteAsync(connection, """
                 UPDATE one_shot_jobs AS j SET status = $status, text = $text, error = $error,
-                    usage_json = $usage WHERE j.id = $id AND j.runner_id = $runner
+                    usage_json = $usage, cause = $cause WHERE j.id = $id AND j.runner_id = $runner
                     AND j.claim_instance_id = $instance AND j.claim_token = $token
                     AND j.status = 'claimed' AND j.claim_expires_at > $now
                     AND j.expires_at > $now AND EXISTS (
@@ -219,6 +276,8 @@ public sealed partial class TaskServerStore
                 ("$text", oversized ? null : completion.Text),
                 ("$error", oversized ? OneShotJobErrors.OutputByteLimit
                     : successful ? null : completion.Error ?? "one-shot response was empty"),
+                ("$cause", oversized ? ProviderCallCauses.OutputLimitReached
+                    : completion.Cause is { } cause ? ProviderCallCauses.Normalize(cause) : null),
                 ("$usage", completion.Usage is null ? null : JsonSerializer.Serialize(completion.Usage)),
                 ("$id", completion.JobId), ("$runner", completion.RunnerId),
                 ("$instance", completion.InstanceId), ("$token", completion.ClaimToken),

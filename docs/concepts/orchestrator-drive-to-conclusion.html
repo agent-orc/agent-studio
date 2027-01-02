@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5385-post-merge-memory">
+          <td>2026-12-26</td>
+          <td><code>AGT-5385</code><br><span class="small">post-merge-memory</span></td>
+          <td>In post-merge run 61722ec3, the backend suite reported ten failures while the host had 36 GB available.</td>
+          <td>The test leaf reached the coding worker's 7.2 GiB reclaim threshold. Full memory pressure reached 31 percent over five minutes.</td>
+          <td>Terminal: inconclusive when a failed command crosses the memory stall threshold. Full suites now use measured peaks and available memory.</td>
+        </tr>
         <tr id="case-agt-5312-claude-quota-trust">
           <td>2026-12-21</td>
           <td><code>AGT-5312</code><br><span class="small">claude-quota-trust</span></td>
@@ -4641,6 +4648,42 @@
           <td>Per-card gate triage exhausted its transport retries and escalated even while the gate host outage monitor was open.</td>
           <td>The per-card delivery chain holds current transport failures in Auto Review with a durable outage start and automatic host-reachable condition. When the host answers, the gate retry sweep replays each current wait with its retained review. A wait beyond the configured outage bound escalates once as <code>gate-environment-exhausted</code>.</td>
         </tr>
+        <tr id="case-agt-5477-worktree-create-timeout">
+          <td>2026-12-27</td>
+          <td><code>AGT-5474</code><br><span class="small">worktree-create-timeout (fix <code>AGT-5477</code>)</span></td>
+          <td>No CLI crashed. On <code>hosting-01</code>, <code>git worktree add</code> exceeded its 45-second deadline for four cards. The second and third preparation attempts failed at once on <code>index.lock: File exists</code>.</td>
+          <td>The stopped command left a partial folder and the lock. The next attempt treated the folder as work to salvage, and so did the next claim, until <code>runner-environment-broken</code>.</td>
+          <td>A creation marker identifies the partial folder. The runner removes the folder and its registration before the next attempt, also after a restart. The failure text names the first cause. A folder with a lease is never removed this way.</td>
+        </tr>
+        <tr id="case-agt-5660-missing-gate-receipt">
+          <td>2026-12-29</td>
+          <td><code>AGT-5660</code><br><span class="small">missing-gate-receipt (fix <code>AGT-5676</code>)</span></td>
+          <td>The CLI never started. A second gate passed and removed <code>gate-failure.md</code> from the <code>attachments</code> folder while a repair round still referenced it.</td>
+          <td>The attachment request returned 404. The runner logged the exception locally. Lease recovery returned the card to Ready, leading to 19 claims in 50 minutes until the operator restored the file.</td>
+          <td>Studio defers cleanup until delivery or discard. A 404 adds a notice to the prompt. Other start failures spend the existing preparation budget, which ends repeated failures in Escalated.</td>
+        </tr>
+        <tr id="case-agt-5688-codex-renewal">
+          <td>2026-12-29</td>
+          <td><code>AGT-5688</code><br><span class="small">codex-renewal</span></td>
+          <td>The fixture CLI exited with an authentication failure after a concurrent credential refresh.</td>
+          <td>Two processes can attempt to use the same refresh token while one replaces the credential file.</td>
+          <td>The host retries once on the same entry when the credential changed. A second failure ends the run.
+            Only an unchanged failed generation receives an invalid marker. The successful retry returns its own result.</td>
+        </tr>
+        <tr id="case-agt-5693-skill-extension-changed-scope">
+          <td>2026-12-30</td>
+          <td><code>AGT-5662</code><br><span class="small">skill-extension-changed-scope (fix <code>AGT-5693</code>)</span></td>
+          <td>No CLI crashed. The run finished after 80 minutes and ended as <code>Blocked</code>. The card reached <code>5e-escalated</code> with its work on a salvage branch.</td>
+          <td>The one allowed skill extension delivered <code>studio/dotnet</code>. The agent corrected a real frontend error in it, and the new diff called for <code>studio/angular</code> and <code>studio/design</code>.</td>
+          <td>The runner starts up to three extensions in the same session, each with only the missing skills. A run that needs a fourth is still blocked, and the reason names the missing skills.</td>
+        </tr>
+        <tr id="case-agt-5712-codex-results-namespace">
+          <td>2026-12-30</td>
+          <td><code>AGT-5530</code><br><span class="small">codex-results-namespace (fix <code>AGT-5712</code>)</span></td>
+          <td>On kori-coding, Codex 0.177.4 reported a blocked results write after 90 seconds. The research card reached Escalated.</td>
+          <td>The host denied the user namespace that the workspace-write sandbox requires. No shell command could start.</td>
+          <td>The coding runner tests a sandboxed write before claiming. A namespace denial during the run withdraws that proof and returns the card to Ready for a host that passed.</td>
+        </tr>
       </tbody>
     </table>
 
@@ -4683,9 +4726,11 @@
 
     <h3>Developer skill extension</h3>
     <p>Studio checks the delivery diff before releasing the run for review. A missed Developer
-       skill that fits the allowance opens one turn on the existing session and lease. An unavailable
-       session, a required skill over budget, or a new skill requiring another turn blocks delivery
-       with a reason. Optional skills that exceed the size limit or remaining allowance are recorded
+       skill that fits the allowance opens a turn on the existing session and lease. When that turn
+       changes files that call for another skill, a further turn delivers it. A run has at most three
+       such turns and receives each skill once. An unavailable session, a required skill over budget,
+       no remaining run time, or the need for a fourth turn blocks delivery with a reason that names
+       the missing skills. Optional skills that exceed the size limit or remaining allowance are recorded
        as omissions and delivery can proceed.
        The <a href="../system/contracts/role-skills.md#run-selection-and-receipts">role skills contract</a>
        defines the receipt and budget.</p>

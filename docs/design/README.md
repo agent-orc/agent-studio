@@ -44,25 +44,27 @@ For example, run `npx http-server docs/design -p 4044`.
 
 AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (212 px, or a 56 px icon rail stored as a UI preference), the header and the weekly-quota footer. One view shows at a time. Until its area card (AGT-5020 to AGT-5023) replaces it, each sidebar item opens an existing view. An area with more than one view shows the others as view tabs in the view bar, so every view of the retired activity bar, Explorer tree, tab strip and header More menu stays reachable. The mapping lives in `frontend/src/app/features/studio-shell/studio-nav.model.ts`.
 
-"Scoped project" is the project of the open view or the header project picker; without one, project views use the first project. Progress & Story, Wiki, Goals and Insights instead open their workspace-wide form with All projects: they read every active project of the header workspace and carry a Project filter (AGT-5116).
+"Scoped project" is the project of the open view or the header project picker; without one, project views use the first project. Journal, Progress & Story, Wiki, Goals and Insights instead open their workspace-wide form with All projects: they read every active project of the header workspace and carry a Project filter (AGT-5116).
 
 | Group | Item | Opens (first view tab) | Other view tabs | Hash route |
 | --- | --- | --- | --- | --- |
 | Work | Overview | Increment 3 Overview across all projects (AGT-5020); before any view is open the Studio shows the welcome page | Activity (orchestrator feed), Chat sessions, Magazine (installation) | `#/overview`, `#/feed`, `#/chats`, `#/magazine/installation` |
+| Work | Journal | What changed, what the team learned and what waits, with the opened entry beside the list and a Project filter (AGT-5599); see [the journal](../operations/journal.md) | none | `#/journal` (the header workspace), `#/journal/<project>` |
 | Work | Taskboard | Board of the scoped project, else all projects, in the groups Plan, Run and Decide with group sums, then Done; Board and List switch | none | `#/board`, `#/projects/<id>/board` |
-| Work | Projects | Workspace-grouped portfolio with completed and open work, pending decision cards, seven-day token usage, environment health and human-attention counts. Project names open the hub. Lane counts expand below the portfolio, followed by the workspace directory: every workspace with its projects; each project opens its hub, board, deploy, operations, URL previews, wiki, Dossiers and settings | none | `#/projects`, `#/projects/<id>` |
-| Work | Goals | Moved from Context by AGT-5288 (U9). Team page, Goals of the scoped project; with All projects every goal of the header workspace in one table with a Project filter and the chosen goal in an inspector that opens its project's Goals page (AGT-5116). Each goal opens its own page with the header (U1), milestone timeline (U2), cards by milestone (U3) and problems and decisions (U4, hard-limit escalations first; AGT-5289); the selection panel shows the selected goal's open hard-limit escalations. The badge counts the goals the view lists | none | `#/workspace/team/goals:<id>`, `#/workspace/team/goals`, `#/goals/<id>/<goal-key>` |
+| Work | Projects | Workspace-grouped portfolio with completed and open work, pending decision cards, seven-day token usage, environment health and human-attention counts. Project names open the hub, which reaches the project's board, documents, wiki, deploy, operations, URL previews and settings. Workspaces and projects are managed in Workspace settings > Workspaces (AGT-5388 removed the lane counts and the workspace directory) | none | `#/projects`, `#/projects/<id>` |
+| Work | Workspaces (AGT-5561; listed only below 768 px, where the header has no workspace name) | Every registry workspace as a tile with running, review, decision, escalated and recently completed cards, open goals and projects, independent of the header's workspace. From 768 px the workspace name in the header opens it | none | `#/workspaces` |
+| Work | Goals | Moved from Context by AGT-5288 (U9). Team page, Goals of the scoped project; with All projects every goal of the header workspace in one table with a Project filter and the chosen goal in an inspector that opens its project's Goals page (AGT-5116). Both lists have the tabs Open and Archive (achieved, closed and dropped goals; AGT-5558). Each goal opens its own page with the header (U1), milestone timeline (U2), cards by milestone (U3) and problems and decisions (U4, hard-limit escalations first; AGT-5289); the selection panel shows the selected goal's open hard-limit escalations. The badge counts the goals the view lists | none | `#/workspace/team/goals:<id>`, `#/workspace/team/goals`, `#/goals/<id>/<goal-key>` |
 | Work | Decisions | Needs decision (the queue grouped by waiting cause) | Decision log, Changes, Activity | `#/decisions`, `#/decisions/log`, `#/decisions/changes`, `#/decisions/activity`; legacy `#/decision-desk` opens Needs decision and `#/decisions/<id>` opens one record |
 | Work | Progress & Story | Milestone digest of the scoped project (AGT-5026); with All projects the merged digest of the header workspace's projects, each milestone naming its project, and a Project filter (AGT-5116). The item's badge is the unread milestones of what the view shows | none | `#/progress` (the header workspace), `#/progress/<project>` |
 | Work | Chat | Increment 3 Chat with a thread list and conversation pane. Active threads, Drafts and Archived rooms use the existing orchestrator session inventory. | The status bar opens a contextual dock for the current view. Navigation closes it. | `#/chat` |
 | Context | Documents | Workspace-wide board by document state | List, Wiki | `#/workbenches`, `#/projects/<id>/workbenches`; use `?view=list` or `?view=wiki` for the other views |
 | Context | Wiki | Wiki page of the scoped project, without the project hub rail (AGT-5022); with All projects the recently changed pages of the header workspace's projects with a Project filter, each page opening in its project's reading view (AGT-5116) | none | `#/projects/<id>/wiki`, `#/wiki` |
-| Context | Team | Team page | none | `#/workspace/team` |
+| Context | Team | Team page, tab Work (AGT-5418) | People, Manage | `#/workspace/team`, `#/workspace/team?tab=people`, `#/workspace/team?tab=manage` |
 | Context | Instructions | Instructions page of the project the header picker chooses, or the whole workspace with All projects (AGT-5022) | none | `#/instructions`, `#/instructions?project=<slug>`; the old `#/workspace/settings/prompts` forwards |
 | Run | Development | Increment 3 Development Overview across the installation (AGT-5023) | Completed, Hosts & slots, Usage; then Integration, Git, Project URLs of the scoped project | `#/development`, `#/development/completed`, `#/development/hosts`, `#/development/usage`; `#/projects/<id>/integration` |
-| Run | Delivery | Increment 3 Delivery Environments (AGT-5023) | Deploy flow, Deploy history; then Releases, Deployment matrix, Project deploy | `#/delivery`, `#/delivery/flow`, `#/delivery/history`; `#/workspace/deployments` |
+| Run | Delivery | Increment 3 Delivery Environments (AGT-5023) | Studio version (first tab, AGT-5538), Deploy flow, Deploy history; then Releases, Deployment matrix, Project deploy | `#/delivery`, `#/delivery/studio-version`, `#/delivery/flow`, `#/delivery/history`; `#/workspace/deployments` |
 | Run | Operations | Increment 3 Operations Overview (AGT-5023) | Topology (the Structure view), Monitoring, Backups; then Remote hosts (settings), Project operations, Environment (dialog) | `#/operations`, `#/operations/monitoring`, `#/operations/backups`; `#/workspace/operations/structure` |
-| Run | Insights | Project hub, Throughput and cycle time section; with All projects the task journeys of the header workspace's projects in one cohort and a project table that opens each project's section (AGT-5116). The journeys filter by Project, Model, Metric, Path and Change date | Token usage, Graph | `#/projects/<id>/cycle-time`, `#/insights` |
+| Run | Insights | Project hub, Throughput and cycle time section; with All projects the task journeys of the header workspace's projects in one cohort and a project table that opens each project's section (AGT-5116). The journeys filter by Project, Model, Metric, Path and Change date | Improvements (first tab, AGT-5423), Token usage, Graph | `#/projects/<id>/cycle-time`, `#/insights`; `#/projects/<id>/improvements` |
 | Administration | Users | Users page (AGT-5022) | none | `#/users`; the old `#/workspace/settings/access` forwards |
 | Administration | Installation | Installation page with the first-run checklist (AGT-5022) | none | `#/installation`; the old `#/workspace/settings/first-run` forwards |
 | Administration | Workspace settings | Workspace settings page: Overview and a tab per remaining section (AGT-5022); the System tools menu (tag manager, update center, E2E cleanup) sits in its view bar | none | `#/workspace/settings`, `#/workspace/settings/<section>`; `#/settings` forwards |
@@ -70,7 +72,7 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 
 The per-project CLI permission modes of the retired Agents / CLI panel sit in the project hub's Settings section (`#/projects/<id>/settings`).
 
-Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before. Progress & Story is an owner and operator item like Decisions.
+Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before. Journal and Progress & Story are owner and operator items like Decisions.
 
 AGT-5022 serves the component catalogue from the Studio: `npm run build` and the container image build it with base href `/catalogue/` next to the app, and the Style system page links to it. The sidebar footer links to the Handbook. Appearance (theme, token set, sidebar) is a tab of Workspace settings.
 
@@ -87,27 +89,27 @@ AGT-5020 built the Increment 3 Work views from existing APIs only: the board fee
 
 ## Task detail
 
-AGT-5083 implements the desktop Clarity Flow in `prototype-inc3/task-detail-pro.js`. The task header names the view.
+The fixed two-row header gives operators a way back to Taskboard, a lane pager with a card chooser, a key and linked state, triage and run controls, Reading mode, More actions and Chat. Click the title to rename it. On phones the key and state follow the title and the tab row scrolls horizontally. A health incident shows just its header and record.
 
-- **Header** (`app-task-header`): the way back to the Taskboard, the lane pager and the paging lane, then the run state, the host, the acceptance refusal, the lane's primary action (Accept, Run now, Stop run, …), Run or Stop when the primary is not already that action, and the menu; below them the key, the title (click to rename), the project, the mode and the telemetry chips (model and thinking level, attempt and duration, review round, tokens and cost, created).
-- **Notices** keep their order between the header and the deck: archive, live status, parked blocker, decision card, escalation and the other banners of the header guide.
-- **Deck** (`app-command-deck`, closed by default): project, agent (CLI, model, thinking level), pin mode, worktree and branch; its bar keeps the full CLI log and Open in VS Code one click away.
-- **Summary tiles**: Now (run outcome), Pipeline progress, Proof and code, Cost and relations. Each tile jumps to the section that holds its facts. The pipeline tile previews the first five numbered steps and reports the recorded total and elapsed time.
-- **Desktop sections** share one scroll. Brief, Review, Changes and Result form the reading column. Live protocol and steer, Pipeline and cost, and Version pins and dependencies form the operations column. Sections stack as the available editor width narrows. The feed scrolls inside its section, with the composer below the transcript.
+The underlined tabs share one labelled scroll region. Panels use the full available width with a 16 px gap. Tables scroll within their panel. Known file, test, picture and review counts follow the corresponding labels. Concept cards add Concept after Brief.
 
-| Section | Route | Holds | Previous tab or inspector |
-| --- | --- | --- | --- |
-| Brief | `#/tasks/<key>/brief` | Overview (title block, summary, status, delivery and review panels), Prompt (the prompt, enrichment report, refinements), Docs (all documents, prompt.md editing, attachments, title history, extensions) | Overview, Docs, Task inspector |
-| Concept | `#/tasks/<key>/concept` | The concept review of a concept card (AGT-5018) | Concept |
-| Runs | `#/tasks/<key>/runs` | Pipeline (steps, run switcher, token usage, agent work, runs, regression radar) and Timeline, with Activity (transcript, steer and continue) beside them | Overview pipeline, Timeline, Activity inspector |
-| Review | `#/tasks/<key>/review` | Evidence (quality, screenshots, test evidence, review findings with acknowledge and follow-up) and Code Review | Evidence, Code Review |
-| Changes | `#/tasks/<key>/changes` | Commits, diffs, file tree, previews, commit actions | Git pane |
-| Relations | `#/tasks/<key>/relations` | Recorded instruction versions, dependencies, references, follow-ups, blocking cards, release gate, wiki pages | Overview References |
-| Result | `#/tasks/<key>/result` | The run's result, its outcome and previous results | Result inspector |
+| Tab | Existing content |
+| --- | --- |
+| Overview | Notices in priority order, outcome, summary tiles, operator decision and full result |
+| Brief | Short: goal, what gets built, when it is accepted, what is left out. Full: the brief by section, later orders, documents, attachments, rename history and prompt record. The head shows the brief check |
+| Concept | Concept review |
+| Code | Git commits, file tree, diffs, previews and commit actions |
+| Tests | Test evidence and quality |
+| Delivery | Integration, release gate, environments, preview, batch and quick change |
+| Pictures | Screenshot strip and picture pairs |
+| Team | Review findings, acknowledgement, follow-up and code review |
+| Activity | Live protocol, steer, pipeline, runs and timeline |
+| Cost | Usage by run, step, model and thinking level |
+| Related | Project and model settings, pins, worktree, branch, dependencies, references, skills and wiki links |
 
-`#/tasks/<key>` opens the desktop page at the header. The existing section paths focus the matching region as the page renders. A concept card includes Concept review and omits the Git section. The navigation parser maps old `?view=<tab>:<inspector>` links onto the corresponding section and local tab and rewrites them to the section path.
+### Task addresses
 
-Below 600 px, the lane selects the initial pane. The existing phone tab row offers the other panes through its inline controls and More menu. Each pane grows with its content so the detail can scroll as a page.
+`#/tasks/<key>` opens Overview. A tab writes its lower-case name to `#/tasks/<key>/<tab>` using history replacement. The lane pager retains the current tab if available. A new board selection starts on Overview. A missing Concept tab falls back to Overview. Both legacy path segments and `?view=` values resolve through the same parser. The aliases are `runs` to Activity, `review` to Team, `changes` to Code, `relations` to Related and `result` to Overview. Local selections such as Timeline and Code Review continue to resolve inside their parent tab.
 
 The pins panel reads the included, versioned rules in the recorded prompt-enrichment report. The catalogue tracks instruction revisions separately. The task page has no sync action until a task-scoped drift and update API exists.
 
@@ -137,7 +139,7 @@ AGT-5026 built the Increment 2 update view (`prototype-inc2/evolution-story.js`,
 
 AGT-5028 built the token, cost and decision hover inspector of the Increment 2 update (`prototype-inc2/hover-telemetry.js`) as one shared popover in `frontend/src/app/features/hover-inspector/`. `appHoverInspector` attaches it to any chip; pointing at the chip or focusing it opens the popover, leaving it, Escape (focus returns to the chip), an outside click or scrolling the chip away closes it. It is portaled into the body overlay root and placed by `OverlayPortalService`, which keeps it inside the viewport; one is open at a time. Its data loads on first open and stays cached for the page.
 
-- Where: the token chip of a Taskboard card, the usage chip in the task detail header, the usage of each run in the Runs pane, and the decision record keys (`DEC-<scope>-<number>`) named in a card's summary or brief, listed under the title block of the Brief pane.
+- Where: the token chip of a Taskboard card, the usage chip in the task detail header, the usage of each run in Cost, and the decision record keys (`DEC-<scope>-<number>`) named in a card's summary or brief, listed under the title block of the Brief pane.
 - Card content, from `GET /api/projects/{project}/token-usage/analysis/cards/{jobId}`: total tokens and cost, tokens by kind (input, cache read, cache write, output, and thinking when the provider reports it as part of output), cache share (cache reads over all prompt tokens), calls and the summed duration of timed calls, one row per model with the usage kinds it ran, its tokens, cost and share, and the difference to the median of finished cards of the same project and type with usage in the last 30 days (`GET /api/workspace/tokens/analysis`, at least three cards). A card the analysis has no record of falls back to its own call rollup.
 - Run content, from the run's own `tokenSummary` on the runs route: tokens by kind, cache share, calls, run duration and one row per model with the run's trigger as its role.
 - Decision content, from `GET /api/decision-records/{id}` and `/cost`: question, status, chosen and rejected options, reason, decider and mode (the team decision right, else the decider kind), second opinion, cost of making the decision, decider models, version pins and impact (cards held and for how long, follow-up runs, review outcomes and linked bugs after the decision).
@@ -146,7 +148,7 @@ AGT-5028 built the token, cost and decision hover inspector of the Increment 2 u
 
 ## Run area
 
-AGT-5023 turned Development, Delivery and Operations into the Increment 3 Run pages (`frontend/src/app/features/run-area/`). Each tab has its own hash route; the area route names its first tab. The views the items opened before follow as further view tabs and keep their routes, so `#/workspace/deployments`, `#/workspace/operations/structure`, `#/projects/<id>/deploy` and `#/projects/<id>/operations` open as before. No API changed. The deployments, usage and remote-hosts features sit in the shell's import cycle, so the Run area reads their routes inline with its own wire shapes (`models/run-sources.ts`) and takes the usage snapshot the shell's footer already reads.
+AGT-5023 turned Development, Delivery and Operations into the Increment 3 Run pages (`frontend/src/app/features/run-area/`). Each tab has its own hash route; the area route names its first tab, except `#/delivery`, which opens Environments. The views the items opened before follow as further view tabs and keep their routes, so `#/workspace/deployments`, `#/workspace/operations/structure`, `#/projects/<id>/deploy` and `#/projects/<id>/operations` open as before. No API changed. The deployments, usage and remote-hosts features sit in the shell's import cycle, so the Run area reads their routes inline with its own wire shapes (`models/run-sources.ts`) and takes the usage snapshot the shell's footer already reads.
 
 | Page and tab | Shows | Source |
 | --- | --- | --- |
@@ -155,6 +157,7 @@ AGT-5023 turned Development, Delivery and Operations into the Increment 3 Run pa
 | Development, Hosts & slots | Slot pools, hosts, executors, leases and host CPU | `/api/usage/cockpit`, `/api/v1/operations/structure/execution` |
 | Development, Usage | Subscription windows, runs of the usage week with provisional cost, capacity queue | `/api/usage/cockpit`, `/api/operator/capacity` |
 | Development and Operations, Security | Installation security posture and ranked findings | `GET /api/security/posture`, subject to `security.posture.read` |
+| Delivery, Studio version | The next version of Studio with its cards, eight steps, hold, refusal and start, and the earlier versions | `/api/operations/studio-version`, `/api/operations/deploy-records`, `/api/projects/{projectName}/deploy/instance`; see [the page](../operations/studio-versions.md#the-page-studio-version) |
 | Delivery, Environments | Production, gate workers, review hosts and the integration branch when reported. Project environments and installed parts remain available below. | `/api/deploy/matrix` |
 | Delivery, Deploy flow and Deploy history | The newest 25 records, including observed steps, outcomes, cards, outage and duration | `/api/operations/deploy-records` |
 | Delivery, Runbooks | Definitions for the selected project, with a link to its existing Deploy Runbooks view | `GET /api/projects/{projectName}/deploy/runbooks` returns the declared names, steps and environment kinds. A watched project with a checkout and no runbook definitions returns an empty list. A missing project or checkout returns 404. |
@@ -200,6 +203,8 @@ AGT-5019 set the existing semantic tokens in `frontend/projects/studio-ui/src/st
 | `accent`, `accent-strong`, `on-accent` | `--accent`, `--accent-strong`, `--accent-fg` | #b65f44, #9b4b33, #ffffff | #e08263, #ed9b7f, #11111b |
 | `accent-soft`, `accent-border` (new) | same names | rgba(182,95,68,.10), .30 | rgba(224,130,99,.15), .34 |
 | `chart-primary`, `chart-soft` (new) | same names | #3b63d6, rgba(59,99,214,.14) | #7ca7ff, rgba(124,167,255,.18) |
+| `chart-data`, `chart-quiet`, `chart-track` | report widgets (AGT-5604) | #1d4ed8, #aab4c3, #e6eaf0 | #5c86f5, #56647a, #2a3444 |
+| `chart-watch`, `chart-bad`, `chart-on-bad` | report widgets (AGT-5604) | `status-warning`, `status-danger`, #ffffff | #e0a03c, #c8443f, #ffffff |
 | `accent-6`, `severity-high`, `state-danger` (+ `-bg`, `-border`) | `--state-danger` | #c6362b | #f38ba8 |
 | `accent-warn`, `severity-warn`, `state-warn` (+ `-bg`, `-border`) | `--state-warn` | #b05c0d | #fab387 |
 | `accent-success`, `severity-pass`, `state-ok` (+ `-bg`, `-border`) | `--state-ok` | #1d7a46 | #a6e3a1 |

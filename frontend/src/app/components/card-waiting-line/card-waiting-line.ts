@@ -1,4 +1,6 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, Injector, computed, inject, input } from '@angular/core';
+import { TechnicalDetailsComponent } from '../technical-details/technical-details';
 import { TaskState, type TaskInfo } from '../../models/task.model';
 import { TaskReferenceNavigationService } from '../../services/task-reference-navigation.service';
 import { NowTickService } from '../../services/now-tick.service';
@@ -7,6 +9,7 @@ import { effectivePickupHold } from '../pickup-hold/effective-pickup-hold';
 @Component({
   selector: 'app-card-waiting-line',
   standalone: true,
+  imports: [AppTooltipDirective, TechnicalDetailsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './card-waiting-line.html',
   styleUrl: './card-waiting-line.scss',
@@ -23,7 +26,7 @@ export class CardWaitingLineComponent {
       && queue.state === 'integration' && queue.reasonCode === 'integration-conflict-hold') {
       return queue.reason ?? task.waitingReason;
     }
-    return task.waitingReason;
+    return task.state === TaskState.Ready ? task.plainReason ?? task.waitingReason : task.waitingReason;
   });
   /**
    * AGT-4223: a dispatch-plan reason is current only while the hold it was

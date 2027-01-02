@@ -1,7 +1,6 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { WorkbenchDecisionResponse } from '../../../models/project-docs.model';
-
-const STORAGE_KEY = 'atp.workbench-decision-drafts.v1';
+import { AuthSessionState, DECISION_DRAFTS_STORAGE_KEY as STORAGE_KEY } from '../../../services/auth.service';
 
 export interface WorkbenchDecisionDraftCard {
   id?: string;
@@ -24,6 +23,8 @@ export interface WorkbenchDecisionDraft {
    * (UI-1). Kept apart so `responses` stays the exact inline answer set.
    */
   extraResponses?: WorkbenchDecisionResponse[];
+  /** The questions whose choice the person made, also when it is the recommendation (AGT-5555). */
+  picked?: string[];
   createdCard: WorkbenchDecisionDraftCard | null;
   cliType?: string;
   model?: string;
@@ -35,9 +36,22 @@ export interface WorkbenchDecisionDraft {
   updatedAt: string;
 }
 
-@Injectable({ providedIn: 'root' })
+@Injectable({
+  providedIn: 'root',
+  useFactory: () => {
+    const store = new WorkbenchDecisionDraftStore();
+    // The drafts belong to the person who wrote them (AGT-5399).
+    inject(AuthSessionState).signedOut.subscribe(() => store.forget());
+    return store;
+  },
+})
 export class WorkbenchDecisionDraftStore {
   private readonly entries = signal<Record<string, WorkbenchDecisionDraft>>(readEntries());
+
+  /** Drops the drafts of this page; `deletePersonalStorage` has deleted the stored ones. */
+  forget(): void {
+    this.entries.set({});
+  }
 
   draft(projectName: string, workbenchId: string): WorkbenchDecisionDraft | null {
     return this.entries()[entryKey(projectName, workbenchId)] ?? null;
@@ -48,11 +62,13 @@ export class WorkbenchDecisionDraftStore {
     workbenchId: string,
     responses: readonly WorkbenchDecisionResponse[],
     extraResponses?: readonly WorkbenchDecisionResponse[],
+    picked?: readonly string[],
   ): void {
     // A changed answer is a new unsaved state, so leaving warns again.
     this.patch(projectName, workbenchId, {
       responses: responses.map(copyResponse),
       ...(extraResponses ? { extraResponses: extraResponses.map(copyResponse) } : {}),
+      ...(picked ? { picked: [...picked] } : {}),
       leaveWarned: false,
     });
   }

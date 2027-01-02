@@ -30,7 +30,7 @@ describe('TaskResourceStatusComponent', () => {
     selection.resourceStates.set(idleResources());
   });
 
-  it('requests Git only once the Changes pane shows, and again after a reset to idle', () => {
+  it('requests Git only once the Code tab shows, and again after a reset to idle', () => {
     const load = vi.spyOn(selection, 'loadResource').mockImplementation(name =>
       selection.resourceStates.update(states => ({ ...states, [name]: { phase: 'loading', reason: null } })));
     layout.activePane.set('brief');
@@ -40,7 +40,7 @@ describe('TaskResourceStatusComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="task-resource-status"]')).toBeNull();
     expect(load).not.toHaveBeenCalled();
 
-    layout.activePane.set('changes');
+    layout.activePane.set('code');
     TestBed.tick();
     TestBed.tick();
     expect(load).toHaveBeenCalledTimes(1);

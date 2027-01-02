@@ -4,8 +4,7 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>
-/// AGT-2903: GPT-6 runs are priced from the TokenEconomy dated snapshots (GPT-6.2
-/// from the dated local seed until TE-82, AGT-3958),
+/// GPT-6 runs use dated tariffs from TokenEconomy,
 /// and cached input is counted once at the cache-read rate (AGT-2882).
 /// </summary>
 public sealed class Gpt6TokenPricingTests
@@ -36,7 +35,7 @@ public sealed class Gpt6TokenPricingTests
     [InlineData("claude-opus-5.6", 4.0, 0.20, 5.0, 8.0, 20.0)]
     [InlineData("claude-sonnet-5-6", 2.0, 0.10, 2.50, 4.0, 10.0)]
     [InlineData("claude-sonnet-5.6", 2.0, 0.10, 2.50, 4.0, 10.0)]
-    public void Claude56_UsesTheDatedSeedFromItsRelease(
+    public void Claude56_UsesThePublishedTariffFromItsRelease(
         string model, double input, double cached, double write, double writeOneHour, double output)
     {
         var released = new DateTime(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc);
@@ -49,7 +48,7 @@ public sealed class Gpt6TokenPricingTests
         Assert.Equal((decimal)write, estimate.PriceBasis.CacheWritePerMillion);
         Assert.Equal((decimal)output, estimate.PriceBasis.OutputPerMillion);
         Assert.Equal((decimal)(input + cached + write + output), estimate.Total);
-        Assert.Equal("https://platform.claude.com/docs/en/about-claude/pricing", estimate.PriceBasis.Source);
+        Assert.Equal("https://platform.claude.com/docs/en/about-claude/pricing", estimate.PriceBasis.EvidenceUrl);
         Assert.Equal(released, estimate.PriceBasis.ValidFrom);
         Assert.Equal((decimal)writeOneHour,
             TokenEconomyPriceProvider.Catalog[model.Replace("5.6", "5-6")].History.Single().CacheWriteOneHourPerMTok);
@@ -81,15 +80,15 @@ public sealed class Gpt6TokenPricingTests
     public void Gpt62_UsesDatedPublishedPrices(string model, double input, double cached, double write, double output)
     {
         var released = new DateTime(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc);
-        var estimate = TokenTestServices.Pricing().Estimate(model, 1_000_000, 1_000_000, 1_000_000, 1_000_000, released);
+        var estimate = TokenTestServices.Pricing().EstimateRequest(model, 1_000, 1_000, 1_000, 1_000, 3_000, released);
 
         Assert.True(estimate.ModelKnown);
         Assert.Equal((decimal)input, estimate.PriceBasis!.InputPerMillion);
         Assert.Equal((decimal)cached, estimate.PriceBasis.CacheReadPerMillion);
         Assert.Equal((decimal)write, estimate.PriceBasis.CacheWritePerMillion);
         Assert.Equal((decimal)output, estimate.PriceBasis.OutputPerMillion);
-        Assert.Equal((decimal)(input + cached + write + output), estimate.Total);
-        Assert.Equal("https://developers.openai.com/api/docs/pricing", estimate.PriceBasis.Source);
+        Assert.Equal((decimal)(input + cached + write + output) / 1_000m, estimate.Total);
+        Assert.Equal("https://developers.openai.com/api/docs/pricing", estimate.PriceBasis.EvidenceUrl);
         Assert.Equal(released, estimate.PriceBasis.ValidFrom);
 
         var beforeRelease = TokenTestServices.Pricing().Estimate(model, 1, 1, 0, 0, released.AddTicks(-1));
@@ -109,22 +108,37 @@ public sealed class Gpt6TokenPricingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
+    public void Every_selectable_Codex_model_has_a_credit_note()
+    {
+        var models = TokenEconomy.ModelRoutingKnowledgeBase.Default.Models
+            .Where(model => model.CliId == "codex" && model.RoutingStatus == TokenEconomy.ModelRoutingStatus.Selectable);
+        var pricing = TokenTestServices.Pricing();
+        Assert.NotEmpty(models);
+        foreach (var model in models)
+        {
+            var listing = Assert.IsType<TokenEconomy.ModelListing>(TokenEconomy.ModelPriceCatalog.Default.Find(model.PriceCatalogId));
+            var estimate = pricing.Estimate(model.PriceCatalogId, 1, 0, 0, 0, listing.History.Max(price => price.ValidFrom));
+            Assert.True(estimate.PriceBasis?.Note?.Contains("Codex credits:", StringComparison.Ordinal) == true,
+                $"Missing Codex credit note for {model.CanonicalId}");
+        }
+    }
+
+    [Fact]
     public void Gpt63Astra_IsPricedLikeGpt62Astra_FromItsRelease()
     {
         var released = new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
         var estimate = TokenTestServices.Pricing().Estimate(
-            ModelIds.Gpt63Astra, 1_000_000, 1_000_000, 1_000_000, 1_000_000, released);
+            ModelIds.Gpt63Astra, 1_000, 1_000, 1_000, 1_000, released);
 
         Assert.True(estimate.ModelKnown);
         Assert.Equal(8.00m, estimate.PriceBasis!.InputPerMillion);
         Assert.Equal(0.40m, estimate.PriceBasis.CacheReadPerMillion);
         Assert.Equal(10.00m, estimate.PriceBasis.CacheWritePerMillion);
         Assert.Equal(40.00m, estimate.PriceBasis.OutputPerMillion);
-        Assert.Equal(58.40m, estimate.Total);
-        Assert.Equal("OpenAI release of 11 December 2026, pricing unchanged from GPT-6.2 Astra",
-            estimate.PriceBasis.Source);
+        Assert.Equal(0.05840m, estimate.Total);
+        Assert.Equal("https://developers.openai.com/api/docs/pricing#text-tokens", estimate.PriceBasis.EvidenceUrl);
         Assert.Equal(released, estimate.PriceBasis.ValidFrom);
-        Assert.Contains("$16 input, $0.80 cached input, $20 cache write, $60 output", estimate.PriceBasis.Note);
         Assert.Contains("Codex credits: 200 input, 10 cached input, 1000 output per MTok", estimate.PriceBasis.Note);
 
         var beforeRelease = TokenTestServices.Pricing().Estimate(ModelIds.Gpt63Astra, 1, 1, 0, 0, released.AddTicks(-1));
@@ -132,7 +146,7 @@ public sealed class Gpt6TokenPricingTests
     }
 
     [Fact]
-    public void Gpt63Astra_PricesUpTo272KPromptAndLeavesLongContextUnpriced()
+    public void Gpt63Astra_UsesTheLongContextTariffAbove272K()
     {
         var at = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc);
         var pricing = TokenTestServices.Pricing();
@@ -144,8 +158,15 @@ public sealed class Gpt6TokenPricingTests
         Assert.Equal(8.00m, shortContext.PriceBasis!.InputPerMillion);
 
         var longContext = pricing.EstimateRequest(ModelIds.Gpt63Astra, 72_001, 1_000, 200_000, 0, limit + 1, at);
-        Assert.False(longContext.ModelKnown);
-        Assert.Equal(TokenEconomyPriceProvider.UnsupportedLongContext, longContext.IncompleteReason);
+        Assert.True(longContext.ModelKnown);
+        Assert.Equal(16m, longContext.PriceBasis!.InputPerMillion);
+        Assert.Equal(60m, longContext.PriceBasis.OutputPerMillion);
+        Assert.Equal(limit + 1, longContext.PriceBasis.PromptTierMinTokens);
+        Assert.Contains("Codex credits: 400 input, 20 cached input, 1500 output per MTok", longContext.PriceBasis.Note);
+
+        var aggregate = pricing.Estimate(ModelIds.Gpt63Astra, 72_001, 1_000, 200_000, 0, at);
+        Assert.Equal(0.696008m, aggregate.Total);
+        Assert.Contains("Short-context estimate", aggregate.PriceBasis!.Note);
     }
 
     [Fact]

@@ -216,10 +216,7 @@ public sealed class PostMergeAttributionProtocolTests : IDisposable
             cachePaths:
             capabilities: [git]
             """);
-        Write(seed, ".agent-studio/prepare", "#!/bin/sh\ntrue\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(Path.Combine(seed, ".agent-studio", "prepare"),
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(Path.Combine(seed, ".agent-studio", "prepare"), "#!/bin/sh\ntrue\n");
         Write(seed, "suite.sh", "#!/bin/sh\n"
             + "case \"$*\" in *\"dotnet build\"*) echo \"$*\" >> build.log; exit 0;; esac\n"
             + "n=$(cat .runs 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > .runs\n"

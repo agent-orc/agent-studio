@@ -13,7 +13,7 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-5267: review findings that name a skill reach its owner role as a proposed revision card.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Skill_findings_appear_under_their_version_and_propose_a_revision_card_through_the_task_api()

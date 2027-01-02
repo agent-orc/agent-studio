@@ -3,18 +3,16 @@ import * as path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures/dev-backend';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
-import { openProjectDirectory, viewTitle } from '../helpers/studio-nav';
+import { openProjectDestination, openProjectPage, openProjectsPage, viewTitle } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
- * ASS-658/ASS-597: a project node in the Workspaces Explorer exposes exactly
- * six baseline project-scoped links: Board, Dossiers, Deploy, Operations,
- * Wiki, and Deck. A catalogue-owned Living Style Guide
- * may add one promoted sibling. The retired per-lane children (active /
- * human review / archive) stay gone.
- *
- * In the Increment 3 shell (AGT-5019) the Explorer tree is the Projects page;
- * a destination opens as the one view and the sidebar marks its area.
+ * ASS-658/ASS-597: a project's destinations (Board, Documents, Wiki, Deck,
+ * Deploy, Operations) stay reachable. Since AGT-5388 the Projects page has
+ * no workspace tree; a person opens the project page from the portfolio
+ * table and reaches each destination from the sidebar (which scopes to the
+ * open project), the project rail, or the overview buttons. A destination
+ * opens as the one view and the sidebar marks its area.
  *
  * Runs against the live backend's project list; short-circuits when the
  * configured board has no projects.
@@ -38,16 +36,6 @@ async function gotoStudio(page: Page): Promise<void> {
   }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  await page.waitForLoadState('domcontentloaded');
-  await page.evaluate(() => {
-    try {
-      localStorage.removeItem('atp.studio.explorerSections');
-      localStorage.removeItem('atp.studio.explorer.expanded');
-    } catch (error) {
-      if (!(error instanceof DOMException)) throw error;
-    }
-  });
-  await page.reload();
   await page.waitForLoadState('domcontentloaded');
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 30_000 });
 }
@@ -81,19 +69,13 @@ async function proxyBackend(page: Page, baseUrl: string): Promise<void> {
   await stubMockedStudioSession(page);
 }
 
-/** Open the Projects page, expand the first project row and return its locator + name. */
-async function expandFirstProject(page: Page): Promise<{ row: ReturnType<Page['locator']>; name: string } | null> {
-  await openProjectDirectory(page);
-  const row = page.locator('[data-testid^="studio-explorer-project-row-"]').first();
-  if (!await row.waitFor({ state: 'visible', timeout: 20_000 }).then(() => true).catch(() => false)) return null;
-  const name = (await row.getAttribute('data-project-name')) ?? '';
-  const label = row.locator('button.tree-row').first();
-  const children = row.locator('.studio-tree-children');
-  if (!(await children.count()) || !(await children.isVisible())) {
-    await label.click();
-    await expect(children).toBeVisible({ timeout: 3_000 });
-  }
-  return { row, name };
+/** The first project of the portfolio table, or null when the board has none. */
+async function firstProjectName(page: Page): Promise<string | null> {
+  const projects = await openProjectsPage(page);
+  const open = projects.getByTestId('work-project-open').first();
+  if (!await open.waitFor({ state: 'visible', timeout: 20_000 }).then(() => true).catch(() => false)) return null;
+  const label = (await open.getAttribute('aria-label')) ?? '';
+  return label.replace(/^Open project /, '');
 }
 
 const DECK_ICON_SCREENSHOTS = process.env['JOB_RESULTS_DIR']
@@ -101,8 +83,8 @@ const DECK_ICON_SCREENSHOTS = process.env['JOB_RESULTS_DIR']
   : path.resolve(__dirname, '..', '..', 'playwright-screenshots', 'deck-icon');
 const LEGACY_DECK_NAME = ['Project', 'Hub'].join(' ');
 
-test.describe('Explorer · project destinations', () => {
-  test('Deck naming is visible in the tree and opened surface in both themes', async ({ page, devBackend }, testInfo) => {
+test.describe('Project page · project destinations', () => {
+  test('Deck naming is visible on the opened project surface in both themes', async ({ page, devBackend }, testInfo) => {
     test.setTimeout(120_000);
     expect(devBackend.port).toBeGreaterThan(0);
     mkdirSync(DECK_ICON_SCREENSHOTS, { recursive: true });
@@ -134,13 +116,14 @@ test.describe('Explorer · project destinations', () => {
       workspaces.push(workspace);
     }
     const uniqueSuffix = Date.now().toString(36);
+    const projectName = `Deck Icon Evidence ${uniqueSuffix}`;
     const projectResponse = await fetch(`${devBackend.baseUrl}/api/projects`, {
       method: 'POST',
       headers: mutationHeaders,
       body: JSON.stringify({
         sourceType: 'local-folder',
         workspaceId: workspaces[0].id,
-        displayName: `Deck Icon Evidence ${uniqueSuffix}`,
+        displayName: projectName,
         shortCode: `DI${uniqueSuffix.slice(-4)}`.toUpperCase(),
         rootPath: devBackend.workspace,
         repositoryPath: devBackend.workspace,
@@ -157,39 +140,23 @@ test.describe('Explorer · project destinations', () => {
         await setTheme(page, theme);
         await dismissDevErrorDialog(page);
 
-        const expanded = await expandFirstProject(page);
-        expect(expanded, 'The dev-backend fixture must expose a project').not.toBeNull();
-        const { name } = expanded!;
-        const deckRow = page.getByTestId(`studio-explorer-project-deck-${name}`);
-
-        await expect(deckRow).toContainText('Deck');
-        await expect(deckRow.getByRole('button', { name: `Deck, ${name}` })).toBeVisible();
-        const deckIcon = deckRow.locator('app-studio-icon svg');
-        await expect(deckIcon).toHaveCount(1);
-        await expect(deckIcon).toHaveAttribute('viewBox', '0 0 24 24');
-        await expect(deckIcon).toHaveAttribute('stroke', 'currentColor');
-        await expect(deckIcon.locator('path')).toHaveAttribute('d', 'M9 3v18M9 10h12');
-        await expect(deckIcon.locator('circle')).toHaveAttribute('cy', '15.5');
-
-        const deckShortcut = page.locator('button[aria-label="Open Deck"]').first();
-        await expect(deckShortcut).toHaveAttribute('aria-label', 'Open Deck');
-
-        await deckRow.getByRole('button', { name: `Deck, ${name}` }).click();
+        await openProjectPage(page, projectName);
         await expect(viewTitle(page)).toContainText('Deck');
         await expect(page.getByTestId('deck-sidebar-header')).toContainText('Deck');
+        await expect(page.getByTestId('project-shell-title')).toContainText(projectName);
         await page.getByTestId('project-shell').hover({ position: { x: 400, y: 300 } });
 
         await expect(page.locator('body')).not.toContainText(LEGACY_DECK_NAME);
         await expect(page.locator(
-          `[aria-label*="${LEGACY_DECK_NAME}"], [title*="${LEGACY_DECK_NAME}"]`,
+          `[aria-label*="${LEGACY_DECK_NAME}"]`,
         )).toHaveCount(0);
 
         const screenshotPath = path.join(
           DECK_ICON_SCREENSHOTS,
-          `deck-icon-in-context--real-${theme}.png`,
+          `deck-in-context--real-${theme}.png`,
         );
         await page.screenshot({ path: screenshotPath, fullPage: true });
-        await testInfo.attach(`Deck tree and opened surface (${theme})`, {
+        await testInfo.attach(`Deck opened surface (${theme})`, {
           path: screenshotPath,
           contentType: 'image/png',
         });
@@ -209,55 +176,40 @@ test.describe('Explorer · project destinations', () => {
     }
   });
 
-  test('expanded project shows the baseline project links, optional Style Guide, and no lane rows', async ({ page, devBackend }) => {
+  test('the open project page offers Board, Documents, Wiki, Deploy and Operations', async ({ page, devBackend }) => {
     expect(devBackend.port).toBeGreaterThan(0);
     await gotoStudio(page);
-    const expanded = await expandFirstProject(page);
-    if (!expanded) {
-      test.skip(true, 'No projects loaded — project-link contract skipped.');
+    const name = await firstProjectName(page);
+    if (!name) {
+      test.skip(true, 'No projects loaded - project destination contract skipped.');
       return;
     }
-    const { row, name } = expanded;
-    const children = row.locator('.studio-tree-children');
+    await openProjectPage(page, name);
 
-    // A Dossier can be expanded into nested entries; the six destinations
-    // remain visible regardless of that local disclosure state.
-
-    // Each is addressable by its stable testid.
-    await expect(page.getByTestId(`studio-explorer-project-board-${name}`)).toBeVisible();
-    await expect(page.getByTestId(`studio-explorer-project-deck-${name}`)).toBeVisible();
-    await expect(page.getByTestId(`studio-explorer-project-wiki-${name}`)).toBeVisible();
-    await expect(page.getByTestId(`studio-explorer-project-workbenches-${name}`)).toBeVisible();
-    await expect(page.getByTestId(`studio-explorer-project-deploy-${name}`)).toBeVisible();
-    await expect(page.getByTestId(`studio-explorer-project-operations-${name}`)).toBeVisible();
-
-    // The retired per-lane labels must not appear under the project node.
-    const childText = (await children.innerText()).toLowerCase();
-    for (const gone of ['active', 'human review', 'archive', 'project view']) {
-      expect(childText).not.toContain(gone);
-    }
-    expect(childText).toContain('board');
-    expect(childText).toContain('deck');
-    expect(childText).not.toContain('backlog');
+    // The sidebar scopes Taskboard and Documents to the open project.
+    await expect(page.getByTestId('studio-nav-taskboard')).toBeVisible();
+    await expect(page.getByTestId('studio-nav-documents')).toBeVisible();
+    // The project rail carries the Wiki; the overview opens Deploy and Operations.
+    await expect(page.getByTestId('project-shell-rail-wiki')).toBeVisible();
+    await expect(page.getByTestId('project-overview-open-deployment')).toBeVisible();
+    await expect(page.getByTestId('project-overview-open-operations')).toBeVisible();
   });
 
   test('Deploy and Operations open outside the Deck in both themes', async ({ page, devBackend }) => {
     expect(devBackend.port).toBeGreaterThan(0);
     await gotoStudio(page);
-    const expanded = await expandFirstProject(page);
-    if (!expanded) {
+    const name = await firstProjectName(page);
+    if (!name) {
       test.skip(true, 'No projects loaded.');
       return;
     }
-    const { name } = expanded;
     const results = process.env.JOB_RESULTS_DIR;
     if (results) mkdirSync(results, { recursive: true });
     // Row tints fade over 120 ms; captures must show the settled active row.
     await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
-      await expandFirstProject(page);
-      await page.getByTestId(`studio-explorer-project-deploy-${name}`).click();
+      await openProjectDestination(page, name, 'deploy');
       await expect(page.getByTestId('studio-nav-delivery')).toHaveAttribute('aria-current', 'page');
       await expect(page.getByTestId('project-deploy-area')).toBeVisible();
       await expect(page.getByTestId('deploy-tab-steps')).toBeVisible();
@@ -265,8 +217,7 @@ test.describe('Explorer · project destinations', () => {
       // Deploy is a project main item, not a Deck rail.
       await expect(page.getByTestId('project-shell')).toHaveCount(0);
       if (results) await page.screenshot({ path: path.join(results, `project-deploy-${theme}.png`), animations: 'disabled' });
-      await expandFirstProject(page);
-      await page.getByTestId(`studio-explorer-project-operations-${name}`).click();
+      await openProjectDestination(page, name, 'operations');
       await expect(page.getByTestId('studio-nav-operations')).toHaveAttribute('aria-current', 'page');
       await expect(page.getByTestId('project-operations-area')).toBeVisible();
       await expect(page.getByTestId('project-operations-environments')).toBeVisible();
@@ -276,35 +227,33 @@ test.describe('Explorer · project destinations', () => {
     }
   });
 
-  test('"Board" opens the project kanban', async ({ page, devBackend }) => {
+  test('Taskboard opens the project kanban', async ({ page, devBackend }) => {
     expect(devBackend.port).toBeGreaterThan(0);
     await gotoStudio(page);
-    const expanded = await expandFirstProject(page);
-    if (!expanded) {
-      test.skip(true, 'No projects loaded — Board-link contract skipped.');
+    const name = await firstProjectName(page);
+    if (!name) {
+      test.skip(true, 'No projects loaded - Board contract skipped.');
       return;
     }
-    await page.getByTestId(`studio-explorer-project-board-${expanded.name}`).click();
+    await openProjectDestination(page, name, 'board');
     await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page', { timeout: 5_000 });
-    await expect(viewTitle(page)).toContainText('Board');
+    await expect(viewTitle(page)).toContainText('Taskboard');
 
-    await expect(page.getByTestId('studio-project-picker-trigger')).toContainText(expanded.name);
+    await expect(page.getByTestId('studio-project-picker-trigger')).toContainText(name);
     await expect(page.getByTestId('studio-titlebar-workspace')).toHaveCount(0);
     await expect(page.getByTestId('studio-titlebar-active-tab')).toHaveCount(0);
     await expect(page.getByTestId('studio-titlebar')).not.toContainText('Board');
   });
 
-  test('"Deck" opens the Deck', async ({ page, devBackend }) => {
+  test('the project page opens the Deck', async ({ page, devBackend }) => {
     expect(devBackend.port).toBeGreaterThan(0);
     await gotoStudio(page);
-    const expanded = await expandFirstProject(page);
-    if (!expanded) {
-      test.skip(true, 'No projects loaded - Deck-link contract skipped.');
+    const name = await firstProjectName(page);
+    if (!name) {
+      test.skip(true, 'No projects loaded - Deck contract skipped.');
       return;
     }
-    await page.getByTestId(`studio-explorer-project-deck-${expanded.name}`)
-      .getByRole('button', { name: `Deck, ${expanded.name}` })
-      .click();
+    await openProjectPage(page, name);
     await expect(viewTitle(page)).toContainText('Deck', { timeout: 5_000 });
     // Deploy and Operations are project main items; agent work stays in the Deck.
     await expect(page.getByTestId('project-shell-rail-overview')).toBeVisible();
@@ -313,5 +262,4 @@ test.describe('Explorer · project destinations', () => {
     }
     await expect(page.getByTestId('project-shell-rail-agent-activity')).toBeVisible();
   });
-
 });

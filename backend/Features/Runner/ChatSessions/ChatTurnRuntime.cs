@@ -34,11 +34,26 @@ internal sealed record ChatRuntimeTurn(
     string Project, string WatchPath, string ContextKey, string Prompt, string Preamble,
     string Grounds, string Continuity, string UserText,
     IReadOnlyList<OrchestratorChatAttachment>? Attachments = null,
-    OrchestratorChatTurnStream? Stream = null, ChatSessionMember? Member = null);
+    OrchestratorChatTurnStream? Stream = null, ChatSessionMember? Member = null,
+    // AGT-5437: the prompt with the Artifact switch hint, for a CLI that supports a scratch folder.
+    string? HintedPrompt = null, IReadOnlyList<ChatArtifactNote>? ArtifactNotes = null);
 
 internal interface IChatTurnRuntime
 {
     Task<OrchestratorDecisionResult> RunAsync(ChatRuntimeTurn turn, CancellationToken ct);
+}
+
+/// <summary>Live input to a running chat turn that runs in a CLI session.</summary>
+internal interface IChatTurnControl
+{
+    /// <summary>True when the session can feed a message into its running turn.</summary>
+    bool CanSteer { get; }
+
+    /// <summary>
+    /// Hand a follow-up to the running turn. Null when the turn no longer takes
+    /// input, so the caller queues the message for the next turn instead.
+    /// </summary>
+    Task<ChatFollowUpReport?> SteerAsync(string id, string text, CancellationToken ct);
 }
 
 internal sealed class OneShotChatTurnRuntime(OrchestratorRunner runner) : IChatTurnRuntime

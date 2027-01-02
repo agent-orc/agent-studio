@@ -1,12 +1,15 @@
-import { toSignal } from '@angular/core/rxjs-interop';
+import { TaskReadingService } from '../../core/navigation/task-reading.service';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
+import { SUB_APP_MENU } from '../../core/navigation/sub-app-menu.port';
 import { DossierCatalogueService } from '../../services/dossier-catalogue.service';
 import { UpdateClientService } from '../../services/update.service';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   HostListener,
   Injector,
@@ -26,8 +29,7 @@ import {
 import { NgComponentOutlet, NgTemplateOutlet } from '@angular/common';
 import { StudioHeaderCockpit } from './studio-shell.header-cockpit';
 import type { TaskInfo, RegistryWorkspaceListItem, RegistryProjectSummary, WatchPathEntry, RegistryProjectUrl } from '../../models/task.model';
-import type { WorkbenchListItem } from '../../models/project-docs.model';
-import { forkJoin, map } from 'rxjs';
+import { forkJoin, map, type Subscription } from 'rxjs';
 import { TaskService } from '../../services/task.service';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { laneName } from '../../models/lane-presentation';
@@ -47,8 +49,6 @@ import {
   type ProjectRailItem,
 } from '../project-detail/components/project-shell/project-shell.config';
 import { BoardFiltersService, flattenGrouped } from '../board';
-import { ProjectLifecycleDialogService } from '../../services/project-lifecycle-dialog.service';
-import { NotificationService } from '@studio/ui/services/notification.service';
 import { UiPreferencesService } from '../../core/workspace/ui-preferences.service';
 import { WorkspaceManagerService } from '../../core/workspace/workspace-manager.service';
 import { WorkspaceOverlaysService } from '../../core/workspace/workspace-overlays.service';
@@ -56,21 +56,16 @@ import { ProjectLookupService } from '../../services/project-lookup.service';
 import { WorkspaceScopeService } from '../../services/workspace-scope.service';
 import { sameProjects } from '../../core/workspace/per-project-reads';
 import { ThemeService } from './services/theme.service';
-import { ExplorerWorkspaceTreeComponent } from './components/explorer-workspace-tree/explorer-workspace-tree.component';
-import {
-  deriveProjectAutoPickupByName,
-  projectRunnerMode,
-  type ProjectAutoPickupIndicator, type ProjectPickupMode,
-} from './studio-shell.auto-pickup';
+import type { ThemePreference } from './services/theme-token-sets';
+import { projectRunnerMode, type ProjectPickupMode } from './studio-shell.auto-pickup';
 import { MenuComponent, MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { TooltipDirective } from 'coding-agent-chat/shared';
-import { buildProjectPickerItems, projectPickerLabel } from './studio-shell.menu-builders';
+import { WORKSPACES_OVERVIEW_ID, buildProjectPickerItems, buildWorkspacePickerItems, projectPickerLabel } from './studio-shell.menu-builders';
 import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 import { ProjectHubUrlService } from './services/project-hub-url.service';
 import { StudioNavIconComponent } from './components/studio-nav-icon/studio-nav-icon';
 import { OfflineBannerComponent } from '../../components/offline-banner/offline-banner.component';
 import { StudioPanelStateService } from '../../core/navigation/studio-panel-state.service';
-import { ExplorerWorkbenchStateService } from './services/explorer-workbench-state.service';
 import type { ProjectSidebarRow } from './studio-shell.project-rows';
 import { activeRegistryWorkspaces, archivedTabProject, visibleProjectRows } from './studio-shell.archive-state';
 import type { MagazineTab, RunPageTab, StudioTab } from '../../core/navigation/studio-tab';
@@ -87,21 +82,22 @@ import { OperatorAttentionService, R3CountsService } from '../operator-attention
 import { DecisionRecordViewComponent } from '../decision-records/decision-record-view/decision-record-view.component';
 import { GoalPageComponent } from '../goals/lazy';
 import { DecisionsAreaComponent } from '../operator-attention/lazy';
-import { WorkOverviewComponent, WorkProjectsComponent } from '../work-area';
+import { WorkOverviewComponent, WorkProjectsComponent, WorkWorkspacesComponent } from '../work-area';
 import { RunAreaComponent } from '../run-area';
 import { MilestoneDigestStore, ProgressStoryComponent } from '../progress-story';
 import { BenchBoardComponent } from '../bench-board';
+import { JournalPageComponent } from '../journal';
 import { WorkspaceJourneysComponent } from '../project-cycle-time';
 import { WorkspaceWikiComponent } from './components/workspace-wiki/workspace-wiki.component';
 import { FilterSelectComponent } from '../../components/filter-select/filter-select.component';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
-import { AccountControlComponent, ProjectDragDropService } from '../shell';
+import { AccountControlComponent } from '../shell';
 import { EnvironmentFlowComponent } from './components/environment-flow/environment-flow.component';
 import { WorkspaceDeploymentDashboardComponent } from '../deployments';
-import { TaskDefaultsControlComponent } from './components/task-defaults-control/task-defaults-control';
 import { CapacityLineComponent } from '../board/components/capacity-line/capacity-line.component';
 import { DevelopStateIndicatorComponent } from './components/develop-state-indicator/develop-state-indicator.component';
+import { LiveStateControlComponent } from './components/live-state-control/live-state-control';
 import { ElevationControlComponent } from './components/elevation-control/elevation-control';
 import { AttentionControlComponent } from './components/attention-control/attention-control';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -109,12 +105,17 @@ import { sumSentence, summarizeOpenWork } from '../../models/work-lanes';
 import { sidebarCounts } from './services/sidebar-counts';
 import { StyleSystemComponent } from './components/style-system/style-system.component';
 import { StudioSidebarComponent, type StudioNavCount } from './components/studio-sidebar/studio-sidebar';
-import { resolveStudioNav, studioNavItem, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
+import { PROJECT_SETTINGS_TOPICS } from '../../models/project-settings-topic.model';
+import { resolveStudioNav, studioNavItem, studioNavStartTarget, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
 import { withRouteSegment } from '../../core/navigation/url-hash.util';
 import { OrchestratorPanelStateService } from '../orchestrator';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 import type { MagazineChild } from '../magazine/magazine-view/magazine-view';
-import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tree/explorer-workspace-groups';
+import { buildExplorerWorkspaceGroups } from './studio-shell.workspace-groups';
+const SETTINGS_TOPIC_TABS: readonly PaneTabDef[] = PROJECT_SETTINGS_TOPICS.map(topic => ({
+  id: topic.key, label: topic.label, testid: `studio-view-tab-${topic.key.replace('/', '-')}`,
+}));
+
 /**
  * Top-level Studio shell from prototype Increment 3 (AGT-5019): sidebar with
  * the groups Work, Context, Run and Administration, header, view bar and the
@@ -128,7 +129,7 @@ import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tr
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, WorkWorkspacesComponent, ProgressStoryComponent, JournalPageComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent, LiveStateControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -136,8 +137,6 @@ import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tr
 })
 export class StudioShellComponent {
   readonly environmentOpen = signal(false);
-  readonly defaultCliChange = output<import('../../models/task.model').CliType>();
-  readonly defaultModelChange = output<{ cliType: import('../../models/task.model').CliType; model: string; thinkingLevel: string | null }>();
   private readonly jobService = inject(TaskService);
   readonly clientService = inject(ClientService);
   /**
@@ -170,14 +169,12 @@ export class StudioShellComponent {
   private readonly jobSelection = inject(TaskSelectionService);
   readonly uiPrefs = inject(UiPreferencesService);
   readonly boardFilters = inject(BoardFiltersService);
-  private readonly explorerWorkbenchState = inject(ExplorerWorkbenchStateService);
-  private readonly projectLifecycleDialogs = inject(ProjectLifecycleDialogService);
-  private readonly notifications = inject(NotificationService);
   private readonly workspaceManager = inject(WorkspaceManagerService);
   private readonly workspaceOverlays = inject(WorkspaceOverlaysService);
   private readonly projectLookup = inject(ProjectLookupService);
   protected readonly r3 = inject(R3CountsService);
   private readonly operatorAttention = inject(OperatorAttentionService);
+  readonly attentionItems = this.operatorAttention.items;
   private readonly milestoneDigest = inject(MilestoneDigestStore);
   readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
   private readonly decisionsArea = viewChild<DecisionsAreaComponent>('decisionsArea');
@@ -190,7 +187,6 @@ export class StudioShellComponent {
   readonly deployIdentityAvailable = inject(UpdateClientService).enabled;
   openTeam(): void { this.tabState.open({ kind: 'team', teamMemberId: null }); }
   openInstallationMagazine(): void { this.tabState.open({ kind: 'magazine', scope: 'installation', label: 'Installation' }); }
-  openWorkspaceMagazine(id: string, label: string): void { this.tabState.open({ kind: 'magazine', scope: `workspace:${id}`, label }); }
   magazineLabel(tab: MagazineTab): string {
     if (tab.scope === 'installation') return 'Installation';
     if (tab.scope.startsWith('workspace:')) {
@@ -244,59 +240,21 @@ export class StudioShellComponent {
   );
   readonly headerMoreOpen = signal(false);
   /**
-   * Which project-directory rows are expanded (showing Board / Project
-   * Deck / Activity sub-items). Persists across reloads so the user's
-   * preferred tree shape survives an F5.
-   */
-  private readonly _expandedProjects = signal<Set<string>>(
-    new Set(this.readExpandedProjects()),
-  );
-  readonly expandedProjects = this._expandedProjects.asReadonly();
-  readonly collapseAllVersion = signal(0);
-
-  toggleProjectExpanded(name: string, event?: Event): void {
-    event?.stopPropagation();
-    this._expandedProjects.update(set => {
-      const next = new Set(set);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      this.writeExpandedProjects(next);
-      return next;
-    });
-  }
-
-  private readExpandedProjects(): string[] {
-    if (typeof window === 'undefined') return [];
-    try {
-      const raw = window.localStorage?.getItem('atp.studio.explorer.expanded');
-      if (!raw) return [];
-      const arr = JSON.parse(raw) as unknown;
-      if (Array.isArray(arr)) return arr.filter((s): s is string => typeof s === 'string');
-      return [];
-    } catch {
-      return [];
-    }
-  }
-
-  private writeExpandedProjects(set: Set<string>): void {
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage?.setItem('atp.studio.explorer.expanded', JSON.stringify([...set]));
-    } catch {
-      /* storage may be full / blocked */
-    }
-  }
-
-  /**
    * Drives the "moon / sun" icon in the titlebar. Theme is owned by the global
    * {@link ThemeService} (AGT-2035) so this quick-toggle and the Appearance
    * settings row stay in sync; the shell just re-exposes the read signal.
    */
   readonly theme = this.themeService.theme;
+  /** Light, dark or system; the desktop account menu sets it (AGT-5402). */
+  readonly themePreference = this.themeService.preference;
 
   /** Bubbles to app.ts so the parent can flip the orchestrator side
    *  sheet open without the shell needing a reference to it. */
   readonly chatToggle = output<void>();
+  /** AGT-5394: "Phone view" in the compact header's More menu opens `#/m/today`. */
+  readonly phoneViewRequested = output<void>();
+  /** AGT-5495: the sub-apps the More menu lists after the phone view; wider headers list them in the account menu. */
+  readonly subApps = inject(SUB_APP_MENU);
   readonly toggleAuto = output<string>();
   readonly headerCockpit = new StudioHeaderCockpit(this);
 
@@ -316,6 +274,17 @@ export class StudioShellComponent {
     ev.stopPropagation();
     this.closePickerMenu();
     this.workspacePickerOpen.update(open => !open);
+  }
+
+  onWorkspacePickerItemClick({ id }: MenuItemClickEvent): void {
+    if (id === WORKSPACES_OVERVIEW_ID) this.openWorkspaces();
+    else this.pickWorkspace(id === '__all__' ? '' : id);
+  }
+
+  /** AGT-5561: every workspace as a tile, whatever the header scope. */
+  openWorkspaces(): void {
+    this.workspacePickerOpen.set(false);
+    this.tabState.open({ kind: 'welcome', page: 'workspaces' });
   }
 
   pickWorkspace(workspaceId: string): void {
@@ -351,16 +320,17 @@ export class StudioShellComponent {
   }
 
   /**
-   * AGT-5116: on Goals, Insights, Wiki and Progress & Story the picker keeps
+   * AGT-5116: on Goals, Insights, Wiki, Progress & Story and the Journal the picker keeps
    * the view; All projects opens its workspace-wide form. False on other views.
    */
   private openProjectView(active: StudioTab | null, name: string | null): boolean {
     const view = active?.kind === 'goal' || active?.kind === 'team' && /^goals(?::.+)?$/.test(active.teamMemberId ?? '') ? 'goals'
-      : active?.kind === 'welcome' && (active.page === 'progress' || active.page === 'insights' || active.page === 'wiki') ? active.page
+      : active?.kind === 'welcome' && (active.page === 'progress' || active.page === 'journal' || active.page === 'insights' || active.page === 'wiki') ? active.page
       : active?.kind === 'hub' && (active.section === 'cycle-time' || active.section === 'wiki') ? (active.section === 'wiki' ? 'wiki' : 'insights')
       : null;
     if (!view) return false;
     if (view === 'progress') this.openProgress(name);
+    else if (view === 'journal') this.openJournal(name);
     else if (view === 'goals') this.openGoals(name);
     else if (view === 'wiki') this.tabState.open(name ? { kind: 'hub', projectName: name, section: 'wiki' } : { kind: 'welcome', page: 'wiki' });
     else this.tabState.open(name ? { kind: 'hub', projectName: name, section: 'cycle-time' } : { kind: 'welcome', page: 'insights' });
@@ -404,18 +374,15 @@ export class StudioShellComponent {
     return this.projectRows().find(r => r.name === name)?.totalJobs ?? 0;
   });
 
+  /** The project whose pickup mode is known (AGT-5403): "Manual" is a fact only from its settings or the runner status. */
+  protected readonly autoToggleProject = computed(() => {
+    const name = this.activeProjectName();
+    return name && (this.pickupModes()[name] || this.jobService.runnerRead.loadedAt() !== null) ? name : null;
+  });
+
   autoModeFor(name: string): string {
     return projectRunnerMode(name, this.pickupModes(), this.jobService.runnerStatus().projects);
   }
-
-  readonly projectAutoPickupByName = computed<ReadonlyMap<string, ProjectAutoPickupIndicator>>(() =>
-    deriveProjectAutoPickupByName(
-      this.jobService.runnerStatus().projects,
-      this.jobService.projectPickupGates(),
-      this.projectRows(),
-      this.pickupModes(),
-    ),
-  );
 
   /** Short label for the auto-mode chip ("auto", "single", "paused", "manual"). */
   autoModeLabelFor(name: string): string {
@@ -457,30 +424,23 @@ export class StudioShellComponent {
   /** AGT-3668: one sentence instead of an empty tree and picker; a Product session whose registry lists nothing also counts. */
   readonly productWithoutProject = computed(() => this.authSession.withoutProject() || (this.authSession.productSession()
     && this.registryLoaded() && !this.registryWorkspacesLoading() && !this.registryProjects().length && !this.projectRows().length));
-  /** Ids waiting on an Explorer-tree registry mutation (rename / delete), used
-   *  to disable the affected row while the request is in flight. Registry
-   *  *management* moved to the settings view; these stay for the tree's own
-   *  inline rename + delete handlers below. */
-  readonly registryWorkspaceBusyId = signal<string | null>(null);
-  readonly registryProjectBusyId = signal<string | null>(null);
-
   /**
    * Load the registry workspaces on boot (header breadcrumb, quota, scoped
-   * project ids) and re-pull whenever the project directory opens, so a
+   * project ids) and re-pull whenever the Projects or Workspaces page opens, so a
    * mutation from another browser tab is reflected without a full reload.
    * Registry *management* lives in the consolidated settings view (AGT-2035),
    * which loads its own copy.
    */
   private readonly loadRegistryWorkspacesFx = effect(() => {
     const tab = this.activeTab();
-    if (!(tab?.kind === 'welcome' && tab.page === 'projects') && this.registryLoaded()) return;
+    if (!(tab?.kind === 'welcome' && (tab.page === 'projects' || tab.page === 'workspaces')) && this.registryLoaded()) return;
     untracked(() => this.reloadRegistryWorkspaces());
   });
 
   /** Reload the registry workspace list whenever the create-dialog or
    *  delete path bumps the counter via WorkspaceManagerService. */
   private readonly registryChangedFx = effect(() => {
-    const rev = this.workspaceManager.registryChanged();
+    const rev = this.workspaceManager.registryChanged() + this.projectLookup.reloadRequested();
     if (rev === 0) return;
     untracked(() => this.reloadRegistryWorkspaces());
   });
@@ -492,13 +452,17 @@ export class StudioShellComponent {
     this.tabState.renameProject(rename.previousName, rename.currentName);
   });
 
+  private readonly destroyRef = inject(DestroyRef);
+  private registryRequest?: Subscription;
+
   reloadRegistryWorkspaces(): void {
+    this.registryRequest?.unsubscribe();
     this.registryWorkspacesLoading.set(true);
     this.registryWorkspacesError.set(null);
-    forkJoin({
+    this.registryRequest = forkJoin({
       workspaces: this.jobService.getRegistryWorkspaces({ includeArchived: true }),
       projects: this.jobService.getRegistryProjects({ includeArchived: true }),
-    }).subscribe({
+    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: ({ workspaces: ws, projects }) => {
         this.registryWorkspaces.set(activeRegistryWorkspaces(ws ?? []));
         this.registryProjects.set((projects ?? []).filter(project => !project.archived));
@@ -510,40 +474,19 @@ export class StudioShellComponent {
       },
       error: (err: unknown) => {
         this.registryWorkspacesError.set(requestErrorMessage(err));
+        this.projectLookup.registryRead.fail();
         this.registryWorkspacesLoading.set(false);
         this.registryLoaded.set(true);
       },
     });
   }
 
-  /** Registry-only project patch used by the Explorer tree's inline handlers
-   *  (rename / short-code). Registry *management* lives in the settings view;
-   *  this stays for the tree's own edit affordances. */
-  private runProjectPatch(projId: string, patch: {
-    displayName?: string;
-    shortCode?: string;
-    color?: string | null;
-    clearColor?: boolean;
-    workspaceId?: string;
-    archived?: boolean;
-  }): void {
-    this.registryProjectBusyId.set(projId);
-    this.jobService.updateRegistryProject(projId, patch).subscribe({
-      next: () => { this.registryProjectBusyId.set(null); this.reloadRegistryWorkspaces(); },
-      error: (err: unknown) => {
-        this.registryProjectBusyId.set(null);
-        this.registryWorkspacesError.set(requestErrorMessage(err));
-      },
-    });
-  }
-
-
-  /** All jobs, grouped under their project for the Explorer panel. */
+  /** All jobs, grouped under their project. */
   readonly grouped = this.jobService.grouped;
   readonly globalSearchTasks = computed(() => flattenGrouped(this.grouped()));
 
   /**
-   * Share the Explorer's registry membership and rename-stable row identities.
+   * Group picker rows by registry membership with rename-stable row identities.
    * A project URL takes precedence over a workspace selection. Unscoped pages
    * keep the last selection so the picker can be used from any view.
    */
@@ -578,24 +521,23 @@ export class StudioShellComponent {
   readonly activeWorkspaceName = computed(() =>
     this.registryWorkspaces().find(workspace => workspace.id === this.workspaceScopeId())?.displayName ?? 'All workspaces'
   );
-  readonly workspacePickerItems = computed<readonly MenuItem[]>(() => {
-    const scope = this.workspaceScopeId();
-    return [
-      ...this.registryWorkspaces().map(workspace => ({
-        kind: 'row' as const, id: workspace.id, label: workspace.displayName, active: workspace.id === scope,
-      })),
-      { kind: 'row', id: '__all__', label: 'All workspaces', active: !scope },
-    ];
+  readonly workspacePickerItems = computed(() => buildWorkspacePickerItems(this.registryWorkspaces(), this.workspaceScopeId()));
+  /** AGT-5561: the Workspaces page, opened from the workspace name. */
+  readonly workspacesVisible = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'welcome' && tab.page === 'workspaces' && !this.productWithoutProject();
   });
+  /** The place shows the workspace while the registry has one; the compact header leaves it to the navigation. */
+  protected readonly workspacePlaceAvailable = computed(() => this.registryWorkspaces().length > 0 && !this.productWithoutProject());
 
-  /** Picker and Explorer rows include known projects with no open tasks,
+  /** Picker and welcome rows include known projects with no open tasks,
    * exclude task archive lane counts, and omit archived registry projects. */
   readonly projectRows = computed<ProjectSidebarRow[]>(() => {
     return visibleProjectRows(this.grouped(), this.knownProjectNames(),
       this.currentProjectName(), this.archivedProjectNames());
   });
 
-  /** Row name → resolved storage path for the tree's rename-stable join. */
+  /** Row name → resolved storage path for the picker's rename-stable join. */
   readonly projectStorageByName = computed<ReadonlyMap<string, string>>(() => {
     const map = new Map<string, string>();
     for (const wp of this.projectWatchPaths()) {
@@ -647,7 +589,7 @@ export class StudioShellComponent {
       const slug = this.workspaceOverlays.instructionsProject();
       return slug ? this.knownProjectNames().find(name => studioProjectSlug(name) === slug) ?? null : null;
     }
-    if (tab.kind === 'welcome' && tab.page === 'progress') return tab.projectName ?? null;
+    if (tab.kind === 'welcome' && (tab.page === 'progress' || tab.page === 'journal')) return tab.projectName ?? null;
     return null;
   });
 
@@ -704,10 +646,6 @@ export class StudioShellComponent {
     this.jobSelection.openDetailAfterPaint(job);
   }
 
-  openProjectSettings(projectName: string): void {
-    this.tabState.open({ kind: 'hub', projectName, section: 'settings' });
-  }
-
   openHub(projectName: string): void {
     // Clicking "Project" is an explicit request for the Overview rail, even
     // when the Deck tab is already open on another section (e.g. Wiki). We
@@ -716,116 +654,8 @@ export class StudioShellComponent {
     this.tabState.open({ kind: 'hub', projectName, section: 'overview' });
   }
 
-  openProjectArea(projectName: string, area: 'deploy' | 'operations'): void {
-    this.tabState.open({ kind: 'hub', projectName, section: area });
-  }
-
-  /** Open or focus a Project URL preview as a shell tab. */
-  openUrlPreview(e: { projectName: string; urlId: string }): void {
-    if (e.urlId === 'repo') {
-      this.tabState.open({ kind: 'hub', projectName: e.projectName, section: 'git' });
-      return;
-    }
-    this.tabState.open({ kind: 'url-preview', projectName: e.projectName, urlId: e.urlId });
-  }
-
-  /**
-   * Explorer "Wiki" link for a single project. Opens (or focuses) the
-   * project's Deck tab deep-linked to its Wiki rail, so the wiki is
-   * reachable as a top-level sidebar item under Deck.
-   */
-  openWiki(projectName: string): void {
-    this.tabState.open({ kind: 'hub', projectName, section: 'wiki' });
-  }
-
-  openWorkbench(event: { projectName: string; workbench: WorkbenchListItem }): void {
-    this.tabState.open({
-      kind: 'workbench',
-      projectName: event.projectName,
-      workbenchId: event.workbench.id,
-      title: event.workbench.title,
-      key: event.workbench.key ?? undefined,
-    });
-  }
-
   openWorkbenches(projectName: string | null): void {
     this.tabState.open({ kind: 'workbenches', projectName });
-  }
-
-  // ---- project drag-and-drop -----------------------------------------
-  // F46: drag a project row onto a (different, real) workspace folder to
-  // reassign the project's registry workspace membership. The drag
-  // lifecycle + drop-validity live in `ProjectDragDropService`; the shell
-  // owns the persistence because it already holds the registry-reload path.
-  // No job folder is moved on disk — the registry is the source of truth
-  // for the tree's grouping, so reloading it re-homes the row (ADR-0048).
-
-  readonly projectDrag = inject(ProjectDragDropService);
-  readonly moveErrorMessage = this.projectDrag.moveErrorMessage;
-
-  onProjectWorkspaceDrop(e: { projectId: string; targetWorkspaceId: string }): void {
-    this.projectDrag.movingProjectId.set(e.projectId);
-    this.projectDrag.moveErrorMessage.set(null);
-    this.jobService.updateRegistryProject(e.projectId, { workspaceId: e.targetWorkspaceId }).subscribe({
-      next: () => {
-        this.projectDrag.movingProjectId.set(null);
-        this.reloadRegistryWorkspaces();
-      },
-      error: (err: unknown) => {
-        this.projectDrag.movingProjectId.set(null);
-        this.projectDrag.moveErrorMessage.set(requestErrorMessage(err));
-      },
-    });
-  }
-
-  /**
-   * F46 — persist a workspace rename committed from the Explorer tree's inline
-   * editor. Registry-only mutation (ADR-0048): no project folder is moved or
-   * renamed on disk. Reload makes the new name visible in the tree header.
-   */
-  onTreeRenameWorkspace(e: { id: string; displayName: string }): void {
-    this.registryWorkspaceBusyId.set(e.id);
-    this.jobService.updateRegistryWorkspace(e.id, { displayName: e.displayName }).subscribe({
-      next: () => { this.registryWorkspaceBusyId.set(null); this.reloadRegistryWorkspaces(); },
-      error: (err: unknown) => {
-        this.registryWorkspaceBusyId.set(null);
-        this.registryWorkspacesError.set(requestErrorMessage(err));
-      },
-    });
-  }
-
-  /** F46 step 7 — registry-only project rename (ADR-0042): PROJ id + on-disk
-   *  storage untouched, so tasks/IDs/keys stay intact; reload shows it at once. */
-  onTreeRenameProject(e: { projectId: string; displayName: string }): void {
-    this.runProjectPatch(e.projectId, { displayName: e.displayName });
-  }
-
-  /**
-   * F46 — destructive project delete from the tree's right-click menu, guarded
-   * by two confirm stages (plain danger, then a type-to-confirm gate). Only
-   * after both pass do we DELETE /api/projects/{projId}; the backend removes
-   * storage folder + WatchPaths entry + registry record atomically (no orphan).
-   */
-  async onTreeDeleteProject(e: { projectId: string; displayName: string; shortCode: string | null }): Promise<void> {
-    const label = e.displayName || e.projectId;
-    if (!await this.projectLifecycleDialogs.confirmDelete(e)) return;
-
-    this.registryProjectBusyId.set(e.projectId);
-    this.jobService.deleteRegistryProject(e.projectId).subscribe({
-      next: (res) => {
-        this.registryProjectBusyId.set(null);
-        this.reloadRegistryWorkspaces();
-        // Host's WatchPaths reload purges stale board/hub tabs for the gone row.
-        this.projectDeleted.emit();
-        this.notifications.success(`Project "${res?.displayName ?? label}" deleted.`);
-      },
-      error: (err: unknown) => {
-        this.registryProjectBusyId.set(null);
-        const msg = requestErrorMessage(err);
-        this.registryWorkspacesError.set(msg);
-        this.notifications.error(`Failed to delete project "${label}": ${msg}`);
-      },
-    });
   }
 
   readonly projectPickerItems = computed<readonly MenuItem[]>(() => {
@@ -846,6 +676,7 @@ export class StudioShellComponent {
 
   // ---- Increment 3 sidebar navigation (AGT-5019) ----------------------
 
+  readonly taskReading = inject(TaskReadingService);
   readonly chatOpen = this.chatPanel.open;
   private readonly chatDockView = computed(() => {
     const key = this.tabState.activeKey();
@@ -854,7 +685,7 @@ export class StudioShellComponent {
   private readonly closeChatDockOnNavigation = effect(() => {
     this.chatDockView();
     untracked(() => {
-      if (this.chatOpen()) this.chatPanel.setOpen(false);
+      if (this.chatOpen()) this.chatPanel.closeOnNavigation();
     });
   });
   readonly chatView = viewChild<ChatViewComponent>('chatView');
@@ -869,23 +700,35 @@ export class StudioShellComponent {
       tab?.kind === 'hub' ? resolveProjectSection(tab.section).rail : null);
   });
   readonly activeNavItem = computed(() => studioNavItem(this.navLocation().item));
-  readonly areaViews = computed<readonly PaneTabDef[]>(() => this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
+  /** AGT-5459: the open topic of a project's settings; its topics are the tabs of the view bar. */
+  readonly settingsTopic = computed(() => {
+    const tab = this.activeTab();
+    const rail = tab?.kind === 'hub' ? resolveProjectSection(tab.section).rail : null;
+    return PROJECT_SETTINGS_TOPICS.find(topic => topic.key === rail)?.key ?? null;
+  });
+  readonly areaViews = computed<readonly PaneTabDef[]>(() => this.settingsTopic() ? SETTINGS_TOPIC_TABS : this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
     ? []
     : this.activeNavItem().views.map(view => ({ id: view.id, label: view.label, testid: `studio-view-tab-${view.id}`,
       badge: this.activeNavItem().id === 'decisions'
-        ? this.decisionViewCount(view.id) : undefined })));
+        ? this.decisionViewCount(view.id) : undefined,
+      badgeSlot: this.activeNavItem().id === 'decisions' && ['needs', 'log', 'changes'].includes(view.id) })));
 
   private decisionViewCount(view: string): number | undefined {
-    if (view === 'needs') return this.r3.counts().decisionsTotal;
+    if (view === 'needs') return this.decisionsKnown() ? this.r3.counts().decisionsTotal : undefined;
     if (view === 'log' || view === 'changes') return this.decisionsArea()?.tabCounts()[view];
     return undefined;
   }
 
+  /** AGT-5403: a counter is absent until its source answered. */
+  protected readonly boardKnown = computed(() => this.workspaceScope.boardRead.loadedAt() !== null);
+  private readonly decisionsKnown = computed(() => this.r3.decisionsRead.loadedAt() !== null);
   protected readonly decisionLaneSum = computed(() => {
-    const { escalatedCount, humanReviewCount } = this.r3.counts();
+    if (!this.decisionsKnown()) return null;
+    const { escalatedCount, humanReviewCount, pendingReleaseCount } = this.r3.counts();
     return sumSentence([
       { label: laneName(TaskState.Escalated), value: escalatedCount },
       { label: laneName(TaskState.HumanReview), value: humanReviewCount },
+      ...(pendingReleaseCount ? [{ label: 'Pending releases', value: pendingReleaseCount }] : []),
     ]);
   });
   readonly styleSystemVisible = computed(() => this.navLocation().item === 'style-system'
@@ -910,7 +753,7 @@ export class StudioShellComponent {
     const counts: Partial<Record<StudioNavItemId, StudioNavCount>> = {};
     if (!this.productWithoutProject()) {
       const project = this.activeProjectName();
-      counts.taskboard = { value: summarizeOpenWork(project ? this.grouped() : this.workspaceScope.grouped(), project).total, acute: false };
+      if (this.boardKnown()) counts.taskboard = { value: summarizeOpenWork(project ? this.grouped() : this.workspaceScope.grouped(), project).total, acute: false };
       const catalogues = {
         documents: this.r3.counts().activeDocsCount,
         goals: this.catalogueCounts.goals(),
@@ -922,8 +765,10 @@ export class StudioShellComponent {
       }
     }
     if (!this.headerCockpit.shellAccess.operator()) return counts;
-    const count = this.r3.counts().decisionsTotal;
-    counts.decisions = { value: count, acute: count > 0 };
+    if (this.decisionsKnown()) {
+      const count = this.r3.counts().decisionsTotal;
+      counts.decisions = { value: count, acute: count > 0 };
+    }
     const unread = this.milestoneDigest.unreadCount();
     if (unread > 0) counts.progress = { value: unread, acute: false };
     return counts;
@@ -938,6 +783,11 @@ export class StudioShellComponent {
   readonly progressVisible = computed(() => {
     const tab = this.activeTab();
     return tab?.kind === 'welcome' && tab.page === 'progress' && !this.productWithoutProject();
+  });
+  /** AGT-5599: the Journal, a page of the Work group. */
+  readonly journalVisible = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'welcome' && tab.page === 'journal' && !this.productWithoutProject();
   });
   /** AGT-5182: the Benchmark board, a page of the Work group. */
   readonly benchmarkVisible = computed(() => {
@@ -1010,17 +860,21 @@ export class StudioShellComponent {
   onNavItem(id: StudioNavItemId): void {
     this.panelState.setMobileNavOpen(false);
     if (this.chatOpen()) this.chatPanel.setOpen(false);
-    const target = studioNavItem(id).views[0]?.target;
-    if (target) this.openNavTarget(target);
+    this.openNavTarget(studioNavStartTarget(id));
   }
 
   onAreaView(viewId: string): void {
+    const tab = this.activeTab();
+    if (this.settingsTopic() && tab?.kind === 'hub') {
+      this.tabState.open({ kind: 'hub', projectName: tab.projectName, section: viewId });
+      return;
+    }
     const target = this.activeNavItem().views.find(view => view.id === viewId)?.target;
     if (target) this.openNavTarget(target);
   }
 
-  /** The Progress & Story Project filter: the header workspace's projects, and the shown project should it be elsewhere. */
-  readonly progressProjectOptions = computed(() => {
+  /** The Project filter of Progress & Story and of the Journal: the header workspace's projects, and the shown project should it be elsewhere. */
+  readonly projectFilterOptions = computed(() => {
     const names = this.workspaceScope.projects().map(project => project.displayName);
     const shown = this.activeProjectName();
     return (shown && !names.includes(shown) ? [...names, shown] : names).map(name => ({ value: name, label: name }));
@@ -1029,6 +883,11 @@ export class StudioShellComponent {
   /** Progress & Story of a project; without one, of every project in the header workspace (AGT-5116). */
   openProgress(projectName: string | null): void {
     this.tabState.open({ kind: 'welcome', page: 'progress', ...(projectName ? { projectName } : {}) });
+  }
+
+  /** The Journal of a project; without one, of the header workspace (AGT-5599). */
+  openJournal(projectName: string | null): void {
+    this.tabState.open({ kind: 'welcome', page: 'journal', ...(projectName ? { projectName } : {}) });
   }
 
   /** Project a project-bound sidebar view opens: the scoped project, else the first project. */
@@ -1056,8 +915,10 @@ export class StudioShellComponent {
       case 'magazine': this.openInstallationMagazine(); return;
       case 'board': this.openBoard(this.activeProjectName() ?? ALL_PROJECTS_BOARD_NAME); return;
       case 'projects': this.tabState.open({ kind: 'welcome', page: 'projects' }); return;
+      case 'workspaces': this.openWorkspaces(); return;
       case 'decisions': this.tabState.open({ kind: 'decision-desk', view: target.view }); return;
       case 'progress': this.openProgress(this.activeProjectName()); return;
+      case 'journal': this.openJournal(this.activeProjectName()); return;
       case 'run': this.tabState.open(target.tab); return;
       case 'chat': this.tabState.open({ kind: 'welcome', page: 'chat' }); return;
       case 'style-system': this.tabState.open({ kind: 'welcome', page: 'style-system' }); return;
@@ -1090,10 +951,13 @@ export class StudioShellComponent {
     }
   }
 
+  /** AGT-5388: like Taskboard and Wiki, Documents scopes to the open project. */
   private openDocumentBoard(): void {
-    const target = withRouteSegment(window.location.hash, '/workbenches?board=1');
+    const project = this.activeProjectName();
+    const route = project ? `/projects/${studioProjectSlug(project)}/workbenches?board=1` : '/workbenches?board=1';
+    const target = withRouteSegment(window.location.hash, route);
     if (window.location.hash !== target) window.location.hash = target;
-    else this.openWorkbenches(null);
+    else this.openWorkbenches(project);
   }
 
   /** AGT-5022: the Instructions page for the picked project, or for the whole workspace with All projects. */
@@ -1111,30 +975,8 @@ export class StudioShellComponent {
     this.themeService.toggle();
   }
 
-  /**
-   * Hook for the "+ Workspace" titlebar button and the "+" icon next to
-   * the Workspace group head in the Explorer. Opens the in-app
-   * create-workspace dialog (POST /api/workspaces under the hood).
-   */
-  onAddWorkspace(): void {
-    this.workspaceManager.openCreate();
-  }
-
-  onAddProjectToWorkspace(workspaceId: string): void {
-    this.workspaceManager.openProjectOnboard(workspaceId);
-  }
-
-  /** Forces a fresh /api/tasks/grouped pull so the Explorer re-counts. */
-  onRefreshWorkspace(): void {
-    this.jobService.refresh();
-  }
-
-  /** Collapse every workspace, project, Dossier, and Dossier-status branch. */
-  onCollapseAllProjects(): void {
-    this._expandedProjects.set(new Set<string>());
-    this.writeExpandedProjects(new Set<string>());
-    this.explorerWorkbenchState.collapseAll(this.projectRows().map(project => project.name));
-    this.collapseAllVersion.update(version => version + 1);
+  setThemePreference(preference: ThemePreference): void {
+    this.themeService.set(preference);
   }
 
   /** Project's registry shortCode (e.g. "ASS") when known, else the full
@@ -1156,6 +998,8 @@ export class StudioShellComponent {
 
   private projectAreaLabel(section: string | undefined): string | null {
     const rail = resolveProjectSection(section).rail;
+    if (rail.startsWith('settings/')) return 'Settings';
+    if (rail === 'code-quality') return 'Code quality';
     if (rail === 'deploy') return 'Deploy';
     if (rail === 'operations') return 'Operations';
     if (rail === 'studio-releases' || rail === 'releases') return 'Releases';
@@ -1204,9 +1048,9 @@ export class StudioShellComponent {
       case 'goal': return `Goal · ${tab.goalKey}`;
       case 'deployment-dashboard': return 'Deployment dashboard';
       case 'structure': return 'Structure';
-      case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'chats' ? 'Chat sessions'
+      case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'workspaces' ? 'Workspaces' : tab.page === 'chats' ? 'Chat sessions'
         : tab.page === 'chat' ? 'Chat' : tab.page === 'style-system' ? 'Style system'
-        : tab.page === 'progress' ? 'Progress & Story' : tab.page === 'benchmark' ? 'Benchmark' : tab.page === 'insights' ? 'Insights' : tab.page === 'wiki' ? 'Wiki'
+        : tab.page === 'progress' ? 'Progress & Story' : tab.page === 'journal' ? 'Journal' : tab.page === 'benchmark' ? 'Benchmark' : tab.page === 'insights' ? 'Insights' : tab.page === 'wiki' ? 'Wiki'
         : tab.page === 'development' ? 'Development' : tab.page === 'delivery' ? 'Delivery'
         : tab.page === 'operations' ? 'Operations' : 'Overview';
       default:

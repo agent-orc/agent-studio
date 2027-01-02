@@ -180,6 +180,7 @@ public class ClientIdentityTests : IDisposable
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task PublishedIdentityRead_ReturnsCommittedValueWhileDiskWriteHoldsStoreLock()
     {
         var config = BuildConfig();
@@ -208,9 +209,10 @@ public class ClientIdentityTests : IDisposable
             Assert.True(entered.Wait(TimeSpan.FromSeconds(10)), "Identity write did not enter persistence.");
             var timer = System.Diagnostics.Stopwatch.StartNew();
             var published = store.FindPublished(runner.Id);
+            store.RecordSeenDeferred(runner.Id);
             timer.Stop();
             Assert.Equal(runner, published);
-            Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), "Published lookup waited for identity persistence.");
+            Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), "A board read's identity steps waited for identity persistence.");
         }
         finally
         {
@@ -547,6 +549,27 @@ public class ClientIdentityTests : IDisposable
         var loadOnly = store.SetRunnerCapacity(undeclared.Id, null, 90, null);
         Assert.Equal(5, loadOnly?.RunnerDesiredMaxParallelism);
         Assert.Equal(90, loadOnly?.RunnerTargetLoadPercent);
+    }
+
+    [Theory]
+    [InlineData("runner_")]
+    [InlineData("engine_")]
+    public void Retired_enrolled_host_reloads_and_can_return_with_the_same_name(string prefix)
+    {
+        var config = BuildConfig();
+        var store = BuildStore(config);
+        var id = prefix + Guid.NewGuid().ToString("N");
+        var host = store.EnsureEnrolledRunner(id, "Remote host");
+        store.RequestDrain(id, retireAfterDrain: true);
+
+        var restarted = BuildStore(config);
+        Assert.Equal(ClientIdentityKind.Retired, restarted.Find(id)?.Kind);
+        Assert.False(restarted.IsRegistered(id));
+        Assert.Empty(restarted.ListDiagnostics());
+        Assert.NotNull(restarted.Revive(id));
+        var returned = restarted.EnsureEnrolledRunner(id, host.DisplayName);
+        Assert.Equal(host.RegisteredAt, returned.RegisteredAt);
+        Assert.Equal(id, BuildStore(config).Find(id)?.Id);
     }
 
     [Fact]

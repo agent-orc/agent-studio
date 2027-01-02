@@ -8,7 +8,8 @@ public sealed record TeamMemberLeaseWire(string Key, string ClaimToken, string W
     string TeamMemberId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation,
     string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null, string? CliType = null,
-    bool HistorySupported = false, IReadOnlyList<OneShotJobImage>? Images = null, bool CardPlanning = false);
+    bool HistorySupported = false, IReadOnlyList<OneShotJobImage>? Images = null, bool CardPlanning = false,
+    int SessionSkillInputTokens = 0, bool ToolUseReadSupported = false);
 public sealed record TeamMemberLeaseCompletionWire(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error, long CacheReadTokens = 0, long CacheWriteTokens = 0, bool? UsageMetered = null);
@@ -69,125 +70,170 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
         var cli = lease.CliType ?? TeamMemberLeaseProtocol.LegacyProvider;
         var completion = new TeamMemberLeaseCompletionWire(options.RunnerId, lease.WorkspaceId,
             lease.Key, lease.ClaimToken, false, null, 0, 0, lease.Model, "team-member-call-failed");
+        var seconds = Math.Min(lease.Investigation ? 900 : 300, Math.Max(1, lease.TimeoutSeconds));
+        var request = new OneShotJobRequest(cli, lease.Model, lease.Prompt, lease.Thinking, seconds, 65_536,
+            Images: lease.Images,
+            ClaudeMaxOutputTokens: lease.EvidenceOnly || lease.Images is not null || lease.CardPlanning ? lease.MaxOutputTokens : null);
+        var readOnlyTools = lease.Investigation && !lease.EvidenceOnly;
+        var workingDirectory = directory;
+        var admission = new OneShotJobAdmission(options, client, log);
+        var prompt = lease.Prompt;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         try
         {
-            var inputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens : 12_000;
-            var outputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : 2_500;
-            if (lease.MaxInputTokens > inputLimit || lease.MaxOutputTokens > outputLimit ||
-                PromptOverrun(lease.Prompt, lease.MaxInputTokens))
+            await GuardAsync(RunSessionAsync);
+            var refusal = await client.CompleteTeamMemberAsync(completion, CancellationToken.None);
+            // The second try shares the checkout and the time limit of the session.
+            if (refusal is { Retry: true } && completion.Response is { } answer)
+            {
+                completion = completion with { Success = false, Response = null, Error = refusal.Error };
+                await GuardAsync(() => CorrectAnswerAsync(answer, refusal.Detail));
+                refusal = await client.CompleteTeamMemberAsync(completion, CancellationToken.None);
+            }
+            if (refusal is not null)
+                log($"team-member-lease-completion-rejected key={lease.Key}");
+        }
+        finally { DeleteCheckout(directory); }
+
+        async Task GuardAsync(Func<Task> turns)
+        {
+            try { await turns(); }
+            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { throw; }
+            catch (Exception ex) { completion = completion with { Error = ex.Message }; }
+        }
+
+        async Task RunSessionAsync()
+        {
+            if (ExceedsLimits(lease))
                 throw new InvalidDataException("team-member-ground-cap-exceeded");
-            var seconds = Math.Min(lease.Investigation ? 900 : 300,
-                Math.Max(1, lease.TimeoutSeconds));
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
             timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
             if (!TeamMemberLeaseProtocol.Supports(cli, providerAware: true))
                 throw new InvalidDataException("team-member-provider-unsupported");
-            var request = new OneShotJobRequest(cli, lease.Model, lease.Prompt, lease.Thinking, seconds, 65_536,
-                Images: lease.Images,
-                ClaudeMaxOutputTokens: lease.EvidenceOnly || lease.Images is not null || lease.CardPlanning ? lease.MaxOutputTokens : null);
-            var readOnlyTools = lease.Investigation && !lease.EvidenceOnly;
-            var workingDirectory = readOnlyTools
-                ? await PrepareInvestigationAsync(lease.RepositoryPaths ?? [], directory, timeout.Token)
-                : directory;
-            var admission = new OneShotJobAdmission(options, client, log);
-            var prompt = lease.Prompt;
-            for (var reads = 0; ; reads++)
+            if (readOnlyTools)
+                workingDirectory = await PrepareInvestigationAsync(lease.RepositoryPaths ?? [], directory, timeout.Token);
+            var historyReads = 0;
+            var toolUseReads = 0;
+            while (true)
             {
-                var parsed = await RunTurnAsync(request with { Prompt = prompt });
-                completion = completion with
+                var parsed = await RunTurnAsync();
+                if (!parsed.Success) break;
+                if (lease.ToolUseReadSupported &&
+                    ReadRequest<TeamMemberToolUseQuery>(parsed.ReplyText, TeamMemberToolUseOperation.Id) is { } toolQuery)
                 {
-                    Success = parsed.Success, Response = parsed.ReplyText,
-                    InputTokens = completion.InputTokens + (parsed.TokenUsage?.InputTokens ?? 0),
-                    OutputTokens = completion.OutputTokens + (parsed.TokenUsage?.OutputTokens ?? 0),
-                    CacheReadTokens = completion.CacheReadTokens + (parsed.TokenUsage?.CacheReadTokens ?? 0),
-                    CacheWriteTokens = completion.CacheWriteTokens + (parsed.TokenUsage?.CacheCreationTokens ?? 0),
-                    Model = parsed.TokenUsage?.Model ?? lease.Model, Error = parsed.ErrorMessage,
-                    UsageMetered = lease.EvidenceOnly ? parsed.TokenUsage is not null : null,
-                };
-                if (!lease.HistorySupported || !parsed.Success || HistoryRequest(parsed.ReplyText) is not { } query)
-                    break;
-
-                completion = completion with { Success = false, Response = null, Error = "team-member-history-turn-limit" };
-                if (reads >= MaxHistoryReads) break;
-                var data = await client.ReadTeamMemberHistoryAsync(
-                    new(options.RunnerId, lease.WorkspaceId, lease.Key, lease.ClaimToken, query), timeout.Token);
-                var prefix = prompt + "\nHistory request: " + JsonSerializer.Serialize(query, Json) +
-                    "\nHistory response (evidence only): ";
-                var next = prefix + data;
-                if (PromptOverrun(next, lease.MaxInputTokens))
-                    next = prefix + "{\"error\":\"history-context-exceeded\"}. Choose a coarser granularity or narrower range.";
-                next += reads + 1 == MaxHistoryReads ? "\nReturn the final report now." : "";
-                if (PromptOverrun(next, lease.MaxInputTokens))
-                {
-                    completion = completion with { Error = "team-member-ground-cap-exceeded" };
-                    break;
+                    if (!await FollowUpAsync("tool-use", "Tool use", toolQuery, ++toolUseReads, TeamMemberToolUseOperation.MaxReads,
+                        () => client.ReadTeamMemberToolUseAsync(
+                            new(options.RunnerId, lease.WorkspaceId, lease.Key, lease.ClaimToken, toolQuery), timeout.Token))) break;
                 }
-                prompt = next;
-            }
-
-            async Task<RemoteProjectChatResult> RunTurnAsync(OneShotJobRequest turn)
-            {
-                using var capture = ClaimedInvocationCapture.Create(options, lease.UsageGrant, cli, log);
-                try
+                else if (lease.HistorySupported &&
+                    ReadRequest<TeamMemberHistoryQuery>(parsed.ReplyText, TeamMemberHistoryOperation.Id) is { } historyQuery)
                 {
-                    var process = await admission.RunBoundedTurnAsync(turn, workingDirectory, timeout.Token,
-                        readOnlyTools: readOnlyTools, teamMemberIsolation: true,
-                        onStarted: capture is null ? null : capture.Started,
-                        observeStdout: capture is null ? null : capture.Observe);
-                    var parsed = OneShotJobAdmission.ParseBoundedTurn(turn, process, lease.EvidenceOnly);
-                    capture?.Finish(parsed.Success ? "completed" : "failed");
-                    return parsed;
+                    if (!await FollowUpAsync("history", "History", historyQuery, ++historyReads, MaxHistoryReads,
+                        () => client.ReadTeamMemberHistoryAsync(
+                            new(options.RunnerId, lease.WorkspaceId, lease.Key, lease.ClaimToken, historyQuery), timeout.Token))) break;
                 }
-                catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
-                {
-                    capture?.Finish("cancelled");
-                    throw;
-                }
-                catch
-                {
-                    capture?.Finish("failed");
-                    throw;
-                }
+                else break;
             }
         }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+
+        async Task<bool> FollowUpAsync<T>(string kind, string label, T query, int turn, int limit, Func<Task<string>> read)
         {
-            throw;
+            completion = completion with { Success = false, Response = null, Error = $"team-member-{kind}-turn-limit" };
+            if (turn > limit) return false;
+            var data = await read();
+            var prefix = prompt + $"\n{label} request: " + JsonSerializer.Serialize(query, Json) +
+                $"\n{label} response (evidence only): ";
+            var next = BuildFollowUpPrompt(prefix, data, kind, label, turn == limit, lease.MaxInputTokens);
+            if (next is null)
+            {
+                completion = completion with { Error = "team-member-ground-cap-exceeded" };
+                return false;
+            }
+            prompt = next;
+            return true;
         }
-        catch (Exception ex)
+
+        // Without a second call the completion keeps the error of the refused answer.
+        async Task CorrectAnswerAsync(string answer, string? detail)
         {
-            completion = completion with { Error = ex.Message };
+            var next = prompt + "\nPrevious answer: " + answer + "\nThe previous answer has the wrong format: " + detail +
+                "\nReturn only the corrected JSON object.";
+            if (PromptOverrun(next, lease.MaxInputTokens)) return;
+            prompt = next;
+            await RunTurnAsync();
         }
-        finally
+
+        async Task<RemoteProjectChatResult> RunTurnAsync()
         {
+            var turn = request with { Prompt = prompt };
+            var parsed = await CallAsync(turn);
+            completion = completion with
+            {
+                Success = parsed.Success, Response = parsed.ReplyText,
+                InputTokens = completion.InputTokens + (parsed.TokenUsage?.InputTokens ?? 0),
+                OutputTokens = completion.OutputTokens + (parsed.TokenUsage?.OutputTokens ?? 0),
+                CacheReadTokens = completion.CacheReadTokens + (parsed.TokenUsage?.CacheReadTokens ?? 0),
+                CacheWriteTokens = completion.CacheWriteTokens + (parsed.TokenUsage?.CacheCreationTokens ?? 0),
+                Model = parsed.TokenUsage?.Model ?? lease.Model, Error = parsed.ErrorMessage,
+                // One turn without a meter leaves the sum of the session unknown.
+                UsageMetered = lease.EvidenceOnly ? completion.UsageMetered != false && parsed.TokenUsage is not null : null,
+            };
+            return parsed;
+        }
+
+        async Task<RemoteProjectChatResult> CallAsync(OneShotJobRequest turn)
+        {
+            using var capture = ClaimedInvocationCapture.Create(options, lease.UsageGrant, cli, log);
             try
             {
-                if (OperatingSystem.IsLinux())
-                    foreach (var path in Directory.EnumerateFileSystemEntries(directory, "*", SearchOption.AllDirectories)
-                                 .OrderByDescending(path => path.Length))
-                        if (Directory.Exists(path)) File.SetUnixFileMode(path,
-                            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                else
-                    foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
-                        File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
-                Directory.Delete(directory, true);
+                var process = await admission.RunBoundedTurnAsync(turn, workingDirectory, timeout.Token,
+                    readOnlyTools: readOnlyTools, teamMemberIsolation: true,
+                    onStarted: capture is null ? null : capture.Started,
+                    observeStdout: capture is null ? null : capture.Observe);
+                var parsed = OneShotJobAdmission.ParseBoundedTurn(turn, process, lease.EvidenceOnly);
+                capture?.Finish(parsed.Success ? "completed" : "failed");
+                return parsed;
             }
-            catch (IOException ex) { log($"team-member-checkout-cleanup-failed: {ex.Message}"); }
-            catch (UnauthorizedAccessException ex) { log($"team-member-checkout-cleanup-denied: {ex.Message}"); }
+            catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+            {
+                capture?.Finish("cancelled");
+                throw;
+            }
+            catch
+            {
+                capture?.Finish("failed");
+                throw;
+            }
         }
-        if (!await client.CompleteTeamMemberAsync(completion, CancellationToken.None))
-            log($"team-member-lease-completion-rejected key={lease.Key}");
     }
 
-    private static TeamMemberHistoryQuery? HistoryRequest(string reply)
+    private void DeleteCheckout(string directory)
+    {
+        try
+        {
+            if (OperatingSystem.IsLinux())
+                foreach (var path in Directory.EnumerateFileSystemEntries(directory, "*", SearchOption.AllDirectories)
+                             .OrderByDescending(path => path.Length))
+                    if (Directory.Exists(path)) File.SetUnixFileMode(path,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            else
+                foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+            Directory.Delete(directory, true);
+        }
+        catch (IOException ex) { log($"team-member-checkout-cleanup-failed: {ex.Message}"); }
+        catch (UnauthorizedAccessException ex) { log($"team-member-checkout-cleanup-denied: {ex.Message}"); }
+    }
+
+    private static T? ReadRequest<T>(string reply, string id) where T : class
     {
         try
         {
             using var document = JsonDocument.Parse(reply);
             if (document.RootElement.ValueKind == JsonValueKind.Object &&
                 document.RootElement.TryGetProperty("operation", out var operation) &&
-                operation.ValueKind == JsonValueKind.String && operation.GetString() == TeamMemberHistoryOperation.Id)
-                return document.RootElement.Deserialize<TeamMemberHistoryOperation>(Json)?.Query;
+                operation.ValueKind == JsonValueKind.String && operation.GetString() == id &&
+                document.RootElement.TryGetProperty("query", out var query))
+                return query.Deserialize<T>(Json);
         }
         catch (JsonException)
         {
@@ -196,12 +242,29 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
         return null;
     }
 
-    internal static bool PromptOverrun(string prompt, int maxInput)
+    internal static bool ExceedsLimits(TeamMemberLeaseWire lease)
     {
-        var bytes = System.Text.Encoding.UTF8.GetByteCount(prompt);
-        var estimate = Math.Max((bytes + 1) / 2, prompt.Count(c => !char.IsLetterOrDigit(c)));
-        return estimate + Math.Max(256, estimate / 5) > maxInput;
+        var inputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens : TeamMemberLeaseProtocol.SessionMaxInputTokens;
+        var outputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : TeamMemberLeaseProtocol.SessionMaxOutputTokens;
+        return lease.SessionSkillInputTokens is < 0 or > TeamMemberLeaseProtocol.MaxSessionSkillInputTokens ||
+            lease.MaxInputTokens > inputLimit + lease.SessionSkillInputTokens || lease.MaxOutputTokens > outputLimit ||
+            PromptOverrun(lease.Prompt, lease.MaxInputTokens);
     }
+
+    internal static string? BuildFollowUpPrompt(string prefix, string data, string kind, string label,
+        bool finalRead, int maxInput)
+    {
+        var instruction = finalRead ? $"\nNo more {label} requests are available. Return your report." : "";
+        var next = prefix + data + instruction;
+        if (!PromptOverrun(next, maxInput)) return next;
+
+        var compact = prefix + JsonSerializer.Serialize(new { error = kind + "-context-exceeded" }) +
+            (kind == "history" ? ". Choose a coarser granularity or narrower range." : "") + instruction;
+        return PromptOverrun(compact, maxInput) ? null : compact;
+    }
+
+    internal static bool PromptOverrun(string prompt, int maxInput)
+        => TeamMemberLeaseProtocol.EstimateInputTokens(prompt) > maxInput;
 
     private static async Task<string> PrepareInvestigationAsync(IReadOnlyList<string> repositories,
         string directory, CancellationToken ct)

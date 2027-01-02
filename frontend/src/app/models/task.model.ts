@@ -315,6 +315,8 @@ export interface DecisionContent {
   dependants?: string[];
   status: DecisionStatus;
   chosenOptionId?: string | null;
+  /** AGT-5592: the rationale is the answer in the decider's own words; no option was chosen. */
+  ownAnswer?: boolean;
   rationale?: string | null;
   decidedBy?: string | null;
   decidedAt?: string | null;
@@ -516,7 +518,8 @@ export interface PickupHoldStatus {
   classification?: 'satisfiable-soon' | 'stalled' | 'unsatisfiable' | string;
   /**
    * `dependency-gate` | `dispatch-rejection` |
-   * `crash-backoff` | `pickup-policy` | `host-capability-missing`.
+   * `crash-backoff` | `pickup-policy` | `host-capability-missing` | `sign-in-wait` |
+   * `runner-project-binding`.
    */
   mechanism: string;
   /** The specific reason, in one operator-facing sentence. */
@@ -671,6 +674,13 @@ export interface ExclusiveMark {
   at: string;
 }
 
+/** AGT-5565: who marked a card as a quick change, when and for which target. Mirrors backend `QuickMark`. */
+interface QuickMark {
+  target: 'beta' | 'master';
+  at: string;
+  by: string;
+}
+
 export interface TaskInfo {
   attentionHolder?: string | null;
   qualityStudioVerdict?: 'pass' | 'concerns' | 'block' | string | null;
@@ -708,6 +718,8 @@ export interface TaskInfo {
   displayKey?: string | null;
   title: string;
   summary?: string | null;
+  shortVersion?: string | null;
+  shortVersionGenerated?: boolean;
   state: string;
   remoteClaimFailure?: {
     attempts: number;
@@ -795,6 +807,14 @@ export interface TaskInfo {
    * other kind. Mirrors backend `TaskInfo.Decision`.
    */
   decision?: DecisionContent | null;
+  designDecisions?: readonly {
+    id: string;
+    kind: string;
+    question: string;
+    choice: string | null;
+    blocksAcceptance: boolean;
+    message: string;
+  }[] | null;
   /** Explicit declaration that this card expects no delivery branch. */
   noBranchExpected?: boolean;
   requiresIntegration?: boolean | null;
@@ -841,7 +861,7 @@ export interface TaskInfo {
    * count - the commit total derives strictly from `commits[]` (SSOT).
    */
   codeActivityDetected?: boolean;
-  /** Saved user intent waiting for the auto-pickup loop. Surfaces in the UI as a ⏳ badge. */
+  /** Saved user intent waiting for the auto-pickup loop. Surfaces in the UI as an hourglass badge. */
   pendingIntent?: PendingIntent | null;
   /** Durable question that caused a NeedsInput completion or queued steer. */
   needsInput?: NeedsInputStatus | null;
@@ -859,6 +879,8 @@ export interface TaskInfo {
    * card of its project runs. Null when not marked.
    */
   exclusive?: ExclusiveMark | null;
+  /** AGT-5565: the mark of a quick change. Null when the card is not marked. */
+  quick?: QuickMark | null;
   /**
    * Auto-mode "stuck loop" snapshot - populated only while the orchestrator is
    * actively answering NEEDS_INPUT for this job. Mirrors backend
@@ -968,6 +990,8 @@ export interface TaskInfo {
   pickupHold?: PickupHoldStatus | null;
   /** Short reason computed by the server from recorded claim facts. */
   waitingReason?: string | null;
+  /** AGT-5405: the reason line for a person who does not know the code; absent when the stored text is already plain. */
+  plainReason?: string | null;
   dispatchPlanPosition?: number | null;
   /** Active cards that reach this human-review card through dependsOn edges. */
   transitiveWaiters?: TransitiveWaitersStatus | null;
@@ -1180,6 +1204,23 @@ export interface TaskOutcomeIssue {
 }
 
 /**
+ * AGT-5478: a host gets no new coding work because the environment preparation
+ * of several cards failed there. Mirrors the backend `HostCodingPause` record.
+ */
+export interface HostCodingPause {
+  host: string;
+  /** `awaits-card`: the time is over and the next claim gets one card; `tests-card`: that card is preparing. */
+  state: 'paused' | 'awaits-card' | 'tests-card';
+  /** Why the host is paused, in one sentence. */
+  reason: string;
+  startedAt: string;
+  endsAt: string;
+  durationMinutes: number;
+  cards: readonly { taskKey: string; failedAt: string; reason: string }[];
+  testCard?: string | null;
+}
+
+/**
  * One entry returned by GET /api/clients. Keep in sync with the backend
  * `ClientSummary` record.
  */
@@ -1201,6 +1242,8 @@ export interface ClientSummary {
   runnerGitCheckedAt?: string | null;
   runnerProjectPreflights?: RunnerProjectPreflight[];
   drainRequestedAt?: string | null;
+  /** AGT-5478: the pause after failed environment preparations of several cards. */
+  codingPause?: HostCodingPause | null;
   retireRequestedAt?: string | null;
   runnerDaemonState?: 'running' | 'read-only' | 'stopped' | null;
   runnerLastClaimAt?: string | null;
@@ -1886,6 +1929,7 @@ export interface CreateTaskRequest {
   id?: string;
   title: string;
   summary?: string;
+  shortVersion?: string;
   order?: number;
   agent: string;
   watchPath: string;
@@ -2209,6 +2253,10 @@ export interface RegistryProjectSummary {
   storageLocation: string;
   repositoryPath: string | null;
   rootPath: string | null;
+  /** Folder inside the repository where the CLI starts; null for the repository itself. */
+  repositorySubfolder?: string | null;
+  /** Local cards retaining their starting configuration after a settings update. */
+  configurationAppliesAfterJobIds?: string[];
   /** Well-known repository URL (`urls[id=repo]`) projected for project basics editing. */
   repositoryUrl: string | null;
   /** Optional read-only git ref supplying the complete project Wiki. */
@@ -2240,7 +2288,11 @@ export interface CreateRegistryProjectRequest {
    */
   rootPath?: string;
   repositoryPath?: string;
+  /** Folder inside the repository, instead of an absolute {@link rootPath}. */
+  repositorySubfolder?: string;
   repositoryUrl?: string;
+  /** Empty follows the default branch of the repository. */
+  integrationBranch?: string;
   executionRunner?: string;
 }
 
@@ -2350,13 +2402,14 @@ export interface TaskLiveQueue {
    * AGT-3094: `reviewing` while a review executor holds the ReviewAttempt lease,
    * `retry-scheduled` while a lost review waits for its automatic retry (AGT-3690),
    * `stalled` when nothing will review the delivery without an operator,
-   * `integration` after review passes, else `queued`.
+   * `integration` after review passes, `capacity-wait` while a claimed run has
+   * no provider sign-in yet (AGT-5481), else `queued`.
    * Absent on payloads from older servers; read it as `queued`.
    */
   state?: TaskLiveQueueState;
   /** Executor holding the review lease; set only while `reviewing`. */
   executorId?: string | null;
-  /** UTC instant the review lease was acquired; set only while `reviewing`. */
+  /** UTC instant the review lease was acquired (`reviewing`) or the sign-in wait began (`capacity-wait`). */
   since?: string | null;
   /** Terminal review outcome token behind a `stalled` or retrying review. */
   outcome?: string | null;
@@ -2388,7 +2441,7 @@ export interface TaskLiveReviewUnclaimable {
  * AGT-3690: `retry-scheduled` is a review attempt that was lost (see `lost`)
  * while its automatic retry is due (see `retry`).
  */
-export type TaskLiveQueueState = 'queued' | 'reviewing' | 'stalled' | 'integration' | 'retry-scheduled';
+export type TaskLiveQueueState = 'queued' | 'reviewing' | 'stalled' | 'integration' | 'retry-scheduled' | 'capacity-wait';
 
 /** AGT-3690: the cause of a lost review attempt, as the card names it. */
 export interface TaskLiveReviewLoss {
@@ -2438,6 +2491,17 @@ export interface CliOutputLine {
    * the marker.
    */
   internalDetail?: string;
+}
+
+/**
+ * The CLI output after a position. With `startOver` the lines are the whole
+ * output and replace the lines the page has. `position` goes into the next
+ * request; it is null when the server knows no positions.
+ */
+export interface CliOutputDelta {
+  startOver: boolean;
+  position: string | null;
+  lines: CliOutputLine[];
 }
 
 export interface ProjectRunnerStatus {
@@ -2621,6 +2685,8 @@ export interface PostMergeCoverage {
   developTipSha: string | null;
   lastReportedTipSha: string | null;
   lastReportedAtUtc: string | null;
+  lastNightlyResultAtUtc?: string | null;
+  nightlyOverdue?: boolean;
   message: string;
   missing: boolean;
 }
@@ -2777,6 +2843,12 @@ export interface ReviewAttempt {
   buildTestsReason: string | null;
   /** Empty for a local attempt; the local grade step carries no per-aspect breakdown. */
   aspects: ReviewAspectVerdict[];
+  findingRechecks?: {
+    id: string;
+    disposition: 'addressed' | 'still-present' | 'withdrawn' | 'not-rechecked';
+    subject?: string | null;
+    reason?: string | null;
+  }[] | null;
   subjectSha: string | null;
   reportRef: string;
   /**
@@ -2932,6 +3004,14 @@ export interface ReviewProjectionView {
   blockingAspects: ReviewProjectionBlockingAspect[];
   delivery: ReviewDeliveryState;
   decisionRequired: ReviewDecisionRequired;
+  /** Whether a Human Review card can be accepted without the Owner; absent on the projection of a board card. */
+  acceptanceHint?: ReviewAcceptanceHint | null;
+}
+
+/** The server's answer of the one acceptance rule for operators. It admits nothing by itself. */
+interface ReviewAcceptanceHint {
+  acceptable: boolean;
+  reasons: { code: string; detail: string; facts: { source: string; detail: string; finding?: string | null }[] }[];
 }
 
 export interface CrashRecoveryPending {

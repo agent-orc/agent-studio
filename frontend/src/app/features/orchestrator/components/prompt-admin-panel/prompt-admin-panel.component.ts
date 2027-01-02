@@ -40,6 +40,7 @@ import {
   PromptProjectOverride,
   PromptReviewRunResponse,
 } from '../../../../services/prompt-admin.service';
+import { pipelineTypeLabel } from '../prompt-pipeline-type-label';
 
 /**
  * The Instructions view (AGT-4787): the catalogue of everything agents read
@@ -340,10 +341,17 @@ export class PromptAdminPanelComponent implements OnInit {
   detailOverrideLabel(detail: PromptDetail): string {
     const origins: string[] = [];
     if (detail.hasOverride) origins.push('global');
-    for (const project of this.detailProjectOverrides(detail).map(origin => origin.projectName)) {
-      if (!origins.includes(project)) origins.push(project);
+    for (const origin of this.detailProjectOverrides(detail)) {
+      const label = this.projectOriginLabel(origin);
+      if (!origins.includes(label)) origins.push(label);
     }
     return `overridden - ${origins.join(', ')}`;
+  }
+
+  /** Project name plus its pipeline type(s), e.g. "Alpha (Bug)". */
+  projectOriginLabel(origin: PromptProjectOverride): string {
+    const types = pipelineTypeLabel(origin.pipelineTypes);
+    return types ? `${origin.projectName} (${types})` : origin.projectName;
   }
 
   staleProjectOverrides(detail: PromptDetail): PromptProjectOverride[] {

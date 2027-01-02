@@ -61,6 +61,8 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
     [InlineData("green", "none", GateFailureClasses.Product)]
     [InlineData("unavailable", "none", GateFailureClasses.Undecidable)]
     [InlineData("other-command", "none", GateFailureClasses.Undecidable)]
+    [InlineData("different-error", "none", GateFailureClasses.Undecidable)]
+    [InlineData("different-error", "changed-file", GateFailureClasses.Product)]
     [InlineData("red", "both", GateFailureClasses.Environment)]
     [InlineData("green", "both", GateFailureClasses.Environment)]
     [InlineData("green", "clean-only", GateFailureClasses.Environment)]
@@ -116,10 +118,11 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
             "test-assertion-tail" => "echo '  Failed Product.Tests.ReportsCrash [12 ms]'\n" +
                 "i=0; while [ \"$i\" -lt 310 ]; do echo 'assertion detail'; i=$((i + 1)); done\n" +
                 "echo 'Expected: System.ExecutionEngineException'\nexit 1\n",
+            "changed-file" => "echo 'changed.cs(1,1): error CS1503: wrong argument' >&2\nexit 1\n",
             _ => codeFailure,
         };
         Write(".agent-studio/base-check", verify + "exit 0\n");
-        Write(".agent-studio/verify-build", verify + (baselineState == "green" ? "exit 0\n" : failed));
+        Write(".agent-studio/verify-build", verify + (baselineState == "green" ? "exit 0\n" : baselineState == "different-error" ? "echo 'different baseline failure' >&2\nexit 1\n" : failed));
         Git("init");
         Git("config", "user.email", "gate-diagnosis@example.invalid");
         Git("config", "user.name", "Gate Diagnosis Test");
@@ -144,13 +147,13 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
             JobId = "AGT-gate-diagnosis",
             DiffBaseSha = baselineState == "unavailable" ? null : baseline,
         };
-        var result = await runner.RunAsync(request, null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
+        var result = await runner.RunAsync(request, crashMode == "changed-file" ? ["changed.cs"] : null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
 
         Assert.Equal(BuildTestGateVerdict.Fail, result.Verdict);
         Assert.Equal(expectedClass, result.Diagnosis?.Classification);
         Assert.Equal(expectedClass == GateFailureClasses.Product, result.Diagnosis!.ChargesCard);
         Assert.Equal(crash ? BuildTestGateFailureKind.Environment : BuildTestGateFailureKind.Code, result.FailureKind);
-        Assert.Contains("baseline=" + (baselineState == "other-command" ? "unavailable" : baselineState), result.Diagnosis.Evidence[1]);
+        Assert.Contains("baseline=" + (baselineState is "other-command" or "different-error" ? "unavailable" : baselineState), result.Diagnosis.Evidence[1]);
         Assert.Contains("clean-repeat=red", result.Diagnosis.Evidence[2]);
         Assert.Contains(result.Diagnosis.Evidence,
             evidence => evidence.Contains("restored-dependency-cache=false", StringComparison.Ordinal));
@@ -197,10 +200,58 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
         }
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Supplied_history_makes_a_passing_repeat_intermittent()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Write(".agent-studio/project.yml", """
+            schemaVersion: 1
+            stack: [shell]
+            commands:
+              prepare: .agent-studio/prepare
+              build:
+                - sh verify
+              test: []
+              lint: []
+            """);
+        Write(".agent-studio/prepare", "#!/bin/sh\ntrue\n");
+        Write("verify", "#!/bin/sh\ntrue\n");
+        SeedBaseline();
+        // Red on the first run of the delivery only.
+        Write("verify", $"#!/bin/sh\n[ -f '{VerifyLog}' ] && exit 0\ntouch '{VerifyLog}'\necho 'timing failure' >&2\nexit 1\n");
+        Git("add", ".");
+        Git("commit", "-m", "candidate");
+        var reporter = new FingerprintReporter();
+        var runner = new BuildTestGateRunner(NullLogger<BuildTestGateRunner>.Instance,
+            BuildTestMachineGateMode.BypassForHermeticTest, CacheRoot, reporter);
+        var request = new BuildTestGateRequest(Repository, Git("rev-parse", "HEAD").Trim(), "test-executor")
+        {
+            JobId = "card-one", DiffBaseSha = Git("rev-parse", "integration-baseline").Trim(), DisableVerdictCache = true,
+            FailureHistory = [],
+        };
+
+        var first = await runner.RunAsync(request, null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
+        File.Delete(VerifyLog);
+        var second = await runner.RunAsync(request with
+        {
+            FailureHistory = [new(first.FailureFingerprint!, DateTime.UnixEpoch, DateTime.UnixEpoch, 1, ["merge-gate"], ["card-one"])],
+        }, null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Equal(AgentStudio.TaskServer.Contracts.DeliveryFailureDiagnosis.FirstOccurrence, first.Diagnosis?.Classification);
+        Assert.Equal(AgentStudio.TaskServer.Contracts.DeliveryFailureDiagnosis.Intermittent, second.Diagnosis?.Classification);
+        Assert.Contains("history-24h: other-cards=0; prior=1", second.Diagnosis!.Evidence);
+        Assert.Equal(first.FailureFingerprint, second.FailureFingerprint);
+        Assert.StartsWith(BuildTestGateRunner.DiagnosticFingerprintPrefix, first.FailureFingerprint);
+        // The dispatcher owns the ledger for a supplied history.
+        Assert.Equal((0, 0), (reporter.Reads, reporter.Writes));
+    }
+
     [Theory]
     [InlineData("passes", "green", "product")]
     [InlineData("fails", "red", "integration-branch")]
     [InlineData("absent", "green", "product")]
+    [InlineData("colored-success", "green", "product")]
     [InlineData("mixed", "green", "product")]
     [InlineData("unavailable", "unavailable", "product")]
     [InlineData("build-fails", "unavailable", "product")]
@@ -233,6 +284,7 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
             "fails" => $"echo '  Failed {persistent} [12 ms]'\nexit 1\n",
             "mixed" => $"echo '  Failed {shared} [12 ms]'\nexit 1\n",
             "absent" => "echo 'No test matches the given testcase filter'\nexit 0\n",
+            "colored-success" => "printf 'Test Run \\033[32mSuccessful\\033[0m.\\n'\nexit 0\n",
             "run-aborts" => "echo 'Test Run Aborted'\nexit 1\n",
             "no-result" => "exit 0\n",
             _ => "echo 'Passed! - Failed: 0, Passed: 1, Skipped: 0, Total: 1'\nexit 0\n",

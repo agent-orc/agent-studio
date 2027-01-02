@@ -15,7 +15,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEndpointsTests
 {
     [Theory]
     [InlineData("production-lead")]
@@ -48,8 +48,13 @@ public sealed partial class TeamMemberEndpointsTests
             new(role, new(TeamMemberPlaces.Project, project.Id)));
         _clock.SetUtcNow(activation.ShadowUntil.AddDays(1));
         using var reader = await OwnerClientAsync(factory);
+        var before = (await ReadOk(reader.GetAsync(team))).GetProperty("permissionEndsAtUtc").GetDateTime();
+        Assert.True(before > activation.ActivatedAt);
         await ReadOk(reader.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         await ReadOk(reader.PostAsJsonAsync(team + "/renew-grants", new { }));
+        var renewed = _clock.GetUtcNow().UtcDateTime.AddDays(AccessSecurityStore.DefaultStandingGrantDays);
+        Assert.True(before < renewed);
+        Assert.Equal(renewed, (await ReadOk(reader.GetAsync(team))).GetProperty("permissionEndsAtUtc").GetDateTime());
         activation = services.GetRequiredService<TeamMemberActivationStore>().FindInstance(workspace, activation.InstanceId!)!;
 
         var now = _clock.GetUtcNow().UtcDateTime;

@@ -339,7 +339,7 @@ export class StudioTabStateService {
       if (t.kind === 'board' && t.projectName !== ALL_PROJECTS) return validNames.has(t.projectName);
       if (t.kind === 'hub') return validNames.has(t.projectName);
       if (t.kind === 'structure' && t.projectName) return validNames.has(t.projectName);
-      if (t.kind === 'welcome' && t.page === 'progress' && t.projectName) return validNames.has(t.projectName);
+      if (t.kind === 'welcome' && (t.page === 'progress' || t.page === 'journal') && t.projectName) return validNames.has(t.projectName);
       if (t.kind === 'workbenches' && t.projectName !== null) return validNames.has(t.projectName);
       if (t.kind === 'workbench') return validNames.has(t.projectName);
       if (t.kind === 'url-preview') return validNames.has(t.projectName);
@@ -372,7 +372,7 @@ export class StudioTabStateService {
         case 'structure':
           return tab.projectName === previousName ? { ...tab, projectName: currentName } : tab;
         case 'welcome':
-          return tab.page === 'progress' && tab.projectName === previousName ? { ...tab, projectName: currentName } : tab;
+          return (tab.page === 'progress' || tab.page === 'journal') && tab.projectName === previousName ? { ...tab, projectName: currentName } : tab;
         default:
           return tab;
       }
@@ -517,6 +517,7 @@ export class StudioTabStateService {
         return { kind: 'deployment-dashboard' };
       case 'team':
         return { kind: 'team', teamMemberId: tab.teamMemberId,
+          ...(!tab.teamMemberId && tab.tab ? { tab: tab.tab } : {}),
           ...(tab.workspaceId ? { workspaceId: tab.workspaceId } : {}),
           ...(tab.teamMemberId && tab.reportId ? { reportId: tab.reportId } : {}),
           ...(tab.teamMemberId && tab.memberSection === 'notes' ? { memberSection: tab.memberSection } : {}),
@@ -528,13 +529,13 @@ export class StudioTabStateService {
       case 'structure':
         return { kind: 'structure', ...(tab.projectName ? { projectName: tab.projectName } : {}) };
       case 'welcome':
-        if (tab.page === 'progress') return { kind: 'welcome', page: 'progress', ...(tab.projectName ? { projectName: tab.projectName } : {}) };
+        if (tab.page === 'progress' || tab.page === 'journal') return { kind: 'welcome', page: tab.page, ...(tab.projectName ? { projectName: tab.projectName } : {}) };
         if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations') {
           const views: readonly string[] = RUN_AREA_VIEWS[tab.page];
           return { kind: 'welcome', page: tab.page, view: views.includes(tab.view) ? tab.view : views[0] } as RunPageTab;
         }
         return tab.page === 'projects' || tab.page === 'chats' || tab.page === 'chat' || tab.page === 'style-system'
-          || tab.page === 'insights' || tab.page === 'wiki' || tab.page === 'benchmark'
+          || tab.page === 'insights' || tab.page === 'wiki' || tab.page === 'benchmark' || tab.page === 'workspaces'
           ? { kind: 'welcome', page: tab.page } : { kind: 'welcome' };
     }
   }

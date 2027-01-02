@@ -164,6 +164,22 @@ public static class SelectionQuotaMath
         return (now - start).TotalHours / (end - start).TotalHours;
     }
 
+    /// <summary>
+    /// Why the reading of one window is not confirmed: its reset time moved before a reset was observed, or
+    /// conflicts with the observed window start. Null when only the projection may be missing, for example
+    /// because the window is still young.
+    /// </summary>
+    public static string? FindReadingConflict(QuotaWindow window, DateTime nowUtc)
+    {
+        if (window.ProjectionSuspiciousReason is { } reason) return reason;
+        if (window.UsedPct is null || window.ResetAt is not { } reset || window.ObservedStartAt is not { } start
+            || InferWindowLength(window.Label) is not { } length)
+            return null;
+        return nowUtc > start && nowUtc < start + length
+            && (reset - length - start).Duration() > StartAnchorTolerance
+            ? $"{window.Label} resetAt conflicts with the observed window start" : null;
+    }
+
     /// <summary>Explain why a snapshot was deliberately excluded from projection.</summary>
     public static QuotaProjectionWarning? FindWarning(QuotaSnapshot? snapshot, DateTime nowUtc,
         Func<string, string, QuotaPace>? paceFor = null)
@@ -183,14 +199,10 @@ public static class SelectionQuotaMath
             if (pace?.Mode == "unpaced") continue;
             var allowanceFraction = PaceFraction(pace, start, PaceEnd(pace, reset), nowUtc, fraction);
             var projected = used / allowanceFraction;
-            var anchorConflict = window.ObservedStartAt is not null
-                && nowUtc < start + length.Value
-                && (impliedStart - start).Duration() > StartAnchorTolerance;
             var ratioConflict = used > 0d
                 && projected / used > MaxProjectedToUsedRatio
                 && allowanceFraction <= SuspiciousEarlyFraction;
-            var reason = window.ProjectionSuspiciousReason
-                ?? (anchorConflict ? $"{window.Label} resetAt conflicts with the observed window start" : null)
+            var reason = FindReadingConflict(window, nowUtc)
                 ?? (ratioConflict ? $"{window.Label} projected/used ratio exceeds {MaxProjectedToUsedRatio:0.#} near window start" : null);
             if (reason is not null)
                 return new(window.Label, reason, reset, start, fraction, used, projected);

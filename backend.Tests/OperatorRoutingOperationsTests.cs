@@ -1,4 +1,5 @@
 using AgentStudio.Cli;
+using AgentStudio.Runner;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Shared;
@@ -193,6 +194,38 @@ public sealed class OperatorRoutingOperationsTests : IDisposable
 
         policy.SetProviderPreference(null);
         Assert.Equal(CliTypes.Codex, selection.Select(Call(request)).Result.Route.CliType);
+    }
+
+    [Fact]
+    public void ActiveProviderPreferenceMovesTheCurrentDialPick()
+    {
+        var (selection, policy, fallback) = Selection();
+        var qualification = new ModelQualificationService(new ModelRoutingPolicyRegistry(), new FixedRoutingMode(),
+            new JsonlAppender(), NullLogger<ModelQualificationService>.Instance);
+        var card = new TaskInfo
+        {
+            Key = "AGT-1", ProjectName = "demo", FolderPath = _root, TaskType = TaskTypes.Feature,
+            CliType = CliTypes.Codex, ModelExplicit = false, ThinkingLevelExplicit = false, Model = ModelIds.Gpt55,
+        };
+        var call = CodingSelectionCalls.For(card, "demo", 0, Now.UtcDateTime, qualification, preview: true)
+            with { SnapshotOverride = cli => Snapshot(cli, 30) };
+        var pick = call.Request.Pins;
+        var equivalent = fallback.RoutingFacts().Equivalence!.TryGetRoute(
+            CliTypes.Codex, pick.Model, pick.ThinkingLevel, CliTypes.Claude);
+        Assert.NotNull(equivalent);
+        policy.SetProviderPreference(new ProviderPreference(CliTypes.Claude, Now.AddHours(4), null, [], Now, "operator"));
+
+        var moved = selection.Select(call);
+        Assert.Equal(SelectionRules.OperatorSwitch, moved.Result.Rule);
+        Assert.Equal((CliTypes.Claude, equivalent.ToModel, equivalent.ToThinkingLevel),
+            (moved.Admission.CliType, moved.Admission.Model, moved.Admission.ThinkingLevel));
+        Assert.Equal(moved.Admission.Model, moved.Admission.Qualification?.SelectedModel);
+        Assert.Contains("provider preference claude", moved.Result.Reason);
+    }
+
+    private sealed class FixedRoutingMode : IModelRoutingModeProvider
+    {
+        public bool EconomyMode => false;
     }
 
     private static SelectionRequest Coding(string key, SelectionPins pins) => new()

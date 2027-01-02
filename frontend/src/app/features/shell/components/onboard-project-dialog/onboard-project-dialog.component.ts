@@ -1,81 +1,121 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Injector, afterNextRender, computed, effect, inject, output, signal, untracked, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { HttpErrorResponse } from '@angular/common/http';
 import { HttpClient } from '@angular/common/http';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { ProjectBasicsFormComponent } from '../../../../components/project-basics-form';
-import type { CliType, CreateRegistryProjectRequest, RegistryProjectSummary, RegistryWorkspaceListItem } from '../../../../models/task.model';
+import { MoreOptionsComponent } from '../../../../components/more-options';
+import type { SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
+import { CLI_TYPES, type CliType, type RegistryWorkspaceListItem } from '../../../../models/task.model';
 import {
   PROJECT_COLOR_SWATCHES,
-  projectBasicsAreValid,
   validateProjectBasics,
-  type ProjectBasicsValue,
 } from '../../../../models/project-basics.model';
 import { TaskService } from '../../../../services/task.service';
-import { NotificationService } from '@studio/ui/services/notification.service';
 import { CliCatalogStore } from '../../../cli';
 import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { RemoteHostsService, codingLocationUnavailableReason, type RemoteHost } from '../../../remote-hosts';
-import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
-import { ServerCheckoutStore } from '../../../server-checkout';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { AuthSessionState } from '../../../../services/auth.service';
-import { stepUpErrorCode } from '../../../../services/step-up-error';
 import { TeamTemplateApi } from '../../../../services/team-template-api';
 import { templateLabel, versionKey, type TemplateEntry } from '../../../../models/team-template.model';
+import { ClientDefaultsService } from '../../../../services/client-defaults.service';
+import { cliTypeLabel } from '../../../../services/format.util';
+import { OnboardRepositoryInputComponent, type RepositoryTemplate } from '../onboard-repository-input/onboard-repository-input.component';
+import { OnboardProjectRunService, type FirstCardRequest, type OnboardRefusal, type OnboardRunner } from '../../services/onboard-project-run.service';
+import { OnboardProjectProgressComponent } from '../onboard-project-progress/onboard-project-progress.component';
+import {
+  defaultExecutionLocation,
+  findRepository,
+  isBranchName,
+  repositoryOptions,
+  type OnboardStepKey,
+  type ReachableRepositories,
+  type RepositoryChoice,
+} from './onboard-project.model';
 
-type CreatedProject = Pick<RegistryProjectSummary, 'id' | 'displayName' | 'repositoryPath'>;
+const FIELD = 'onboard-project-';
 
 @Component({
   selector: 'app-onboard-project-dialog',
   standalone: true,
-  imports: [FormsModule, DialogComponent, ProjectBasicsFormComponent, PendingButtonDirective, OwnerStepUpComponent],
+  imports: [FormsModule, DialogComponent, MoreOptionsComponent, ProjectBasicsFormComponent, PendingButtonDirective,
+    OwnerStepUpComponent, OnboardRepositoryInputComponent, OnboardProjectProgressComponent],
+  providers: [OnboardProjectRunService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './onboard-project-dialog.component.html',
   styleUrl: './onboard-project-dialog.component.scss',
 })
 export class OnboardProjectDialogComponent {
   readonly manager = inject(WorkspaceManagerService);
-  private readonly tabs = inject(StudioTabStateService);
+  readonly run = inject(OnboardProjectRunService);
   private readonly tasks = inject(TaskService);
   private readonly http = inject(HttpClient);
-  private readonly notifications = inject(NotificationService);
   private readonly catalog = inject(CliCatalogStore);
   readonly hostRegistry = inject(RemoteHostsService);
-  private readonly serverCheckout = inject(ServerCheckoutStore);
   private readonly auth = inject(AuthSessionState);
   private readonly teamCatalog = inject(TeamTemplateApi);
+  private readonly clientDefaults = inject(ClientDefaultsService);
+  private readonly injector = inject(Injector);
+  /** The app root opens the card form for it. */
+  readonly firstCard = output<FirstCardRequest>();
 
   readonly standaloneRegistry = this.tasks.standaloneRegistry;
-  readonly integrationRef = signal('main');
   private registrationId = '';
   readonly workspaceId = signal('');
   readonly displayName = signal('');
   readonly shortCode = signal('');
   readonly cliDefault = signal<CliType>('claude');
   readonly modelDefault = signal('');
+  private agentChosen = false;
   readonly color = signal<string>(PROJECT_COLOR_SWATCHES[0]);
-  readonly repositoryPath = signal('');
-  readonly rootPath = signal('');
-  readonly repositoryUrl = signal('');
-  readonly executionRunner = signal('');
-  readonly localCodingAdmitted = signal(false);
-  readonly executionCapabilityLoaded = signal(false);
-  readonly availableRunners = computed(() => this.hostRegistry.hosts().filter(
-    host => this.codingRunner(host) && host.status !== 'retired' && !this.runnerUnavailable(host)));
+  readonly subfolder = signal('');
+  readonly branch = signal('');
 
-  codingRunner(host: RemoteHost): boolean {
-    return host.role === 'remote' && host.serviceRole === 'coding';
-  }
-  readonly codingNeedsRunner = computed(() => !this.localCodingAdmitted()
-    && (this.repositoryMode() === 'create' || !!this.repositoryPath().trim() || !!this.rootPath().trim()));
-  readonly repositoryMode = signal<'existing' | 'create'>('existing');
+  readonly repositoryChoice = signal<RepositoryChoice>('url');
+  readonly repositoryUrl = signal('');
+  readonly repositoryFolder = signal('');
   readonly repositoryOwner = signal('');
   readonly repositoryName = signal('');
   readonly repositoryVisibility = signal<'public' | 'private'>('private');
-  readonly repositoryTemplate = signal<NonNullable<CreateRegistryProjectRequest['createRepository']>['template']>('static-web');
-  readonly submitting = signal(false);
+  readonly repositoryTemplate = signal<RepositoryTemplate>('static-web');
+  readonly reachable = signal<ReachableRepositories | null>(null);
+  /** The server lets only the Owner of a networked Studio connect a repository. */
+  readonly canConnectRepository = computed(() =>
+    this.auth.status()?.profile !== 'networked' || this.auth.status()?.user?.role === 'owner');
+  readonly repositoryChoices = computed<SegmentedOption<RepositoryChoice>[]>(() => this.standaloneRegistry() ? [] : [
+    { value: 'url', label: 'Existing', testid: 'onboard-project-repository-choice-url' },
+    { value: 'create', label: 'Create new', testid: 'onboard-project-repository-choice-create' },
+    ...(this.auth.status()?.profile === 'local'
+      ? [{ value: 'folder' as const, label: 'Use a folder on this computer', testid: 'onboard-project-repository-choice-folder' }] : []),
+  ]);
+  readonly repositories = computed(() => {
+    const reachable = this.reachable();
+    return reachable?.connected ? repositoryOptions(reachable, this.allProjects()) : null;
+  });
+  readonly selectedRepository = computed(() => findRepository(this.repositories() ?? [], this.repositoryUrl()));
+  /** The URL that is sent: a typed name of the list stands for its repository. */
+  readonly effectiveUrl = computed(() => this.repositoryChoice() === 'create' ? ''
+    : this.selectedRepository()?.cloneUrl ?? this.repositoryUrl().trim());
+  readonly hasRepository = computed(() => this.repositoryChoice() !== 'url' || !!this.effectiveUrl());
+
+  private readonly projectSettings = signal<Record<string, { executionLocation?: string | null }>>({});
+  private readonly runnerChoice = signal('');
+  readonly localCodingAdmitted = signal(false);
+  readonly executionCapabilityLoaded = signal(false);
+  readonly codingRunners = computed(() => this.hostRegistry.hosts().filter(host =>
+    host.role === 'remote' && host.serviceRole === 'coding' && host.status !== 'retired'));
+  readonly availableRunners = computed(() => this.codingRunners().filter(host => !this.runnerUnavailableReason(host)));
+  /** Chosen here, else what the workspace or the installation uses. */
+  readonly executionRunner = computed(() => this.runnerChoice() || defaultExecutionLocation({
+    available: [...(this.localCodingAdmitted() ? ['local'] : []), ...this.availableRunners().map(host => host.id)],
+    workspaceProjects: (this.registryWorkspaces().find(item => item.id === this.workspaceId())?.projects ?? []).map(project => project.displayName),
+    settings: this.projectSettings(),
+  }));
+
+  readonly moreOpen = signal(false);
+  readonly showValidation = signal(false);
+  private readonly repositoryTouched = signal(false);
   readonly errorMsg = signal<string | null>(null);
   readonly registryWorkspaces = signal<readonly RegistryWorkspaceListItem[]>([]);
   protected readonly canPlaceTeam = computed(() => !this.standaloneRegistry() && this.auth.status()?.user?.role === 'owner');
@@ -86,54 +126,67 @@ export class OnboardProjectDialogComponent {
   protected readonly selectedTemplate = computed(() => this.teamTemplates().find(entry => versionKey(entry) === this.templateKey()));
   protected readonly templateLabel = templateLabel;
   protected readonly versionKey = versionKey;
-  protected readonly pendingTeam = signal<{
-    project: CreatedProject; workspaceId: string; entry: TemplateEntry; placementId: string;
-  } | null>(null);
-  protected readonly teamStepUp = signal(false);
-  /** AGT-3809: a local URL project gets its server checkout in the create flow. */
-  readonly createCheckout = signal(true);
-  readonly offerCheckout = computed(() => !this.standaloneRegistry() && this.serverCheckout.enabled() && this.repositoryMode() === 'existing'
-    && !!this.repositoryUrl().trim() && !this.repositoryPath().trim());
-
   private readonly form = viewChild(ProjectBasicsFormComponent);
-
-  readonly currentWorkspaceName = computed(() => {
-    const workspace = this.registryWorkspaces().find((item) => item.id === this.workspaceId());
-    return (workspace?.displayName ?? this.workspaceId()) || 'Workspace';
-  });
 
   readonly allProjects = computed(() => this.registryWorkspaces().flatMap((workspace) => workspace.projects));
   readonly models = computed(() => this.catalog.modelsFor(this.cliDefault()));
-  readonly formValue = computed<ProjectBasicsValue>(() => ({
+  readonly validation = computed(() => validateProjectBasics({
     workspaceId: this.workspaceId(),
     displayName: this.displayName(),
     shortCode: this.shortCode(),
     color: this.color(),
-    repositoryPath: this.repositoryPath(),
-    rootPath: this.rootPath(),
-    repositoryUrl: this.repositoryUrl(),
+    repositoryPath: this.repositoryChoice() === 'folder' ? this.repositoryFolder() : '',
+    subfolder: this.subfolder(),
+    repositoryUrl: this.effectiveUrl(),
     agentOverrideEnabled: true,
     cliDefault: this.cliDefault(),
     modelDefault: this.modelDefault(),
-  }));
-  readonly validation = computed(() => validateProjectBasics(this.formValue(), {
+  }, {
     registration: this.standaloneRegistry(),
     workspaces: this.registryWorkspaces(),
     projects: this.allProjects(),
   }));
-  readonly canSubmit = computed(() =>
-    !this.submitting()
-    && !this.pendingTeam()
-    && this.executionCapabilityLoaded()
-    && (!this.standaloneRegistry() || !!this.integrationRef().trim())
-    && (this.executionRunner() === 'local'
-      ? this.localCodingAdmitted()
-      : this.availableRunners().some(host => host.id === this.executionRunner()))
-    && (this.repositoryMode() === 'existing'
-      || (/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(this.repositoryOwner().trim())
-        && /^[A-Za-z0-9_.-]{1,100}$/.test(this.repositoryName().trim())))
-    && projectBasicsAreValid(this.validation()),
-  );
+  /** The first problem of the repository input, with the field that solves it. */
+  readonly repositoryIssue = computed<{ field: string; message: string } | null>(() => {
+    if (!this.canConnectRepository()) return null;
+    const errors = this.validation();
+    switch (this.repositoryChoice()) {
+      case 'create':
+        if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(this.repositoryOwner().trim()))
+          return { field: 'repository-owner', message: 'Enter the GitHub user or organization that gets the new repository.' };
+        if (!/^[A-Za-z0-9_.-]{1,100}$/.test(this.repositoryName().trim()))
+          return { field: 'repository-name', message: 'Enter a repository name of letters, numbers, dots, dashes or underscores.' };
+        return null;
+      case 'folder':
+        if (!this.repositoryFolder().trim() || errors.repositoryPath)
+          return { field: 'repository-folder', message: errors.repositoryPath ?? 'Enter the folder of your checkout.' };
+        if (errors.repositoryUrl) return { field: 'repository-folder-url', message: errors.repositoryUrl };
+        return !this.effectiveUrl() && this.executionRunner() && this.executionRunner() !== 'local'
+          ? { field: 'repository-folder-url', message: 'The chosen runner works on another computer and needs the repository URL.' } : null;
+      default:
+        return errors.repositoryUrl ? { field: 'repository-url', message: this.repositories()
+          ? 'Choose a repository from the list or enter its http or https URL.' : errors.repositoryUrl } : null;
+    }
+  });
+  readonly repositoryError = computed(() => this.showValidation() || this.repositoryTouched() ? this.repositoryIssue()?.message ?? null : null);
+  readonly repositoryHint = computed(() => this.standaloneRegistry() ? 'The Git origin without credentials.'
+    : this.repositoryChoice() === 'url' ? 'Studio copies the code and chooses the folder. Leave it empty for a board without code.'
+      : this.repositoryChoice() === 'create' ? 'Studio creates it on GitHub and copies it.' : 'Studio works in this folder and does not make its own copy.');
+  readonly branchError = computed(() => !this.branch().trim() || isBranchName(this.branch().trim()) ? null : 'Enter a valid Git branch name.');
+  readonly runnerError = computed(() => {
+    const runner = this.executionRunner();
+    if (runner === 'local' ? this.localCodingAdmitted() : this.availableRunners().some(host => host.id === runner)) return null;
+    return runner ? 'This runner does not take coding work now. Choose another one.'
+      : 'No coding runner is ready. Start a runner host, then choose it here.';
+  });
+  readonly defaultBranch = computed(() => this.selectedRepository()?.defaultBranch ?? (this.standaloneRegistry() ? 'main' : null));
+  readonly moreSummary = computed(() => [
+    ...(this.repositoryChoice() !== 'create' && this.hasRepository() ? [this.branch().trim() || this.defaultBranch() || 'default branch'] : []),
+    this.runnerName(),
+    ...(this.standaloneRegistry() ? [] : [cliTypeLabel(this.cliDefault())]),
+    ...(this.subfolder().trim() && this.repositoryChoice() !== 'create' ? [`subfolder ${this.subfolder().trim()}`] : []),
+    ...(this.selectedTemplate() ? [`team ${this.selectedTemplate()!.name}`] : []),
+  ].join(', '));
 
   constructor() {
     effect(() => {
@@ -145,17 +198,12 @@ export class OnboardProjectDialogComponent {
       untracked(() => this.initialize(workspaceId));
     });
     effect(() => {
-      if (this.manager.onboardProjectOpen() && this.executionCapabilityLoaded()
-          && !this.localCodingAdmitted() && !this.executionRunner()) {
-        const first = this.availableRunners()[0];
-        if (first) this.executionRunner.set(first.id);
-      }
-    });
-    effect(() => {
       const cli = this.cliDefault();
       this.catalog.ensure(cli).subscribe({ error: () => void 0 });
-      const first = this.catalog.modelsFor(cli)[0]?.id ?? '';
-      if (!this.modelDefault()) this.modelDefault.set(first);
+      // A model that no runner accepts would hold the first card. Without a usable one the CLI decides.
+      const usable = this.catalog.modelsFor(cli).filter(model => model.available !== false && !model.deprecated);
+      const model = usable.find(item => item.isDefault) ?? usable[0];
+      if (!this.modelDefault() && model) this.modelDefault.set(model.id);
     });
     effect(onCleanup => {
       const workspace = this.workspaceId();
@@ -184,16 +232,34 @@ export class OnboardProjectDialogComponent {
       },
       error: () => this.errorMsg.set('Workspaces could not be loaded. Try opening this dialog again.'),
     });
-    this.catalog.ensure('claude').subscribe({ error: () => void 0 });
     this.hostRegistry.ensureLoaded();
+    this.tasks.getAllProjectSettings().subscribe({
+      next: settings => this.projectSettings.set(settings ?? {}),
+      // Without it the default is the local host or the first free runner.
+      error: () => void 0,
+    });
+    if (this.canConnectRepository())
+      this.http.get<ReachableRepositories>('/api/v1/management/github-app/repositories').subscribe({
+        next: reachable => this.reachable.set(reachable),
+        // The plain URL field stays.
+        error: () => void 0,
+      });
     if (this.standaloneRegistry()) {
       this.executionCapabilityLoaded.set(true);
     } else {
+      this.clientDefaults.getDefaults().subscribe({
+        next: defaults => {
+          const cli = defaults?.defaultCliType as CliType;
+          if (this.agentChosen || !CLI_TYPES.includes(cli)) return;
+          this.modelDefault.set(defaults.defaultModel ?? '');
+          this.cliDefault.set(cli);
+        },
+        error: () => void 0,
+      });
       this.http.get<{ localCodingAdmitted: boolean }>('/api/projects/execution-capability').subscribe({
         next: capability => {
           this.localCodingAdmitted.set(capability.localCodingAdmitted);
           this.executionCapabilityLoaded.set(true);
-          if (capability.localCodingAdmitted && !this.executionRunner()) this.executionRunner.set('local');
         },
         error: () => {
           this.errorMsg.set('Execution capability could not be loaded. Try opening this dialog again.');
@@ -209,15 +275,27 @@ export class OnboardProjectDialogComponent {
     this.manager.openCreate();
   }
 
-  onCancel(): void {
-    if (this.submitting()) return;
-    const pending = this.pendingTeam();
-    if (pending) this.finishProject(pending.project);
-    else this.manager.closeProjectOnboard();
+  chooseAgent(): void {
+    this.agentChosen = true;
   }
 
-  runnerUnavailable(host: RemoteHost): boolean {
-    return !!this.runnerUnavailableReason(host);
+  chooseRunner(runner: string): void {
+    this.runnerChoice.set(runner);
+  }
+
+  leaveRepository(): void {
+    if (this.effectiveUrl() || this.repositoryFolder().trim()) this.repositoryTouched.set(true);
+  }
+
+  chooseRepository(choice: RepositoryChoice): void {
+    this.repositoryChoice.set(choice);
+    this.repositoryTouched.set(false);
+  }
+
+  onCancel(): void {
+    if (this.run.submitting() || this.run.openingCard()) return;
+    if (this.run.project()) this.run.openSettings();
+    else this.manager.closeProjectOnboard();
   }
 
   runnerUnavailableReason(host: RemoteHost): string {
@@ -229,132 +307,116 @@ export class OnboardProjectDialogComponent {
     return reason ? `${host.name} (${reason})` : host.name;
   }
 
-  setRepositoryMode(mode: 'existing' | 'create'): void {
-    this.repositoryMode.set(mode);
-    if (mode === 'create') {
-      this.repositoryPath.set('');
-      this.rootPath.set('');
-      this.repositoryUrl.set('');
-    }
+  private runnerName(): string {
+    const runner = this.executionRunner();
+    if (runner === 'local') return 'local host';
+    return runner ? `runner ${this.codingRunners().find(host => host.id === runner)?.name ?? runner}` : 'no runner';
+  }
+
+  /** The first field that keeps the project from being created; one behind "More options" opens the section. */
+  private firstProblem(): { field: string; more: boolean } | null {
+    const errors = this.validation();
+    const main = errors.displayName ? 'display-name' : errors.shortCode ? 'short-code' : errors.workspaceId ? 'workspace'
+      : this.repositoryIssue()?.field;
+    if (main) return { field: main, more: false };
+    const option = this.branchError() && this.repositoryChoice() !== 'create' ? 'integration-branch' : this.runnerError() ? 'runner'
+      : errors.subfolder && this.repositoryChoice() !== 'create' && !this.standaloneRegistry() ? 'subfolder' : null;
+    return option ? { field: option, more: true } : null;
+  }
+
+  private focusField(problem: { field: string; more: boolean }): void {
+    if (problem.more) this.moreOpen.set(true);
+    afterNextRender(() => document.getElementById(FIELD + problem.field)?.focus(), { injector: this.injector });
   }
 
   onSubmit(): void {
-    if (!this.canSubmit()) return;
-    const value = this.formValue();
-    const team = this.canPlaceTeam() ? this.selectedTemplate() : undefined;
-    const checkout = this.offerCheckout() && this.createCheckout();
-    this.submitting.set(true);
+    if (this.run.active() || !this.executionCapabilityLoaded()) return;
+    this.showValidation.set(true);
+    const problem = this.firstProblem();
+    if (problem) {
+      this.focusField(problem);
+      return;
+    }
+    const choice = this.canConnectRepository() ? this.repositoryChoice() : 'url';
+    const inRepository = choice !== 'create' && !!(this.effectiveUrl() || choice === 'folder');
     this.errorMsg.set(null);
-    this.tasks.createRegistryProject({
-      workspaceId: value.workspaceId.trim(),
-      displayName: value.displayName.trim(),
-      shortCode: value.shortCode.trim().toUpperCase(),
-      cliDefault: value.cliDefault,
-      modelDefault: value.modelDefault.trim() || null,
-      color: value.color,
-      repositoryPath: value.repositoryPath.trim() || undefined,
-      rootPath: value.rootPath.trim() || undefined,
-      repositoryUrl: value.repositoryUrl.trim() || undefined,
-      createRepository: this.repositoryMode() === 'create' ? {
-        owner: this.repositoryOwner().trim(),
-        name: this.repositoryName().trim(),
-        visibility: this.repositoryVisibility(),
-        template: this.repositoryTemplate(),
-      } : undefined,
-      executionRunner: this.executionRunner() === 'local' ? undefined : this.executionRunner(),
-    }, this.standaloneRegistry() ? { projectId: this.registrationId, integrationRef: this.integrationRef().trim() } : undefined).subscribe({
-      next: (project) => {
-        this.submitting.set(false);
-        if (checkout && !project.repositoryPath) {
-          this.serverCheckout.startForNewProject(project.id);
-        }
-        if (team) {
-          this.pendingTeam.set({ project, workspaceId: value.workspaceId.trim(), entry: team, placementId: crypto.randomUUID() });
-          this.placeTeam();
-        } else {
-          this.finishProject(project);
-        }
+    this.run.start({
+      request: {
+        workspaceId: this.workspaceId().trim(),
+        displayName: this.displayName().trim(),
+        shortCode: this.shortCode().trim().toUpperCase(),
+        cliDefault: this.cliDefault(),
+        modelDefault: this.modelDefault().trim() || null,
+        color: this.color(),
+        repositoryPath: choice === 'folder' ? this.repositoryFolder().trim() : undefined,
+        repositorySubfolder: inRepository ? this.subfolder().trim() || undefined : undefined,
+        repositoryUrl: this.effectiveUrl() || undefined,
+        integrationBranch: inRepository ? this.branch().trim() || undefined : undefined,
+        createRepository: choice === 'create' ? {
+          owner: this.repositoryOwner().trim(),
+          name: this.repositoryName().trim(),
+          visibility: this.repositoryVisibility(),
+          template: this.repositoryTemplate(),
+        } : undefined,
+        executionRunner: this.executionRunner() === 'local' ? undefined : this.executionRunner(),
       },
-      error: (error) => {
-        this.submitting.set(false);
-        const message = formatError(error);
-        this.errorMsg.set(message);
-        this.notifications.error(`Could not create project: ${message}`);
-      },
-    });
+      registration: this.standaloneRegistry()
+        ? { projectId: this.registrationId, integrationRef: this.branch().trim() || this.defaultBranch()! } : undefined,
+      copiesWhileCreating: this.auth.status()?.profile === 'networked',
+      runner: this.executionRunner() === 'local' ? undefined : this.runnerCheck(this.executionRunner()),
+      team: this.canPlaceTeam() ? this.selectedTemplate() : undefined,
+    }, this.refused);
   }
 
-  protected placeTeam(): void {
-    const pending = this.pendingTeam();
-    if (!pending || this.submitting()) return;
-    this.errorMsg.set(null);
-    this.submitting.set(true);
-    this.teamCatalog.place(pending.workspaceId, pending.entry.template, pending.project.id, pending.placementId).subscribe({
-      next: () => {
-        this.submitting.set(false);
-        this.finishProject(pending.project, pending.entry.name);
+  /** The state of the chosen runner, read again whenever the host registry changes. */
+  private runnerCheck(id: string): OnboardRunner {
+    return {
+      read: () => {
+        const host = this.hostRegistry.hosts().find(item => item.id === id);
+        if (!host) return { name: id, loading: false, problem: `${id} is not connected.` };
+        const reason = this.runnerUnavailableReason(host);
+        return { name: host.name, loading: host.liveDataState === 'loading',
+          problem: reason ? `${host.name} does not take coding work: ${reason}.` : null };
       },
-      error: (failure: HttpErrorResponse) => {
-        this.submitting.set(false);
-        const verification = stepUpErrorCode(failure) === 'step-up-required';
-        this.teamStepUp.set(verification);
-        if (!verification) {
-          const issue = failure.error?.issues?.find((item: { severity: string }) => item.severity === 'error');
-          this.errorMsg.set(issue?.message ?? failure.error?.message ?? failure.error?.detail ?? 'The team could not be placed. Try again.');
-        }
-      },
-    });
+      refresh: () => this.hostRegistry.refresh(),
+    };
+  }
+
+  /** The server refused a value of the form: the form comes back with every entry kept. */
+  private readonly refused = ({ code, message }: OnboardRefusal): void => {
+    this.errorMsg.set(message);
+    if (code === 'integration-branch-invalid') this.focusField({ field: 'integration-branch', more: true });
+    if (code === 'repository-subfolder-missing') this.focusField({ field: 'subfolder', more: true });
+  };
+
+  runStepAction(key: OnboardStepKey): void {
+    if (this.run.act(key, this.refused))
+      this.focusField({ field: this.repositoryChoice() === 'create' ? 'repository-owner' : 'repository-url', more: false });
+  }
+
+  openFirstCard(): void {
+    this.run.createFirstCard(request => this.firstCard.emit(request));
   }
 
   protected reloadTemplates(): void {
     this.templateReload.update(count => count + 1);
   }
 
-  private finishProject(project: CreatedProject, teamName?: string): void {
-    this.pendingTeam.set(null);
-    const label = this.standaloneRegistry() ? `"${project.displayName}" (${project.id})` : `"${project.displayName}"`;
-    this.notifications.success(teamName ? `Project ${label} created with ${teamName}.` : `Project ${label} created.`);
-    this.manager.refreshAfterProjectCreate();
-    this.tabs.open({ kind: 'hub', projectName: project.displayName, section: 'settings' });
-  }
-
   private reset(workspaceId: string): void {
     this.registrationId = this.standaloneRegistry() ? 'prj_' + crypto.randomUUID() : '';
-    this.integrationRef.set('main');
     this.workspaceId.set(workspaceId);
-    this.displayName.set('');
-    this.shortCode.set('');
+    this.agentChosen = false;
     this.cliDefault.set('claude');
-    this.modelDefault.set('');
     this.color.set(PROJECT_COLOR_SWATCHES[0]);
-    this.repositoryPath.set('');
-    this.rootPath.set('');
-    this.repositoryUrl.set('');
-    this.executionRunner.set('');
-    this.localCodingAdmitted.set(false);
-    this.executionCapabilityLoaded.set(false);
-    this.repositoryMode.set('existing');
-    this.repositoryOwner.set('');
-    this.repositoryName.set('');
+    this.repositoryChoice.set('url');
     this.repositoryVisibility.set('private');
     this.repositoryTemplate.set('static-web');
-    this.errorMsg.set(null);
-    this.pendingTeam.set(null);
-    this.teamStepUp.set(false);
-    this.templateKey.set('');
+    for (const text of [this.displayName, this.shortCode, this.modelDefault, this.subfolder, this.branch, this.repositoryUrl,
+      this.repositoryFolder, this.repositoryOwner, this.repositoryName, this.runnerChoice, this.templateKey]) text.set('');
+    for (const flag of [this.localCodingAdmitted, this.executionCapabilityLoaded, this.moreOpen, this.showValidation,
+      this.repositoryTouched]) flag.set(false);
+    for (const value of [this.reachable, this.errorMsg, this.templateLoad]) value.set(null);
     this.teamTemplates.set([]);
-    this.templateLoad.set(null);
-    this.createCheckout.set(true);
+    this.run.reset();
   }
-}
-
-function formatError(error: unknown): string {
-  if (error instanceof HttpErrorResponse) {
-    const body = error.error as { message?: string; error?: string } | null;
-    if (body?.message) return body.message;
-    if (body?.error) return body.error;
-    if (error.status === 0) return 'Backend unreachable.';
-    return `Create failed (HTTP ${error.status}).`;
-  }
-  return 'Create failed.';
 }

@@ -51,6 +51,9 @@
     </p>
 
     <app-flow-overview [data]="d" />
+    @if (d.integrationLane; as lane) {
+      <app-integration-lane [lane]="lane" (openTask)="openTask.emit($event)" />
+    }
     <app-cycle-time-run-time [projectName]="projectName()" [window]="d.window" (openTask)="openTask.emit($event)" />
     @if (!hasRows()) {
       <p class="cyc__empty" data-testid="cycle-time-empty">No task completed in this window.</p>
@@ -199,4 +202,6 @@
       </section>
     }
   }
+
+  <app-page-speed-table />
 </section>

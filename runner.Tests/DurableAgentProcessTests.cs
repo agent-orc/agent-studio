@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -8,12 +10,14 @@ namespace AgentRunner.Tests;
 public sealed class DurableAgentProcessTests
 {
     [Theory]
-    [InlineData(null, null, false, false, false)]
-    [InlineData(" AGT-12 , agt-34 ", "AGT-12", false, true, false)]
-    [InlineData("AGT-12", "*", false, false, true)]
+    [InlineData(null, null, null, false, false)]
+    [InlineData(" AGT-12 , agt-34 ", "AGT-12", null, true, false)]
+    [InlineData("AGT-12", "*", null, false, true)]
+    [InlineData(null, "*", false, false, false)]
+    [InlineData(null, "AGT-34", false, false, false)]
     [InlineData(null, null, true, false, true)]
     public void Coding_worker_spec_carries_tool_opt_ins(
-        string? imageTasks, string? webTasks, bool allowWebAccess, bool image, bool web)
+        string? imageTasks, string? webTasks, bool? allowWebAccess, bool image, bool web)
     {
         var (options, _, _, _) = RunnerOptions.Parse([], name => name switch
         {
@@ -27,6 +31,51 @@ public sealed class DurableAgentProcessTests
 
         Assert.Equal(image, spec.CodexImageEnabled);
         Assert.Equal(web, spec.CodexWebEnabled);
+    }
+
+    [Theory]
+    [InlineData("codex", "coding", RunWebAccess.NoWeb, "*", RunWebAccess.NoWeb)]
+    [InlineData("codex", "coding", null, "*", RunWebAccess.MayChangeFiles)]
+    [InlineData("codex", "research", null, "AGT-34", RunWebAccess.ReadOnly)]
+    [InlineData("claude", "research", null, "*", RunWebAccess.NoWeb)]
+    [InlineData("claude", "coding", RunWebAccess.MayChangeFiles, null, RunWebAccess.MayChangeFiles)]
+    public void Web_access_of_the_claim_wins_over_the_host_task_list(
+        string cli, string mode, string? claimed, string? webTasks, string expected)
+    {
+        var (options, _, _, _) = RunnerOptions.Parse([], name => name == "RUNNER_CODEX_WEB_TASKS" ? webTasks : null);
+
+        var spec = DurableAgentProcess.BuildSpec(options, Path.GetTempPath(), "fixture", Path.GetTempPath(),
+            new RunSpecDto(CliType: cli, CardMode: mode, WebAccess: claimed), cleanContextKey: "AGT-34");
+
+        Assert.Equal(expected, spec.WebAccess);
+        Assert.Equal(expected != RunWebAccess.NoWeb, spec.CodexWebEnabled);
+    }
+
+    /// <summary>The table in cli.md that says what decides the web search of Codex must match the launch.</summary>
+    [Theory]
+    [Trait("Category", "Guard")]
+    [InlineData("Studio claim, current runner", true)]
+    [InlineData("Task Server claim", false)]
+    [InlineData("Direct start with `--task`", false)]
+    public void Documentation_names_what_decides_the_web_search_of_Codex(string start, bool cardDecides)
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "AGENTS.md"))) root = root.Parent;
+        var row = Assert.Single(File.ReadLines(Path.Combine(root!.FullName, "docs", "system", "domains", "cli.md")),
+            line => line.StartsWith($"| {start} |", StringComparison.Ordinal));
+        Assert.Equal(cardDecides, row.Contains("`allowWebAccess`", StringComparison.Ordinal));
+        Assert.Equal(!cardDecides, row.Contains("`RUNNER_CODEX_WEB_TASKS`", StringComparison.Ordinal));
+
+        var (options, _, _, _) = RunnerOptions.Parse([], name => name == "RUNNER_CODEX_WEB_TASKS" ? "*" : null);
+        var claim = start switch
+        {
+            // Studio always sends the decision of the card, here "off".
+            "Studio claim, current runner" => new RunSpecDto(CliType: "codex", AllowWebAccess: false),
+            "Task Server claim" => new RunSpecDto(CliType: "codex", CardMode: "coding"),
+            _ => null,
+        };
+        Assert.Equal(cardDecides ? RunWebAccess.NoWeb : RunWebAccess.MayChangeFiles,
+            DurableAgentProcess.WebAccessLevel(options, claim, "codex", "AGT-34"));
     }
 
     [Fact]
@@ -48,7 +97,7 @@ public sealed class DurableAgentProcessTests
             var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
             var hostOutput = Path.Combine(output.FullName, "runner", "bin", configuration, "net10.0");
             foreach (var file in Directory.EnumerateFiles(hostOutput))
-                File.Copy(file, Path.Combine(old.FullName, Path.GetFileName(file)));
+                ExecutableScript.Copy(file, Path.Combine(old.FullName, Path.GetFileName(file)));
             var current = Path.Combine(root.FullName, "current");
             Directory.CreateSymbolicLink(current, old.FullName);
             var done = Path.Combine(root.FullName, "continue");
@@ -87,6 +136,9 @@ public sealed class DurableAgentProcessTests
                 await worker.WaitForExitAsync(deadline.Token);
                 Assert.Equal(0, worker.ExitCode);
                 Assert.False(Directory.Exists(temp));
+                var line = WorkerCgroup.ObserveWorker(root.FullName, worker.Id).Describe();
+                Assert.Contains("accounting=measured method=process-tree", line);
+                Assert.DoesNotContain("memoryPeak=unknown", line);
             }
             finally
             {
@@ -145,6 +197,21 @@ public sealed class DurableAgentProcessTests
         Assert.Equal("/fixture/NPM_CONFIG_CACHE", environment["NPM_CONFIG_CACHE"]);
         Assert.Equal("/fixture/PLAYWRIGHT_BROWSERS_PATH", environment["PLAYWRIGHT_BROWSERS_PATH"]);
         Assert.True(WorkerBuildServerHygiene.IsFenced(environment));
+    }
+
+    [Fact]
+    public void Codex_limit_reaches_the_detached_worker_and_stops_before_the_agent()
+    {
+        const string setting = "RUNNER_CODEX_RUNS_PER_SIGN_IN";
+        var environment = FixtureEnvironment();
+        environment[setting] = "6";
+        DurableAgentProcess.ApplyWorkerEnvironment(environment, "codex");
+        Assert.Equal("6", environment[setting]);
+        WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, "codex", unattendedCoding: true);
+        Assert.False(environment.ContainsKey(setting));
+        environment[setting] = "6";
+        DurableAgentProcess.ApplyWorkerEnvironment(environment, "claude");
+        Assert.False(environment.ContainsKey(setting));
     }
 
     [Fact]
@@ -303,14 +370,12 @@ public sealed class DurableAgentProcessTests
             Directory.CreateDirectory(Path.Combine(_root, "bin"));
             foreach (var cache in CachePaths) Directory.CreateDirectory(cache);
             var tool = Path.Combine(_root, "bin", "worker-tool");
-            File.WriteAllText(tool, """
+            ExecutableScript.Write(tool, """
                 #!/bin/sh
                 for cache in "$NUGET_PACKAGES" "$NPM_CONFIG_CACHE" "$PLAYWRIGHT_BROWSERS_PATH"; do
                     printf 'cache-ok' > "$cache/probe" || exit 11
                 done
                 """);
-            if (OperatingSystem.IsLinux())
-                File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
         internal void ApplyTo(IDictionary<string, string?> environment)
@@ -343,5 +408,105 @@ public sealed class DurableAgentProcessTests
         Assert.Same(terminal, observation.Result);
         Assert.Equal("durable result ready", observation.Detail);
         Assert.Equal(2, resultReads);
+    }
+
+    [Fact]
+    public void Output_read_continues_behind_the_last_line_and_costs_only_new_bytes()
+    {
+        using var output = new OutputFile();
+        output.Append(string.Concat(Enumerable.Range(1, 1000).Select(number => OutputFile.Line(number))));
+
+        Assert.Equal(1000, output.Process.ReadAfter(0).Count);
+        var before = output.Process.OutputBytesRead;
+        Assert.Equal(new FileInfo(output.Process.LogPath).Length, before);
+
+        Assert.Empty(output.Process.ReadAfter(1000));
+        Assert.Equal(before, output.Process.OutputBytesRead);
+
+        var added = OutputFile.Line(1001);
+        added = OutputFile.Line(1001, new string('x', 200 - added.Length));
+        output.Append(added);
+        Assert.Equal(1001, Assert.Single(output.Process.ReadAfter(1000)).Sequence);
+        Assert.Equal(before + 200, output.Process.OutputBytesRead);
+    }
+
+    [Fact]
+    public void Output_read_returns_a_half_line_only_after_its_line_break()
+    {
+        using var output = new OutputFile();
+        output.Append(OutputFile.Line(1));
+        Assert.Single(output.Process.ReadAfter(0));
+        // Longer than the read buffer, and split inside a two-byte character.
+        var text = new string('a', 100_000) + "\u00e9" + new string('b', 100_000);
+        var bytes = Encoding.UTF8.GetBytes(OutputFile.Line(2, text));
+        var split = Array.IndexOf(bytes, (byte)0xC3) + 1;
+        Assert.True(split > 0);
+
+        output.Append(bytes[..split]);
+        Assert.Empty(output.Process.ReadAfter(1));
+        output.Append(bytes[split..^1]);
+        Assert.Empty(output.Process.ReadAfter(1));
+        output.Append(bytes[^1..]);
+
+        Assert.Equal(text, Assert.Single(output.Process.ReadAfter(1)).Text);
+        Assert.Empty(output.Process.ReadAfter(1));
+    }
+
+    [Fact]
+    public void Output_read_returns_a_late_line_with_a_smaller_sequence()
+    {
+        using var output = new OutputFile();
+        output.Append(OutputFile.Line(5) + OutputFile.Line(7));
+        Assert.Equal([5L, 7L], output.Process.ReadAfter(0).Select(line => line.Sequence));
+
+        output.Append(OutputFile.Line(6));
+
+        Assert.Equal(6, Assert.Single(output.Process.ReadAfter(7)).Sequence);
+    }
+
+    [Fact]
+    public void Output_read_starts_again_when_the_file_was_replaced_by_a_shorter_one()
+    {
+        using var output = new OutputFile();
+        output.Append(string.Concat(Enumerable.Range(1, 10).Select(number => OutputFile.Line(number))));
+        Assert.Equal(10, output.Process.ReadAfter(0).Count);
+
+        File.WriteAllText(output.Process.LogPath, OutputFile.Line(1) + OutputFile.Line(2) + OutputFile.Line(3));
+
+        Assert.Equal(3, Assert.Single(output.Process.ReadAfter(2)).Sequence);
+    }
+
+    [Fact]
+    public void First_output_read_filters_by_sequence_orders_lines_and_skips_invalid_json()
+    {
+        using var output = new OutputFile();
+        output.Append(OutputFile.Line(1) + OutputFile.Line(4) + "{broken}\n\n" + OutputFile.Line(3));
+
+        Assert.Equal([3L, 4L], output.Process.ReadAfter(1).Select(line => line.Sequence));
+    }
+
+    private sealed class OutputFile : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("durable-output-");
+
+        internal OutputFile() => Process = DurableAgentProcess.Attach(new PersistedRunnerSlot(
+            "AGT-1", "attempt", null!, null, null, null, null, null, null,
+            _root.FullName, _root.FullName, null, null, 0, "running", DateTime.UnixEpoch));
+
+        internal DurableAgentProcess Process { get; }
+
+        // clock-independent: the reader never compares a line timestamp with now.
+        internal static string Line(long sequence, string text = "")
+            => $$"""{"sequence":{{sequence}},"timestamp":"2026-12-27T00:00:00Z","stream":"stdout","text":"{{text}}"}""" + "\n";
+
+        internal void Append(string text) => Append(Encoding.UTF8.GetBytes(text));
+
+        internal void Append(byte[] bytes)
+        {
+            using var stream = new FileStream(Process.LogPath, FileMode.Append);
+            stream.Write(bytes);
+        }
+
+        public void Dispose() => _root.Delete(recursive: true);
     }
 }

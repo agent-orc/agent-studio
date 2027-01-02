@@ -2,6 +2,46 @@
 
 The [model-selection Dossier](../../model-selection-and-fallback/index.html) defines the selection ledger and its working decisions. These routes expose selection receipts, routing policy, admission and the token-free routing drill. The [routing domain](../domains/model-routing-policy.md#pipeline-classes-quota-reserve-and-provider-switches-agt-4035) describes equivalence, reserve and hard-pin behavior. JSON property names and string enum values below use camel case.
 
+## Automatic card routing
+
+`POST /api/tasks` returns the usual card identity. For a Codex or Claude
+coding card with no model or level choice, Studio saves a preview with
+`modelExplicit: false` and `thinkingLevelExplicit: false`. A supplied model
+defaults to explicit. A client sending a preview can set the corresponding
+flag to false. Existing cards that predate these flags keep their stored pins.
+
+To give a waiting card back to automatic selection, send
+`PUT /api/tasks/{jobId}/route` with `{"cliType":"claude","pinMode":"auto"}`.
+The same operation accepts `codex` or another valid Studio CLI. The caller
+needs the existing card write authority. The optional `project` or
+`watchPath` query scopes the lookup. Omit `model` and `thinkingLevel`.
+An invalid CLI or pin mode returns 400. Combining `auto` with a model or
+thinking level returns 400 `invalid-auto-route`. Existing callers may omit
+`pinMode` for `hard` or send `preference` or `hard` with their route.
+
+The fenced update clears both values and explicit flags, expires any temporary
+model preference and appends `route_changed` to the timeline. A successful
+write returns 200 with `from` and `to`, each containing `cliType`, `model`,
+`thinkingLevel` and `pinMode`. The automatic target has null model and level
+and `pinMode: "auto"`. The endpoint returns 404 `not-found` for a missing
+card, 409 `card-running` for a busy card and 409 `card-route-refused` when
+the routing fence refuses the write. A provider change starts a new session.
+An `auto` edit also triggers fresh selection on the same provider. A session
+captured before the edit cannot supply the next route. Once a run on the
+chosen provider captures a session, later rounds can continue it.
+
+For Codex and Claude, an automatic local launch or remote claim resolves the [card's current
+work class](../domains/model-routing-policy.md#fresh-coding-starts-agt-5661)
+at dial position 50, or 25 in economy mode. The selection and start events
+carry an optional `dial` object containing `libraryVersion`, `workClass`,
+`position` and `rungId`. The event's `to` contains the admitted provider,
+model and effort. The card's `model-qualification.jsonl` decision records
+the same evidence, `cliType`, `selectedModel`, `selectedThinkingLevel`
+and a one-sentence `reason`. Readers accept older events without `dial`.
+An effort preference on an automatic model must meet the card's correctness
+floor. A hard pin keeps its effort. Providers outside the dial use the
+catalogue policy and record the selected route without dial evidence.
+
 ## Access
 
 Reading `/api/model-selection/policy` requires `workspace.read`. Reading the quota pace inventory and changing policy settings require `workspace.settings.write`. The ledger, active routes, effective settings and routing drill require `workspace.operate`. The Task Server uses the installation service identity for `GET /api/model-selection/plan` (identity check), `POST /api/model-selection/plan` (admission), and `POST /api/model-selection/executions` (completed assignments). Runner credentials with the Events scope can use `POST /api/model-selection/events` to submit waiting and health events within their host and project binding.
@@ -13,12 +53,38 @@ Reading `/api/model-selection/policy` requires `workspace.read`. Reading the quo
 | `GET /api/model-selection/events` | Optional `provider`, `project`, `consumer`, `rule`, `from`, `to`, `taskKey`, `eventId`, `since`, `until`, `cursor` | `{ "events": [ModelSelectionEvent], "nextCursor": string \| null }` |
 | `GET /api/model-selection/active` | None | `ModelSelectionEvent[]` for open fallbacks and unexpired health marks |
 | `GET /api/model-selection` or `GET /api/model-selection/effective` | Optional `project`, `pipelineType` | `{ "project": string \| null, "pipelineType": string \| null, "routes": [EffectiveModelSelection], "teamMemberCategories": [string] }` |
-| `GET /api/model-selection/policy` | None | Full `ModelSelectionPolicy`, including `shortStepReservePoints` and migration counts. The first read initializes policy and migrates legacy settings. |
+| `GET /api/model-selection/policy` | None | Full `ModelSelectionPolicy`, including `shortStepReservePoints`, `claudeParallel` (the [shared Claude limit](../../operations/operator-api.md#shared-claude-limit)) and migration counts. The first read initializes policy and migrates legacy settings. |
 | `GET /api/model-selection/drill` | Optional `project`, `pipelineType` | `RoutingDrillReport` described below. Uses fake quota snapshots without dispatching a CLI or writing selection receipts. |
 
 The events route sorts by `at` descending, then `id` descending. Pages contain up to 100 events. Pass `nextCursor` as the next request's `cursor`; an unknown cursor returns an empty page. Filters use case-insensitive exact matches: `provider` matches either `from.cliType` or `to.cliType`, while `from` and `to` match their respective model IDs. `taskKey` and `eventId` match the card key and event ID. `since` and `until` are inclusive ISO timestamp bounds on `at`. The other filters match the event fields of the same name. The cursor is an event ID, not a timestamp.
 
 Each effective route has `consumer`, nullable `stepId`, `configured` (`cliType`, nullable `model`, nullable `thinkingLevel`), nullable `effective` with the same shape, `rule`, and nullable `reason`. `effective: null` means admission would wait. An unknown `pipelineType` returns HTTP 400 with `{ "error": "Unknown pipelineType." }`. This is a read-only projection and does not create a ledger event.
+
+### One-shot summary routing
+
+`PUT /api/model-selection/policy/consumers/one-shot` accepts
+`{"route":"token-economy"}` and returns the full updated policy. This is the
+shipped default. The route applies to `one-shot` and its named consumers, including
+titles, summaries, tags and classification. The handler returns HTTP 400 for an unknown one-shot route,
+for `token-economy` on other consumers, or for `token-economy` combined with
+an explicit primary or fallback array. To pin a model,
+send a `primary` with `cli`, `model` and optional `thinking` in place of the route.
+Project and explicit step selections take precedence.
+
+Studio asks Token Economy's default effort dial for `summary` at its default
+position. Claude is first. When Claude has exhausted its quota or no eligible
+execution host accepts its model, admission checks the Codex pick for the same
+class and position. Both choices go through quota and host checks.
+In `GET /api/model-selection/effective`, the `one-shot` row with a null `stepId`
+and the named one-shot rows show the resolved primary under `configured`.
+The admitted CLI, model and level appear under `effective`, which is null while waiting.
+
+The first read of a stored `one-shot` primary naming `claude-haiku-4-5` replaces
+that primary with the route and increments `revision` once. The operator audit
+records `one-shot-policy-migrated` with the previous model, route and revision.
+The selection ledger records a `policy-migrated` event for `one-shot`.
+Other stored primaries stay in place, including Haiku 5.5. Later owner edits survive restart, including a new explicit
+choice of Haiku 4.5.
 
 ### Team member category routing
 
@@ -145,6 +211,19 @@ The deadline makes restoration due. Repeat the acknowledgement flow for the save
 
 The example model ID is a placeholder, not a declared equivalent. `acceptedRoutes` supplies fresh host model-acceptance facts; the authority checks provider and model membership. `unavailableProviders` excludes unhealthy providers on that host. Additional request fields are optional `round`, `taskType`, `taskMode`, `taskTitle`, `taskPrompt`, `correctnessFloor`, `required` capability flags, `host`, and `continuation`. A continuation contains `sessionCli`, `sessionModel` and optional `sessionThinkingLevel`. Work classes are `coding`, `review-aspect`, `grade`, `summary`, `enrichment`, `conflict-resolution`, `concept`, `decision`, `analysis` and `deterministic`. When workClass is omitted, a known catalogue step supplies it; otherwise the consumer supplies the default. Class is independent of the preferred provider/model pair.
 
+Coding claims can also supply `hostProbes` with `withinGrace` (boolean),
+`checkingProviders` (provider IDs) and `refusedRoutes` (the same route shape as
+`acceptedRoutes`). The Task Server computes `withinGrace` from the current
+instance registration and changes it to false at 10 minutes. A checking
+provider also appears in `unavailableProviders` so older authorities exclude
+it. A refused route or a definitively unavailable provider can use a fallback
+immediately. A checking provider or missing route returns `wait` with
+`rule: "host-capability"` during the grace period. A later claim with fresh
+evidence can proceed immediately. At expiry the usual fallback rules apply
+and the reason names the missing answer. Omitting `hostProbes` preserves
+the original accepted-route membership check. A host-caused switch records
+`host-capability` for this start and has no quota return deadline.
+
 The authority resolves the card's current pipeline type and mode when `taskKey` identifies a card. A card with a hard pin forces `pins.mode: "hard"` and clears continuation routing. Coding fallbacks must clear the card's correctness floor; review and grade require the same capability class. Cross-provider routes must be published by Token Economy. A missing equivalent makes admission wait rather than creating a mapping.
 
 HTTP 200 returns `SelectionResult`, including for a wait:
@@ -172,7 +251,13 @@ Each missing-equivalence entry has `consumer`, nullable `stepId`, `preferred` (a
 
 `POST /api/model-selection/events` accepts one `ModelSelectionEvent` JSON object. `id`, `kind`, and `consumer` must be nonempty; otherwise the route returns HTTP 400 with `{ "error": "Missing selection event fields." }`. On a valid request it returns HTTP 200 with `{ "added": boolean, "id": string }`. A repeated `id` returns `added: false`, including an ID absorbed into a collapsed waiting event. Identical waiting events for one card on the same UTC day collapse into one stored event with an incremented `count` and `collapsedIds`.
 
-The base event fields are `id`, `at` (UTC timestamp), `kind`, `consumer`, optional `host`, `project`, `pipelineType`, `stepId`, `taskKey`, `attemptId`, `round`, `from`, `to`, `rule`, `reason`, `evidence`, `quota`, `equivalence`, `returnToPrimaryAt`, `closesId`, `pricePerMTok`, and `count`. `from` and `to` each contain `cliType`, `model`, and `thinkingLevel`. `evidence` contains `excerpt` and `classifierKind`; the writer redacts secrets and truncates the excerpt to 300 characters. `quota` contains `provider`, `window`, `usedPct`, `capPct`, `projectedPct`, `resetAt`, `snapshotAgeSeconds`, and the `windowPaces` map for the primary provider. `equivalence` contains `capabilityClass`, `catalogueVersion`, and `source`. `pricePerMTok` contains `from` and `to`. The kinds are `switched`, `waiting`, `refused`, `returned`, `health-marked`, `health-cleared`, and `operator-switch`. A closing event identifies the open event with `closesId`.
+The optional `dial` field identifies the [automatic coding pick](#automatic-card-routing). The base event fields are `id`, `at` (UTC timestamp), `kind`, `consumer`, optional `host`, `project`, `pipelineType`, `stepId`, `taskKey`, `attemptId`, `round`, `from`, `to`, `rule`, `reason`, `evidence`, `quota`, `equivalence`, `returnToPrimaryAt`, `closesId`, `pricePerMTok`, and `count`. `from` and `to` each contain `cliType`, `model`, and `thinkingLevel`. `evidence` contains `excerpt` and `classifierKind`; the writer redacts secrets and truncates the excerpt to 300 characters. `quota` contains `provider`, `window`, `usedPct`, `capPct`, `projectedPct`, `resetAt`, `snapshotAgeSeconds`, and the `windowPaces` map for the primary provider. `equivalence` contains `capabilityClass`, `catalogueVersion`, and `source`. `pricePerMTok` contains `from` and `to`. The kinds are `switched`, `waiting`, `refused`, `returned`, `health-marked`, `health-cleared`, and `operator-switch`. A closing event identifies the open event with `closesId`.
+
+For a dial selection, `GET /api/model-selection/events` includes an optional
+`effortDial` object with `libraryVersion` (Token Economy package version),
+`workClass` (`summary`), `position` (integer) and `rung` (published rung ID).
+The rung follows the selected provider, including a switch to Codex.
+Older events and explicit model selections may omit this object.
 
 Execution tracking adds `selected`, `started` and `executed` kinds and these fields:
 
@@ -180,17 +265,20 @@ Execution tracking adds `selected`, `started` and `executed` kinds and these fie
 |---|---|
 | `executionId` | Original selection event ID, not an execution process ID. |
 | `executionProvider` | Provider on which the call completed. |
-| `providerFailure` | Boolean, default false; reports a provider failure to the bounded provider-error circuit. |
+| `providerFailure` | Boolean, default false; true when `cause` is a provider outage. |
+| `cause` | How the call ended. Outages: `sign-in-rejected`, `limit-reached`, `provider-unavailable`, `no-connection`, `timed-out`. Other values: `completed`, `output-limit-reached`, `invalid-answer`, `invalid-request`, `stopped`, `unknown`. Absent on entries written before this field existed. |
 | `nearbyResetWait` | Boolean, default false; marks opted-in reset waits for attention filtering. |
 | `collapsedIds` | IDs absorbed into a collapsed waiting event, when present. |
 
-The Task Server publishes `{ assignment, providerFailure }` after accepting completion
+The Task Server publishes `{ assignment, providerFailure, cause }` after accepting completion
 under the run or review lease. The assignment comes from the committed claim
 and identifies the selection, planning decision, issued attempt, executor,
 host, project, card, step, and selected route. Studio validates the assignment
 against the stored planning receipt and records the issued attempt ID on the
 execution row. Both the row and the provider circuit use the selected route.
-The stored ID is `executed:<selectionId>`. A replay returns `{ "added": false }`
+`cause` decides whether the circuit counts the call. A report without one, from an
+older Task Server, is stored as `unknown` when `providerFailure` is true and does
+not count. The stored ID is `executed:<selectionId>`. A replay returns `{ "added": false }`
 and a mismatched assignment returns HTTP 422. The Task Server keeps a rejected
 receipt pending for retry. The general event ingestion route refuses process-start and completed
 execution events.
@@ -205,7 +293,9 @@ The backend owns `.runtime/quota-distribution/card-moves.json` in the task
 repository. A move has a stable ID, project and card key, target CLI, model and
 thinking level, UTC expiry, optional usage-percent ceiling, round and decision
 record references, reason, actor and creation time. Ended records retain their
-end reason and timestamp. Card route fields remain untouched.
+end reason and timestamp. Card route fields remain untouched. Applying or ending
+a move clears the Ready card's `remoteDispatchRejection` when it belongs to the
+model or provider the card leaves (AGT-5515).
 
 All three operations require `workspace.operate`. The two writes use operator
 operation `routing.distribution.apply` (T1, free confirmation level).
@@ -277,7 +367,39 @@ Apply, restore, supersede and failure append operator feed entries with topic
 id `<topic>:<id>:<apply|restored|superseded|failed>`, and failures are alerts.
 `GET /api/quota-distribution/step-moves` and
 `GET /api/quota-distribution/allowances` (`workspace.operate`) return all
-records of each kind.
+records of each kind, ended ones included. A step move also carries `from`
+(`cliType`, `model`, `thinkingLevel`), the route the step had when the move
+was set, and `stepName`, its display name. Both are null in records written
+before AGT-5440.
+
+`POST /api/quota-distribution/step-moves/{id}/undo` (`workspace.operate`,
+operator operation `routing.distribution.apply`, no body) ends one step move
+before `until` (AGT-5440). It returns the step move record with HTTP 200:
+status `restored` with `endReason` `undone`, `superseded` when a later write
+changed the step and stays in place, or `failed` when the route change is no
+longer known. A move that has already ended is returned unchanged with HTTP
+200, so a repeated undo gives the same answer. An unknown ID returns HTTP 404.
+The Operations Distribution view lists the `active` records under
+"Review steps" and offers this undo.
+
+## Quota outlook evidence (AGT-5553)
+
+`GET /api/cli/quota/outlook` and the `readings` of a distribution round rate
+each window's reading in `evidence`. A missing projection is a separate fact:
+`projectedAtResetPct` and `unusedAtResetPoints` are null and
+`projectionWarning` says why.
+
+| `evidence` | Meaning | Projection |
+|---|---|---|
+| `fresh` | The reading is confirmed and current. | Present, or null with the warning `Too early in the window for a projection.` in the first quarter of the window. Without a reset time or a known window length the warning is `Insufficient evidence for a projection.` |
+| `suspicious` | The reading is not confirmed: the reset time moved before a reset was observed or conflicts with the observed window start, or a usage drop awaits its confirmation probe. | Null. |
+| `stale` | The reading is no longer current or its window has reset. | Null. |
+| `missing` | The window has no usage value. | Null. |
+
+`headroomPoints`, `resetAt` and `hoursToReset` stay available without a
+projection. Admission and claims do not read this value. They keep their own
+projection check, which ignores a window this young and records its
+`projectionWarning` as before.
 
 ## Distribution rounds and the mode switch (AGT-5246)
 
@@ -310,7 +432,10 @@ and allowances. A round moves at most 10 routes. It evaluates
 `QuotaDistributionPolicy` and then `QuotaDistributionRoundPolicy`.
 
 - Fewer than two providers with fresh readings skip the round with reason
-  `single-provider`, as on a Codex-only installation. A skipped round writes
+  `single-provider`, as on a Codex-only installation. A confirmed reading
+  counts as fresh from the start of a window, also while the window is too
+  young for a projection (see
+  [Quota outlook evidence](#quota-outlook-evidence-agt-5553)). A skipped round writes
   no decision record. Consecutive skips for the same reason share one round
   file and count `repeats`.
 - `shadow` writes the decision record with `applied: false` and applies

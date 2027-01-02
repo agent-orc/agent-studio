@@ -1,0 +1,19 @@
+# Deliver the queued messages about new versions of Studio to Studio and to the configured webhook.
+# Changes no container and does nothing without a queued message. Started by studio-deploy-messages.timer.
+# Runbook: docs/operations/setup/studio-deploy.md, "Messages about a version".
+[Unit]
+Description=Deliver the messages about new Agent Studio versions
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=studio-deploy
+WorkingDirectory=/opt/agent-studio-deploy/current
+StateDirectory=agent-studio-deploy
+StateDirectoryMode=0700
+# STUDIO_DEPLOY_TOKEN. Without it only the webhook gets messages.
+EnvironmentFile=-/etc/agent-studio/studio-deploy.env
+ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --send-messages --config /etc/agent-studio/studio-deploy.json
+TimeoutStartSec=5min
+NoNewPrivileges=true

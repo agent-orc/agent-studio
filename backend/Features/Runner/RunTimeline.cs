@@ -43,6 +43,14 @@ public sealed record RunRecord
     public string? Model { get; init; }
     /// <summary>Effective thinking / reasoning level resolved for this run.</summary>
     public string? ThinkingLevel { get; init; }
+    /// <summary>
+    /// Web access level of the run, one of <c>RunWebAccess</c>: <c>no web</c>,
+    /// <c>web, read only</c> or <c>web, may change files</c>. Null on a row
+    /// recorded before the field existed.
+    /// </summary>
+    public string? WebAccess { get; init; }
+    /// <summary>The effective coding route and decision when it differs from the card at launch.</summary>
+    public string? RouteChange { get; init; }
     public TaskExecutionLocation? ExecutionLocation { get; init; }
     public int? ExitCode { get; init; }
     public double? DurationSeconds { get; init; }
@@ -732,6 +740,8 @@ public static class RunTimelineBuilder
                 Cli = evt.Cli ?? startedMarker?.Cli,
                 Model = evt.Model,
                 ThinkingLevel = evt.ThinkingLevel,
+                WebAccess = evt.WebAccess,
+                RouteChange = evt.RouteChange,
                 ExecutionLocation = evt.ExecutionLocation is null ? null : evt.ExecutionLocation with { Historical = true },
                 ExitCode = closeout?.ExitCode,
                 DurationSeconds = closeout?.DurationSeconds,

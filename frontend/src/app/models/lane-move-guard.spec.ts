@@ -134,6 +134,16 @@ describe('describeMoveRefusal', () => {
     });
   });
 
+  it('names the lane a card moved to while the board was stale (AGT-5331)', () => {
+    const refusal = describeMoveRefusal(conflict({
+      error: 'lane-changed', message: 'The card left 2-ready.', state: TaskState.Progress,
+    }), job({ state: TaskState.Ready }), TaskState.Backlog);
+    expect(refusal).toEqual({
+      sentence: 'The card moved to In Progress since the board last refreshed.',
+      nextAction: 'Check the card where it is now, then move it again if you still want to.',
+    });
+  });
+
   it('translates the completion content refusal', () => {
     const refusal = describeMoveRefusal(conflict({
       error: 'Completion refused: delivery brief version is missing; no content verdict (requirement-fit); only no aspects ran.',

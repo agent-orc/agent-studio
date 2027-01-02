@@ -114,6 +114,30 @@ public static class ReviewSubjectStore
     }
 
     /// <summary>
+    /// Undoes <see cref="InvalidateForNewAttempt"/> when the new attempt is
+    /// taken back before it started. Only the subject of <paramref name="resultSha"/>
+    /// is restored, and never over a canonical subject.
+    /// </summary>
+    internal static void RestoreInvalidated(string taskFolder, string resultSha)
+    {
+        var path = PathFor(taskFolder);
+        var invalidated = path + ".invalidated";
+        if (File.Exists(path) || !File.Exists(invalidated)) return;
+        ReviewSubjectRecord? subject;
+        try { subject = JsonSerializer.Deserialize<ReviewSubjectRecord>(File.ReadAllText(invalidated), Json); }
+        catch (JsonException ex)
+        {
+            // The copy is diagnostic evidence. A damaged one restores nothing and blocks nothing.
+            AgentStudio.Shared.SilentCatch.Note(ex, "ReviewSubjectStore: invalidated subject is unreadable");
+            return;
+        }
+        if (subject is null || !string.Equals(subject.ResultSha, resultSha, StringComparison.OrdinalIgnoreCase)) return;
+        File.Move(invalidated, path);
+        ReadCache.Invalidate(path);
+        AgentStudio.Tasks.SidecarFileGeneration.MarkFolderChanged(path);
+    }
+
+    /// <summary>
     /// Verifies that a folder-scoped subject belongs to the task in that folder
     /// and to its current settled RunAttempt. Call this before acceptance or
     /// integration trusts any ref carried by the sidecar.

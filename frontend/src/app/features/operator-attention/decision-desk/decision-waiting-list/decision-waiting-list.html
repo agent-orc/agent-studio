@@ -1,48 +1,83 @@
 @for (panel of panels(); track panel.title) {
   <section class="waiting-panel" [attr.aria-label]="panel.title">
-    <h2 class="waiting-panel-title">{{ panel.title }} · {{ panel.count }}</h2>
-    @for (group of panel.groups; track group.title) {
-      @if (group.title) {
-        <h3 class="waiting-group-title">{{ group.title }} · {{ group.rows.length }}</h3>
-      }
-      <ul class="queue-list">
-        @for (row of group.rows; track row.id) {
-          <li class="waiting-row" data-testid="decision-waiting-row">
-            <div class="waiting-card">
-              @if (row.key) { <strong>{{ row.key }}</strong> }
-              @if (age(row.since); as elapsed) {
-                <time [attr.datetime]="row.since" [title]="row.since">{{ elapsed }} waiting</time>
-              }
-            </div>
-            <div class="waiting-context">
-              @if (row.decision) {
-                <button type="button" class="queue-row" #decisionRow data-testid="decision-queue-row"
-                  [attr.aria-current]="selectedId() === row.id ? 'true' : null"
-                  aria-keyshortcuts="ArrowUp ArrowDown Home End"
-                  (keydown)="onQueueKey($event)" (click)="inspectRequested.emit(row.id)">{{ row.title }}</button>
-              } @else { <strong>{{ row.title }}</strong> }
-              @if (row.reason && row.reason !== row.title) { <p>{{ row.reason }}</p> }
-              @if (row.task?.model && row.task?.state === humanReview) {
-                <small>{{ row.project }} · {{ row.task?.model }}</small>
-              }
-            </div>
-            <div class="waiting-actions">
-              @if (row.key) {
-                <button type="button" class="btn" (click)="openCard(row)">Open card</button>
-              }
-              @if (row.decision?.spec?.key === 'human-review') {
-                <button type="button" class="btn" (click)="inspectRequested.emit(row.id)">Review</button>
-              }
-              @if (row.action) {
-                <button type="button" class="btn" [class.btn--primary]="row.action === 'continue'"
-                  (click)="roundRequested.emit(row)">{{ row.action === 'continue' ? 'Continue round…' : 'Retry…' }}</button>
-              }
-            </div>
-          </li>
+    <h2 class="waiting-panel-title">{{ panel.title }}@if (read().loadedAt() !== null) { · {{ panel.count }}}</h2>
+    <app-first-load [read]="read()" kind="list" [label]="panel.title">
+      @for (group of panel.groups; track group.title) {
+        @if (group.title) {
+          <h3 class="waiting-group-title">{{ group.title }} · {{ group.rows.length }}</h3>
         }
-      </ul>
-    }
-    @if (!panel.count) { <p class="waiting-empty">No cards waiting here.</p> }
+        @if (group.owner && selectableRows().length) {
+          <div class="owner-tools" data-testid="owner-tools">
+            <label class="owner-pick">
+              <input type="checkbox" data-testid="owner-select-all" [checked]="picked().length === selectableRows().length"
+                [indeterminate]="picked().length > 0 && picked().length < selectableRows().length"
+                (change)="pick(selectableRows(), $any($event.target).checked)" /> Select all</label>
+            <button type="button" class="btn btn--primary" data-testid="owner-accept-selected" [disabled]="!picked().length"
+              (click)="acceptRequested.emit(picked())">Accept {{ picked().length }} selected</button>
+          </div>
+        }
+        <ul class="queue-list" [attr.data-testid]="group.owner ? 'owner-group' : null">
+          @for (row of group.rows; track row.id) {
+            @let owner = row.decision?.item?.ownerAcceptance;
+            <li class="waiting-row" data-testid="decision-waiting-row">
+              <div class="waiting-card">
+                @if (owner?.selectable) {
+                  <label class="owner-pick">
+                    <input type="checkbox" data-testid="owner-select" [attr.aria-label]="'Select ' + row.key" [checked]="picked().includes(row)"
+                      (change)="pick([row], $any($event.target).checked)" /> <strong>{{ row.key }}</strong></label>
+                } @else if (row.key) { <strong>{{ row.key }}</strong> }
+                @if (age(row.since); as elapsed) {
+                  <time [attr.datetime]="row.since" tabindex="0" [appTooltip]="row.since">{{ elapsed }} waiting</time>
+                }
+              </div>
+              @let standstill = row.decision?.item?.teamStandstill;
+              <div class="waiting-context" [class.waiting-context--wide]="standstill">
+                @if (row.decision) {
+                  <button type="button" class="queue-row" #decisionRow data-testid="decision-queue-row"
+                    [attr.aria-current]="selectedId() === row.id ? 'true' : null"
+                    aria-keyshortcuts="ArrowUp ArrowDown Home End"
+                    (keydown)="onQueueKey($event)" (click)="inspectRequested.emit(row.id)">{{ row.title }}</button>
+                } @else { <strong>{{ row.title }}</strong> }
+                @if (standstill) {
+                  <small>{{ standstill.workspaceName }}</small>
+                  <app-team-standstill [standstill]="standstill" (renewed)="attention.readAgain()" />
+                } @else if (owner) {
+                  <app-decision-owner-reason [row]="row" />
+                } @else {
+                  @if (row.plainReason && row.plainReason !== row.title) { <p>{{ row.plainReason }}</p> }
+                  <app-technical-details [stored]="row.reason" [shown]="row.plainReason" [card]="row.decision ? null : row.task" />
+                }
+                @if (row.task?.model && row.task?.state === humanReview) {
+                  <small>{{ row.project }} · {{ row.task?.model }}</small>
+                }
+              </div>
+              @if (!standstill) {
+                <div class="waiting-actions">
+                  @if (row.key) {
+                    <button type="button" class="btn" (click)="openCard(row)">Open card</button>
+                  }
+                  @if (row.decision?.spec?.key === 'release') {
+                    <button type="button" class="btn" data-testid="decision-review-release" (click)="inspectRequested.emit(row.id)">Review release</button>
+                  }
+                  @if (owner) {
+                    @if (owner.selectable) {
+                      <button type="button" class="btn" data-testid="owner-accept" [attr.aria-label]="'Accept ' + row.key" (click)="acceptRequested.emit([row])">Accept</button>
+                    }
+                  } @else if (row.decision?.spec?.key === 'human-review') {
+                    <button type="button" class="btn" (click)="inspectRequested.emit(row.id)">Review</button>
+                  }
+                  @if (row.action) {
+                    <button type="button" class="btn" [class.btn--primary]="row.action === 'continue'"
+                      (click)="roundRequested.emit(row)">{{ row.action === 'continue' ? 'Continue round…' : 'Retry…' }}</button>
+                  }
+                </div>
+              }
+            </li>
+          }
+        </ul>
+      }
+      @if (!panel.count) { <p class="waiting-empty">No cards waiting here.</p> }
+    </app-first-load>
   </section>
 }
 @if (decisions().length) {

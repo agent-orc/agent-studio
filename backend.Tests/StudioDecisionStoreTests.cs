@@ -9,8 +9,10 @@ using AgentStudio.Security;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -39,6 +41,70 @@ public sealed class StudioDecisionStoreTests : IDisposable
         Assert.NotEqual(ids[0], ids[1]);
         Assert.Equal(["DEC-AGT-1", "DEC-AGT-2"], ids.OfType<string>().Distinct().Order());
         Assert.Equal(2, first.List("card", "AGT-100").Count);
+    }
+
+    [Fact]
+    public void Resolving_an_open_decision_uses_the_stored_id_for_a_mixed_case_request()
+    {
+        var store = Store();
+        var id = store.Create("proposal", "AGT", "Approve?", [], new(),
+            Step() with { Status = StudioDecisionStatuses.Open, Choice = null })!;
+        var requested = id.ToLowerInvariant();
+        Assert.Equal(id, store.Read(requested)!.Id);
+
+        store.ResolveOpen(requested, Step() with { Choice = "withdrawn" });
+        store.ResolveOpen(id, Step());
+
+        var settled = store.Read(id)!;
+        Assert.Equal("withdrawn", settled.Choice);
+        Assert.Equal(2, settled.Timeline.Count);
+    }
+
+    [Fact]
+    public void An_interrupted_append_rolls_back_the_link_and_replays_once_after_restart()
+    {
+        var store = Store();
+        var id = Create(store, "card", "AGT")!;
+        Assert.Throws<IOException>(() => store.Append(id, "answer", Step(), _ => throw new IOException("Interrupted."),
+            linkedCard: "AGT-101"));
+
+        var restarted = Store();
+        Assert.Single(restarted.Read(id)!.Timeline);
+        Assert.Empty(restarted.List("card", "AGT-101"));
+        Assert.True(restarted.Append(id, "answer", Step(), linkedCard: "AGT-101"));
+        Assert.True(restarted.Append(id, "answer", Step(), linkedCard: "AGT-101"));
+        Assert.Equal(2, Assert.Single(restarted.List("card", "agt-101")).Timeline.Count);
+        Assert.Equal(id, Assert.Single(restarted.List("card", "agt-100")).Id);
+    }
+
+    [Fact]
+    public void A_truncated_copy_fails_the_read_instead_of_returning_a_partial_timeline()
+    {
+        var store = Store();
+        var id = Create(store, "card", "AGT")!;
+        Assert.True(store.Append(id, "answer", Step() with { Reasons = new string('x', 32_768) }));
+        var copy = Path.Combine(_root, "copy");
+        var directory = Directory.CreateDirectory(Path.Combine(copy, ".metadata"));
+        var path = Path.Combine(directory.FullName, "decision-records.sqlite");
+        using (var original = new SqliteConnection($"Data Source={Path.Combine(_root, ".metadata", "decision-records.sqlite")}"))
+        using (var snapshot = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            original.Open();
+            snapshot.Open();
+            original.BackupDatabase(snapshot);
+        }
+        using (var file = File.OpenWrite(path))
+            file.SetLength(file.Length - 2048);
+
+        Assert.Throws<SqliteException>(() => Store(copy).Read(id));
+        Assert.Equal(2, store.Read(id)!.Timeline.Count);
+    }
+
+    private StudioDecisionStore Store(string? root = null)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = root ?? _root }).Build();
+        return new(config, new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
     }
 
     [Fact]
@@ -80,10 +146,12 @@ public sealed class StudioDecisionStoreTests : IDisposable
         // AGT-4979 added GET and POST /{id}/comparison; its POST starts a paid run and is the Owner's.
         // AGT-4980 added POST /{id}/revert, the addressee's answer to a revert proposal.
         // AGT-5100 adds the Owner-only chat proposal choice.
-        Assert.Equal(17, endpoints.Length);
+        // AGT-5580 adds GET /{id}/chat-proposal, the open proposal with its preview, for the Owner only.
+        Assert.Equal(18, endpoints.Length);
         Assert.All(endpoints, endpoint => Assert.Equal(
             endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Contains("POST")
                 && endpoint.RoutePattern.RawText != "/api/decision-records/{id}/effect"
+                || endpoint.RoutePattern.RawText == "/api/decision-records/{id}/chat-proposal"
                 ? IamPermissions.WorkspaceAdminister : IamPermissions.ProjectRead,
             endpoint.Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission));
         using var refused = await client.PostAsJsonAsync($"/api/decision-records/{id}/override",
@@ -157,7 +225,9 @@ public sealed class StudioDecisionStoreTests : IDisposable
                 new Dictionary<string, string?> { ["TaskRepository"] = _root, ["Security:Profile"] = "local" })));
         using var client = factory.CreateClient();
         var store = factory.Services.GetRequiredService<StudioDecisionStore>();
-        const string path = "docs/release/index.html";
+        const string path = "docs/100%_O'Brien + #1 & [draft]/index.html";
+        store.Create("near-match", "AGT", "Another path", [],
+            StudioDecisionWriter.DossierPlace(path.Replace("%_", "xyz"), "D1", "decision"), Step());
         var choice = store.Create("dossier-choice", "AGT", "Choose the release target", [],
             StudioDecisionWriter.DossierPlace(path, "D1", "decision"), Step());
         var gate = store.Create("dossier-gate", "AGT", "Confirm the release gate", [],

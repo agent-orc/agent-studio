@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>One exact-tip T3 check. A skipped check is evidence but does not change the verdict.</summary>
@@ -11,18 +13,32 @@ public sealed record PostMergeRunRecord(
     double? StartLoadPerCore = null,
     int? StartOccupiedSlots = null)
 {
+    /// <summary>Optional test observations keyed by the exact verdict command.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, FullCheckReport>? Reports { get; init; }
+    public string? ExecutionHost { get; init; }
+    public string? ExecutionPlane { get; init; }
     /// <summary>
     /// RT-3 (AGT-3988): one verdict per test that failed in this run, with every
     /// attempt (initial, same-SHA repeat, last-green control, bisect points).
     /// Null on receipts of older runners.
     /// </summary>
-    public string? ExecutionHost { get; init; }
-    public string? ExecutionPlane { get; init; }
     public IReadOnlyList<PostMergeTestVerdict>? TestVerdicts { get; init; }
+    /// <summary>
+    /// The evidence of every further red suite when a nightly suite failed beside another suite;
+    /// <see cref="Failure"/> keeps the first. Null otherwise and on older receipts.
+    /// </summary>
+    public IReadOnlyList<PostMergeFailureEvidence>? FurtherFailures { get; init; }
+
+    /// <summary>The evidence that belongs to a suite. Receipts with one failure use it for every test.</summary>
+    public PostMergeFailureEvidence? FailureFor(string? suiteId)
+        => FurtherFailures?.FirstOrDefault(failure => failure.SuiteId == suiteId) ?? Failure;
+
     /// <summary>RT-3: every focused run (repeat, control, bisect) and test-project build with its duration.</summary>
     public IReadOnlyList<PostMergeFocusedRun>? FocusedRuns { get; init; }
     /// <summary>RT-3 (RT-D10 B, fingerprint part): the test envelope the run's commands saw.</summary>
     public PostMergeEnvelopeFingerprint? Envelope { get; init; }
+    public IReadOnlyList<PostMergeCommandMemory>? CommandMemory { get; init; }
     public ReviewSuiteSelectionDto? SuiteSelection { get; init; }
     /// <summary>Measured envelope checks when available. Null keeps compatibility with pre-RT-6 receipts.</summary>
     public bool? EnvelopeCanaryPassed { get; init; }
@@ -32,13 +48,21 @@ public sealed record PostMergeRunRecord(
 
     public const string MissingEnvelopeReason = "Run had no reference envelope.";
 
-    public bool HasMissingEnvelopeEvidence()
-        => HostEnvelopeUnavailable == true || EnvelopeCanaryPassed == false
+    /// <summary>
+    /// The signal that proves the missing envelope: a <see cref="PostMergeEnvelopeSignals"/> value, or
+    /// null when the receipt has none. The host signal wins when both are present.
+    /// </summary>
+    public string? MissingEnvelopeSignal()
+        => HostEnvelopeUnavailable == true ? PostMergeEnvelopeSignals.HostEnvelopeUnavailable
+            : EnvelopeCanaryPassed == false
             || TestEnvelope.CanaryFailed(Failure?.FailingTests ?? [])
             || TestEnvelope.CanaryFailed(Verdicts.Where(verdict => verdict.ExitCode != 0)
                 .SelectMany(verdict => verdict.FailedTests ?? []))
             || TestVerdicts?.Any(test => TestEnvelope.CanaryFailed([test.Test])
-                && test.Attempts.Any(attempt => attempt.Result == PostMergeTestResults.Fail)) == true;
+                && test.Attempts.Any(attempt => attempt.Result == PostMergeTestResults.Fail)) == true
+                ? PostMergeEnvelopeSignals.CanaryFailed : null;
+
+    public bool HasMissingEnvelopeEvidence() => MissingEnvelopeSignal() is not null;
     public bool? FingerprintMatchesReference { get; init; }
     public PostMergeEnvelopeFingerprint? ReferenceEnvelope { get; init; }
     public IReadOnlyList<string> FlakyTests => Verdicts.SelectMany(verdict => verdict.FlakyTests ?? [])
@@ -56,6 +80,13 @@ public sealed record PostMergeCommandVerdict(string Command, int ExitCode, bool 
     public IReadOnlyDictionary<string, string>? FailureMessages { get; init; }
     /// <summary>The executed suite, including shard commands whose filter was rewritten.</summary>
     public string? SuiteId { get; init; }
+}
+
+/// <summary>Values of <see cref="PostMergeRunRecord.MissingEnvelopeSignal"/>.</summary>
+public static class PostMergeEnvelopeSignals
+{
+    public const string HostEnvelopeUnavailable = "host-envelope-unavailable";
+    public const string CanaryFailed = "canary-failed";
 }
 
 /// <summary>Values of <see cref="PostMergeTestAttempt.Phase"/> and <see cref="PostMergeFocusedRun.Phase"/>.</summary>
@@ -125,13 +156,41 @@ public sealed record PostMergeFocusedRun(string Phase, string Sha, int Tests, in
 
 /// <summary>
 /// RT-3 fields shared by the RT-6 review, gate and post-merge envelopes. Digests are SHA-256 hex prefixes and
-/// carry no values. <see cref="CgroupKind"/> is <c>worker</c>, <c>unavailable</c> or
+/// carry no values. <see cref="CgroupKind"/> is <c>worker</c>, <c>container</c>, <c>unavailable</c> or
 /// <c>none</c>; older receipts also used <c>daemon</c> and <c>process</c>. <see cref="PeakLoadPerCore"/> is the highest of
 /// the 15-second load samples taken while the commands ran.
 /// </summary>
 public sealed record PostMergeEnvelopeFingerprint(string AllowlistDigest, string DeclaredEnvironmentDigest,
     string CgroupKind, string? CpuMax, int ProcessorCount, string? SdkVersion, string ShardPlan,
-    double? StartLoadPerCore, double? PeakLoadPerCore);
+    double? StartLoadPerCore, double? PeakLoadPerCore)
+{
+    // Runtime measurements must stay out of the checkpoint input hash.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TestMemoryEvidence? Memory { get; init; }
+}
+
+public sealed record TestMemoryEvidence(long? MaxBytes, long? HighBytes, long? PeakBytes,
+    long? HighEvents, long? FullStallMicroseconds)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? LowEvents { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OomGroupKills { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OomKills { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? MaxEvents { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OomEvents { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? PartialStallMicroseconds { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ContainerLifetimePeakBytes { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? SampledRunPeakBytes { get; init; }
+}
+
+public sealed record PostMergeCommandMemory(string CommandDigest, int ExitCode, bool TimedOut, TestMemoryEvidence Memory);
 
 /// <summary>
 /// RT-3 (RT-D9 B): the attribution protocol's evidence. Results are
@@ -167,6 +226,9 @@ public sealed record PostMergeFailureEvidence(
 {
     /// <summary>RT-3: control and bisect evidence; null when no protocol ran or on older receipts.</summary>
     public PostMergeAttributionEvidence? Attribution { get; init; }
+
+    /// <summary>The red suite this evidence describes; null for a command outside the suites and on older receipts.</summary>
+    public string? SuiteId { get; init; }
 }
 
 public sealed record PostMergeProjectState(
@@ -201,7 +263,9 @@ public sealed record PostMergeProjectState(
     public RuntimeReaderCohort? RuntimeReaders { get; init; }
     public string? InconclusiveRunId { get; init; }
     public string? InconclusiveReason => InconclusiveRunId is { } id
-        && Runs.Any(run => run.Id == id && run.HasMissingEnvelopeEvidence()) ? PostMergeRunRecord.MissingEnvelopeReason : null;
+        && Runs.LastOrDefault(run => run.Id == id) is { } receipt
+            ? receipt.HasMissingEnvelopeEvidence() ? PostMergeRunRecord.MissingEnvelopeReason : receipt.Reason
+            : null;
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     public IReadOnlyList<TestQuarantineHoldFact> Holds { get; init; } = [];
     /// <summary>
@@ -210,6 +274,16 @@ public sealed record PostMergeProjectState(
     /// request consumes it.
     /// </summary>
     public PostMergeFreshRunRequest? FreshRun { get; init; }
+    /// <summary>AGT-5683: the fresh runs Studio asked for to end held quarantines, oldest first and bounded.</summary>
+    public IReadOnlyList<PostMergeQuarantineCheckRequest> QuarantineCheckRequests { get; init; } = [];
+    /// <summary>AGT-5683: the check each active held quarantine waits for, as of the last maintenance pass.</summary>
+    public IReadOnlyList<PostMergeQuarantineCheck> QuarantineChecks { get; init; } = [];
+
+    /// <summary>Only the outstanding request can extend a window. Older requests stay in the audit history.</summary>
+    public PostMergeQuarantineCheckRequest? PendingQuarantineRequest()
+        => FreshRun is { } fresh ? QuarantineCheckRequests.LastOrDefault(item =>
+            item.TipSha == fresh.TipSha && item.RequestedAtUtc == fresh.RequestedAtUtc) : null;
+
     /// <summary>AGT-4760: owner lifts of a develop stop caused by an environment fault, oldest first.</summary>
     public IReadOnlyList<PostMergeStopLift> StopLifts { get; init; } = [];
     public int QuarantinedCount => Quarantines.Count;
@@ -233,9 +307,23 @@ public sealed record PostMergeIncident(string Fingerprint, string RepairCardId, 
     public string? LineStopReason { get; init; }
     public string? LatestEvidenceRunId { get; init; }
     public IReadOnlyList<PostMergeOwnerQuestion> OwnerQuestions { get; init; } = [];
+    /// <summary>AGT-5621: the review that opened this incident; null when a post-merge run opened it.</summary>
+    public string? SourceReviewAttemptId { get; init; }
+    /// <summary>AGT-5621: reviews that found tests of this incident red on the integration branch, oldest first.</summary>
+    public IReadOnlyList<PostMergeReviewEvidence> ReviewEvidence { get; init; } = [];
+    /// <summary>AGT-5584: why the causing card's tests did not find this regression. Null for any other incident.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PostMergeMissedFault? MissedFault { get; init; }
     public double? RedMinutes => ResolvedAtUtc is { } resolved
         ? Math.Max(0, (resolved - FirstRedAtUtc).TotalMinutes) : null;
 }
+
+/// <summary>
+/// AGT-5621: one settled review that measured <see cref="Tests"/> red on the integration branch at
+/// <see cref="ComparedSha"/>, without the reviewed change.
+/// </summary>
+public sealed record PostMergeReviewEvidence(string ReviewAttemptId, string? TaskKey, string Command,
+    string ComparedSha, IReadOnlyList<string> Tests, DateTimeOffset RecordedAtUtc);
 
 /// <summary>
 /// AGT-4760: one requested measurement of <see cref="TipSha"/>. <see cref="LiftedRunId"/> names the
@@ -245,6 +333,22 @@ public sealed record PostMergeFreshRunRequest(string TipSha, DateTimeOffset Requ
     string Reason)
 {
     public string? LiftedRunId { get; init; }
+}
+
+/// <summary>AGT-5683: one fresh run of <see cref="TipSha"/> that serves every named held quarantine.</summary>
+public sealed record PostMergeQuarantineCheckRequest(string TipSha, DateTimeOffset RequestedAtUtc, string Reason,
+    IReadOnlyList<string> QuarantineIds)
+{
+    public IReadOnlyList<string> NightlySuiteIds { get; init; } = [];
+}
+
+/// <summary>
+/// AGT-5683: <see cref="AwaitedCheck"/> is 1 or 2, or null when both passed. <see cref="RepairTips"/> are the known develop tips
+/// (the newest and the one a run measures) that contain the repair.
+/// </summary>
+public sealed record PostMergeQuarantineCheck(string QuarantineId, int? AwaitedCheck, IReadOnlyList<string> RepairTips)
+{
+    public string? NightlySuiteId { get; init; }
 }
 
 /// <summary>
@@ -281,14 +385,32 @@ public static class PostMergeClaimProtocol
     public const string GrantHeader = "X-Post-Merge-Grant";
     public const string RefusalHeader = "X-Post-Merge-Refusal";
     public const string EnvelopeUnavailable = "Worker resource envelope unavailable.";
+    /// <summary>The load limit of a host that states none in <see cref="PostMergeClaimRequest.MaxLoadPerCore"/>.</summary>
     public const double MaxLoadPerCore = 0.5;
+    /// <summary>AGT-5583: the bounds of a host's own load limit.</summary>
+    public const double LowestLoadLimit = 0.1;
+    public const double HighestLoadLimit = 4.0;
     public static readonly TimeSpan GrantDuration = TimeSpan.FromMinutes(3);
+
+    public static bool IsValidLoadLimit(double limit) => limit is >= LowestLoadLimit and <= HighestLoadLimit;
+
+    /// <summary>AGT-5583: the waiting reason of a window that is left to a dedicated host.</summary>
+    public static string DedicatedHostWait(string host) => $"window waits for dedicated host {host}";
+
+    /// <summary>AGT-5701: the refusal for a runner whose drain was requested in Studio.</summary>
+    public const string RunnerDrained = "runner is drained";
+    /// <summary>AGT-5701: the waiting reason that replaces one of a drained host.</summary>
+    public const string AvailableHostWait = "window waits for an available host";
 }
 
 public sealed record PostMergeClaimRequest(string RepositoryUrl, string Branch, string ReadTip,
     int OccupiedSlots, double? LoadPerCore, string? RecoveryOwner = null)
 {
     public bool PlacementOnly { get; init; }
+    /// <summary>AGT-5583: the claiming host's own load limit. Older runners omit it and get the default.</summary>
+    public double? MaxLoadPerCore { get; init; }
+    /// <summary>AGT-5583: the operator set this host aside for the post-merge check.</summary>
+    public bool Dedicated { get; init; }
 }
 public sealed record PostMergeGrant(string Id, DateTimeOffset ExpiresAtUtc)
 {
@@ -298,7 +420,11 @@ public sealed record PostMergeRunSummary(string Id, string Kind, string Status, 
     DateTimeOffset StartedAtUtc, string? ExecutionHost);
 
 /// <summary>Registry-derived execution target for post-merge admission.</summary>
-public sealed record PostMergeProjectTarget(string ProjectId, string Project, string RepositoryUrl, string Branch);
+public sealed record PostMergeProjectTarget(string ProjectId, string Project, string RepositoryUrl, string Branch)
+{
+    /// <summary>Poll order hint. The host checks stored results again under the project grant.</summary>
+    public bool NightlyPriority { get; init; }
+}
 
 /// <summary>Fetched branch facts, reported even when execution admission is closed.</summary>
 public sealed record PostMergeWindowObservation(string TipSha, DateTimeOffset? OpenedAtUtc,
@@ -306,6 +432,8 @@ public sealed record PostMergeWindowObservation(string TipSha, DateTimeOffset? O
 {
     /// <summary>Optional checkout owner for a live progress observation.</summary>
     public string? OwnerRunId { get; init; }
+    /// <summary>AGT-5583: the coding host that reported the window. Studio sets it from the window grant.</summary>
+    public string? HostId { get; init; }
     public bool Starved => OpenedAtUtc is { } opened && AdmissionReason is not null
         && (ObservedAtUtc - opened).TotalMinutes > WindowMinutes;
 }

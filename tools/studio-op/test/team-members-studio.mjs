@@ -48,6 +48,7 @@ export async function teamMemberStudio(t) {
   const csrf = randomUUID();
   const requests = [];
   let stepUp = true;
+  let confirmed = null;
   let notesUnavailable = false;
   let stale = false;
   let current = primary;
@@ -65,7 +66,12 @@ export async function teamMemberStudio(t) {
     if (method !== 'GET' && origin !== url) return [403, { error: 'origin-required' }];
     if (method === 'GET' && pathname === install) return [200, [installed]];
     if (method === 'GET' && pathname === `${install}/prs_watch`) return [200, installed];
+    if (method === 'POST' && pathname === '/api/auth/step-up') {
+      confirmed = body.purpose;
+      return [204];
+    }
     if (method === 'POST' && [root, install].includes(pathname)) {
+      if (confirmed) stepUp = confirmed.path === pathname && confirmed.body === JSON.stringify(body);
       if (!stepUp) return [403, { error: 'step-up-required', message: 'Verify a second factor before activating a team member.' }];
       return [201, { ...primary, instanceId: 'prs_new', roleId: body.roleId, place: body.place,
         displayName: body.displayName ?? primary.displayName }];

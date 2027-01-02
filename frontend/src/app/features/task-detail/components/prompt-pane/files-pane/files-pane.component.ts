@@ -21,6 +21,8 @@ import {
 import { DocumentDetailsMenuComponent } from './document-details-menu/document-details-menu.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ArchivedFilesManifestComponent } from '../../../../retention/components/archived-files-manifest/archived-files-manifest.component';
+import type { IconName } from '../../../../../models/icon-name';
+import { IconComponent } from '../../../../../components/icon/icon.component';
 
 /**
  * Docs tab body. Renders supported documents directly in the job folder
@@ -49,7 +51,7 @@ import { ArchivedFilesManifestComponent } from '../../../../retention/components
   host: { '(click)': 'onDocumentBodyClick($event)' },
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FileSourceHistoryComponent, MarkdownRichEditorComponent, MarkdownViewComponent, TooltipDirective, AspectJsonCardComponent, DocumentDetailsMenuComponent, ArchivedFilesManifestComponent, StatusIndicatorComponent],
+  imports: [IconComponent, FileSourceHistoryComponent, MarkdownRichEditorComponent, MarkdownViewComponent, TooltipDirective, AspectJsonCardComponent, DocumentDetailsMenuComponent, ArchivedFilesManifestComponent, StatusIndicatorComponent],
   templateUrl: './files-pane.component.html',
   styleUrl: './files-pane.component.scss',
 })
@@ -135,7 +137,7 @@ export class FilesPaneComponent {
       for (const file of this.orderedArtifacts()) {
         if (this.initialized.has(file.name)) continue;
         this.initialized.add(file.name);
-        if (isResultDocument(file) || (this.briefFirst() && file.kind === 'prompt')) {
+        if (isResultDocument(file)) {
           nextExpanded.add(file.name);
           changed = true;
         }
@@ -328,13 +330,14 @@ export class FilesPaneComponent {
       .join('\n');
   }
 
-  fileIcon(kind: TaskArtifactKind): string {
+  /** Icon of a document kind; a code review shows the letters CR instead. */
+  fileIcon(kind: TaskArtifactKind): IconName | null {
     switch (kind) {
-      case 'prompt': return '\u{1F4DD}'; // memo
-      case 'aspect': return '\u{1F50D}'; // magnifying-glass
-      case 'codeReview': return 'CR';
-      case 'note':   return '\u{1F4CC}'; // pushpin
-      default:       return '\u{1F4C4}'; // page-facing-up
+      case 'prompt': return 'clipboard-list';
+      case 'aspect': return 'search';
+      case 'codeReview': return null;
+      case 'note':   return 'tag';
+      default:       return 'file-text';
     }
   }
 
@@ -346,9 +349,10 @@ export class FilesPaneComponent {
 
   isEditing(): boolean { return this.editingPrompt(); }
 
-  beginEditPrompt(event: Event): void {
+  beginEditPrompt(name: string, event: Event): void {
     event.stopPropagation();
     if (this.isRunning()) return;
+    if (!this.isExpanded(name)) this.toggleExpanded(name);
     this.editingPrompt.set(true);
   }
 

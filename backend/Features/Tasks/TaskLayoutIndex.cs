@@ -42,31 +42,42 @@ internal static class TaskLayoutIndex
     /// <see cref="TaskStates.All"/>, then ascending key number), then writes
     /// them atomically. Returns the rebuilt maps so callers can log counts.
     /// </summary>
-    public static IndexSnapshot Rebuild(string projectRoot, ILogger logger)
+    public static IndexSnapshot Rebuild(string projectRoot, ILogger logger,
+        IReadOnlyDictionary<string, TaskInfo>? bootCards = null)
     {
         var entries = new List<(string state, int keyNum, string key, string location)>();
 
         foreach (var jobDir in TaskStorageLayout.EnumerateJobDirs(projectRoot))
         {
             var jobJsonPath = Path.Combine(jobDir, "task.json");
-            if (!File.Exists(jobJsonPath)) continue;
-
-            Dictionary<string, JsonElement>? doc;
+            // Reuse the scanner's lane and reference key for unchanged flat
+            // folders. A missed, malformed or concurrently edited folder still
+            // gets the independent layout-only read used by crash repair.
+            string? state;
+            string? key;
             try
             {
-                doc = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
-                    File.ReadAllText(jobJsonPath), ReadOpts);
+                var file = new FileInfo(jobJsonPath);
+                if (!file.Exists) continue;
+                if (bootCards is not null && bootCards.TryGetValue(jobDir, out var card)
+                    && card.TaskJsonWriteTicks == file.LastWriteTimeUtc.Ticks && card.TaskJsonLength == file.Length)
+                {
+                    state = card.State;
+                    key = card.Key;
+                }
+                else
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(jobJsonPath));
+                    state = GetString(doc.RootElement, "state");
+                    key = GetString(doc.RootElement, "key");
+                }
             }
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "task-index: unreadable task.json at {Dir}; skipped", jobDir);
                 continue;
             }
-            if (doc is null) continue;
-
-            var state = GetString(doc, "state");
             if (string.IsNullOrWhiteSpace(state)) continue;
-            var key = GetString(doc, "key");
 
             var bucketName = Path.GetFileName(Path.GetDirectoryName(jobDir)!);
             var folderName = Path.GetFileName(jobDir);
@@ -183,8 +194,8 @@ internal static class TaskLayoutIndex
                ?? new Dictionary<string, T>(StringComparer.Ordinal);
     }
 
-    private static string? GetString(Dictionary<string, JsonElement> doc, string field) =>
-        doc.TryGetValue(field, out var el) && el.ValueKind == JsonValueKind.String
+    private static string? GetString(JsonElement doc, string field) =>
+        doc.TryGetProperty(field, out var el) && el.ValueKind == JsonValueKind.String
             ? el.GetString()
             : null;
 

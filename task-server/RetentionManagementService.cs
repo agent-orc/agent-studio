@@ -294,7 +294,11 @@ public sealed partial class TaskServerStore
         => await ApplyRetentionRunCoreAsync(request, actorId, "manual", ct);
 
     internal async Task<RetentionApplyResultDto> ApplyScheduledRetentionRunAsync(string actorId, CancellationToken ct)
-        => await ApplyRetentionRunCoreAsync(new RunRetentionRequest(), actorId, "scheduled", ct);
+    {
+        var result = await ApplyRetentionRunCoreAsync(new RunRetentionRequest(), actorId, "scheduled", ct);
+        await ExpireGateReportsAsync(ct);
+        return result;
+    }
 
     private async Task<RetentionApplyResultDto> ApplyRetentionRunCoreAsync(
         RunRetentionRequest request,

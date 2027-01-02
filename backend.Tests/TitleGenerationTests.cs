@@ -76,6 +76,7 @@ public class TitleGenerationTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task GenerateAsync_EmptyInput_ShortCircuitsWithoutSpawningHaiku()
     {
         var svc = BuildService("Should never be returned");
@@ -85,6 +86,7 @@ public class TitleGenerationTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task GenerateAsync_ReturnsSanitisedTitle()
     {
         var svc = BuildService("```\nAdd roadmap intake\n```\n");
@@ -94,6 +96,7 @@ public class TitleGenerationTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task GenerateAsync_TruncatesOversizedInput()
     {
         var svc = BuildService("Add big feature");
@@ -108,6 +111,7 @@ public class TitleGenerationTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task GenerateAsync_FailureSurfaces_AsInvalidOperation()
     {
         var svc = BuildService(""); // empty raw -> invokes but returns ""

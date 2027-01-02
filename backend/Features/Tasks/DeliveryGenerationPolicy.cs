@@ -19,6 +19,21 @@ internal static class DeliveryGenerationPolicy
                     || !isAncestor(commit.Sha, baseSha)))
             .ToList();
 
+    /// <summary>
+    /// AGT-5876: one net-change commit can replace commits of several
+    /// generations and inherits the oldest of them. It publishes the current
+    /// delivery, so it belongs to the current generation.
+    /// </summary>
+    internal static IReadOnlyList<TaskCommitInfo> WithPublishedGeneration(IReadOnlyList<TaskCommitInfo> commits)
+    {
+        var current = commits.Select(commit => commit.DeliveryGeneration ?? 0).DefaultIfEmpty().Max();
+        return commits.Select(commit => commit.DeliveryGeneration < current
+            && commits.LastOrDefault(source => source.DeliveryGeneration == current
+                && string.Equals(source.SupersededBySha, commit.Sha, StringComparison.OrdinalIgnoreCase)) is { } source
+            ? commit with { DeliveryGeneration = current, DeliveryAttemptId = source.DeliveryAttemptId }
+            : commit).ToList();
+    }
+
     internal static IReadOnlyList<TaskRepositoryCommitMembership> Evaluate(
         IReadOnlyList<TaskCommitInfo> commits,
         Func<string, bool> isAncestor,

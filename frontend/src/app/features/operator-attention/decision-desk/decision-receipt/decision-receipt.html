@@ -24,9 +24,8 @@
     @if (receipt().approvedBy; as approver) {
       <p>Approved by {{ approver }}. The original request is awaiting submission.</p>
     } @else {
-      <p>An Owner can verify by verification code or passkey and decide this exact request in Access.</p>
+      <app-approval-decision [approvalId]="receipt().approvalId!" (decided)="refresh()" />
     }
-    <a [href]="'#/workspace/settings/access?approval=' + receipt().approvalId" target="_blank" rel="noopener">Open approval</a>
   }
   @if (receipt().uncoveredPublication; as sha) {
     <p>Uncovered publication <code>{{ sha }}</code>. Check the review card for current readiness.</p>

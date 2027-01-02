@@ -39,6 +39,25 @@ hosts whose environment is `Test` or `Testing`.
 host with each hosted-service start, named sweep, and startup phase. Use an
 isolated directory per test process when measuring startup.
 
+For production timing and the work that must precede the first pickup, follow
+[API startup phases](../studio-host-tools.md#api-startup-phases). A minimal host
+can hold the first publication to exercise a cold read or restored board.
+A full host runs the deferred queue after `ApplicationStarted`. Await
+`StartupRepairAdmission.Drained` before asserting the outcome of a report.
+
+## Stand-in provider sign-ins
+
+`TestTempRoot.Redirect()` also calls `TestProviderHome.Install()`. It creates
+`<suite-root>/provider-home` with 16 stand-in Codex sign-ins
+(`.codex-sign-ins/1` to `.codex-sign-ins/16`) and an empty `.claude` folder, and
+points `CODEX_HOME` and `CLAUDE_CONFIG_DIR` there. Child processes inherit both
+variables, and the folder disappears with the suite root. A test must not rely
+on a sign-in of the machine: `~/.codex` and `~/.claude` can be missing, and
+their locks belong to real work. A test that needs one of the variables unset or
+different sets it for itself and restores the old value. The opt-in billable
+test `Billable_codex_capture_replays_after_a_lost_ack` takes the real Codex
+folder from `STUDIO_CODEX_LEDGER_HOME`.
+
 ## Local state isolation and startup cost
 
 The module initializer calls `TestTempRoot.Redirect()` before resolving any
@@ -49,7 +68,24 @@ folder. Child API processes inherit it. The process-exit cleanup and six-hour
 stale-suite cleanup therefore own instance state as well as fixture files.
 A child-process test deliberately testing platform state resolution must clear
 this override in that child's environment. Do not change it while hosts in the
-same test process are running: state resolution is cached for the process.
+same test process are running: this default is cached for the process. It
+applies to code that runs outside a `TestHostFactory` host, including hosts of
+the plain `WebApplicationFactory<Program>`.
+
+Each host from `TestHostFactory`, and each child from `WithWebHostBuilder`, has
+its own state directory `<suite-root>/host-<token>`. Host startup, requests,
+and services resolved from `factory.Services` or from its `CreateScope()` and
+`CreateAsyncScope()` use that directory instead of the process default. It is
+deleted when the host is disposed; a failed deletion does not fail the test.
+
+Tests that restart a host, or check sharing between two hosts, set
+`SharedStateRoot` to the same directory on each factory. The fixture owns that
+directory and deletes it; the host does not:
+
+```csharp
+using var shared = new TempWorkspace("restart");
+using var factory = new TestHostFactory { SharedStateRoot = shared.Path };
+```
 
 `LocalStateRootGuardTests` checks that resolved instance state stays inside the
 suite directory. `BatchGateStartupCostTests` exercises 50,000 and 200,000

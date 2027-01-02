@@ -15,6 +15,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using AgentStudio.TestSupport;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -23,10 +24,8 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "studio-provision-test-" + Guid.NewGuid().ToString("N"));
 
-    public void Dispose()
-    {
-        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
-    }
+    // A stopped host may still write its model selection journal.
+    public void Dispose() => TestTempRoot.TryDelete(_root);
 
     private static readonly string TemplateRoot =
         Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "project-templates");
@@ -45,6 +44,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("static-web")]
     [InlineData("container-service")]
     [InlineData("web-app")]
@@ -80,6 +80,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Container_template_declares_schema_two_telemetry_environments_runbooks_and_the_otel_sdk()
     {
         var source = ProjectRepositoryTemplates.ReadFiles("container-service", TemplateRoot);
@@ -102,6 +103,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("me", "main", false)]
     [InlineData("sandbox-org", "trunk", true)]
     [InlineData("sandbox-org", "develop", true)]
@@ -130,6 +132,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Disallowed_owner_cannot_trigger_a_credential_read_or_a_GitHub_request()
     {
         var handler = new FakeGitHubHandler();
@@ -145,6 +148,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(HttpStatusCode.UnprocessableEntity, "name-taken")]
     [InlineData(HttpStatusCode.Forbidden, "missing-rights")]
     public async Task Creation_failure_has_actionable_code_without_checkout(HttpStatusCode status, string code)
@@ -161,6 +165,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("me", true)]
     [InlineData("me", false)]
     [InlineData("sandbox-org", true)]
@@ -184,6 +189,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Retry_after_lost_create_response_recovers_only_the_matching_attempt()
     {
         var handler = new FakeGitHubHandler { LoseCreateResponse = true, FailDelete = true };
@@ -216,6 +222,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
@@ -236,6 +243,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Rollback_preserves_a_replacement_created_between_lookup_and_delete()
     {
         var handler = new FakeGitHubHandler { FailTree = true, ReplaceBeforeDelete = true };
@@ -259,6 +267,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Refuses_enrolment_without_verified_App_coverage(bool adopted)
@@ -277,6 +286,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Checkout_collision_during_clone_preserves_existing_local_directory()
     {
         var root = Path.Combine(Path.GetTempPath(), "studio-provision-test-" + Guid.NewGuid().ToString("N"));
@@ -299,6 +309,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Failed_handoff_or_template_validation_rolls_back_project_storage_and_repository(bool appAdopted)
@@ -353,6 +364,8 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             }
             Assert.Equal(1, handler.Deletes);
             Assert.Empty(await client.GetFromJsonAsync<List<ProjectSummary>>("/api/projects") ?? []);
+            Assert.Equal("off", factory.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>()
+                .ReadSettings("Rollback Project").QuickChanges);
             Assert.False(Directory.Exists(Path.Combine(repositoryRoot, "me", "new-app")));
             var projectsRoot = Path.Combine(root, "projects");
             if (Directory.Exists(projectsRoot))
@@ -420,6 +433,10 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
         Assert.Empty(handler.Routes);
         if (!configured) return;
 
+        var rolledBack = factory.Services.GetRequiredService<ProjectSettingsService>().Get(request.displayName);
+        Assert.Empty(rolledBack.IntegrationBranch);
+        Assert.Null(rolledBack.RepositoryVisibility);
+
         runner.Fail = false;
         using var created = await client.PostAsJsonAsync("/api/projects", request);
         Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
@@ -431,6 +448,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Cancellation_rolls_back_onboarding_and_partially_created_repository()
     {
         var root = Path.Combine(Path.GetTempPath(), "studio-onboard-cancel-" + Guid.NewGuid().ToString("N"));

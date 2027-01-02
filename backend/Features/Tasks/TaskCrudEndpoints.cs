@@ -200,17 +200,22 @@ public static partial class TaskCrudEndpoints
         {
             StudioBoardWindow? window = null;
             HashSet<string>? requestedCards = null;
+            var brief = false;
             if (context.Items.ContainsKey(StudioV1LegacyRouteAlias.OriginalPathItem))
             {
                 var query = context.Request.Query;
                 var expand = query["expand"].ToString();
                 var full = query["full"].ToString();
                 var references = query["card"];
+                var view = query["view"].ToString();
+                brief = view == "brief";
                 var fullBoard = bool.TryParse(full, out var value) && value;
                 if (!StudioBoardWindow.TryParse(expand, BoardCardSummary.SortedGroupedLanes.Select(lane => lane.Name), out var paging)
                     || (full.Length > 0 && !bool.TryParse(full, out _))
                     || references.Count > StudioBoardWindow.PageSize
-                    || (references.Count > 0 && (fullBoard || expand.Length > 0)))
+                    || (references.Count > 0 && (fullBoard || expand.Length > 0))
+                    || (view.Length > 0 && !brief)
+                    || (brief && (fullBoard || expand.Length > 0 || references.Count > 0)))
                     return Results.BadRequest(new { error = "Invalid board paging parameters." });
 
                 if (references.Count > 0)
@@ -221,6 +226,7 @@ public static partial class TaskCrudEndpoints
             var viewVariant = requestedCards is not null
                 ? "&cards=" + string.Join(',', requestedCards.Order(StringComparer.OrdinalIgnoreCase).Select(Uri.EscapeDataString))
                 : window is not null ? "&window=" + window : "";
+            if (brief) viewVariant += "&view=brief";
 
             using var work = scanner.BeginIndexWork("board-grouped");
             using var gitTelemetry = GitProcessTelemetry.BeginRequest(
@@ -245,7 +251,7 @@ public static partial class TaskCrudEndpoints
                     if (restoredBoard.Grouped(context, ProjectVisible(context, projects), includeFixtures == true,
                             legacyReviewLane,
                             $"tasks/grouped?fixtures={includeFixtures == true}&legacyReviewLane={legacyReviewLane}&completedSummary={completedSummary == true}{viewVariant}",
-                            completedSummary == true, window, requestedCards)
+                            completedSummary == true, window, requestedCards, brief)
                         is { } restored)
                     {
                         context.Response.Headers["X-Board-Source"] = BoardSourceSetting.Format(boardSource.Mode);
@@ -298,64 +304,10 @@ public static partial class TaskCrudEndpoints
                 gitFreshness = gitProjection.ReadFreshness(raw);
             ApplyGitStateHeaders(context, gitFreshness);
 
-            // The board poll was the single biggest response this API
-            // produced (8.5 MB measured on Stable), and on an unchanged board every byte
-            // of it is a byte the client already has. Everything up to here is a
-            // cache read over an already scanned task set; the enrichment
-            // lookups, the per-lane sort and the serialisation below run once
-            // per signature, and a rebuilt body that matches the client's copy
-            // still answers 304 because its tag is derived from its bytes.
-            var variant = $"fixtures={includeFixtures == true}&legacyReviewLane={legacyReviewLane}&completedSummary={completedSummary == true}{sourceVariant}{viewVariant}";
-            string signature;
-            using (TaskSwitchTrace.Span("compose"))
-                signature = BoardReadValidator.FormatETag(boardSignature.Compose(
-                    "tasks/grouped",
-                    variant,
-                    raw,
-                    gitFreshness,
-                    router,
-                    runners,
-                    completedSummary == true));
-
-            byte[] BuildPayload()
-            {
-                var completed = raw.Where(job => job.State == TaskStates.Completed).ToList();
-                var projectInputs = raw;
-                if (completedSummary == true || (window is not null && completed.Count > 0))
-                {
-                    projectInputs = raw.Where(job => job.State != TaskStates.Completed).ToList();
-                    if (completedSummary != true && window is not null)
-                    {
-                        var limit = window.Limit("completed", completed.Count, done: true);
-                        projectInputs.AddRange(BoardCardSummary.OrderCompleted(completed.Select(job => (job, BoardCardSummary.Reference(job))))
-                            .Take(limit).Select(row => row.Item));
-                    }
-                }
-                var jobs = TaskSwitchTrace.Run("body.project", () => cards.Project(projectInputs, eligibleWaiters: scoped));
-                if (completedSummary == true && window is null) jobs.AddRange(completed);
-
-                // Open lanes use their configured board sort. The completed
-                // window needs every identity and date to compute totals, but
-                // enriches only the cards that will be serialized.
-                var lanes = TaskSwitchTrace.Run("body.sort", () => BoardCardSummary.GroupedLanes(cards.LaneSorter(jobs), legacyReviewLane));
-                if (window is not null)
-                {
-                    var enriched = lanes["completed"].ToDictionary(job => job.TaskKey, StringComparer.Ordinal);
-                    lanes["completed"] = completed.Select(job => enriched.GetValueOrDefault(job.TaskKey, job)).ToList();
-                }
-                return TaskSwitchTrace.Run("body.serialize", () => BoardCardSummary.SerializeGrouped(lanes, gitFreshness.GitStateAt, gitFreshness.Stale,
-                    job => completedSummary == true && job.State == TaskStates.Completed
-                        ? BoardCardSummary.SerializeCompleted(job) : BoardCardSummary.Serialize(job), window));
-            }
-            BoardReadBody body;
-            using (TaskSwitchTrace.Span("body"))
-                body = await boardReads.GetOrBuildAsync(signature, "tasks/grouped?" + variant, () =>
-                {
-                    // The shared build may outlive this request; it pins its
-                    // own generation rather than relying on the request scope.
-                    using var buildPin = scanner.PinBoardRead(publication);
-                    return BuildPayload();
-                }, context.RequestAborted);
+            var variant = GroupedVariant(includeFixtures == true, legacyReviewLane, completedSummary == true, sourceVariant, viewVariant);
+            var body = await GroupedBodyAsync(scanner, publication, cards, boardSignature, boardReads,
+                router, runners, raw, scoped, gitFreshness, variant, legacyReviewLane, completedSummary == true,
+                window, brief, context.RequestAborted);
             // Git spawns of this read (acceptance of the board read model card:
             // zero per request on the board, measured per response).
             if (GitProcessTelemetry.CurrentTally() is { } tally)
@@ -512,6 +464,9 @@ public static partial class TaskCrudEndpoints
             {
                 ReviewProjection = reviewProjection ?? withRuntime.Info.ReviewProjection,
                 ReviewEvidencePending = TaskDetailResources.ReviewEvidencePending(detail.Info, attemptAuthority),
+                DesignDecisions = detail.Info.State == TaskStates.HumanReview
+                    ? context.RequestServices.GetService<AgentStudio.Review.DesignReviewDecisions>()?.ForDelivery(detail.Info, attemptAuthority)
+                    : null,
             } };
             withRuntime = withRuntime with { Info = WithContractIntegration(
                 new[] { withRuntime.Info }.WithRecordedIntegrationFailure(integrationStatus).Single(),
@@ -1300,7 +1255,7 @@ public static partial class TaskCrudEndpoints
             return Results.Ok(new { priority = req.Priority, position });
         });
 
-        group.MapPost("/{jobId}/change-project", (string jobId, string? project, string? watchPath, ChangeProjectRequest req, HttpContext ctx, TaskStateMachine states, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPost("/{jobId}/change-project", async (string jobId, string? project, string? watchPath, ChangeProjectRequest req, HttpContext ctx, TaskStateMachine states, TaskScannerService scanner, RunLeaseService leases, AgentStudio.Registry.ProjectRegistry projects, CancellationToken ct) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             // The target project is likewise addressable by a path-free handle;
@@ -1314,8 +1269,22 @@ public static partial class TaskCrudEndpoints
             if (!ProjectAccessAuthorization.AllowsTasks(ctx, [target.Id], IamPermissions.ProjectCardsWrite, projects)
                 || ProjectAccessAuthorization.IsProductRoleIn(ctx, target.Id))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
-            var success = states.ChangeProject(jobId, targetWatchPath, watchPath);
-            return success ? Results.Ok() : Results.BadRequest("Failed to change project");
+            // AGT-5439: a new key would orphan the run filed under the old one.
+            // The claim gate keeps a runner from claiming the card in between.
+            await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+            try
+            {
+                if (scanner.FindJob(jobId, watchPath) is { } card && leases.FindLive(card).Lease is { } live)
+                    return Results.Json(new
+                    {
+                        error = "live-run",
+                        message = $"{(string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key)} has a running agent ({live.AttemptId ?? live.LeaseId}). "
+                            + "Stop the run or wait until it has ended, then change the project.",
+                    }, statusCode: StatusCodes.Status409Conflict);
+                var success = states.ChangeProject(jobId, targetWatchPath, watchPath);
+                return success ? Results.Ok() : Results.BadRequest("Failed to change project");
+            }
+            finally { LeaseEndpoints.ClaimGate.Release(); }
         });
 
         static IResult RoutingWriteResult(bool applied, string jobId, string? watchPath, TaskScannerService scanner)
@@ -1356,8 +1325,10 @@ public static partial class TaskCrudEndpoints
         {
             if (req is null || !CliTypes.IsValid(req.CliType))
                 return Results.BadRequest(new { error = "invalid-cli-type", message = $"cliType must be one of {string.Join(", ", CliTypes.All)}." });
-            if (req.PinMode is not ("preference" or "hard"))
-                return Results.BadRequest(new { error = "invalid-pin-mode", message = "pinMode must be preference or hard." });
+            if (req.PinMode is not ("preference" or "hard" or "auto"))
+                return Results.BadRequest(new { error = "invalid-pin-mode", message = "pinMode must be preference, hard or auto." });
+            if (req.PinMode == "auto" && (req.Model is not null || req.ThinkingLevel is not null))
+                return Results.BadRequest(new { error = "invalid-auto-route", message = "Omit model and thinkingLevel for automatic routing." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
             // Like the move route: an operator API token holds the card's attention lease and sends its revision.
             if (context.RequestServices.GetRequiredService<TaskScannerService>().FindJob(jobId, watchPath) is not { } card)
@@ -1404,6 +1375,16 @@ public static partial class TaskCrudEndpoints
             if (result.Status != TaskJsonWriteStatus.Persisted) return TaskWriteError(result.Status);
             context.Response.Headers.ETag = result.Revision;
             return Results.Ok(new { title = result.Value, revision = result.Revision });
+        }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
+
+        group.MapPut("/{jobId}/short-version", (HttpContext context, string jobId, SetShortVersionRequest req,
+            TaskMutationService mutations) =>
+        {
+            if (req is null || !CardShortVersion.Valid(req.ShortVersion)) return InvalidShortVersion();
+            var result = mutations.WriteShortVersion(jobId, req.ShortVersion, AddressedTaskProject(context)?.WatchPath);
+            if (result.Status != TaskJsonWriteStatus.Persisted) return TaskWriteError(result.Status);
+            context.Response.Headers.ETag = result.Revision;
+            return Results.Ok(new { shortVersion = result.Value, shortVersionGenerated = false, revision = result.Revision });
         }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
         group.MapPut("/{jobId}/summary", (HttpContext context, string jobId, SetJobSummaryRequest req,
@@ -1457,6 +1438,8 @@ public static partial class TaskCrudEndpoints
             var outcome = mutations.SetExclusiveMark(jobId, watchPath, exclusive ? reason : null, OperatorActor(context));
             return ExclusiveMarkResult(context, outcome);
         }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
+
+        MapQuickMark(group);
 
         group.MapPut("/{jobId}/task-type", (HttpContext context, string jobId, string? project, string? watchPath, SetJobTaskTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
@@ -1545,7 +1528,7 @@ public static partial class TaskCrudEndpoints
                 return Results.Conflict(new { error = "The prompt changed since the migration inventory." });
             if (req.Decision is null) return Results.BadRequest(new { error = "Decision content is required." });
             var decision = req.Decision with { Status = DecisionStatuses.Pending,
-                ChosenOptionId = null, Rationale = null, DecidedBy = null, DecidedAt = null,
+                ChosenOptionId = null, OwnAnswer = false, Rationale = null, DecidedBy = null, DecidedAt = null,
                 RecordPath = null, DecisionId = null, History = [], RemindedAt = null };
             var errors = DecisionCardPolicy.ValidateContent(decision);
             if (errors.Count > 0) return Results.BadRequest(new { errors });
@@ -1575,6 +1558,8 @@ public static partial class TaskCrudEndpoints
             var success = mutations.SetJobTags(jobId, validation.TagIds, watchPath);
             return success ? Results.Ok(new { tags = validation.TagIds }) : Results.NotFound();
         });
+
+        AgentStudio.Improvements.ImprovementCardEndpoints.MapCardImprovement(group);
 
         // F34 / AGT-2029: replace-all write of the structured cross-reference
         // object. Validated against the whole workspace (archive-inclusive so an
@@ -1740,6 +1725,95 @@ public static partial class TaskCrudEndpoints
         });
     }
 
+    // Before background writers and Git refreshers start, populate the same
+    // signature gate that serves the default unpaged workspace board. Visibility
+    // remains part of the signature, including on the very first HTTP request.
+    internal static async Task WarmGroupedBoardAsync(IServiceProvider services, TaskIndexPublication publication)
+    {
+        if (services.GetRequiredService<BoardSourceSettings>().Mode == BoardSourceMode.TaskServer)
+            return;
+        var scanner = services.GetRequiredService<TaskScannerService>();
+        using var pin = scanner.PinBoardRead(publication);
+        var visible = publication.Live.Where(job => !job.Fixture).ToList();
+        if (visible.Count == 0) return;
+        await GroupedBodyAsync(scanner, publication, services.GetRequiredService<BoardCardProjector>(),
+            services.GetRequiredService<BoardReadSignatureSource>(), services.GetRequiredService<BoardReadConcurrencyGate>(),
+            services.GetRequiredService<CliRouter>(), services.GetRequiredService<TaskRunnerService>(),
+            visible, visible, services.GetRequiredService<TaskListGitProjectionCache>().ReadFreshness(visible),
+            GroupedVariant(false, true, false, "", ""), true, false, null, false, CancellationToken.None);
+    }
+
+    private static string GroupedVariant(bool fixtures, bool legacyReviewLane, bool completedSummary,
+        string sourceVariant, string viewVariant)
+        => $"fixtures={fixtures}&legacyReviewLane={legacyReviewLane}&completedSummary={completedSummary}{sourceVariant}{viewVariant}";
+
+    private static async Task<BoardReadBody> GroupedBodyAsync(
+        TaskScannerService scanner, TaskIndexPublication? publication, BoardCardProjector cards,
+        BoardReadSignatureSource boardSignature, BoardReadConcurrencyGate boardReads,
+        CliRouter router, TaskRunnerService runners, List<TaskInfo> raw, List<TaskInfo> scoped,
+        GitProjectionFreshness gitFreshness, string variant, bool legacyReviewLane, bool completedSummary,
+        StudioBoardWindow? window, bool brief, CancellationToken ct)
+    {
+        // The board poll was the single biggest response this API
+        // produced (8.5 MB measured on Stable), and on an unchanged board every byte
+        // of it is a byte the client already has. Everything up to here is a
+        // cache read over an already scanned task set; the enrichment
+        // lookups, the per-lane sort and the serialisation below run once
+        // per signature, and a rebuilt body that matches the client's copy
+        // still answers 304 because its tag is derived from its bytes.
+        string signature;
+        using (TaskSwitchTrace.Span("compose"))
+            signature = BoardReadValidator.FormatETag(boardSignature.Compose(
+                "tasks/grouped",
+                variant,
+                raw,
+                gitFreshness,
+                router,
+                runners,
+                completedSummary));
+
+        byte[] BuildPayload()
+        {
+            var completed = raw.Where(job => job.State == TaskStates.Completed).ToList();
+            var projectInputs = raw;
+            if (completedSummary || (window is not null && completed.Count > 0))
+            {
+                projectInputs = raw.Where(job => job.State != TaskStates.Completed).ToList();
+                if (!completedSummary && window is not null)
+                {
+                    var limit = window.Limit("completed", completed.Count, done: true);
+                    projectInputs.AddRange(BoardCardSummary.OrderCompleted(completed.Select(job => (job, BoardCardSummary.Reference(job))))
+                        .Take(limit).Select(row => row.Item));
+                }
+            }
+            var jobs = TaskSwitchTrace.Run("body.project", () => cards.Project(projectInputs, eligibleWaiters: scoped));
+            if (completedSummary && window is null) jobs.AddRange(completed);
+
+            // Open lanes use their configured board sort. The completed
+            // window needs every identity and date to compute totals, but
+            // enriches only the cards that will be serialized.
+            var lanes = TaskSwitchTrace.Run("body.sort", () => BoardCardSummary.GroupedLanes(cards.LaneSorter(jobs), legacyReviewLane));
+            if (window is not null)
+            {
+                var enriched = lanes["completed"].ToDictionary(job => job.TaskKey, StringComparer.Ordinal);
+                lanes["completed"] = completed.Select(job => enriched.GetValueOrDefault(job.TaskKey, job)).ToList();
+            }
+            return TaskSwitchTrace.Run("body.serialize", () => BoardCardSummary.SerializeGrouped(lanes, gitFreshness.GitStateAt, gitFreshness.Stale,
+                job => completedSummary && job.State == TaskStates.Completed
+                    ? BoardCardSummary.SerializeCompleted(job) : BoardCardSummary.Serialize(job), window, brief));
+        }
+        BoardReadBody body;
+        using (TaskSwitchTrace.Span("body"))
+            body = await boardReads.GetOrBuildAsync(signature, "tasks/grouped?" + variant, () =>
+            {
+                // The shared build may outlive this request; it pins its
+                // own generation rather than relying on the request scope.
+                using var buildPin = scanner.PinBoardRead(publication);
+                return BuildPayload();
+            }, ct);
+        return body;
+    }
+
     /// <summary>
     /// AGT-2817 - an operator override completes a card against the completion
     /// contract. The reason is stored on the card and shown wherever the card
@@ -1817,7 +1891,7 @@ public static partial class TaskCrudEndpoints
         };
     }
 
-    private static IResult TaskWriteError(TaskJsonWriteStatus status) => status switch
+    internal static IResult TaskWriteError(TaskJsonWriteStatus status) => status switch
     {
         TaskJsonWriteStatus.Missing => Results.NotFound(),
         TaskJsonWriteStatus.Failed => Results.Json(new
@@ -1923,6 +1997,12 @@ public static partial class TaskCrudEndpoints
         _ => Results.StatusCode(500),
     };
 
+    private static IResult InvalidShortVersion() => Results.BadRequest(new
+    {
+        error = "invalid-short-version", field = "shortVersion",
+        message = "Use plain text with at most 280 characters and three sentences.",
+    });
+
     private static IResult SummaryTooLong() => Results.BadRequest(new
     {
         error = TaskSummaryText.TooLongCode, field = "summary", message = TaskSummaryText.TooLongMessage,
@@ -1932,6 +2012,9 @@ public static partial class TaskCrudEndpoints
     /// The handler of <c>POST /api/tasks/{jobId}/move</c>. Chat action
     /// proposals (CH-7) call it with the approving person's request, so a chat
     /// move passes the same product-role, override and lane checks as the board.
+    /// A confirmed Dossier answer (AGT-5556) calls it too and passes
+    /// <paramref name="beforeMove"/>, which runs under the claim gate, and the
+    /// <paramref name="operationId"/> of the lane-change row.
     /// </summary>
     internal static async Task<IResult> MoveRouteAsync(string jobId, ResolvedTaskProject? project, MoveJobRequest req,
         HttpContext ctx,
@@ -1941,7 +2024,8 @@ public static partial class TaskCrudEndpoints
         AttemptAuthorityService authority,
         TimelineLog timeline,
         AgentStudio.Gates.BatchIsolationGuard isolation,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<TaskInfo, Task<IResult?>>? beforeMove = null, string? operationId = null)
     {
         var watchPath = project?.WatchPath;
         if (ContributorAccessPolicy.IsProductSession(ctx)
@@ -1965,7 +2049,8 @@ public static partial class TaskCrudEndpoints
             return Results.BadRequest(new { error = OverrideReasonRequired });
 
         return await MoveOperatorWithRunIntentAsync(jobId, watchPath, req, ctx,
-            transitions, scanner, leases, authority, timeline, isolation, ct);
+            transitions, scanner, leases, authority, timeline, isolation, ct,
+            beforeMove: beforeMove, operationId: operationId);
     }
 
     internal static async Task<IResult> CreateTask(
@@ -1983,6 +2068,7 @@ public static partial class TaskCrudEndpoints
         IConfiguration configuration,
         CancellationToken ct)
     {
+        if (!CardShortVersion.Valid(req.ShortVersion)) return InvalidShortVersion();
         if (TaskSummaryText.IsTooLong(req.Summary)) return SummaryTooLong();
         if (req.CompatibilityFields?.Keys.Any(key =>
             string.Equals(key, "epicId", StringComparison.OrdinalIgnoreCase)) == true)
@@ -2105,11 +2191,20 @@ public static partial class TaskCrudEndpoints
             req = req with { Tags = validation.TagIds.Where(id => !unknown.Contains(id)).ToList() };
         }
 
-        var modelExplicit = req.ModelExplicit ?? !string.IsNullOrWhiteSpace(req.Model);
-        var thinkingExplicit = req.ThinkingLevelExplicit ?? !string.IsNullOrWhiteSpace(req.ThinkingLevel);
+        TaskImprovement? improvement = null;
+        if (destination is not null && req.Improvement is { } requestedImprovement)
+        {
+            var decision = ctx.RequestServices.GetRequiredService<AgentStudio.Improvements.ImprovementEffectService>()
+                .Decide(projects.FindByStorageLocation(destination.Path)?.Id, requestedImprovement);
+            if (decision.Refusal is { } refusal) return Results.BadRequest(refusal);
+            improvement = decision.Improvement;
+        }
+
+        var modelExplicit = !string.IsNullOrWhiteSpace(req.Model) && req.ModelExplicit != false;
+        var thinkingExplicit = !string.IsNullOrWhiteSpace(req.ThinkingLevel) && req.ThinkingLevelExplicit != false;
         var requestedCli = mutations.ResolveCreationCli(req);
         var clientRoute = mutations.ResolveCreationClientRoute(req, requestedCli);
-        if (clientRoute.Model is not null && !modelExplicit
+        if (!ModelRoutingPolicyRegistry.UsesDial(requestedCli) && clientRoute.Model is not null && !modelExplicit
             && (!thinkingExplicit || req.ThinkingLevel is not null))
         {
             req = req with
@@ -2127,17 +2222,17 @@ public static partial class TaskCrudEndpoints
             {
                 // AGT-3709: a cold catalogue starts the CLI in a PTY; create
                 // never waits for that and answers from the registry instead.
-                var catalogue = await RequestPathModelCatalogue.GetAsync(cliRouter, requestedCli!, ct);
-                var estimatedSize = modelRouting.EstimateSizeFromSavedTags(req.Tags) == ModelRoutingPolicyRegistry.LargeEstimate
-                    ? TaskComplexity.Large
-                    : TaskComplexity.Small;
-                var recommendation = modelRouting.Recommend(
-                    req.TaskType,
-                    catalogue,
-                    routingMode.EconomyMode,
-                    req.Title,
-                    req.PromptMarkdown,
-                    estimatedSize);
+                var catalogue = ModelRoutingPolicyRegistry.UsesDial(requestedCli)
+                    ? null : await RequestPathModelCatalogue.GetAsync(cliRouter, requestedCli!, ct);
+                var recommendation = modelRouting.RecommendCard(new TaskInfo
+                {
+                    CliType = requestedCli,
+                    Title = req.Title,
+                    TaskType = TaskTypes.Normalize(req.TaskType),
+                    Mode = TaskModes.Normalize(req.Mode),
+                    Tags = req.Tags ?? [],
+                    EstimatedSize = modelRouting.EstimateSizeFromSavedTags(req.Tags),
+                }, req.PromptMarkdown ?? "", routingMode.EconomyMode, catalogue);
                 var effectiveModel = modelExplicit ? req.Model : recommendation.Model;
                 var effectiveThinking = thinkingExplicit
                     ? req.ThinkingLevel
@@ -2196,7 +2291,7 @@ public static partial class TaskCrudEndpoints
                 ExpectedRevision = magazine.ExpectedRevision, MatchRevision = magazine.MatchRevision,
             };
         }
-        var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination);
+        var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination, improvement);
         if (jobId is not null) autoTag.Wake();
         // `taskKey` is the stable card key clients address the card by; `id` stays the folder id.
         return jobId is null

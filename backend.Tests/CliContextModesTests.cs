@@ -63,7 +63,8 @@ public sealed class CliContextModesTests : IDisposable
     {
         Assert.True(CliContextModes.SupportsClean(CliTypes.Claude));
         Assert.True(CliContextModes.SupportsClean(CliTypes.Codex));
-        Assert.False(CliContextModes.SupportsClean(CliTypes.Gemini));
+        // Studio's "gemini" launches through CAR's agy descriptor, which runs shared.
+        Assert.False(CliContextModes.SupportsClean(GenericCliExecutionService.CarCliTypeFor(CliTypes.Gemini)));
     }
 
     // --- CleanContextPreparer (Claude) -----------------------------------

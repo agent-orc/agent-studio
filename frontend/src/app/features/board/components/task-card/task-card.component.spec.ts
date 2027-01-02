@@ -37,16 +37,9 @@ import {
 import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('TaskCardComponent (smoke)', () => {
   it('renders a summary as plain text and omits the row for older cards', async () => {
@@ -55,12 +48,21 @@ describe('TaskCardComponent (smoke)', () => {
       providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(TaskCardComponent);
-    fixture.componentRef.setInput('job', makeJob({ summary: 'Include **review evidence**.' }));
+    fixture.componentRef.setInput('job', makeJob({ summary: 'Include **review evidence**. Then read more.' }));
     fixture.detectChanges();
     const host = fixture.nativeElement as HTMLElement;
     const text = host.querySelector('[data-testid="task-card-summary"]');
     expect(text?.textContent).toBe('Include **review evidence**.');
     expect(text?.children.length).toBe(0);
+    fixture.componentRef.setInput('job', makeJob({ summary: 'A new choice is ready. Save it here.',
+      shortVersion: 'Choose your favourite colour.' }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="task-card-summary"]')?.textContent).toBe('Choose your favourite colour.');
+    expect(host.textContent).not.toContain('Save it here.');
+    fixture.componentRef.setInput('job', makeJob({ shortVersion: 'Review the changes.', shortVersionGenerated: true, summary: 'Full text.' }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="task-card-summary"]')?.textContent).toContain('Review the changes.');
+    expect(host.querySelector('[data-testid="task-card-summary"]')?.textContent).toContain('Generated');
     fixture.componentRef.setInput('job', makeJob());
     fixture.detectChanges();
     expect(host.querySelector('[data-testid="task-card-summary"]')).toBeNull();
@@ -177,15 +179,8 @@ describe('TaskCardComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(TaskCardComponent);
-    fixture.componentRef.setInput('job', undefined);
-
-    // Required inputs seeded with undefined — replace with realistic defaults if needed:
-    // job
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] TaskCardComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.componentRef.setInput('job', makeJob());
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 
@@ -1504,7 +1499,6 @@ describe('buildEffectiveModelChip', () => {
     expect(chip.source).toBe('default');
     expect(chip.isDefault).toBe(true);
     expect(chip.label).toBe('opus 4.7');
-    expect(chip.icon).toBe('✴️');
     expect(chip.cliLabel).toBe('Claude Code');
   });
 
@@ -1552,7 +1546,6 @@ describe('buildEffectiveModelChip', () => {
     const chip = buildEffectiveModelChip(job, owner);
     expect(chip.source).toBe('human');
     expect(chip.label).toBe('human');
-    expect(chip.icon).toBe('\u{1F464}');
   });
 
   it('shows "unknown" when no defaults and owner is not human', () => {
@@ -1726,7 +1719,7 @@ describe('buildModeBadge', () => {
     const badge = buildModeBadge('planning');
     expect(badge?.mode).toBe('planning');
     expect(badge?.label).toBe('Planning');
-    expect(badge?.icon).toBe('🗺️');
+    expect(badge?.icon).toBe('clipboard-list');
     expect(badge?.tooltip).toContain('Planning mode');
     expect(badge?.tooltip).toContain('read-only');
   });
@@ -1735,7 +1728,7 @@ describe('buildModeBadge', () => {
     const badge = buildModeBadge('research');
     expect(badge?.mode).toBe('research');
     expect(badge?.label).toBe('Research');
-    expect(badge?.icon).toBe('🔍');
+    expect(badge?.icon).toBe('search');
     expect(badge?.tooltip).toContain('Research mode');
     expect(badge?.tooltip).toContain('web access');
   });

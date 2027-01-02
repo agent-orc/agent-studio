@@ -21,14 +21,18 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<SteeringCaseCards>();
         registrations.AddSingleton<TeamMemberActivationStore>();
         registrations.AddSingleton<TeamMemberSchedulingService>();
+        registrations.AddSingleton<TeamMemberPlannedModel>();
         registrations.AddSingleton<StudioDataRepository>();
         registrations.AddSingleton(sp => new TeamMemberNamingSettings(sp.GetRequiredService<StudioDataRepository>()));
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNamingSettingsValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesDataValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesMigrationValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
+        registrations.AddSingleton<IStudioDataValidator, TeamPortraitValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
         registrations.AddSingleton<ITeamMemberChatModels, TeamMemberChatModels>();
+        registrations.AddSingleton<ITeamMemberPresentations, TeamMemberPresentations>();
+        registrations.AddSingleton<PresentationSamples>();
         registrations.AddTeamDecisions();
         registrations.AddChronicler(publicDemoExecutionProfile, registrationOrder);
         registrations.AddSingleton<TeamChangeLog>();
@@ -41,7 +45,10 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<HiringTrials>();
         registrations.AddSingleton<TeamHiring>();
         registrations.AddSingleton<ChangeImpactService>();
+        registrations.AddSingleton<WorkspaceSkillStore>();
         registrations.AddSingleton<SkillLibraryService>();
+        registrations.AddSingleton<ProjectSkillPinStore>();
+        registrations.AddSingleton<ProjectSkillPinService>();
         registrations.AddHttpClient(HiringTrials.ClientName)
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         if (!publicDemoExecutionProfile)
@@ -55,12 +62,24 @@ internal static partial class TeamMembersRegistration
             sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>()));
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1435, () => registrations.AddHostedService<TeamMemberNotesWorker>());
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1434, () => registrations.AddHostedService<TeamMemberRunNowWorker>());
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1433, () => registrations.AddHostedService<TeamMemberRoleUpdateWorker>());
         registrations.AddSingleton<TeamMemberItemStore>();
         registrations.AddSingleton<TeamMemberManagerService>();
         registrations.AddSingleton<TeamMemberProposalLifecycle>();
         registrations.AddSingleton<TeamMemberReportStore>();
         registrations.AddSingleton<TeamMemberHistory>();
+        registrations.AddSingleton<TeamBriefReadModel>();
         registrations.AddSingleton<AgentStudio.Deploy.IDeployResponsibleMembers, ReleaseManagerResponsibility>();
+        // AGT-5640: the page speed measurements and the deploys of Studio for the Performance engineer.
+        registrations.AddSingleton(sp => new PerformanceEngineerSources(
+            sp.GetRequiredService<AgentStudio.Diagnostics.PageSpeedHistory>(),
+            AgentStudio.Diagnostics.PageSpeedPolicy.Load(), () => sp.GetRequiredService<AgentStudio.Diagnostics.PageSpeedService>().SetUp,
+            () => sp.GetRequiredService<AgentStudio.Deploy.DeployRecordStore>().Records(),
+            () => sp.GetRequiredService<ProjectRegistry>()
+                .FindByIdOrDisplayName(sp.GetRequiredService<AgentStudio.Deploy.InstanceDeployService>().SourceProject)));
         registrations.AddSingleton<DepartmentSources>();
         registrations.AddSingleton<TeamMemberGoals>();
         registrations.AddSingleton<TeamMemberGoalDecisionStore>();
@@ -83,6 +102,16 @@ internal static partial class TeamMembersRegistration
             registrations.AddSingleton<DesignWalkCapture>();
             registrationOrder.Add(1446, () => registrations.AddHostedService<DesignWalkWorker>());
         }
+        // AGT-5466: the idle pause of team grants without an end date, and the notice before a dated one ends.
+        registrations.AddSingleton(sp => new TeamGrantReview(sp.GetRequiredService<AccessSecurityStore>(),
+            sp.GetRequiredService<TeamMemberActivationStore>(), sp.GetRequiredService<TeamMemberSchedulingService>(),
+            sp.GetRequiredService<TeamMemberReportStore>(), sp.GetRequiredService<SteeringCaseLedger>(),
+            sp.GetRequiredService<AgentStudio.Milestones.MilestoneStore>(), sp.GetRequiredService<HiringStore>(),
+            sp.GetRequiredService<ProjectRegistry>()));
+        registrations.AddSingleton<TeamStandingReader>();
+        registrations.AddSingleton<TeamStandstillReader>();
+        registrationOrder.Add(15, () => registrations.AddSingleton<IOperatorDecisionFactSource, TeamGrantEndFactSource>());
+        registrationOrder.Add(16, () => registrations.AddSingleton<IOperatorDecisionFactSource, TeamStandstillFactSource>());
         registrations.AddSingleton<TeamMemberSweepCoordinator>();
         registrations.AddSingleton<FleetDiagnosisGrounds>();
         registrations.AddSingleton<InstallationModelWatch>();

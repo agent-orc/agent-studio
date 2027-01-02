@@ -1,0 +1,25 @@
+@switch (kind()) {
+  @case ('loading') {
+    <div class="m-state m-state--loading" role="status" aria-live="polite" data-testid="mobile-state-loading">
+      <span class="m-state__sr">{{ text() }}</span>
+      @for (row of [1, 2, 3]; track row) {
+        <div class="m-card m-skeleton" aria-hidden="true">
+          <span class="m-skeleton__line m-skeleton__line--short"></span>
+          <span class="m-skeleton__line"></span>
+          <span class="m-skeleton__line m-skeleton__line--medium"></span>
+        </div>
+      }
+    </div>
+  }
+  @case ('empty') {
+    <p class="m-state m-state--empty" data-testid="mobile-state-empty">{{ text() }}</p>
+  }
+  @default {
+    <div class="m-card m-state" [class.m-card--warning]="kind() === 'offline'" role="alert"
+         [attr.data-testid]="'mobile-state-' + kind()">
+      <h2>{{ text() }}</h2>
+      @if (kind() === 'offline') { <p class="m-meta">The page loads again when the connection is back.</p> }
+      <button type="button" class="btn" data-testid="mobile-state-retry" (click)="retry.emit()">Try again</button>
+    </div>
+  }
+}

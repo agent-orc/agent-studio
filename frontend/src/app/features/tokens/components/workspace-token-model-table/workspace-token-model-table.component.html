@@ -37,7 +37,7 @@
             <span class="wtm__dot" [style.background]="colorFor()(m.project)"></span>
             {{ m.project }}
           </td>
-          <td [attr.title]="m.model" data-testid="wtt-model-label">{{ m.modelLabel }}</td>
+          <td tabindex="0" [appTooltip]="m.model" data-testid="wtt-model-label">{{ m.modelLabel }}</td>
           <td data-testid="wtt-model-host">{{ m.host }}</td>
           <td>
             @if (m.cliTypes.length > 0) {

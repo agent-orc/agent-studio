@@ -13,16 +13,34 @@ public sealed class ChatMemberProposals
     private readonly ChatActionService actions;
     private readonly StudioDecisionStore decisions;
     private readonly PeoplePartnerReviews people;
+    private readonly ChatConfigurationChanges changes;
+    private readonly Func<ChatOpinionService?>? opinions;
 
     internal ChatMemberProposals(ITeamChatDecisionCoordinator coordinator, ChatActionService actions,
-        StudioDecisionStore decisions, PeoplePartnerReviews people) =>
-        (this.coordinator, this.actions, this.decisions, this.people) = (coordinator, actions, decisions, people);
+        StudioDecisionStore decisions, PeoplePartnerReviews people, ChatConfigurationChanges changes,
+        Func<ChatOpinionService?>? opinions = null) =>
+        (this.coordinator, this.actions, this.decisions, this.people, this.changes, this.opinions) =
+            (coordinator, actions, decisions, people, changes, opinions);
+
+    /// <summary>Starts the second opinion of each proposal the coordinator sent there, once its answer is stored.</summary>
+    internal void StartOpinions(string project, string watchPath, OrchestratorContextKey? context, string contextKey,
+        OrchestratorChatTurn reply, string? clientId, ChatSessionSender? sender)
+    {
+        if (opinions is null || !actions.OpinionProposals(watchPath, contextKey).Any(item => item.TurnId == reply.Id)) return;
+        opinions()?.StartProposals(project, watchPath, context, reply, clientId, sender);
+    }
 
     internal IReadOnlyList<string> Reachable(ChatRecipientContext context, TeamMemberActivationV1 member)
     {
         var operations = coordinator.Reachable(Scope(context), member, ChatActionKinds.MemberOperations.Values);
-        return ChatActionKinds.MemberOperations.Where(pair => operations.Contains(pair.Value)).Select(pair => pair.Key).ToArray();
+        return ChatActionKinds.MemberOperations.Where(pair => operations.Contains(pair.Value)
+            && (pair.Key != ChatActionKinds.MemberPresentationSet || PresentationInstructions(context, member) is not null))
+            .Select(pair => pair.Key).ToArray();
     }
+
+    /// <summary>What the member needs to propose a change of its own look and voice.</summary>
+    internal string? PresentationInstructions(ChatRecipientContext context, TeamMemberActivationV1 member) =>
+        changes.PresentationInstructions(Scope(context), member.InstanceId ?? member.TeamMemberId);
 
     internal OrchestratorChatTurn Route(ChatRecipientContext context, TeamMemberActivationV1 member,
         string project, string watchPath, string contextKey, string? cardKey, string runId,
@@ -38,12 +56,14 @@ public sealed class ChatMemberProposals
 
             var raw = actions.NewProposal(project, contextKey, reply.Id, action, index);
             var watched = ChatActionKinds.IsConfigurationChange(raw.Kind);
-            var proposal = watched ? actions.PrepareMemberChange(raw, ChatRecipient.FromMember(member).Handle) : raw;
+            var proposal = watched ? actions.PrepareMemberChange(raw, member) : raw;
             var check = watched ? null : actions.ValidateMemberProposal(raw, watchPath);
             var valid = proposal is not null && check?.Error is null;
             var effect = check?.Effect ?? proposal?.Effect ?? "";
+            // The record of a presentation change keeps the old and the new values, not only what the member wrote.
+            var stated = raw.Kind == ChatActionKinds.MemberPresentationSet ? proposal ?? raw : raw;
             var decision = coordinator.Propose(new(Scope(context), member, operation,
-                new(raw.Id, raw.Kind, raw.Args, raw.Rationale, effect), contextKey, cardKey, runId, valid));
+                new(raw.Id, raw.Kind, stated.Args, stated.Rationale, effect), contextKey, cardKey, runId, valid));
             if (!valid || decision is null || proposal is null) continue;
             switch (decision.Mode)
             {
@@ -61,7 +81,15 @@ public sealed class ChatMemberProposals
                 case TeamDecisionRight.OwnerOnly:
                     references.Add(new(decision.DecisionId, decision.Mode, decision.LeadHandle));
                     break;
-                // The second-opinion view arrives in AGT-5103.
+                case TeamDecisionRight.WithSecondOpinion:
+                    // The approval block follows only when the exchange supports the proposal (AGT-5103).
+                    approvals.Add(proposal with
+                    {
+                        DecisionId = decision.DecisionId, Effect = effect, SecondOpinion = true,
+                        Status = ChatActionStatuses.AwaitingOpinion,
+                        RequiresApproval = true, Undoable = check?.Undoable ?? false,
+                    });
+                    break;
             }
         }
 
@@ -78,7 +106,7 @@ public sealed class ChatMemberProposals
         actions.StoreMemberApprovals(watchPath, contextKey, approvals);
         return reply with
         {
-            Proposals = approvals.Count == 0 ? null : approvals,
+            Proposals = approvals.Where(item => !item.SecondOpinion).ToArray() is { Length: > 0 } shown ? shown : null,
             Decisions = references.Count == 0 ? null : references,
         };
     }

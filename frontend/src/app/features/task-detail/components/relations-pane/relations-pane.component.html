@@ -9,7 +9,7 @@
     @if (pins.length) {
       <ul class="td-relations__pins" aria-label="Recorded instruction versions">
         @for (pin of pins; track pin.sourcePath + ':' + pin.id) {
-          <li [title]="pin.sourcePath"><code>{{ pin.id }}</code> <span>{{ pin.version }}</span></li>
+          <li tabindex="0" [appTooltip]="pin.sourcePath"><code>{{ pin.id }}</code> <span>{{ pin.version }}</span></li>
         }
       </ul>
     }

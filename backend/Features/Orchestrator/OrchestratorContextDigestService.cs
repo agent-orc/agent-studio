@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using AgentStudio.Prompts;
 using AgentStudio.Runner;
+using AgentStudio.Security;
 
 namespace AgentStudio.Orchestrator;
 
@@ -20,7 +21,7 @@ public sealed class OrchestratorContextDigestService
     internal const int QuotaWindowLimit = 3;
     internal const int MaxDigestBytes = 32 * 1024;
     private static readonly Regex Credential = new(
-        @"(?i)(?:sk-[a-z0-9_-]{12,}|gh[opusr]_[a-z0-9_]{12,}|(?<![\w-])(?:api[_-]?key|access[_-]?token|authorization|password|secret)\s*[:=]\s*\S+)",
+        $@"{CredentialPattern.ProviderKey}|{CredentialPattern.GitHubToken}|(?<![\w-]){CredentialPattern.NamedSecret}",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private const int TransitionCandidateLimit = 64;
 
@@ -487,7 +488,7 @@ public sealed class OrchestratorContextDigestService
         {
             var flags = snapshot.Suspicious
                 ? $" suspicious={Compact(snapshot.SuspiciousReason, 80)}"
-                : string.IsNullOrWhiteSpace(snapshot.Error) ? "" : $" error={Compact(snapshot.Error, 80)}";
+                : (snapshot.Error ?? snapshot.ProbeError) is { Length: > 0 } error ? $" error={Compact(error, 80)}" : "";
             if (snapshot.Windows.Count == 0)
             {
                 sb.AppendLf($"- {snapshot.CliType}: no windows; fetched={Iso(snapshot.FetchedAt)}{flags}");

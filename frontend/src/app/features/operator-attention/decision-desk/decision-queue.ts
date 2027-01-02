@@ -21,6 +21,7 @@ export function decisionQueue(items: readonly OperatorAttentionItem[]): Decision
 }
 
 function blockedCards(item: OperatorAttentionItem): number | null {
+  if (item.pendingRelease) return item.pendingRelease.readyCount || null;
   // Other sources can attach cards as context, such as a repair card for a host
   // or a receipt for a branch. Those links do not enumerate work on hold.
   if (!['escalation.opened', 'human-review.ready', 'push.blocked', 'decision-card.opened'].includes(item.type)) {
@@ -55,10 +56,12 @@ export function reconcileDecision(queue: readonly DecisionQueueRow[], previous: 
 /**
  * Human Review occurrences that a group answer may cover, with the occurrence as correlation.
  * A concept review is approved on its card, where approval also creates its cards (AGT-5018).
+ * A card that only the Owner may accept has its own group (AGT-5490).
  */
 export function decisionBatchCandidates(queue: readonly DecisionQueueRow[]) {
   return queue
-    .filter(row => row.item.type === 'human-review.ready' && row.item.cardKey && !row.item.conceptReview)
+    .filter(row => row.item.type === 'human-review.ready' && row.item.cardKey && !row.item.conceptReview
+      && !row.item.ownerAcceptance)
     .map(row => ({ jobId: row.item.cardKey!, project: row.item.project, correlation: row.item.id }));
 }
 

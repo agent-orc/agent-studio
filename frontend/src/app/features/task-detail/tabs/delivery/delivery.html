@@ -1,0 +1,16 @@
+@if (failed()) {
+  <p class="failed" role="alert" data-testid="delivery-failed">The delivery could not be loaded.
+    <button type="button" class="btn btn--ghost" (click)="reload()">Retry</button>
+  </p>
+}
+@if (read(); as view) {
+  <app-delivery-steps [delivery]="view.data" />
+  <app-delivery-chart [delivery]="view.data" [now]="view.at" />
+  <app-delivery-stops [delivery]="view.data" />
+  @if (view.data.deploys) { <app-delivery-deploys [delivery]="view.data" /> }
+} @else if (!failed()) {
+  <app-loading-surface kind="list" label="Loading the delivery…" />
+}
+@defer (when !!card().detail().info.preview) { <app-task-preview [preview]="card().detail().info.preview" variant="detail" /> }
+<app-batch-detail [task]="card().detail().info" />
+<app-quick-change-panel [task]="card().detail().info" />

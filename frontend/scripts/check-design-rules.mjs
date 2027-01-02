@@ -164,10 +164,7 @@ export function check(rows, baseline, references = []) {
   return [...new Set(failures)];
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const path = new URL('./design-rule-baseline.json', import.meta.url);
-  const baseline = JSON.parse(readFileSync(path, 'utf8'));
-  const rows = scan().concat(remoteFontReferences());
+function baselineHistory(file) {
   const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   // Same history rule as the token baseline: a delivery may not grow the
   // baseline in its own commit, so compare against the parent and merge base.
@@ -177,10 +174,45 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const references = [];
   for (const revision of revisions) {
-    try { references.push(JSON.parse(git(['show', `${revision}:frontend/scripts/design-rule-baseline.json`]))); }
+    try { references.push(JSON.parse(git(['show', `${revision}:${file}`]))); }
     catch { /* Initial introduction has no historical baseline. */ }
   }
+  return references;
+}
+
+// Browser findings live in the mocked spec. Share the static lint's history
+// check so a new finding cannot be hidden by editing the JSON in the same change.
+function panelCounts(pages, legacy = false) {
+  const counts = {};
+  for (const [page, findings] of Object.entries(pages)) {
+    // Older revisions stored page@width and the complete comparison message.
+    const scope = legacy ? page.replace(/^[^/]+\//, '') : page;
+    for (const finding of findings) {
+      const kind = legacy && finding.startsWith('left edge ') ? 'left edge' : finding;
+      const key = scope + ' ' + kind;
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
+export function panelBaselineGrowth(pages, references) {
+  return references.flatMap(previous => {
+    const legacy = Object.keys(previous).every(page => !page.includes('/'));
+    return exceeding(panelCounts(pages, legacy), panelCounts(previous, legacy))
+      .map(line => 'DR-29 baseline grew: ' + line);
+  });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const path = new URL('./design-rule-baseline.json', import.meta.url);
+  const baseline = JSON.parse(readFileSync(path, 'utf8'));
+  const rows = scan().concat(remoteFontReferences());
+  const references = baselineHistory('frontend/scripts/design-rule-baseline.json');
   const failures = check(rows, baseline, references);
+  const panels = new URL('../e2e/system/panel-layout-baseline.json', import.meta.url);
+  failures.push(...panelBaselineGrowth(JSON.parse(readFileSync(panels, 'utf8')),
+    baselineHistory('frontend/e2e/system/panel-layout-baseline.json')));
   if (failures.length) {
     console.error(failures.join('\n'));
     console.error('Design rules: see docs/quality/design/studio-design-rules.md. Use a token or the shared component; do not grow the baseline.');

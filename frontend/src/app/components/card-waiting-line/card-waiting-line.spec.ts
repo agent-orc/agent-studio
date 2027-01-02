@@ -1,3 +1,4 @@
+import { studioHint } from '../../../testing/studio-hint';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { NowTickService } from '../../services/now-tick.service';
@@ -29,6 +30,18 @@ describe('CardWaitingLineComponent', () => {
     expect(fixture.nativeElement.textContent.trim()).toBe('');
   });
 
+  it('shows a runner access reason in full, because its end names who can change it', () => {
+    const fixture = TestBed.createComponent(CardWaitingLineComponent);
+    const line = () => fixture.nativeElement.querySelector('[data-testid="card-waiting-reason"]') as HTMLElement;
+    fixture.componentRef.setInput('task', { state: '2-ready', waitingReason: 'a is not allowed to work in b.',
+      pickupHold: { mechanism: 'runner-project-binding' } } as TaskInfo);
+    fixture.detectChanges();
+    expect(line().classList).toContain('waiting-line--full');
+    fixture.componentRef.setInput('task', { state: '2-ready', waitingReason: 'waits for a free slot' } as TaskInfo);
+    fixture.detectChanges();
+    expect(line().classList).not.toContain('waiting-line--full');
+  });
+
   it.each([false, true])('shows the conflict hold from live status (detail=%s)', detail => {
     const fixture = TestBed.createComponent(CardWaitingLineComponent);
     const reason = 'held by the conflict recovery of AGT-4099 for one.cs since 2026-11-27 08:00:00 UTC. '
@@ -44,7 +57,7 @@ describe('CardWaitingLineComponent', () => {
     fixture.detectChanges();
     const line = () => fixture.nativeElement.querySelector('[data-testid="card-waiting-reason"]');
     expect(line()?.textContent.trim()).toBe(reason);
-    expect(line()?.title).toBe(reason);
+    expect(studioHint(line())).toBe(reason);
 
     fixture.componentRef.setInput('task', { ...task, liveStatus: { ...task.liveStatus, queue: {
       kind: 'review', state: 'integration', reason: 'integration queue position 1 of 1; nothing in front',

@@ -203,6 +203,13 @@ describe('ActivityEventPresentationDirective — runner-group rendering', () => 
     view.openTrace.subscribe((range) => opened.push(range));
     const rowTraces = list.querySelectorAll<HTMLButtonElement>('[data-testid="runner-group-row-trace"]');
     expect(rowTraces).toHaveLength(6);
+    const trace = rowTraces[0];
+    expect(trace.hasAttribute('title')).toBe(false);
+    trace.focus();
+    const hint = document.querySelector<HTMLElement>('[role="tooltip"]');
+    expect(hint?.textContent).toContain('Open Trace mode');
+    trace.blur();
+    expect(hint?.style.visibility).toBe('hidden');
     expect(rowTraces[4].getAttribute('aria-label')).toBe('Open Clean context in Trace mode');
     rowTraces.forEach((button) => button.click());
     expect(opened).toEqual([1, 2, 3, 4, 5, 6].map((line) => ({ source: 'AGT-2814', start: line, end: line })));

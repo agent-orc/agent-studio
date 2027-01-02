@@ -65,6 +65,11 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void A_model_never_sees_the_tag_that_only_a_person_sets() =>
+        Assert.Equal(["testing"], AutoTagCatalogue.Full(
+            [new() { Id = TagRegistryService.WaitForOwner }, new() { Id = "testing" }], new([], [], [], [])).Registry.Select(tag => tag.Id));
+
+    [Fact]
     public void ClosedRegistryRequiresAnAreaAndMatchingIdentity()
     {
         var good = new TagClassificationPrediction
@@ -95,6 +100,7 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void ProposedGoldenSetHasRealLifecycleCoverageAndPerItemRationale()
     {
         var root = new DirectoryInfo(Directory.GetCurrentDirectory());
@@ -133,6 +139,7 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task GoldenSetReplayValidatesAnswersIndependentlyOfMeteredOutput()
     {
         var (golden, context, classifier) = CreateGoldenReplay(live: false);
@@ -156,6 +163,7 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void GoldenSetProjectionPreservesReferenceLabelsAndReducesPromptVolume()
     {
         var (golden, context, classifier) = CreateGoldenReplay(live: false);
@@ -190,6 +198,7 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void MatchingUsesWholeTagsAndGlossarySynonymsAndWidensForSparseOrUncertainInput()
     {
         var (_, context, classifier) = CreateGoldenReplay(live: false);
@@ -315,6 +324,7 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void ReceiptFingerprintChangesWithEffectiveEvidenceAndIgnoresBodyBeyondTheBound()
     {
         var (_, context, classifier) = CreateGoldenReplay(live: false, out var tags, out var settings);
@@ -425,7 +435,7 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
 
         public Task<CliOneShotResult> RunAsync(CliOneShotRequest request, CancellationToken ct = default)
         {
-            Assert.Equal(512, request.ClaudeMaxOutputTokens);
+            Assert.Equal(4096, request.ClaudeMaxOutputTokens);
             var item = _items.Dequeue();
             Assert.Contains(item.Id, request.Prompt);
             var text = TagMaintenancePolicy.Encode(new TagClassificationPrediction

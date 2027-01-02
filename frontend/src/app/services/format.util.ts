@@ -1,5 +1,6 @@
 import { CliType, TaskMode } from '../models/task.model';
 import { laneName } from '../models/lane-presentation';
+import type { IconName } from '../models/icon-name';
 
 /**
  * Pure formatting helpers used by both the board and detail views.
@@ -113,27 +114,24 @@ export function cliTypeLabel(t: CliType): string {
   }
 }
 
-// Distinct glyph per CLI so the cost overview, job preview cards, and
-// command-deck picker can be told apart at a glance. Choices echo each
-// vendor's mark: Anthropic burst (Claude), OpenAI knot (Codex),
-// Gemini zodiac (Gemini).
-export function cliTypeIcon(t: CliType): string {
+// Distinct icon per CLI so the cost overview and the CLI pickers can be told
+// apart at a glance: the Anthropic burst (Claude), code brackets (Codex) and
+// the Gemini sparkle. The name comes from `cliTypeLabel`.
+export function cliTypeIcon(t: CliType): IconName {
   switch (t) {
-    case 'claude':  return '✴️';
-    case 'codex':   return '🌀';
-    case 'gemini':  return '♊';
+    case 'claude':  return 'asterisk';
+    case 'codex':   return 'code';
+    case 'gemini':  return 'sparkles';
   }
 }
 
-// Single source of truth for the per-mode glyphs shown on kanban cards.
-// Kept in sync with the create-dialog mode picker so a card's badge matches
-// the icon the user chose at create time (💻 coding / 🗺️ planning / 🔍 research).
-export function taskModeIcon(mode: TaskMode): string {
+// One icon per mode for board cards and the task detail. The name comes from `taskModeLabel`.
+export function taskModeIcon(mode: TaskMode): IconName {
   switch (mode) {
-    case 'planning': return '🗺️';
-    case 'research': return '🔍';
-    case 'concept':  return '◈';
-    case 'coding':   return '💻';
+    case 'planning': return 'clipboard-list';
+    case 'research': return 'search';
+    case 'concept':  return 'file-text';
+    case 'coding':   return 'code';
   }
 }
 
@@ -144,6 +142,13 @@ export function taskModeLabel(mode: TaskMode): string {
     case 'concept':  return 'Concept';
     case 'coding':   return 'Coding';
   }
+}
+
+/** A moment in the reader's time zone, for example `28 Dec, 04:33`; "–" when there is none. */
+export function formatDayTime(iso: string | null | undefined): string {
+  const at = new Date(iso ?? '');
+  return Number.isNaN(at.getTime()) ? '–'
+    : at.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
 export function shortModelName(model: string | null | undefined): string {

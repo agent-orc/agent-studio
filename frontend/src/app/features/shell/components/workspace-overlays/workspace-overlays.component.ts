@@ -1,3 +1,4 @@
+import { containScrollKeys } from '../../../../utils/contain-scroll-keys';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import {
   WORKSPACE_SETTINGS_PAGE_TITLES, WorkspaceOverlaysService, workspaceSettingsPage,
@@ -6,9 +7,12 @@ import {
 import { AuthSessionState } from '../../../../services/auth.service';
 import { WorkspaceScreenshotsComponent } from '../../../screenshots';
 import { TokenUsageSectionComponent } from '../../../tokens/lazy';
+import { TaskDefaultsControlComponent } from '../../../../components/task-defaults-control/task-defaults-control';
+import { READ_CODING_CAPACITY } from '../../../../models/coding-host-capacity';
 import { CliAdminPanelComponent } from '../../../cli/lazy';
-import { RemoteHostsPanelComponent } from '../../../remote-hosts/lazy';
+import { RemoteHostsPanelComponent, RemoteHostsService, HOST_CLASS_LOCATIONS, codingCapacityReader } from '../../../remote-hosts/lazy';
 import { CredentialInventoryComponent } from '../../../credentials/credential-inventory/credential-inventory.component';
+import { GeminiKeyCardComponent } from '../../../secrets/lazy';
 import { SecretsPanelComponent } from '../../../secrets/secrets-panel/secrets-panel.component';
 import { TaskServerPanelComponent } from '../../../task-server';
 import { DecisionRulesPanelComponent, OrchestratorLogicPanelComponent, PromptAdminPanelComponent, TransitionRolloutPanelComponent } from '../../../orchestrator/lazy';
@@ -30,48 +34,19 @@ import type { TaskScreenshot } from '../../../../features/screenshots';
 import type { WatchPathEntry } from '../../../../models/task.model';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
 import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
-import { PaneTabsComponent } from '@studio/ui/components/pane-tabs/pane-tabs.component';
+import { AllProjectsComponent } from './all-projects/all-projects';
 import { InstallationOverviewComponent } from '../installation-overview/installation-overview.component';
 
-const SECTION_LABELS = {
-  overview: 'Models and CLIs',
-  caps: 'CLI Management',
-  guardrails: 'Quota and Guardrails (G4)',
-  tokens: 'Token usage',
-  orchestrator: 'Orchestrator',
-  operations: 'Operations',
-  screenshots: 'Visual evidence',
-  notifications: 'Notifications',
-  credentials: 'Credentials',
-  secrets: 'Secrets',
-  github: 'GitHub',
-  'remote-hosts': 'Environment',
-  'task-server': 'Task Server',
-  workspaces: 'Workspaces',
-  retention: 'Retention',
-  appearance: 'Appearance',
-  updates: 'Updates',
-} as const;
-
-const SETTINGS_GROUPS = [
-  { id: 'models', label: 'Models and CLIs', sections: ['overview', 'caps'] },
-  { id: 'guardrails', label: 'Quota and Guardrails (G4)', sections: ['guardrails', 'tokens'] },
-  { id: 'automation', label: 'Review and Automation', sections: ['orchestrator', 'operations', 'screenshots'] },
-  { id: 'notifications', label: 'Notifications', sections: ['notifications'] },
-  { id: 'security', label: 'Security and T2', sections: ['credentials', 'secrets', 'github', 'remote-hosts', 'task-server', 'workspaces', 'retention'] },
-  { id: 'appearance', label: 'Appearance and Shortcuts', sections: ['appearance', 'updates'] },
-] as const satisfies readonly {
-  id: string;
-  label: string;
-  sections: readonly (keyof typeof SECTION_LABELS)[];
-}[];
+import { SECTION_LABELS, SETTINGS_GROUPS } from './settings-navigation';
 
 /** Installation, onboarding, Users, Instructions and the grouped Workspace settings. */
 @Component({
   selector: 'app-workspace-overlays',
+  providers: [{ provide: READ_CODING_CAPACITY, useFactory: codingCapacityReader }],
   standalone: true,
-  imports: [
+  imports: [TaskDefaultsControlComponent,
     GitHubAppPanelComponent,
+    GeminiKeyCardComponent,
     TokenUsageSectionComponent,
     WorkspaceScreenshotsComponent,
     CliAdminPanelComponent,
@@ -94,7 +69,7 @@ const SETTINGS_GROUPS = [
     CollectorTelemetryComponent,
     AccessAreaComponent,
     FirstRunChecklistComponent,
-    PaneTabsComponent,
+    AllProjectsComponent,
     InstallationOverviewComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -103,9 +78,23 @@ const SETTINGS_GROUPS = [
 })
 export class WorkspaceOverlaysComponent {
   readonly overlays = inject(WorkspaceOverlaysService);
+  private readonly hosts = inject(RemoteHostsService);
+  readonly locations = computed(() => [
+    ...HOST_CLASS_LOCATIONS,
+    ...this.hosts.hosts().filter(host =>
+      host.role === 'remote' && host.serviceRole === 'coding' && host.status !== 'retired')
+      .map(host => ({ id: host.id, label: host.name })),
+  ]);
+
+  loadLocations(): void {
+    this.hosts.ensureLoaded();
+  }
+
   readonly auth = inject(AuthSessionState);
   private readonly projectLookup = inject(ProjectLookupService);
   readonly watchPaths = input<readonly WatchPathEntry[]>([]);
+  readonly defaultCliChange = output<import('../../../../models/task.model').CliType>();
+  readonly defaultModelChange = output<{ cliType: import('../../../../models/task.model').CliType; model: string; thinkingLevel: string | null }>();
   readonly openTask = output<TaskScreenshot>();
   /** Project name whose Settings rail the shell should open (bubbled up from
    *  the Token-usage section's per-project usage rows). */
@@ -116,24 +105,35 @@ export class WorkspaceOverlaysComponent {
 
   readonly sectionLabels = SECTION_LABELS;
   readonly groups = SETTINGS_GROUPS;
-  readonly tabs = SETTINGS_GROUPS.map(({ id, label }) => ({ id, label, testid: `workspace-settings-group-${id}` }));
-  readonly activeGroup = computed(() => {
-    const section = this.overlays.section();
-    return SETTINGS_GROUPS.find(group => group.sections.some(key => key === section)) ?? SETTINGS_GROUPS[0];
+  readonly projects = computed(() => {
+    const entries = this.projectLookup.allProjects().map(project => ({
+      id: project.id, name: project.displayName,
+    }));
+    const registered = new Set(entries.map(entry => entry.name.toLowerCase()));
+    const extra = this.watchPaths().flatMap(path => {
+      const key = path.name.toLowerCase();
+      if (registered.has(key)) return [];
+      registered.add(key);
+      return [{ id: 'watch:' + key, name: path.name }];
+    });
+    return [...entries, ...extra].sort((a, b) => a.name.localeCompare(b.name));
   });
+  readonly containScrollKeys = containScrollKeys;
+  readonly allProjects = computed(() => SETTINGS_GROUPS[0].sections.some(key => key === this.overlays.section()));
+
+  selectDestination(value: string): void {
+    if (value.startsWith('project:')) this.openProjectSettings.emit(value.slice(8));
+    else this.overlays.select(value as keyof typeof SECTION_LABELS);
+  }
+
   readonly cliMode = computed<'all' | 'models' | 'quota' | null>(() => {
     switch (this.overlays.section()) {
-      case 'overview': return 'models';
+      case 'models': return 'models';
       case 'guardrails': return 'quota';
       case 'caps': return 'all';
       default: return null;
     }
   });
-
-  selectGroup(id: string): void {
-    const group = SETTINGS_GROUPS.find(group => group.id === id);
-    if (group && group.id !== this.activeGroup().id) this.overlays.select(group.sections[0]);
-  }
 
   readonly page = computed<WorkspaceSettingsPage>(() => workspaceSettingsPage(this.overlays.section()));
   readonly pageTitle = computed(() => WORKSPACE_SETTINGS_PAGE_TITLES[this.page()]);
@@ -155,6 +155,7 @@ export class WorkspaceOverlaysComponent {
     switch (this.overlays.section()) {
       case 'installation': return 'workspace-installation-overview';
       case 'guardrails': return 'workspace-guardrails-panel';
+      case 'codex-runs': return 'workspace-codex-runs-panel';
       case 'notifications': return 'workspace-notifications-panel';
       case 'caps': return 'cli-admin-overlay';
       case 'prompts': return 'prompt-admin-overlay';
@@ -169,11 +170,15 @@ export class WorkspaceOverlaysComponent {
       case 'credentials': return 'workspace-credentials-overlay';
       case 'secrets': return 'workspace-secrets-overlay';
       case 'github': return 'workspace-github-overlay';
+      case 'gemini': return 'workspace-gemini-overlay';
       case 'remote-hosts': return 'workspace-remote-hosts-overlay';
       case 'operations': return 'workspace-operations-overlay';
       case 'first-run': return 'workspace-first-run-overlay';
       case 'orchestrator': return 'orchestrator-config-overlay';
-      case 'overview': return 'workspace-settings-models-panel';
+      case 'overview': return 'settings-overview';
+      case 'standards': return 'settings-standards';
+      case 'changes': return 'settings-changes';
+      case 'models': return 'workspace-settings-models-panel';
     }
   }
 }

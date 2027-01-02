@@ -1,3 +1,4 @@
+import { CodeQualityComponent } from '../../../project-detail/lazy';
 import { StudioReleasesComponent } from '../../../studio-releases/lazy';
 import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { MagazineViewComponent } from '../../../magazine/magazine-view/magazine-view';
@@ -30,9 +31,9 @@ import { ProjectDetailComponent } from '../../../project-detail/lazy';
 import { ProjectTokenUsagePanelComponent } from '../../../project-token-usage';
 import { TokenAnalysisViewComponent } from '../../../token-analysis';
 import { ProjectCycleTimePanelComponent } from '../../../project-cycle-time';
+import { ImprovementsPageComponent } from '../../../improvements';
 import { PromptAdminPanelComponent } from '../../../orchestrator/lazy';
 import { WorkspaceScreenshotsComponent } from '../../../screenshots';
-import { RegressionRadarComponent } from '../../../regression-radar';
 import { ReleasePagesComponent } from '../../../release-pages';
 import {
   DEFAULT_PROJECT_RAIL_KEY,
@@ -60,7 +61,7 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
   'project-graph',
   'drift',
   'uxui',
-  'test-quality',
+  'builds-tests',
   'quality-studio',
   'token-usage',
   'agent-activity',
@@ -72,9 +73,6 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
   'workflow',
   'prompts',
   'settings',
-  // Settings tree sub-pages render the same real settings panel.
-  'settings-defaults',
-  'settings-overrides',
   'orchestrator',
   'ownership-routing',
 ]);
@@ -94,6 +92,7 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
   selector: 'app-project-hub-view',
   standalone: true,
   imports: [
+    CodeQualityComponent,
     StudioReleasesComponent,
     MagazineViewComponent,
     StructureViewComponent,
@@ -109,6 +108,7 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
     ProjectTokenUsagePanelComponent,
     TokenAnalysisViewComponent,
     ProjectCycleTimePanelComponent,
+    ImprovementsPageComponent,
     ProjectObservabilityPanelComponent,
     ProjectProductRuntimePanelComponent,
     ApiStallPanelComponent,
@@ -124,7 +124,6 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
     OwnershipMappingPanelComponent,
     PromptAdminPanelComponent,
     WorkspaceScreenshotsComponent,
-    RegressionRadarComponent,
     ReleasePagesComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -150,6 +149,7 @@ export class ProjectHubViewComponent {
   readonly settingKey = input<string | undefined>();
 
   /** Bubbles to the parent so it can navigate when a row link is clicked. */
+  readonly qualityFollowUp = output<{ title: string; prefill: string }>();
   readonly openTask = output<{ jobId: string; watchPath: string }>();
 
   readonly activeRail = signal<ProjectRailKey>(DEFAULT_PROJECT_RAIL_KEY);
@@ -174,13 +174,14 @@ export class ProjectHubViewComponent {
   }
 
   hasCustomPanel(rail: ProjectRailKey): boolean {
+    if (this.isSettingsRail(rail)) return true;
     if (rail === 'project-graph') return true;
     return RAILS_WITH_CUSTOM_PANEL.has(rail);
   }
 
   /** Settings and its tree sub-pages all render the one real settings panel. */
   isSettingsRail(rail: ProjectRailKey): boolean {
-    return rail === 'settings' || rail === 'settings-defaults' || rail === 'settings-overrides';
+    return rail === 'settings' || rail.startsWith('settings/');
   }
 
   setRail(requested: ProjectRailKey): void {

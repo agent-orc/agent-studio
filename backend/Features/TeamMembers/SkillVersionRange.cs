@@ -47,6 +47,10 @@ internal static partial class SkillVersionRange
         return false;
     }
 
+    /// <summary>Semantic Versioning 2.0.0 precedence of two valid concrete versions.</summary>
+    internal static int CompareVersions(string left, string right) =>
+        Compare(Parse(left)!.Value.Version, Parse(right)!.Value.Version);
+
     private static List<Comparator>? ComparatorSet(string alternative)
     {
         var set = new List<Comparator>();

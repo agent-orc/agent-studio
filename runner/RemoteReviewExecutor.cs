@@ -419,12 +419,17 @@ public sealed class RemoteReviewExecutor
             }
 
             var attached = DurableReviewProcess.Attach(slot);
+            await using var memoryThrottle = WorkerMemoryThrottleWatch.Start(
+                () => WorkerMemorySubject.From(slot.WorkerDirectory, slot.ProcessId, slot.ProcessStartedAtUtc),
+                slot.AttemptId, _options, _log,
+                line => ReviewWorkerMemoryEvidence.Append(slot.WorkerDirectory, line, _clock.GetUtcNow()));
             while (true)
             {
                 ThrowIfAuthorityLost();
                 var result = attached.ReadResult();
                 if (result is not null)
                 {
+                    await memoryThrottle.DisposeAsync();
                     slot = SaveSlot(slot with { Phase = "finalizing" });
                     return await FinalizeResultAsync(slot, workspace, result, shutdown);
                 }
@@ -456,6 +461,7 @@ public sealed class RemoteReviewExecutor
                         attached = DurableReviewProcess.Attach(slot);
                         continue;
                     }
+                    await memoryThrottle.DisposeAsync();
                     return await FinalizeInfrastructureAsync(
                         slot,
                         workspace,
@@ -781,10 +787,15 @@ public sealed class RemoteReviewExecutor
         return WorkerCgroup.TryReleaseReviewFor(slot.WorkerDirectory, slot.Claim.PhysicalGrant, _log, out leftovers);
     }
 
-    private bool ReportWorkerEnvelope(PersistedReviewSlot slot)
+    private bool ReportWorkerEnvelope(ref PersistedReviewSlot slot)
     {
         var envelope = WorkerResourceEnvelope.FromOptions(_options);
         var observation = WorkerCgroup.ObserveWorker(slot.WorkerDirectory, slot.ProcessId);
+        // Freeze the optional wire field before cleanup. Reattachment must replay
+        // exactly the same payload even if cleanup stopped halfway through.
+        if (slot.ReportSubmissionAttempts == 0 && slot.WorkerResources is null
+            && observation.Usage?.Measurement is { } resources)
+            slot = SaveSlot(slot with { WorkerResources = resources });
         // AGT-2868: releasing the cgroup kills the test fixtures, dev servers,
         // and watchers a review plan left running, so the count is taken before
         // the line is composed.
@@ -807,7 +818,8 @@ public sealed class RemoteReviewExecutor
         ThrowIfAuthorityLost();
         if (failureClassification == "DiskFull")
             await RunnerDiskAdmission.WaitForRecoveryAsync(_options, _log, ct);
-        if (!ReportWorkerEnvelope(slot)) return 3;
+        if (!ReportWorkerEnvelope(ref slot)) return 3;
+        evidence = ReviewWorkerMemoryEvidence.Attach(evidence, slot.WorkerDirectory, _log);
         if (failureClassification is not null)
         {
             var capabilityLease = _authority.Lease;
@@ -896,6 +908,7 @@ public sealed class RemoteReviewExecutor
                     SkippedAspects: slot.Claim.Subject?.Plan.SkippedAspects,
                     SuiteSelection: SuiteCoverage(slot.Claim.Subject?.Plan.SuiteSelection, evidence.Commands))
                 {
+                    WorkerResources = slot.WorkerResources,
                     TargetMergeConflict = evidence.TargetMergeConflict,
                     VerifyReuse = ReviewVerifyReceiptPolicy.Summarize(evidence.Commands),
                 });
@@ -1221,7 +1234,10 @@ public sealed class RemoteReviewExecutor
                         [],
                         [],
                         AuthorityEpoch: lease.AuthorityEpoch,
-                        BriefSha256: subject.Plan.BriefSha256),
+                        BriefSha256: subject.Plan.BriefSha256)
+                    {
+                        WorkerResources = slot.WorkerResources,
+                    },
                     CancellationToken.None);
                 _log(
                     $"review-report-settled attempt={slot.AttemptId} classification={report.FailureClassification} " +
@@ -1348,6 +1364,7 @@ public sealed class RemoteReviewExecutor
     {
         var lease = _authority.Lease;
         var sequence = Interlocked.Increment(ref _renewSequence);
+        var activity = ReviewCodexActivity.Read(_slot.WorkerDirectory);
         var renewed = await _client.RenewReviewLeaseAsync(
             lease.AttemptId,
             new ReviewLeaseRenewRequest(
@@ -1357,7 +1374,8 @@ public sealed class RemoteReviewExecutor
                 lease.Fence,
                 $"review-renew:{lease.AttemptId}:{lease.Fence}:{_client.RunnerInstanceId}:{sequence}",
                 ttlSeconds,
-                AuthorityEpoch: lease.AuthorityEpoch),
+                AuthorityEpoch: lease.AuthorityEpoch,
+                CodexSteps: activity.Steps, CodexWaitingSteps: activity.Waiting),
             ct);
         if (exactContainerAuthority && (!SameAuthority(lease, renewed) || lease.AttemptId != renewed.AttemptId
             || lease.SubjectId != renewed.SubjectId || lease.HostId != renewed.HostId))

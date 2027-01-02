@@ -47,7 +47,7 @@ public sealed class CliModelRoutesEndpointTests : IDisposable
         Assert.Contains(root.GetProperty("routes").EnumerateArray(), route =>
             route.GetProperty("fromModel").GetString() == ModelIds.ClaudeSonnet5
             && route.GetProperty("fromThinkingLevel").GetString() == "high"
-            && route.GetProperty("toModel").GetString() == ModelIds.Gpt6Sol
+            && route.GetProperty("toModel").GetString() == ModelIds.Gpt62Sol
             && route.GetProperty("toThinkingLevel").GetString() == "medium"
             && route.GetProperty("source").GetString() == "catalogue");
         var claudeState = root.GetProperty("states").GetProperty(CliTypes.Claude);

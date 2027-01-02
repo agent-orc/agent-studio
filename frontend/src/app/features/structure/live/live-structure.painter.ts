@@ -65,12 +65,25 @@ export class LivePainter {
     }
     return width;
   }
-  /** The first wording that fits, or null. Text is never shortened with an ellipsis. */
+  /** The first wording that fits, or null. */
   pick(candidates: readonly (string | null | undefined)[], max: number, font: string): string | null {
     for (const candidate of candidates) if (candidate && this.tw(candidate, font) <= max) return candidate;
     return null;
   }
-  /** The text on one line, or broken at a space into two. Null when it fits neither way; nothing is cut. */
+  /** Keep the full identity in the scene and shorten only the painted title. */
+  title(name: string, room: number, font: string, lines = 1): string[] {
+    const wrapped = this.wrap(name, room, font, lines);
+    if (wrapped) return wrapped;
+    const letters = Array.from(name);
+    let low = 0, high = letters.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (this.tw(letters.slice(0, mid).join('') + '…', font) <= room) low = mid;
+      else high = mid - 1;
+    }
+    return [letters.slice(0, low).join('').trimEnd() + '…'];
+  }
+  /** The text on one line, or broken at a space into two. Null when it fits neither way. */
   wrap(value: string, max: number, font: string, lines: number): string[] | null {
     if (this.tw(value, font) <= max) return [value];
     if (lines < 2) return null;
@@ -184,4 +197,28 @@ export class LivePainter {
       if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
     }
   }
+}
+
+/** The palette follows the document theme and motion preference, even while the plan is idle. */
+export function observeLiveCanvas(
+  stage: HTMLElement,
+  host: HTMLElement,
+  paint: (reducedMotion: boolean) => void,
+  measure: () => void,
+): () => void {
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const palette = () => paint(motion.matches);
+  palette();
+  motion.addEventListener('change', palette);
+  const theme = new MutationObserver(palette);
+  theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-studio-theme', 'class', 'style'] });
+  const resize = new ResizeObserver(measure);
+  resize.observe(stage);
+  resize.observe(host);
+  void document.fonts?.ready.then(palette);
+  return () => {
+    resize.disconnect();
+    theme.disconnect();
+    motion.removeEventListener('change', palette);
+  };
 }

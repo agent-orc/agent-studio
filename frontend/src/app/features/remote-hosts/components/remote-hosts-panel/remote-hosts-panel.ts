@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, ElementRef, Injector, OnDestroy, OnInit, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { TaskService } from '../../../../services/task.service';
 import { RemoteHostsService } from '../../services/remote-hosts.service';
@@ -29,6 +30,7 @@ import {
   type PhysicalHostGroup,
 } from '../../models/physical-host-group';
 import { differsFromStableLabel, stableReleaseLabel } from '../../models/host-release-drift';
+import { hostLinkFromHash, resolveHostLink, type HostDetailLink } from '../../models/host-detail-link';
 import { DeploymentCheckpointsComponent } from '../deployment-checkpoints/deployment-checkpoints';
 import { ExecutionInfrastructureComponent, oneShotRouteReports } from '../execution-infrastructure/execution-infrastructure';
 import { HttpClient } from '@angular/common/http';
@@ -59,6 +61,7 @@ import { buildEnvironmentMap, type EnvironmentSnapshot } from '../../models/envi
   selector: 'app-remote-hosts-panel',
   standalone: true,
   imports: [
+    AppTooltipDirective,
     RemoteHostCardComponent,
     AddHostWizardComponent,
     RunnerSetupDialogComponent,
@@ -88,7 +91,7 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
   private readonly tableState = new RemoteHostTableState();
   readonly hosts = this.service.hosts;
   private readonly profileDiskRefresh = effect(() => this.refreshApiHost());
-  readonly infrastructureReload = signal(0);
+  readonly reloadToken = signal(0);
   readonly loading = this.service.loading;
   readonly error = this.service.error;
   readonly identityDiagnostics = this.service.identityDiagnostics;
@@ -134,39 +137,30 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
   private usageHandle: ReturnType<typeof setInterval> | null = null;
   /** Header tallies reconcile to visible physical machines and role sub-rows. */
   readonly hostGroups = computed(() => groupPhysicalHosts(this.hosts(), this.showRetired()));
-  private handledHostLink = '';
+  private handledHostLink: string | null = null;
   /** The hash as a signal, so a host link from the footer also works while this page is open. */
   private readonly hash = signal(window.location.hash);
   private readonly onHashChange = () => this.hash.set(window.location.hash);
   private readonly loadHistory = effect(() => {
     if (this.view() === 'history') untracked(() => this.service.loadClaimGateEvents());
   });
-  readonly linkedHostId = signal<string | null>(null);
-  readonly linkedSection = signal<'load' | 'connection' | 'capabilities' | null>(null);
-  /** AGT-3840: the held capability a pickup hold or a held review linked to. */
-  readonly linkedCapability = signal<string | null>(null);
+  /** What the last followed `?host=` link opened. */
+  readonly detailLink = signal<HostDetailLink | null>(null);
   private readonly hostLink = effect(() => {
     const groups = this.hostGroups();
-    const params = new URLSearchParams(this.hash().split('?')[1] ?? '');
-    const raw = params.get('host');
-    const capability = params.get('capability');
-    const linkKey = capability ? `${raw}|${capability}` : raw;
-    if (!raw || linkKey === this.handledHostLink || !groups.length) return;
-    const id = raw.replace(/^machine:/, '');
-    const group = groups.find(item => item.id === id
-      || item.roles.some(role => role.id === id || role.clientId === id));
-    if (!group) return;
-    this.handledHostLink = linkKey!;
-    // A capability belongs to one role, so the link opens that role's row.
-    const role = capability ? group.roles.find(item => item.id === id || item.clientId === id) : undefined;
-    const target = role?.id ?? group.id;
-    this.linkedHostId.set(target);
-    this.linkedCapability.set(capability);
-    this.linkedSection.set(capability ? 'capabilities'
-      : params.get('view') === 'telemetry' ? 'load' : params.has('link') ? 'connection' : null);
+    const request = hostLinkFromHash(this.hash());
+    if (!request) this.handledHostLink = null;
+    if (!request) return;
+    const opened = request.key === this.handledHostLink ? untracked(this.detailLink) : null;
+    // A machine changes its id when its capabilities arrive: follow it unless another host was picked.
+    if (opened && opened.hostId !== untracked(this.selectedId)) return;
+    const link = resolveHostLink(request, groups);
+    if (!link || link.hostId === opened?.hostId) return;
+    this.handledHostLink = request.key;
+    this.detailLink.set(link);
     this.view.set('list');
-    this.selectHost(target);
-    this.setExpanded(target, true);
+    this.selectHost(link.hostId, !link.section);
+    this.setExpanded(link.hostId, true);
   });
 
   /** Hosts whose runner reported its one shot claim route unavailable, oldest first. */
@@ -261,7 +255,7 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
     this.service.reload();
     this.refreshApiHost();
     if (this.view() === 'history') this.service.loadClaimGateEvents();
-    this.infrastructureReload.update(value => value + 1);
+    this.reloadToken.update(value => value + 1);
     this.loadEnvironment();
     this.credentials.load();
   }
@@ -290,9 +284,11 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
     this.selectHost(group?.id ?? (gate ? `gate:${gate.id}` : id));
   }
   reconnect(id: string): void { this.service.reconnect(id); }
-  selectHost(id: string): void {
+  /** A link to a section keeps the focus there; focusing Back would scroll the page to the top again. */
+  selectHost(id: string, focusBack = true): void {
     this.selectedId.set(id);
     this.detailOpen.set(true);
+    if (!focusBack) return;
     // The container query exposes Back only when the detail replaces the list.
     afterNextRender(() => this.backButton()?.nativeElement.focus(), { injector: this.injector });
   }
@@ -319,7 +315,7 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
   groupNeedsAttention(group: PhysicalHostGroup): boolean {
     return group.roles.some(role => role.status === 'degraded' || role.status === 'offline'
       || role.taskServerConnection?.status === 'unreachable' || role.runnerLink?.state === 'down'
-      || role.claimLoadGate?.state === 'closed');
+      || role.claimLoadGate?.state === 'closed' || !!role.codingPause);
   }
   /** List rows read the daemon's slot telemetry, the count the detail pane shows; board leases fill in without a sample. */
   slotFn = (host: RemoteHost): number => latestHostTelemetry(host)?.activeSlots ?? this.boardSlots(host);
@@ -425,6 +421,7 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
       case 'pause-link': this.service.pauseLink(evt.id); break;
       case 'resume-link': this.service.resumeLink(evt.id); break;
       case 'drain': this.service.drain(evt.id); break;
+      case 'resume': this.service.resume(evt.id); break;
       case 'update-clis': this.service.updateClis(evt.id); break;
       case 'cancel-cli-update': this.service.cancelCliUpdate(evt.id); break;
       case 'revive': this.service.revive(evt.id); break;

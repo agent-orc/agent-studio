@@ -1,3 +1,4 @@
+@use '../../../styles/mixins' as m;
 @use '../../../styles/lane-tone';
     .session-usage {
       display: flex;
@@ -214,120 +215,93 @@
       color: var(--severity-pending);
       font-size: var(--studio-compat-type-12);
     }
-    /* Command-bar styles moved to ./job-detail/command-deck/command-deck.component.scss */
-    /* The detail owns page scroll. The live feed bounds its transcript independently. */
     .detail {
-      background: var(--studio-bg-editor);
-      border: 0;
-      border-radius: var(--studio-radius-none);
-      padding: var(--studio-spacing-0) var(--studio-spacing-0) var(--studio-spacing-4);
-      height: 100%;
-      min-height: 0;
       display: flex;
       flex-direction: column;
-      gap: var(--studio-spacing-3);
-      position: relative;
-      box-sizing: border-box;
-      overflow-y: auto;
-      // The Runs split follows the room the detail has, not the viewport:
-      // the sidebar and the Related rail take their share first.
       container: task-detail / inline-size;
+      height: 100%;
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+      background: var(--studio-bg-editor);
     }
-    .detail > :not(app-task-header, app-mobile-lane-primary, app-task-resource-status, app-escalation-summary) {
-      margin-inline: var(--studio-spacing-5);
-    }
-    /* The page scrolls; no block shrinks to fit the viewport. */
-    .detail > * { flex-shrink: 0; }
-    /* A notice with nothing to say renders no element and takes no gap. */
-    .detail > :empty { display: none; }
-    /* The shared strip lets header tabs shrink inside a pane header; the
-       pane tab row is a page row and keeps its height. */
-    .detail > app-pane-tabs.detail__pane-tabs.pane-tabs-host--header {
-      flex: 0 0 auto;
-      min-height: 36px;
-      border-bottom: 1px solid var(--studio-border);
 
+    .detail > app-task-header,
+    .detail > app-pane-tabs.detail__pane-tabs.pane-tabs-host--header {
+      flex: none;
+      background: var(--studio-bg-surface);
+    }
+    .detail__pane-tabs {
+      border-bottom: 1px solid var(--studio-border);
+      padding-inline: var(--studio-spacing-4);
       .pane-tab {
+        min-height: 40px;
         padding-inline: var(--studio-spacing-3);
         font-size: var(--studio-font-size-md);
-        font-weight: 600;
-      }
-      .pane-tab:focus-visible {
-        outline: 2px solid var(--studio-accent);
-        outline-offset: -2px;
+        &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
       }
     }
-
-    .detail__page {
-      display: grid;
-      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-      gap: var(--studio-spacing-3);
-      align-items: start;
-    }
-    .detail__workspace { grid-column: 1 / -1; }
-    .detail__reading,
-    .detail__operations {
-      display: grid;
+    .detail__content {
+      flex: 1 1 auto;
+      min-height: 0;
       min-width: 0;
-      gap: var(--studio-spacing-3);
-      align-content: start;
-    }
-    .detail__page [data-task-section] {
-      min-width: 0;
-      scroll-margin-block-start: var(--studio-spacing-3);
-    }
-    .detail__section-title {
-      margin: var(--studio-spacing-0);
-      padding: var(--studio-spacing-3) var(--studio-spacing-4);
-      color: var(--studio-fg-strong);
-      font-size: var(--studio-font-size-md);
-      font-weight: 650;
-    }
-    .detail__page .pane:not(.detail__feed) > .pane__body {
-      overflow-y: visible;
-    }
-    .detail__feed > .pane__body {
-      max-height: min(300px, 42vh);
-      min-height: 100px;
-    }
-    .detail__feed .chat-compose {
-      margin: var(--studio-spacing-2);
-    }
-    @container task-detail (max-width: 700px) {
-      .detail__page {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .detail__reading, .detail__operations {
-        display: contents;
-      }
-      .detail__page [data-task-section='concept'] { order: -3; }
-      .detail__page [data-task-section='brief'] { order: -2; }
-      .detail__page [data-task-section='runs'] { order: -1; }
-    }
-
-    /* Phone panes and the health incident record use the existing frame. */
-    .detail__panes {
+      overflow: auto;
+      overscroll-behavior: contain;
       display: grid;
       grid-template-columns: minmax(0, 1fr);
-      gap: var(--studio-spacing-3);
-      flex: 0 0 auto;
-      height: max(520px, calc(100dvh - 150px));
-      min-height: 0;
-    }
-    // The Pipeline keeps the room its token and timing columns need
-    // (overview-pane hides tokens below 460 px); Activity takes the rest.
-    .detail__panes--split {
-      grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr);
-    }
-    @container task-detail (max-width: 820px) {
-      .detail__panes--split {
-        grid-template-columns: minmax(0, 1fr);
-        grid-auto-rows: max(480px, calc(100dvh - 150px));
+      align-content: start;
+      grid-auto-rows: max-content;
+      gap: var(--studio-spacing-4);
+      padding: var(--studio-spacing-4);
+      overflow-wrap: anywhere;
+
+      :empty:is(app-archived-task-notice, app-task-live-status, app-task-resource-status,
+        app-parked-blocker, app-decision-blocked-notice, app-cause-breaker-recheck,
+        app-review-capability-blockers, app-decision-card-panel, app-older-brief-offer,
+        app-brief-check-panel, app-batch-detail, app-quick-change-panel) {
+        display: none;
+      }
+      .pane {
+        @include m.deck-panel(var(--studio-spacing-0));
+        min-width: 0;
         height: auto;
       }
+      .pane:not(.detail__feed, .pane--git) > .pane__body { overflow-y: visible; }
+      .pane--git { height: max(460px, 70dvh); }
+      .detail__padded { padding: var(--studio-spacing-4); }
+      .detail__section-title {
+        margin: var(--studio-spacing-0);
+        padding: var(--studio-spacing-3) var(--studio-spacing-4);
+        color: var(--studio-fg-strong);
+        font-size: var(--studio-font-size-md);
+        font-weight: 650;
+      }
+      .detail__feed .chat-compose { margin: var(--studio-spacing-3); }
     }
-    .detail__panes > app-relations-pane { overflow-y: auto; min-height: 0; }
-    .detail__panes--incident { height: auto; }
+    .detail > app-health-incident-card { min-height: 0; overflow: auto; }
+    .detail__content .pane:not(.detail__feed, .pane--git) > .pane__body { flex: 0 0 auto; }
+    .detail__content > :empty { display: none; }
+    .detail__content .pane > .pane__body:not(.git-view) {
+      min-width: 0;
+      height: auto;
+      flex: 0 0 auto;
+    }
+    .detail__content app-task-cost-tab > app-overview-pane,
+    .detail__content app-task-tests-tab > app-quality-panel {
+      @include m.deck-panel;
+      display: block;
+      overflow-x: auto;
+    }
+    .detail__content .pane--prompt { overflow-x: auto; }
+    .detail__content .pane--protocol:not(.detail__feed) { min-height: 220px; }
+    .detail__content .pane--protocol:not(.detail__feed) .inspector,
+    .detail__content .pane--protocol:not(.detail__feed) .inspector__body { height: auto; overflow: visible; }
+    .detail__content app-task-resource-status:empty { display: none; }
+    .detail__content .pane--prompt > .pane__body { overflow: visible; }
+
+    .detail__content .detail__feed { min-height: 440px; height: min(660px, 72dvh); }
+    .detail__content .detail__feed .pane__body { min-height: 100px; overflow-y: auto; }
+
     .pane {
       display: flex;
       flex-direction: column;
@@ -912,27 +886,11 @@
       }
     }
     @media (max-width: 720px) {
-      .detail > :not(app-task-header, app-mobile-lane-primary, app-task-resource-status, app-escalation-summary) {
-        margin-inline: var(--studio-spacing-3);
-      }
-      /* The pane tabs are the phone's pane switcher: full touch targets. */
-      .detail > app-pane-tabs.detail__pane-tabs.pane-tabs-host--header .pane-tab {
-        min-height: var(--studio-target-coarse-min);
-        min-width: var(--studio-target-coarse-min);
-      }
+      .detail__content { padding: var(--studio-spacing-3); }
+      .detail__pane-tabs { padding-inline: var(--studio-spacing-1); }
+      .detail__pane-tabs .pane-tab { min-height: 44px; min-width: 44px; }
     }
-    /* A phone scrolls the detail once: the pane grows with its content
-       instead of scrolling inside a fixed frame. */
     @media (max-width: 599px) {
-      .detail .detail__panes,
-      .detail .detail__panes .pane,
-      .detail .detail__panes .pane__body {
-        flex: 0 0 auto;
-        height: auto;
-        min-height: auto;
-        overflow: visible;
-      }
-      .detail .detail__panes { grid-auto-rows: auto; }
       .execution-bar {
         flex-direction: column;
         align-items: stretch;

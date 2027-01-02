@@ -27,8 +27,9 @@ export function draftMentions(text: string): string[] {
  * A team member as a chat participant: name, role and handle without its
  * `@`, with a monogram from the name and one of the eight categorical
  * colours from a stable hash of the instance id (decision TM-D9 option A).
+ * The picture of the team file takes the place of the monogram.
  */
-function memberParticipant(member: ChatRecipientMember): ChatParticipant {
+export function memberParticipant(member: ChatRecipientMember): ChatParticipant {
   const name = member.name || member.handle;
   return {
     id: member.instanceId,
@@ -36,7 +37,8 @@ function memberParticipant(member: ChatRecipientMember): ChatParticipant {
     handle: member.handle.replace(/^@/, ''),
     role: member.role || undefined,
     kind: 'agent',
-    avatar: { initials: participantInitials(name), colorIndex: participantColorIndex(member.instanceId) },
+    avatar: { initials: participantInitials(name), colorIndex: participantColorIndex(member.instanceId),
+      ...(member.portraitUrl ? { imageUrl: member.portraitUrl } : {}) },
   };
 }
 
@@ -48,6 +50,7 @@ export function turnAuthor(turn: OrchestratorChatTurn): ChatParticipant | null {
     handle: turn.memberHandle ?? '',
     name: turn.memberName ?? turn.memberHandle ?? 'Team member',
     role: turn.memberRole ?? '',
+    portraitUrl: turn.memberPortraitUrl,
   });
 }
 
@@ -59,6 +62,11 @@ const UNAVAILABLE: Record<string, (noun: string) => string> = {
   'not-covering': noun => `Does not cover this ${noun}`,
 };
 
+/** Why a member of {@link ChatRecipientResponse.unavailable} cannot answer in a context of `kind`. */
+export function unavailableReason(reason: string, kind: ChatContextKind): string {
+  return (UNAVAILABLE[reason] ?? UNAVAILABLE['inactive'])(NOUN[kind]);
+}
+
 /**
  * The `@` list: the members covering the context, then the project's other
  * members, disabled with the reason they cannot answer here.
@@ -68,12 +76,11 @@ export function recipientMentionCandidates(
   kind: ChatContextKind,
 ): ChatMentionCandidate[] {
   if (!preview) return [];
-  const noun = NOUN[kind];
   return [
     ...preview.candidates.map(memberParticipant),
     ...(preview.unavailable ?? []).map(entry => ({
       ...memberParticipant(entry.member),
-      disabledReason: (UNAVAILABLE[entry.reason] ?? UNAVAILABLE['inactive'])(noun),
+      disabledReason: unavailableReason(entry.reason, kind),
     })),
   ];
 }

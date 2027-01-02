@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,6 +20,8 @@ test.beforeEach(async ({ page }) => {
   }
   await page.route('**/api/auth/sessions', route => route.fulfill({ json: [] }));
   await page.route('**/api/auth/iam/operator-agents', route => route.fulfill({ json: [] }));
+  // The real backend knows no session for the mocked owner and would answer 403.
+  await page.route('**/api/magazine/owner-notifications', route => route.fulfill({ json: { notices: [] } }));
   await page.route('**/healthz', route => route.fulfill({ contentType: 'text/plain', body: 'Healthy' }));
   const connectionId = ['usage', 'e2e'].join('-');
   await page.route('**/hubs/v1/studio/negotiate?*', route => route.fulfill({ json: {
@@ -104,9 +107,10 @@ test('idle ledger remains current while partial coverage names missing prices an
   await dismissDevErrorDialog(page);
   const cost = page.getByTestId('footer-usage-cost');
   await expect(cost).toHaveAttribute('data-state', 'partial');
-  await expect(cost).toContainText('Partial');
+  await expect(cost).toHaveText(/^\s*Today \$12\.48\s*$/);
+  await expect(page.getByTestId('status-bar-stale')).toHaveAccessibleName(/costs|price/);
   await expect(cost).not.toContainText('old');
-  await expect(cost).toHaveAttribute('title', /Demo Platform: unknown-model.*Missing Source/);
+  expect(await readStudioHint(cost)).toMatch(/Demo Platform: unknown-model.*Missing Source/);
   for (const theme of ['dark', 'light'] as const) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(shots, `partial-ledger-${theme}--mocked.png`), animations: 'disabled' });
@@ -144,13 +148,13 @@ test('one footer entry per subscription, honest age, host problem, account and r
   await dismissDevErrorDialog(page);
 
   const footer = page.getByTestId('status-bar');
-  await expect(footer.getByTestId('footer-usage-claude')).toContainText('WK 7%', { timeout: 60_000 });
-  await expect(footer.getByTestId('footer-usage-codex')).toContainText('WK 15%');
-  await expect(footer.getByTestId('footer-usage-codex')).toContainText(/resets .*\(in \d+ h\)/);
-  await expect(footer.getByTestId('footer-usage-codex')).toContainText(
-    await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone));
-  await expect(footer.getByTestId('footer-usage-claude')).toContainText('1 h old');
-  await expect(footer.getByTestId('footer-usage-claude')).toHaveAttribute('title', /Refresh the usage source or check the provider connection in Execution Hosts/);
+  const claude = footer.getByTestId('footer-usage-claude');
+  const codex = footer.getByTestId('footer-usage-codex');
+  await expect(claude).toHaveText(/^\s*Claude\s+7%\s*$/, { useInnerText: true, timeout: 60_000 });
+  await expect(codex).toHaveText(/^\s*Codex\s+15%\s*$/, { useInnerText: true });
+  await expect(codex).toHaveAccessibleName(/WK 15% resets .*America\/New_York \(in \d+ h\)/);
+  await expect(claude).toHaveAccessibleName(/1 h old/);
+  expect(await readStudioHint(claude)).toMatch(/Refresh the usage source or check the provider connection in Execution Hosts/);
   await expect(footer.getByTestId('footer-usage-claude')).not.toContainText('Session');
   await expect(footer.getByTestId('footer-usage-cost')).toContainText('$12.48');
   const usageEntries = footer.locator('[data-usage-trigger]');
@@ -187,15 +191,15 @@ test('one footer entry per subscription, honest age, host problem, account and r
   });
   await page.getByTestId('usage-detail-close').click();
 
-  for (const width of [1920, 1280, 390]) {
+  for (const width of [1920, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const layout = await footer.evaluate(bar => {
       const visible = (element: Element) => {
         const box = element.getBoundingClientRect();
         return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== 'hidden';
       };
-      const children = [...bar.children].filter(visible);
       const separator = bar.querySelector('[data-testid="status-bar-separator"]');
+      const children = [...(separator?.parentElement?.children ?? [])].filter(visible);
       const entries = [...bar.querySelectorAll('[data-usage-trigger]')].filter(visible);
       const right = bar.querySelector('[data-testid="status-bar-usage-entries"]')!.getBoundingClientRect();
       const barBox = bar.getBoundingClientRect();
@@ -210,73 +214,59 @@ test('one footer entry per subscription, honest age, host problem, account and r
         rightEdgeGap: barBox.right - right.right,
         leftBeforeRight: bar.querySelector('[data-testid="status-bar-running"]')!
           .getBoundingClientRect().left < right.left,
-        leftAboveRight: bar.querySelector('[data-testid="status-bar-running"]')!
-          .getBoundingClientRect().bottom <= right.top,
       };
     });
     expect(layout.separatorBetweenGroups).toBe(true);
     expect(layout.entryGaps.every(gap => gap >= 7)).toBe(true);
-    expect(width === 390 ? layout.leftAboveRight : layout.leftBeforeRight).toBe(true);
-    if (width >= 1280) expect(layout.rightEdgeGap).toBeLessThanOrEqual(16);
-    if (width >= 1280) {
-      const titlebar = await page.getByTestId('studio-titlebar').boundingBox();
-      const body = await page.getByTestId('studio-body').boundingBox();
-      expect(titlebar && body && body.y - titlebar.y - titlebar.height).toBeLessThanOrEqual(56);
-    }
-    if (width === 390) {
-      const usageTarget = await footer.getByTestId('footer-usage-claude').boundingBox();
-      expect(usageTarget?.height).toBeGreaterThanOrEqual(44);
-    }
+    expect(layout.leftBeforeRight).toBe(true);
+    expect(layout.rightEdgeGap).toBeLessThanOrEqual(16);
+    const titlebar = await page.getByTestId('studio-titlebar').boundingBox();
+    const body = await page.getByTestId('studio-body').boundingBox();
+    expect(titlebar && body && body.y - titlebar.y - titlebar.height).toBeLessThanOrEqual(56);
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
-      if (width === 390) {
-        for (const id of ['footer-usage-claude', 'footer-usage-codex', 'footer-usage-cost']) {
-          const chip = footer.getByTestId(id);
-          const box = await chip.boundingBox();
-          expect(box && box.x >= 0 && box.x + box.width <= 390, `${id} visible at 390 px in ${theme}`).toBe(true);
-        }
-        await expect(footer.getByTestId('footer-usage-claude')).toContainText('WK 7%');
-        await expect(footer.getByTestId('footer-usage-codex')).toContainText('WK 15%');
-
-        await expect(footer.getByTestId('footer-usage-cost')).toContainText('$12.48');
-        await footer.getByTestId('footer-usage-cost').click();
-        const sheet = page.getByTestId('usage-detail-surface');
-        await expect(sheet).toHaveAttribute('data-mode', 'sheet');
-        await expect(sheet).toBeVisible();
-        const sheetBox = await sheet.boundingBox();
-        expect(sheetBox && sheetBox.y <= 1 && sheetBox.height >= 899, `full-height sheet in ${theme}`).toBe(true);
-        await expect(sheet.getByTestId('usage-detail-windows-codex')).toBeVisible();
-        await sheet.screenshot({ path: join(shots, `usage-sheet-390-${theme}.png`), animations: 'disabled' });
-        await sheet.getByTestId('usage-detail-jump-cost').click();
-        await expect(sheet.getByTestId('usage-detail-today')).toContainText('$12.48');
-        await sheet.screenshot({ path: join(shots, `usage-cost-390-${theme}.png`), animations: 'disabled' });
-        await page.getByTestId('usage-detail-close').click();
-      }
       await page.mouse.move(1, 1);
       await page.screenshot({ path: join(shots, `after-${width}-${theme}--mocked.png`), fullPage: false, animations: 'disabled' });
     }
-    if (width === 390) {
-      await footer.getByTestId('footer-usage-cost').click();
-      await expect(page.getByTestId('usage-detail-surface')).toHaveAttribute('data-mode', 'sheet');
-      await page.getByTestId('usage-detail-close').click();
-    }
   }
+  // The phone has no footer (AGT-5489); a surface that is open becomes a full-height sheet there.
+  await footer.getByTestId('footer-usage-cost').click();
+  const sheet = page.getByTestId('usage-detail-surface');
+  await expect(sheet).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expect(footer).toBeHidden();
+  await expect(sheet).toHaveAttribute('data-mode', 'sheet');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    const sheetBox = await sheet.boundingBox();
+    expect(sheetBox && sheetBox.y <= 1 && sheetBox.height >= 899, `full-height sheet in ${theme}`).toBe(true);
+    await expect(sheet.getByTestId('usage-detail-windows-codex')).toBeVisible();
+    await sheet.screenshot({ path: join(shots, `usage-sheet-390-${theme}.png`), animations: 'disabled' });
+    await sheet.getByTestId('usage-detail-jump-cost').click();
+    await expect(sheet.getByTestId('usage-detail-today')).toContainText('$12.48');
+    await sheet.screenshot({ path: join(shots, `usage-cost-390-${theme}.png`), animations: 'disabled' });
+  }
+  await page.getByTestId('usage-detail-close').click();
   await page.setViewportSize({ width: 320, height: 900 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
-  for (const id of ['studio-nav-menu', 'studio-titlebar-defaults', 'studio-titlebar-account']) {
-    const target = await page.getByTestId(id).boundingBox();
-    expect(target && target.x >= 0 && target.x + target.width <= 320).toBe(true);
+  await expect(page.getByTestId('studio-nav-menu')).toBeInViewport({ ratio: 1 });
+  // AGT-5077: below 768 px the default settings and the account sit under More.
+  const more = page.getByTestId('studio-topbar-more');
+  await more.click();
+  for (const id of ['studio-titlebar-defaults', 'studio-titlebar-account']) {
+    await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 });
   }
-  await footer.getByTestId('footer-usage-cost').click();
-  await expect(page.getByTestId('usage-detail-surface')).toBeVisible();
-  await page.getByTestId('usage-detail-close').click();
+  await more.click();
 
   invalid = true;
   await page.reload();
   await dismissDevErrorDialog(page);
   const problem = footer.getByTestId('footer-host-problem-claude');
-  await expect(problem).toContainText('Claude: sign-in needed on kori-review');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(problem).toBeInViewport({ ratio: 1 });
+  await expect(problem).toHaveText('Claude: sign-in needed on kori-review');
+  await footer.screenshot({ path: join(shots, 'host-problem-1440--mocked.png'), animations: 'disabled' });
   await expect(footer.locator('[data-testid^="footer-host-problem-"]')).toHaveCount(1);
   await problem.click();
   await expect(page).toHaveURL(/workspace\/settings\/environment/);
@@ -292,7 +282,7 @@ test('footer omits the separator when usage has no visible entries', async ({ pa
   await expect(page.getByTestId('status-bar-separator')).toHaveCount(0);
 });
 
-test('local profile shows Settings without an account control', async ({ page }) => {
+test('local profile shows Settings and an account control with only the theme', async ({ page }) => {
   test.setTimeout(90_000);
   page.setDefaultNavigationTimeout(60_000);
   await page.route('**/api/auth/status', route => route.fulfill({ json: {
@@ -305,7 +295,12 @@ test('local profile shows Settings without an account control', async ({ page })
   await dismissDevErrorDialog(page);
   await expect(page.getByTestId('studio-nav-settings')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('studio-titlebar-defaults')).toBeVisible();
-  await expect(page.getByTestId('studio-titlebar-account')).toHaveCount(0);
+  // AGT-5402: without an account the control keeps the theme menu and offers no sign-out.
+  await expect(page.getByTestId('studio-titlebar-account')).toHaveAccessibleName('Theme and account');
+  await page.getByTestId('studio-titlebar-account').click();
+  await expect(page.getByTestId('studio-account-menu-item-theme-system')).toBeVisible();
+  await expect(page.getByTestId('studio-account-menu-item-sign-out')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(page.getByTestId('status-bar').getByText('Settings', { exact: true })).toHaveCount(0);
 });
 
@@ -332,25 +327,21 @@ test('all-model and model weekly allowances keep distinct names and resets at na
   const weeklyReset = 'resets Wed 30 Sept, 04:00 America/New_York (in 113 h)';
   const sonnetReset = 'resets Fri 25 Sept, 12:58 America/New_York (in 2 h)';
   const buckets = [`WK 7% ${weeklyReset}`, `Fable 84% ${weeklyReset}`, `Weekly (Sonnet) 60% ${sonnetReset}`];
-  for (const width of [1920, 390, 320]) {
+  for (const width of [1920, 1440, 768]) {
     await page.setViewportSize({ width, height: 900 });
     for (const theme of ['dark', 'light'] as const) {
       await setTheme(page, theme);
+      await expect(claude).toHaveText(/^\s*Claude\s+7%\s*$/, { useInnerText: true });
       for (const bucket of buckets) {
-        await expect(claude.getByText(bucket, { exact: true })).toBeInViewport({ ratio: 1 });
+        expect(await claude.getAttribute('aria-label')).toContain(bucket);
+        expect(await readStudioHint(claude)).toContain(bucket.replace('% resets', '%: resets'));
       }
       await expect(claude).toHaveAccessibleName(
         /^Claude WK 7% .* Fable 84% .* Weekly \(Sonnet\) 60% .* 1 h old, Claude, weekly 7 percent used.*Fable weekly 84 percent used/,
       );
-      if (width <= 390) {
-        for (const entry of [claude, codex, cost]) {
-          await expect(entry).toBeInViewport({ ratio: 1 });
-        }
-        const bounds = await claude.boundingBox();
-        expect(bounds?.height).toBeGreaterThanOrEqual(44);
-      }
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
-      await footer.screenshot({ path: join(shots, `weekly-models-${width}-${theme}--mocked.png`), animations: 'disabled' });
+      const path = join(shots, `weekly-models-${width}-${theme}--mocked.png`);
+      await footer.screenshot({ path, animations: 'disabled' });
     }
   }
 
@@ -370,7 +361,7 @@ test('failed subscriptions retain their values and shared detail navigates each 
   page.setDefaultNavigationTimeout(60_000);
   mkdirSync(shots, { recursive: true });
   await page.clock.setFixedTime(FIXTURE_NOW);
-  await page.setViewportSize({ width: 390, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   const snapshot = cockpit();
   const claude = snapshot.clis.find(cli => cli.cliId === 'claude')!;
   const historyKey = 'a'.repeat(64);
@@ -391,15 +382,13 @@ test('failed subscriptions retain their values and shared detail navigates each 
   await dismissDevErrorDialog(page);
   const entries = page.getByTestId('footer-usage-claude');
   await expect(entries).toHaveCount(3);
-  const retained = entries.filter({ hasText: 'WK 35%' });
-  await expect(retained).toContainText('Probe failed');
-  await expect(retained).toContainText('2 h old');
-  const unavailable = entries.filter({ hasText: 'Usage unavailable' });
-  await expect(unavailable).toContainText('Probe failed');
-  await expect(unavailable).toContainText('age unknown');
-  await expect(unavailable).not.toContainText('35%');
+  const retained = entries.filter({ hasText: '35%' });
+  await expect(retained).toHaveAccessibleName(/WK 35%.*Probe failed.*2 h old/);
+  const unavailable = entries.filter({ hasText: 'Unavailable' });
+  await expect(unavailable).toHaveAccessibleName(/Usage unavailable.*Probe failed.*age unknown/);
+  await expect(unavailable).not.toHaveAccessibleName(/35%/);
   await expect(entries.locator('strong')).toHaveText([
-    'Claude · local ', 'Claude · subscription aaaaaaaa… ', 'Claude · subscription bbbbbbbb… ',
+    'Claude 1 ', 'Claude 2 ', 'Claude 3 ',
   ]);
   const triggerKeys = await entries.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-usage-trigger')));
   expect(new Set(triggerKeys).size).toBe(3);
@@ -410,11 +399,13 @@ test('failed subscriptions retain their values and shared detail navigates each 
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 900 });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       const cost = page.getByTestId('footer-usage-cost');
+      // The phone has no footer (AGT-5489): open the surface first, then narrow the window.
+      await page.setViewportSize({ width: 1440, height: 900 });
       await cost.click();
+      await page.setViewportSize({ width, height: 900 });
       const surface = page.getByTestId('usage-detail-surface');
       await expect(surface).toHaveAttribute('data-mode', width === 390 ? 'sheet' : 'popover');
       const nav = surface.getByRole('navigation', { name: 'Usage sections' });
@@ -453,15 +444,35 @@ test('failed subscriptions retain their values and shared detail navigates each 
       await surface.screenshot({ path: join(shots, `subscription-detail-${width}-${theme}--mocked.png`), animations: 'disabled' });
       await page.keyboard.press('Escape');
       await expect(surface).not.toBeVisible();
-      await expect(cost).toBeFocused();
+      if (width === 1440) await expect(cost).toBeFocused();
     }
   }
   expect(errors).toEqual([]);
-  await page.setViewportSize({ width: 390, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expect(retained).toBeVisible();
     await expect(unavailable).toBeVisible();
-    await page.screenshot({ path: join(shots, `quota-failures-390-${theme}--mocked.png`), animations: 'disabled' });
+    await page.screenshot({ path: join(shots, `quota-failures-1440-${theme}--mocked.png`), animations: 'disabled' });
   }
+});
+
+test('reconciles half-cent prices with the displayed project amounts', async ({ page }) => {
+  await page.clock.setFixedTime(FIXTURE_NOW);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const data = cockpit();
+  data.cost.todayUsd = 1.01;
+  data.cost.projects[0].todayUsd = 1.005;
+  data.cost.projects[1].todayUsd = 0.005;
+  data.cost.projects[2].todayUsd = 0;
+  await page.route('**/api/usage/cockpit**', route => route.fulfill({ json: data }));
+  await page.goto('/');
+  await dismissDevErrorDialog(page);
+  await page.getByTestId('footer-usage-cost').click();
+  const projects = page.getByTestId('usage-detail-projects');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await projects.screenshot({ path: join(shots, `cost-${theme}.png`) });
+  }
+  await expect(projects.getByTestId('usage-detail-rounding-row')).toContainText('-$0.01');
 });

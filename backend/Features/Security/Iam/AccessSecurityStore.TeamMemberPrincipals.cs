@@ -93,6 +93,30 @@ public sealed partial class AccessSecurityStore
         }
     }
 
+    /// <summary>
+    /// The permission of every enabled team member account of the workspace by instance id (AGT-5397):
+    /// its live grant, or else its newest one. A member that never held a grant is not listed.
+    /// </summary>
+    internal IReadOnlyDictionary<string, TeamMemberPermission> TeamMemberPermissions(string workspaceId, DateTime now)
+    {
+        lock (_gate)
+        {
+            var state = StateLocked();
+            var grants = state.StandingGrants.ToLookup(grant => grant.PrincipalId, StringComparer.Ordinal);
+            var permissions = new Dictionary<string, TeamMemberPermission>(StringComparer.Ordinal);
+            foreach (var account in state.ServiceAccounts.Where(account => account.Origin == ServiceAccountOrigins.TeamMember
+                         && account.TeamMemberWorkspaceId == workspaceId && account.DisabledAt is null))
+            {
+                var permission = TeamMemberPermission.FromGrants(grants[account.Id], now);
+                if (permission is null) continue;
+                var id = account.TeamMemberInstanceId
+                    ?? TeamMemberActivationStore.InstanceKey(workspaceId, account.TeamMemberId ?? account.Id);
+                permissions[id] = permission;
+            }
+            return permissions;
+        }
+    }
+
     public bool TeamMemberProjectsCover(string principalId, IReadOnlyList<string> requested,
         Func<string, string, bool> sameProject)
     {
@@ -103,6 +127,11 @@ public sealed partial class AccessSecurityStore
                 projects.Any(allowed => sameProject(allowed, project))));
         }
     }
+
+    /// <summary>Whether a team member needs a standing grant for the operation; a member without one never gets a grant.</summary>
+    internal static bool NeedsTeamMemberGrant(string operation)
+        => operation is not (OperatorOperationIds.Observe or OperatorOperationIds.ToolUseRead) && operation != OperatorOperationIds.DistributionApply
+            && !AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(operation);
 
     /// <summary>Activation's consumed step-up authorizes this one principal and its one T1 grant.</summary>
     public ServiceAccount ActivateTeamMemberPrincipal(string workspaceId, TeamMemberActivationV1 activation, string ownerId)
@@ -150,11 +179,10 @@ public sealed partial class AccessSecurityStore
                 : activation.Operations;
             // AGT-5247: the Quota steward applies distribution moves only through the team decision coordinator,
             // which checks the round's allowed set; its grant never reaches the operator move routes.
-            var operations = allowed.Where(id => id != OperatorOperationIds.Observe && id != OperatorOperationIds.DistributionApply
-                && !AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(id)).ToList();
+            var operations = allowed.Where(NeedsTeamMemberGrant).ToList();
             var grant = operations.Count == 0 ? null : NewTeamMemberGrant(account.Id,
                 ValidateGrantOperations(operations), activation.Scope.Projects, ownerId, now,
-                probation ? MaxStandingGrantDays : DefaultStandingGrantDays);
+                TeamGrantDurationLocked(next, workspaceId), probation ? MaxStandingGrantDays : 0);
             if (grant is not null) next.StandingGrants.Add(grant);
             SaveLocked(next);
             foreach (var oldGrant in oldGrants) AuditTeamMemberGrant(ownerId, "standing-grant.revoke", oldGrant);
@@ -162,6 +190,27 @@ public sealed partial class AccessSecurityStore
                 "team-member-principal", account.Id, new { workspaceId, activation.TeamMemberId, account.TeamMemberRoleId });
             if (grant is not null) AuditTeamMemberGrant(ownerId, "standing-grant.create", grant);
             return account;
+        }
+    }
+
+    /// <summary>
+    /// Copies a member's new role text to its principal. Grants, their end and the enabled state stay,
+    /// because a revision Studio takes over by itself gives no rights (AGT-5654).
+    /// </summary>
+    internal void DescribeTeamMemberPrincipal(string workspaceId, TeamMemberActivationV1 activation)
+    {
+        lock (_gate)
+        {
+            var current = StateLocked();
+            var index = current.ServiceAccounts.FindIndex(account => account.Origin == ServiceAccountOrigins.TeamMember
+                && account.TeamMemberWorkspaceId == workspaceId && MatchesTeamMember(account, activation.InstanceId ?? activation.TeamMemberId));
+            if (index < 0) return;
+            var name = activation.DisplayName ?? activation.Descriptor.Title;
+            var account = current.ServiceAccounts[index];
+            if (account.Name == name && account.Description == activation.Descriptor.Charter) return;
+            var next = Copy(current);
+            next.ServiceAccounts[index] = account with { Name = name, Description = activation.Descriptor.Charter };
+            SaveLocked(next);
         }
     }
 
@@ -268,82 +317,57 @@ public sealed partial class AccessSecurityStore
         }
     }
 
-    public IReadOnlyList<StandingGrant> RenewTeamMemberTeamGrants(string workspaceId, IReadOnlyCollection<string> activeTeamMemberIds,
-        HumanPrincipal owner)
-    {
-        lock (_gate)
-        {
-            var next = Copy(StateLocked());
-            RequireActiveOwnerLocked(next, owner.User.Id);
-            var accounts = activeTeamMemberIds.Distinct(StringComparer.Ordinal)
-                .Select(id => ActiveTeamMemberLocked(next, workspaceId, id)).ToList();
-            ConsumeStepUpLocked(next, owner);
-            var now = Now;
-            var renewed = new List<StandingGrant>();
-            foreach (var account in accounts)
-            {
-                var grant = next.StandingGrants.Where(candidate => candidate.PrincipalId == account.Id
-                        && candidate.RevokedAt is null)
-                    .OrderByDescending(candidate => candidate.IssuedAt).FirstOrDefault();
-                if (grant is null) continue;
-                if (OperatorPolicy.IsLive(grant, now))
-                {
-                    var updated = grant with { ExpiresAt = now.AddDays(DefaultStandingGrantDays), RenewedAt = now,
-                        RenewedBy = owner.User.Id };
-                    next.StandingGrants[next.StandingGrants.IndexOf(grant)] = updated;
-                    renewed.Add(updated);
-                }
-                else
-                {
-                    var replacement = NewTeamMemberGrant(account.Id, grant.Operations,
-                        grant.Scope.Projects ?? account.TeamMemberProjects ?? ["*"], owner.User.Id, now);
-                    next.StandingGrants.Add(replacement);
-                    renewed.Add(replacement);
-                }
-            }
-            SaveLocked(next);
-            foreach (var grant in renewed) AuditTeamMemberGrant(owner.User.Id,
-                grant.RenewedAt == now ? "standing-grant.renew" : "standing-grant.create", grant);
-            AppendIamAudit(owner.User.Id, "team-member.grants.renew-team", TeamMemberAuditTargetKind, workspaceId,
-                new { grantIds = renewed.Select(grant => grant.Id).ToList() });
-            return renewed;
-        }
-    }
+    private static StandingGrant? CurrentGrantLocked(SecurityState state, string principalId)
+        => state.StandingGrants.Where(grant => grant.PrincipalId == principalId && grant.RevokedAt is null)
+            .OrderByDescending(grant => grant.IssuedAt).FirstOrDefault();
 
     private static bool MatchesTeamMember(ServiceAccount account, string id)
         => account.TeamMemberInstanceId == id || account.TeamMemberId == id;
 
+    /// <summary>
+    /// Gives an account from before the member ids its instance id. An account with an id keeps it, and a second
+    /// account never gets an id that another account already carries.
+    /// </summary>
     internal void BindTeamMemberInstance(string workspaceId, string historicalId, string instanceId)
     {
         lock (_gate)
         {
             var current = StateLocked();
-            var index = current.ServiceAccounts.FindIndex(account => account.Origin == ServiceAccountOrigins.TeamMember
-                && account.TeamMemberWorkspaceId == workspaceId && account.TeamMemberId == historicalId);
-            if (index < 0 || current.ServiceAccounts[index].TeamMemberInstanceId == instanceId) return;
+            bool InWorkspace(ServiceAccount account) => account.Origin == ServiceAccountOrigins.TeamMember
+                && account.TeamMemberWorkspaceId == workspaceId;
+            if (current.ServiceAccounts.Any(account => InWorkspace(account) && account.TeamMemberInstanceId == instanceId)) return;
+            var index = current.ServiceAccounts.FindIndex(account => InWorkspace(account)
+                && account.TeamMemberId == historicalId && account.TeamMemberInstanceId is null);
+            if (index < 0) return;
             var next = Copy(current);
             next.ServiceAccounts[index] = next.ServiceAccounts[index] with { TeamMemberInstanceId = instanceId };
             SaveLocked(next);
         }
     }
 
-    private static ServiceAccount ActiveTeamMemberLocked(SecurityState state, string workspaceId, string teamMemberId)
+    private static ServiceAccount? FindActiveTeamMemberLocked(SecurityState state, string workspaceId, string teamMemberId)
         => state.ServiceAccounts.FirstOrDefault(account => account.Origin == ServiceAccountOrigins.TeamMember
-                && account.TeamMemberWorkspaceId == workspaceId && MatchesTeamMember(account, teamMemberId) && account.DisabledAt is null)
-           ?? throw new SecurityOperationException(404, "team-member-principal-not-found", "Active team member principal not found.");
+                && account.TeamMemberWorkspaceId == workspaceId && MatchesTeamMember(account, teamMemberId) && account.DisabledAt is null);
+
+    private static ServiceAccount ActiveTeamMemberLocked(SecurityState state, string workspaceId, string teamMemberId)
+        => FindActiveTeamMemberLocked(state, workspaceId, teamMemberId) ?? throw TeamMemberPrincipalNotFound();
+
+    internal const string TeamMemberPrincipalNotFoundCode = "team-member-principal-not-found";
+
+    private static SecurityOperationException TeamMemberPrincipalNotFound()
+        => new(404, TeamMemberPrincipalNotFoundCode, "Active team member principal not found.");
 
     private static StandingGrant NewTeamMemberGrant(string principalId, IReadOnlyList<string> operations,
-        IReadOnlyList<string> projects, string ownerId, DateTime now, int days = DefaultStandingGrantDays)
-        => new()
+        IReadOnlyList<string> projects, string ownerId, DateTime now, string duration, int minimumDays = 0)
+        => TeamGrantPolicy.WithDuration(new()
         {
             Id = "sgr_" + Guid.NewGuid().ToString("N"), PrincipalId = principalId, Operations = [.. operations],
             Scope = new StandingGrantScope(OperatorScopeKinds.Workspace, Projects: [.. projects]),
             RatePerHour = DefaultStandingGrantRatePerHour,
-            IssuedBy = ownerId, IssuedAt = now, ExpiresAt = now.AddDays(days),
-            Reason = "Team member role activation",
-        };
+            IssuedBy = ownerId, IssuedAt = now, Reason = "Team member role activation",
+        }, duration, now, minimumDays);
 
     private void AuditTeamMemberGrant(string actor, string action, StandingGrant grant)
         => AppendIamAudit(actor, action, "standing-grant", grant.Id,
-            new { grant.PrincipalId, grant.Operations, grant.Scope, grant.ExpiresAt, grant.RevokeReason });
+            new { grant.PrincipalId, grant.Operations, grant.Scope, grant.ExpiresAt, grant.UntilEnded, grant.PausedAt, grant.RevokeReason });
 }

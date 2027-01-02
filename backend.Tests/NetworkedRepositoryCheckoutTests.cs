@@ -6,6 +6,18 @@ namespace AgentStudio.Tests;
 
 public sealed class NetworkedRepositoryCheckoutTests
 {
+    [Theory]
+    [InlineData("https://github.com/example/project.git")]
+    [InlineData("ssh://git@example.test/project.git")]
+    [InlineData("git@example.test:project.git")]
+    [InlineData("git://example.test/project.git")]
+    public void Test_host_refuses_a_network_clone_before_starting_Git(string address)
+    {
+        var git = new ProcessStartInfo("git") { ArgumentList = { "clone", "--", address, "checkout" } };
+        Assert.Equal(NetworkCloneGuard.Check, GitProcessBoundary.BeforeClone);
+        Assert.Equal(address, NetworkCloneGuard.BlockedSource(git));
+    }
+
     [Fact]
     public async Task UrlRegistrationCreatesCheckoutOutsideManagedProjectStorage()
     {
@@ -28,7 +40,8 @@ public sealed class NetworkedRepositoryCheckoutTests
             Git(seed, "push", "origin", "main");
             Git(origin, "symbolic-ref", "HEAD", "refs/heads/main");
 
-            var checkout = await NetworkedRepositoryCheckout.CloneAsync(origin, storage, "PROJ-1", CancellationToken.None);
+            var checkout = await NetworkedRepositoryCheckout.CloneToPathAsync(origin,
+                NetworkedRepositoryCheckout.ManagedPath(storage, "PROJ-1"), null, CancellationToken.None);
 
             Assert.Equal(Path.Combine(root, "repository-checkouts", "PROJ-1"), checkout);
             Assert.Equal("fixture", File.ReadAllText(Path.Combine(checkout, "README.md")).Trim());
@@ -45,8 +58,8 @@ public sealed class NetworkedRepositoryCheckoutTests
         Directory.CreateDirectory(storage);
         try
         {
-            await Assert.ThrowsAsync<InvalidOperationException>(() => NetworkedRepositoryCheckout.CloneAsync(
-                Path.Combine(root, "missing.git"), storage, "PROJ-2", CancellationToken.None));
+            await Assert.ThrowsAsync<RepositoryCloneException>(() => NetworkedRepositoryCheckout.CloneToPathAsync(
+                Path.Combine(root, "missing.git"), NetworkedRepositoryCheckout.ManagedPath(storage, "PROJ-2"), null, CancellationToken.None));
             Assert.False(Directory.Exists(Path.Combine(root, "repository-checkouts", "PROJ-2")));
         }
         finally { Directory.Delete(root, recursive: true); }

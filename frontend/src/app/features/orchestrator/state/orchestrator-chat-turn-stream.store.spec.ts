@@ -132,6 +132,30 @@ describe('OrchestratorChatTurnStreamStore', () => {
     expect(activity.pendingContextKeys().has(CONTEXT)).toBe(false);
   });
 
+  it('replays a long answer once after a failed reconnect and a repeated delta', () => {
+    const text = 'Transcript line\n'.repeat(16_384);
+    begin([event(1, 'text.delta', { text: 'Start' })]);
+    hub.reconnect();
+    http.expectOne(request => request.url === EVENTS_URL).flush(null, { status: 503, statusText: 'Offline' });
+    hub.reconnect();
+    const replay = http.expectOne(request => request.url === EVENTS_URL);
+    expect(replay.request.params.get('after')).toBe('1');
+    replay.flush(page([
+      event(1, 'text.delta', { text: 'Start' }),
+      event(2, 'text.completed', { text }),
+      event(3, 'turn.finished', { status: 'completed', replyTurnId: 'reply-1' }),
+    ], 'completed'));
+    expect(ended).toHaveLength(1);
+    expect(ended[0].messages).toEqual([text]);
+    expect(ended[0].draft).toBe('');
+  });
+
+  it('releases the composer when stopped before the first answer text', () => {
+    begin([event(1, 'turn.stopped', { status: 'stopped' })]);
+    expect(ended).toEqual([expect.objectContaining({ status: 'stopped', messages: [], draft: '' })]);
+    expect(activity.pendingContextKeys().has(CONTEXT)).toBe(false);
+  });
+
   it('stops through the stop route and ends on the stopped terminal event', () => {
     begin([event(1, 'text.completed', { text: 'Partial' })]);
 
@@ -162,6 +186,15 @@ describe('OrchestratorChatTurnStreamStore', () => {
     hub.push({ ...event(1, 'step.started'), turnId: 'other' });
     expect(store.turnsFor(CONTEXT)).toEqual([]);
   });
+
+  it('announces a second-opinion change without treating it as a turn event (AGT-5103)', () => {
+    begin();
+    const updated: string[] = [];
+    store.opinionUpdated.subscribe(key => updated.push(key));
+    hub.push(event(0, 'opinion.updated', { turnId: 'DEC-DF-1' }));
+    expect(updated).toEqual([CONTEXT]);
+    expect(store.running(CONTEXT)?.lastSeq).toBe(0);
+  });
 });
 
 describe('reduceTurnEvent', () => {
@@ -189,6 +222,13 @@ describe('reduceTurnEvent', () => {
     expect(delta.draft).toBe('Fi');
     const done = reduceTurnEvent(delta, event(2, 'text.completed', { text: 'Five' }));
     expect(done).toEqual(expect.objectContaining({ draft: '', messages: ['Five'], textAt: '2026-12-14T08:00:01Z' }));
+  });
+
+  it('records whether the turn runs in a CLI session that steers (TM-12)', () => {
+    expect(reduceTurnEvent(turn, event(1, 'turn.session', { status: 'steer' })).canSteer).toBe(true);
+    expect(reduceTurnEvent(turn, event(1, 'turn.session', { status: 'queue' })).canSteer).toBe(false);
+    const update = reduceTurnEvent(turn, event(1, 'follow-up.updated', { stepId: 'fu-1', status: 'delivered' }));
+    expect(update).toEqual({ ...turn, lastSeq: 1 });
   });
 
   it('settles running steps as failed when the turn failed', () => {

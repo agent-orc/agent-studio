@@ -54,6 +54,82 @@ public sealed class ReviewDecisionLogIndexTests : IDisposable
     }
 
     [Fact]
+    public void LatestIndex_LateReportFromReplacedAttemptCannotHideOperatorRequeue()
+    {
+        const string project = "replaced-attempt";
+        var boundary = Record(project, "job-1", ReviewDecisionKind.OperatorRequeue) with { AttemptEpoch = 2 };
+        ReviewDecisionLog.Append(_workspace, boundary);
+        ReviewDecisionLog.Append(_workspace, boundary with
+        {
+            CreatedAt = boundary.CreatedAt.AddMinutes(1),
+            AttemptEpoch = 1,
+            Kind = ReviewDecisionKind.AcceptAsDone,
+        });
+
+        Assert.Equal(boundary, ReviewDecisionLog.ReadLatestByJob(_workspace, project)[boundary.JobId]);
+    }
+
+    [Fact]
+    public void LatestIndex_LateReportCannotReplaceNewerVerdictOnReplayOrAppend()
+    {
+        const string project = "late-report";
+        var current = Record(project, "job-1", ReviewDecisionKind.Reissue) with { AttemptEpoch = 1 };
+        var earlier = current with { CreatedAt = current.CreatedAt.AddMinutes(-1), Kind = ReviewDecisionKind.AcceptAsDone };
+        ReviewDecisionLog.Append(_workspace, current);
+        ReviewDecisionLog.Append(_workspace, earlier);
+        Assert.Equal(current, ReviewDecisionLog.ReadLatestByJob(_workspace, project)[current.JobId]);
+
+        ReviewDecisionLog.Append(_workspace, earlier);
+        Assert.Equal(current, ReviewDecisionLog.ReadLatestByJob(_workspace, project)[current.JobId]);
+
+        AppendExternally(project, earlier);
+        Assert.Equal(current, ReviewDecisionLog.ReadLatestByJob(_workspace, project)[current.JobId]);
+        Assert.Equal(4, ReviewDecisionLog.ReadAll(_workspace, project).Count);
+
+        var tied = current with { Kind = ReviewDecisionKind.AcceptAsDone };
+        ReviewDecisionLog.Append(_workspace, tied);
+        Assert.Equal(tied, ReviewDecisionLog.ReadLatestByJob(_workspace, project)[current.JobId]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Append_AfterInterruptedLine_KeepsNextDecisionReadable(bool complete)
+    {
+        const string project = "interrupted";
+        var path = ReviewDecisionLog.DecisionsFile(_workspace, project);
+        var previous = Record(project, "job-1", ReviewDecisionKind.Reissue);
+        var line = SerializeLine(previous).TrimEnd();
+        WriteRaw(path, complete ? line : line[..^5]);
+        _ = ReviewDecisionLog.ReadLatestByJob(_workspace, project);
+
+        var next = Record(project, "job-2", ReviewDecisionKind.AcceptAsDone);
+        ReviewDecisionLog.Append(_workspace, next);
+
+        Assert.Equal(next, ReviewDecisionLog.ReadLatestByJob(_workspace, project)[next.JobId]);
+        var history = ReviewDecisionLog.ReadAll(_workspace, project);
+        Assert.Equal(next, history.LastOrDefault());
+        Assert.Equal(complete ? 2 : 1, history.Count);
+        if (complete) Assert.Equal(previous, history[0]);
+    }
+
+    [Fact]
+    public void LatestIndex_ReadDuringExternalAppend_ReplaysTheCompletedLine()
+    {
+        const string project = "partial-write";
+        var path = ReviewDecisionLog.DecisionsFile(_workspace, project);
+        var next = Record(project, "job-1", ReviewDecisionKind.AcceptAsDone);
+        var line = SerializeLine(next);
+        WriteRaw(path, line[..^5]);
+        Assert.Empty(ReviewDecisionLog.ReadLatestByJob(_workspace, project));
+
+        File.AppendAllText(path, line[^5..]);
+
+        Assert.Equal(next, ReviewDecisionLog.ReadLatestByJob(_workspace, project).GetValueOrDefault(next.JobId));
+        Assert.Equal(next, Assert.Single(ReviewDecisionLog.ReadAll(_workspace, project)));
+    }
+
+    [Fact]
     public void LatestIndex_ExternalAppend_ParsesOnlyAppendedRecords()
     {
         const string project = "external-append";

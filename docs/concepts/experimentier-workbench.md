@@ -59,7 +59,7 @@ decisions, tasks, and chats are all topics too.
 **Document** is the umbrella term in the product since 07.12.2026 (Owner
 decisions E1, E10 and E14): the Studio navigation, the list page and its
 filters say Documents, and every document shows its kind. The kinds are
-Plan, Decision, Research, Guide and Story; they, their states and the five
+Plan, Decision, Research, Guide, Story and Goal; they, their states and the five
 board columns are listed in one place, `DocumentLifecycleMap` in
 `backend/Features/Docs/`, described in the
 [operations docs](../operations/README.md#documents-kinds-states-and-the-board-columns).

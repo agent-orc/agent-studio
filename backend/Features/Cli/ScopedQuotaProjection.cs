@@ -8,7 +8,7 @@ internal static class ScopedQuotaProjection
         => report with
         {
             Snapshots = report.Snapshots
-                .Select(snapshot => snapshot with { RawSample = null })
+                .Select(snapshot => snapshot with { RawSample = null, ProbeFailedHostId = null })
                 .ToList(),
         };
 }

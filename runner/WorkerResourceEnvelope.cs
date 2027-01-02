@@ -187,11 +187,24 @@ public sealed record WorkerResourceEnvelope(
     {
         if (hostMemoryBytes is not > 0) return null;
         var total = hostMemoryBytes.Value;
-        var reserve = Math.Max(MinimumHostMemoryReserveBytes, (long)(total * HostMemoryReserveFraction));
+        var reserve = HostReserve(total);
         var usable = total - reserve;
         if (usable <= 0) return null;
         var share = usable / Math.Max(1, totalSlots);
         return Math.Min(Math.Max(share, MinimumMemoryMaxBytes), usable);
+    }
+
+    internal static long HostReserve(long total)
+        => Math.Max(MinimumHostMemoryReserveBytes, (long)(total * HostMemoryReserveFraction));
+
+    internal const long FullSuiteFallbackBytes = 16L * 1024 * 1024 * 1024;
+
+    // A full suite can use a whole test host even when many coding slots are declared.
+    internal static long FullRunMemoryMax(long total, long available, long? peak)
+    {
+        var budget = Math.Max(0, Math.Min(total, available) - HostReserve(total));
+        var target = peak is > 0 ? Math.Max(MinimumMemoryMaxBytes, peak.Value * 1.5) : FullSuiteFallbackBytes;
+        return Math.Min(budget, (long)Math.Min(target, long.MaxValue / 2));
     }
 
     /// <summary>

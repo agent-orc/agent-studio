@@ -202,7 +202,7 @@ public sealed class GateFailureTriagePolicyTests
 
     private static string RepeatedCommandLog(string baseline, string output) => $"""
         verdict=Fail exit=1 failureKind=Environment
-        reason=`node scripts/lint-repository.mjs` exit 1; diagnosis=unclassified-first-occurrence confidence=0.20; baseline={baseline}; clean-repeat=red
+        reason=`node scripts/lint-repository.mjs` exit 1; diagnosis=unclassified-first-occurrence confidence=0.20; baseline={baseline}; baseline-same-failure={(baseline == "red" ? "true" : "false")}; baseline-sha=0123456789abcdef0123456789abcdef01234567; clean-repeat=red
         --- last-300-lines ---
         > node scripts/lint-repository.mjs
         [stderr] {output}
@@ -330,6 +330,14 @@ public sealed class GateFailureTriagePolicyTests
         Assert.Equal(GateFailureClasses.Product, first.Class);
         Assert.Equal([SharedFailure], first.FailingItems);
         Assert.Equal(first.Fingerprint, second.Fingerprint);
+    }
+
+    [Fact]
+    public void LegacyRedBaselineMarkerWithoutMatchingFailureIsProduct()
+    {
+        var log = Fixture("integration-branch.derived-from-AGT-2752.log")
+            .Replace("; baseline-same-failure=true", "", StringComparison.Ordinal);
+        Assert.Equal(GateFailureClasses.Product, GateFailureTriagePolicy.Classify(log).Class);
     }
 
     [Fact]

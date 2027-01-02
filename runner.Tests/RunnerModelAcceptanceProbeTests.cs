@@ -42,6 +42,20 @@ public sealed class RunnerModelAcceptanceProbeTests
             modelUsage = new Dictionary<string, object> { [observed] = new { inputTokens = 10, outputTokens = 1 } },
         }), "");
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task A_single_request_returns_the_raw_result_and_changes_no_verdict(int exitCode)
+    {
+        const string model = "claude-haiku-4-5";
+        var answer = new ProcessResult(exitCode, "answer", "model: claude-haiku-4-5 not found");
+        var probe = new RunnerModelAcceptanceProbe();
+        probe.Configure((_, _, _) => Task.FromResult(answer), _ => "host-login");
+        var before = Assert.Single(probe.Snapshot("claude", [model]));
+        Assert.Same(answer, await probe.SendRequestAsync("claude", model, CancellationToken.None));
+        Assert.Equal(before, Assert.Single(probe.Snapshot("claude", [model])));
+    }
+
     [Fact]
     public async Task Host_flight_contention_is_retried_on_the_next_refresh()
     {

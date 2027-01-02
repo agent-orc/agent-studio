@@ -2,7 +2,7 @@ import { graphQuery, readGraphOptions, workbenchItemFocus, type GraphOptions } f
 import { routeSegmentOf, withRouteSegment } from './url-hash.util';
 import { studioProjectSlug } from './studio-project-slug.util';
 import { DECISIONS_VIEWS, RUN_AREA_VIEWS, isRunArea, isRunAreaView, type DecisionRecordTab, type DecisionsView, type GoalTab, type MagazineLocation, type RunPageTab, type StudioTab, type TeamTab, type WorkspacePage } from './studio-tab';
-import { isTaskDetailPane, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
+import { taskPaneFromPath, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
 
 const SETTINGS_PAGE_SECTIONS: Readonly<Record<string, string>> = {
   users: 'access',
@@ -36,6 +36,8 @@ export type StudioRoute =
   | { kind: 'structure'; projectSlug?: string }
   /** AGT-5026: `#/progress` shows the scoped project, `#/progress/<project>` names one. */
   | { kind: 'progress'; projectSlug?: string }
+  /** AGT-5599: `#/journal` covers the header workspace, `#/journal/<project>` one project. */
+  | { kind: 'journal'; projectSlug?: string }
   /** AGT-5023: the Run pages `#/development`, `#/delivery`, `#/operations`, each tab at `#/<area>/<view>`. */
   | RunPageTab
   | TeamTab
@@ -78,14 +80,14 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
     return { kind: 'chat-history' };
   }
   if (segments.length === 1 && (segments[0] === 'chat' || segments[0] === 'chats' || segments[0] === 'projects' || segments[0] === 'style-system'
-    || segments[0] === 'insights' || segments[0] === 'wiki' || segments[0] === 'benchmark')) {
+    || segments[0] === 'insights' || segments[0] === 'wiki' || segments[0] === 'benchmark' || segments[0] === 'workspaces')) {
     return { kind: 'welcome', page: segments[0] };
   }
   if (segments.length === 1 && segments[0] === 'overview') {
     return { kind: 'welcome' };
   }
-  if (segments[0] === 'progress' && segments.length <= 2) {
-    return segments[1] ? { kind: 'progress', projectSlug: segments[1] } : { kind: 'progress' };
+  if ((segments[0] === 'progress' || segments[0] === 'journal') && segments.length <= 2) {
+    return segments[1] ? { kind: segments[0], projectSlug: segments[1] } : { kind: segments[0] };
   }
   if (isRunArea(segments[0]) && segments.length <= 2) {
     const area = segments[0];
@@ -111,9 +113,10 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
     const issueId = teamMemberId === 'magazine' && workspaceId ? nonBlank(query.get('issue')) : null;
     const reportId = teamMemberId ? nonBlank(query.get('report')) : null;
     const memberSection = teamMemberId && query.get('section') === 'notes' ? 'notes' as const : null;
+    const tab = teamMemberId ? undefined : (['people', 'manage'] as const).find(name => name === query.get('tab'));
     const goalKey = teamMemberId?.startsWith('goals:') ? nonBlank(query.get('focus')) : null;
     const skillId = teamMemberId === 'skills' ? nonBlank(query.get('skill')) : null;
-    return { kind: 'team', teamMemberId, ...(goalKey ? { goalKey } : {}), ...(skillId ? { skillId } : {}), ...(reportId ? { reportId } : {}), ...(memberSection ? { memberSection } : {}), ...(workspaceId ? { workspaceId } : {}), ...(issueId ? { issueId } : {}) };
+    return { kind: 'team', teamMemberId, ...(tab ? { tab } : {}), ...(goalKey ? { goalKey } : {}), ...(skillId ? { skillId } : {}), ...(reportId ? { reportId } : {}), ...(memberSection ? { memberSection } : {}), ...(workspaceId ? { workspaceId } : {}), ...(issueId ? { issueId } : {}) };
   }
   if (segments.length === 3 && segments[0] === 'goals' && segments[1] && segments[2]) {
     return { kind: 'goal', projectName: segments[1], goalKey: segments[2] };
@@ -121,8 +124,11 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.join('/') === 'workspace/operations/structure') return { kind: 'structure' };
   if (segments.length === 4 && segments[0] === 'projects' && segments[2] === 'operations' && segments[3] === 'structure')
     return { kind: 'structure', projectSlug: segments[1] };
-  if (segments.length === 3 && segments[0] === 'tasks' && segments[1] && isTaskDetailPane(segments[2])) {
-    return { kind: 'task', reference: segments[1], pane: segments[2], subTab: null };
+  if (segments.length === 3 && segments[0] === 'tasks' && segments[1]) {
+    const pane = taskPaneFromPath(segments[2]);
+    if (!pane) return null;
+    if (pane !== segments[2]) return { kind: 'task', reference: segments[1], pane, subTab: null, legacyView: true };
+    return { kind: 'task', reference: segments[1], pane, subTab: null };
   }
   if (segments.length === 2 && segments[0] === 'tasks' && segments[1]) {
     const legacy = taskPaneForLegacyView(query.get('view'));
@@ -178,11 +184,11 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.length === 4 && segments[2] === 'releases' && segments[3]) {
     return { kind: 'hub', projectSlug, section: 'releases', page: null, folder: null };
   }
-  if (segments.length <= 3) {
+  if (segments.length <= 3 || (segments.length === 4 && segments[2] === 'settings')) {
     return {
       kind: 'hub',
       projectSlug,
-      section: segments[2] || 'overview',
+      section: segments[2] === 'settings' && segments[3] ? 'settings/' + segments[3] : segments[2] || 'overview',
       page: nonBlank(query.get('page')),
       folder: nonBlank(query.get('folder')),
     };
@@ -212,7 +218,7 @@ export function studioRouteForTab(
       return magazinePath(tab);
     case 'hub': {
       const base = `/projects/${studioProjectSlug(tab.projectName)}`;
-      return !tab.section || tab.section === 'overview' ? base : `${base}/${encodeURIComponent(tab.section)}`;
+      return !tab.section || tab.section === 'overview' ? base : `${base}/${tab.section.startsWith('settings/') ? tab.section : encodeURIComponent(tab.section)}`;
     }
     case 'workbench':
       return `/projects/${encodeURIComponent(tab.projectId || studioProjectSlug(tab.projectName))}/workbenches/${encodeURIComponent(tab.workbenchId)}${tab.objectFocus ? `/items/${encodeURIComponent(tab.objectFocus)}` : ''}`;
@@ -238,7 +244,8 @@ export function studioRouteForTab(
     case 'structure':
       return tab.projectName ? `/projects/${studioProjectSlug(tab.projectName)}/operations/structure` : '/workspace/operations/structure';
     case 'welcome':
-      if (tab.page === 'progress') return tab.projectName ? `/progress/${studioProjectSlug(tab.projectName)}` : '/progress';
+      if (tab.page === 'progress' || tab.page === 'journal')
+        return tab.projectName ? `/${tab.page}/${studioProjectSlug(tab.projectName)}` : `/${tab.page}`;
       if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations')
         return tab.view === RUN_AREA_VIEWS[tab.page][0] ? `/${tab.page}` : `/${tab.page}/${tab.view}`;
       return tab.page ? `/${tab.page}` : '/overview';
@@ -268,9 +275,10 @@ export function teamHref(tab: TeamTab, currentHash = ''): string {
   return withRouteSegment(currentHash, teamPath(tab));
 }
 
-function teamPath({ teamMemberId, workspaceId, issueId, goalKey, reportId, memberSection, skillId }: TeamTab): string {
+function teamPath({ teamMemberId, tab, workspaceId, issueId, goalKey, reportId, memberSection, skillId }: TeamTab): string {
   const base = teamMemberId ? `/workspace/team/${encodeURIComponent(teamMemberId)}` : '/workspace/team';
   const query = new URLSearchParams();
+  if (!teamMemberId && tab) query.set('tab', tab);
   if (workspaceId) query.set('workspace', workspaceId);
   if (teamMemberId && reportId) query.set('report', reportId);
   if (teamMemberId && memberSection) query.set('section', memberSection);

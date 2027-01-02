@@ -59,6 +59,13 @@ export function checkedSummary(value) {
   return text;
 }
 
+export function checkedShortVersion(value) {
+  if (typeof value !== 'string' || value.length > 280 || !value.trim()
+      || value.trim().split(/(?<=[.!?。！？])\s+|(?<=[。！？])(?=\S)/u).length > 3)
+    throw usage('invalid-short-version', 'Give up to three sentences in 280 characters.');
+  return noToken(value.trim(), 'The short version');
+}
+
 // --- attempts -------------------------------------------------------------
 
 const optional = promise => promise.catch(error => {
@@ -284,6 +291,32 @@ export const cardCommands = {
     },
   },
 
+  // AGT-5422: the loss of "where the time goes" a card should reduce, and its target.
+  improvement: {
+    summary: 'improvement KEY --loss LOSS --target MINUTES | --clear: name the loss a card should reduce, or remove it.',
+    spec: { project: 'string', loss: 'string', target: 'string', clear: 'boolean' },
+    async run(ctx, positionals, options) {
+      const usageLine = 'improvement KEY --loss LOSS --target MINUTES | improvement KEY --clear [--project NAME]';
+      const key = key1(positionals, usageLine);
+      if (options.clear) {
+        if (options.loss !== undefined || options.target !== undefined) throw usage('unexpected-option', '--clear takes no --loss or --target.');
+        const answer = await cardWrite(ctx, key, options.project, 'DELETE', '/improvement');
+        return { data: { key, improvement: null, answer }, text: `${key} no longer names a loss.` };
+      }
+      const lossKey = options.loss?.trim();
+      if (!lossKey || !options.target?.trim()) throw usage('missing-option', usageLine);
+      const targetMinutesPerCard = Number(options.target);
+      if (!Number.isFinite(targetMinutesPerCard) || targetMinutesPerCard < 0)
+        throw usage('invalid-option', '--target must be a number of minutes per finished card, zero or more.');
+      const answer = await cardWrite(ctx, key, options.project, 'PUT', '/improvement', { lossKey, targetMinutesPerCard });
+      const improvement = answer?.improvement ?? { lossKey, targetMinutesPerCard };
+      const start = improvement.startMinutesPerCard ?? null;
+      return { data: { key, improvement, answer },
+        text: `${key} should reduce ${improvement.lossKey} to ${improvement.targetMinutesPerCard} minutes per card`
+          + (start === null ? '; no measured start value yet.' : `; it was ${start} on ${improvement.startDay}.`) };
+    },
+  },
+
   brief: {
     summary: 'brief KEY: print the brief; --file F replaces it and prints a short diff (refused while a run is live).',
     spec: { project: 'string', file: 'string' },
@@ -324,8 +357,24 @@ export const cardCommands = {
     },
   },
 
+  'short-version': {
+    summary: 'short-version KEY [text]: read or replace the plain-language text shown first on a card.',
+    spec: { project: 'string' },
+    async run(ctx, positionals, options) {
+      const [key, ...words] = positionals;
+      if (!key) throw usage('missing-argument', 'short-version KEY [text] [--project NAME]');
+      const card = words.length
+        ? await cardWrite(ctx, key, options.project, 'PUT', '/short-version', { shortVersion: checkedShortVersion(words.join(' ')) })
+        : await readCard(ctx, key, options.project);
+      const shortVersion = card.shortVersion ?? null;
+      const generated = card.shortVersionGenerated === true;
+      return { data: { key, shortVersion, shortVersionGenerated: generated },
+        text: lines(shortVersion ?? 'No short version yet.', generated ? 'Generated' : null) };
+    },
+  },
+
   summary: {
-    summary: 'summary KEY "text": set the short summary shown on the card (at most 1,000 characters).',
+    summary: 'summary KEY "text": set the planning summary (at most 1,000 characters).',
     spec: { project: 'string' },
     async run(ctx, positionals, options) {
       const [key, ...words] = positionals;

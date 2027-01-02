@@ -170,6 +170,48 @@ public sealed class TeamDecisionCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_retried_decision_stays_open_and_a_resumed_flow_that_used_its_attempts_asks_nobody()
+    {
+        var runner = new FakeRunner();
+        runner.Answer(Member, "release", "Release it.");
+        runner.Fail(Giver, new TeamVerdictMissingException("no quota", countsAsAttempt: false));
+        var plan = Plan(TeamDecisionRight.WithSecondOpinion, giver: Giver, dispute: Decider) with { RequireAgreement = true };
+        var id = Create();
+        Task<TeamDecisionResult> Pass() => _coordinator.DecideAsync(
+            Request(id) with { Retry = new(new Dictionary<string, string> { [Giver] = "Jordan" }) },
+            () => (plan, "team-v1"), runner, () => Revision, null, CancellationToken.None);
+
+        for (var pass = 0; pass < 4; pass++) Assert.Equal(TeamDecisionOutcomes.Waiting, (await Pass()).Status);
+        var record = _store.Read(id)!;
+        Assert.Equal("Jordan: no verdict yet, no quota", record.Reasons);
+        Assert.Null(record.Choice);
+        var since = _clock.GetUtcNow().UtcDateTime;
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        runner.Fail(Giver, new HttpRequestException("The connection was refused."));
+        Assert.Equal(TeamDecisionOutcomes.Waiting, (await Pass()).Status);
+        Assert.Equal(TeamDecisionOutcomes.Waiting, (await Pass()).Status);
+        var missing = Assert.Single(_store.Read(id)!.Timeline, step => step.TeamDecision?.Missing is not null).TeamDecision!.Missing!;
+        Assert.Equal(new("The connection was refused", since.AddMinutes(5), 2), missing);
+        Assert.Equal(TeamDecisionOutcomes.Owner, (await Pass()).Status);
+        Assert.Equal(TeamDecisionOutcomes.Owner, (await Pass()).Status);
+        Assert.Equal((1, 7), (runner.Calls.Count(call => call == Member), runner.Calls.Count(call => call == Giver)));
+        Assert.Contains("No verdict from Jordan after 3 failed attempts", _store.Read(id)!.Reasons);
+        Assert.DoesNotContain(Decider, runner.Calls);
+
+        // The process stopped after the third failed attempt was saved and before the outcome was.
+        var stopped = Create("stopped");
+        var start = record.Timeline.Single(step => step.TeamDecision?.Role == TeamDecisionCoordinator.Start);
+        _store.Append(stopped, $"team:{Revision}:start", start);
+        var last = _store.Read(id)!.Timeline.Single(step => step.TeamDecision?.Missing is not null);
+        _store.SaveTeamFlowStep(stopped, $"team:{Revision}:unavailable:second-opinion", last, [Giver]);
+        var calls = runner.Calls.Count;
+        id = stopped;
+        Assert.Equal(TeamDecisionOutcomes.Owner, (await Pass()).Status);
+        Assert.Equal(calls, runner.Calls.Count);
+    }
+
+    [Fact]
     public async Task Upward_only_proposes_and_the_reports_to_member_decides_with_the_proposal()
     {
         var runner = new FakeRunner();
@@ -234,6 +276,53 @@ public sealed class TeamDecisionCoordinatorTests : IDisposable
         Assert.Equal(("second-opinion", Giver), (unavailable.TeamDecision!.UnavailableRole, unavailable.TeamDecision.MemberId));
         Assert.Contains("refused the connection", unavailable.Reasons);
         Assert.DoesNotContain(Decider, runner.Calls);
+    }
+
+    [Fact]
+    public async Task A_late_missing_verdict_cannot_reopen_a_finished_flow()
+    {
+        var id = Create();
+        var slow = new FakeRunner();
+        var request = Request(id) with { Retry = new(new Dictionary<string, string> { [Member] = "Alex" }) };
+        var late = _coordinator.DecideAsync(request, () => (Plan(TeamDecisionRight.Alone), "v1"),
+            slow, () => Revision, null, CancellationToken.None);
+        Assert.False(late.IsCompleted);
+
+        var fast = new FakeRunner();
+        fast.Answer(Member, "release", "Release it.", "not-sensitive");
+        await Decide(id, Plan(TeamDecisionRight.Alone), fast);
+        slow.Hold(Member).SetException(new HttpRequestException("Connection lost."));
+        await late;
+
+        var record = _store.Read(id)!;
+        Assert.Equal("release", record.Choice);
+        Assert.DoesNotContain(record.Timeline, step => step.TeamDecision?.Missing is not null);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Concurrent_replies_keep_only_the_first_terminal_step_for_a_revision(bool staleFirst)
+    {
+        var id = Create();
+        var slow = new FakeRunner();
+        var applied = 0;
+        var current = Revision;
+        var late = Decide(id, Plan(TeamDecisionRight.Alone), slow,
+            revision: () => current, effect: _ => ++applied > 0);
+        Assert.False(late.IsCompleted);
+        var fast = new FakeRunner();
+        fast.Answer(Member, "release", "Release it.", "not-sensitive");
+        await Decide(id, Plan(TeamDecisionRight.Alone), fast,
+            revision: () => staleFirst ? "rev-2" : Revision, effect: _ => ++applied > 0);
+        if (!staleFirst) current = "rev-2";
+        slow.Hold(Member).SetResult(Verdict(Member, "release", "Release it.", "not-sensitive"));
+        await late;
+
+        var final = Assert.Single(_store.Read(id)!.Timeline, step =>
+            step.TeamDecision?.Role is TeamDecisionCoordinator.StaleRevision or TeamDecisionCoordinator.Outcome);
+        Assert.Equal(staleFirst ? TeamDecisionCoordinator.StaleRevision : TeamDecisionCoordinator.Outcome, final.TeamDecision!.Role);
+        Assert.Equal(staleFirst ? 0 : 1, applied);
     }
 
     [Fact]

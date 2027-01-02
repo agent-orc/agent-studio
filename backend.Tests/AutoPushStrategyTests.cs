@@ -60,6 +60,7 @@ public sealed class AutoPushStrategyTests : IDisposable
     // MachineBound 19.07.: Wallclock-Latenzbudget (<1000ms) flakt unter Parallellast im Karten-Gate.
     [Trait("Category", "MachineBound")]
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task MoveToCompleted_OffloadsSlowPushFromRequestPath()
     {
         InstallSlowPushHook(3);

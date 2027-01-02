@@ -1,4 +1,5 @@
 using AgentStudio.CliHosting;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -36,20 +37,47 @@ public static class PostMergeCodingShare
 /// </summary>
 public static class PostMergeCodingAdmission
 {
-    public static string? Share(CoverageHostLoad host, int maxSlots)
-        => PostMergeCodingShare.Refusal(host.ReservableSlots, maxSlots);
+    public static string? Share(CoverageHostLoad host, int maxSlots, bool requiresEmptyContainer = false)
+    {
+        var occupied = host.ReservableSlots;
+        if (requiresEmptyContainer && !PostMergeSchedulingPolicy.ContainerIdle(occupied))
+        {
+            var cards = occupied == 1 ? "coding card" : "coding cards";
+            return FormattableString.Invariant($"container is busy: {occupied} {cards} running, the check needs an empty container");
+        }
+        return PostMergeCodingShare.Refusal(occupied, maxSlots);
+    }
 
     /// <summary>Slot ceiling and load, which a due window is promoted past.</summary>
-    public static string? SlotsOrLoad(CoverageHostLoad host, int maxSlots)
+    public static string? SlotsOrLoad(CoverageHostLoad host, int maxSlots,
+        double maxLoadPerCore = PostMergeClaimProtocol.MaxLoadPerCore)
     {
         var slots = PostMergeSchedulingPolicy.CodingSlotsFull(host.ReservableSlots, maxSlots)
             ? $"coding slots {host.ReservableSlots}/{maxSlots} in use, no free coding slot" : null;
-        var load = PostMergeSchedulingPolicy.LoadAboveLimit(host.LoadPerCore, CoverageRunOptions.DefaultMaxLoadPerCore)
+        var load = PostMergeSchedulingPolicy.LoadAboveLimit(host.LoadPerCore, maxLoadPerCore)
             ? string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                $"load/core {host.LoadPerCore:0.00}, above the limit of {CoverageRunOptions.DefaultMaxLoadPerCore:0.00}")
+                $"load/core {host.LoadPerCore:0.00}, above the limit of {maxLoadPerCore:0.00}")
             : null;
         return slots is null || load is null ? slots ?? load : $"{slots}; {load}";
     }
+
+    /// <summary>What a due window waits for, from the host sample its admission was decided on.</summary>
+    internal static PostMergeCapacityWait Wait(string? condition, CoverageHostLoad host, int maxSlots, bool memoryRefuses,
+        double maxLoadPerCore = PostMergeClaimProtocol.MaxLoadPerCore, bool requiresEmptyContainer = false)
+        => new(condition ?? "coding host has no execution capacity",
+            OtherRefuses: memoryRefuses || Share(host, maxSlots, requiresEmptyContainer) is not null
+                || PostMergeSchedulingPolicy.CodingSlotsFull(host.ReservableSlots, maxSlots),
+            LoadRefuses: PostMergeSchedulingPolicy.LoadAboveLimit(host.LoadPerCore, maxLoadPerCore));
+}
+
+/// <summary>
+/// AGT-5532: the condition a due window waits for, and whether the load refuses it
+/// or another condition (slot share, slot ceiling or memory) does.
+/// </summary>
+internal readonly record struct PostMergeCapacityWait(string Condition, bool OtherRefuses, bool LoadRefuses)
+{
+    /// <summary>AGT-5652: the interrupted run whose recovery waits, or null for a due window.</summary>
+    public string? RecoveryRunId { get; init; }
 }
 
 /// <summary>Pulls project-scoped custody before observing or running an after-merge window.</summary>
@@ -62,20 +90,26 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
     internal Action<string?>? CodingCapacityReserved { get; init; }
     internal Func<string?>? MemoryRefusal { get; init; }
     internal Func<string, CancellationToken, Task<(int ExitCode, bool TimedOut, string Output)>>? CommandExecutor { get; init; }
+    private readonly bool _dedicated = hostOptions?.PostMergeDedicated == true;
+    private readonly bool _reservesCodingCapacity = PostMergeSchedulingPolicy.ReservesCodingCapacity(
+        hostOptions?.PostMergeDedicated == true, hostOptions?.CheckContainer is not null);
+    private readonly double _maxLoadPerCore = hostOptions?.PostMergeMaxLoadPerCore ?? PostMergeClaimProtocol.MaxLoadPerCore;
     private string? _waitingProject;
     private string? _waitingCondition;
     private DateTimeOffset? _reservedSince;
+    private DateTimeOffset? _loadWaitSince;
     private string? _yieldedProject;
     private DateTimeOffset? _yieldedAt;
     private readonly object _capacityGate = new();
     private readonly Dictionary<string, string> _refusals = [];
     private readonly object _refusalGate = new();
+    /// <summary>The logged reason per project whose interrupted run waits for a coding slot (AGT-5652).</summary>
+    private readonly ConcurrentDictionary<string, string> _recoveryWaits = new();
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(1);
     private readonly Dictionary<PostMergeProjectTarget, DateTimeOffset> _deniedRepositories = [];
     internal static readonly IReadOnlyDictionary<string, string?> GitEnvironment = new Dictionary<string, string?>() { ["GIT_TERMINAL_PROMPT"] = "0" };
 
     public const int DefaultWindowMinutes = 30;
-    public const int NightlyRunsPerDay = 1;
 
     private enum ProjectOutcome { None, NightlyCandidate, YieldedToWindow }
 
@@ -187,9 +221,10 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
 
     /// <summary>
     /// AGT-5344: releases a reservation that has kept coding slots closed for
-    /// <see cref="PostMergeSchedulingPolicy.CodingReservationBound"/> without its window starting. The host takes
-    /// coding work again for the same time; the window keeps its place first in
-    /// the poll order and may still start in that time when capacity allows.
+    /// <see cref="PostMergeSchedulingPolicy.CodingReservationBound"/> without its window starting, or that has
+    /// waited for the load alone for <see cref="PostMergeSchedulingPolicy.LoadReservationBound"/> (AGT-5532).
+    /// The host then takes coding work again until <see cref="PostMergeSchedulingPolicy.YieldEnds"/>; the window
+    /// keeps its place first in the poll order and may still start in that time when capacity allows.
     /// </summary>
     internal bool YieldOverdueReservation()
     {
@@ -197,14 +232,14 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         {
             if (_waitingProject is not { } project || _reservedSince is not { } since) return false;
             var now = clock.GetUtcNow();
-            if (!PostMergeSchedulingPolicy.ReservationOverdue(since, now)) return false;
+            if (PostMergeSchedulingPolicy.ReservationBoundReached(since, _loadWaitSince, now) is not { } bound) return false;
             var condition = _waitingCondition;
             ReleaseReservation(null);
             _yieldedProject = project;
             _yieldedAt = now;
             log(string.Create(System.Globalization.CultureInfo.InvariantCulture,
                 $"post-merge project={project}: coding reservation yielded after {(now - since).TotalMinutes:0} minutes without a start "
-                + $"(bound {PostMergeSchedulingPolicy.CodingReservationBound.TotalMinutes:0} minutes), waiting for: {condition}; "
+                + $"(bound {bound.TotalMinutes:0} minutes), waiting for: {condition}; "
                 + $"coding work resumes until {PostMergeSchedulingPolicy.YieldEnds(now):yyyy-MM-ddTHH:mm:ssZ}, the window keeps its place"));
             return true;
         }
@@ -230,8 +265,8 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         }
     }
 
-    /// <summary>Reserves or confirms coding capacity for a window waiting for <paramref name="condition"/>.</summary>
-    private void Reserve(string projectId, string condition)
+    /// <summary>Reserves or confirms coding capacity for a window waiting for <paramref name="wait"/>.</summary>
+    private void Reserve(string projectId, PostMergeCapacityWait wait)
     {
         lock (_capacityGate)
         {
@@ -239,13 +274,21 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             {
                 if (YieldedProject() is not null) return;
                 _waitingProject = projectId;
-                _reservedSince = clock.GetUtcNow();
+                _reservedSince = _reservesCodingCapacity ? clock.GetUtcNow() : null;
+            }
+            // The current sample counts first: a slot condition that refuses again restarts the load wait.
+            if (_waitingProject == projectId)
+            {
+                _waitingCondition = wait.Condition;
+                _loadWaitSince = PostMergeSchedulingPolicy.LoadWaitSince(_loadWaitSince, wait.OtherRefuses, wait.LoadRefuses,
+                    clock.GetUtcNow());
             }
             if (YieldOverdueReservation()) return;
-            if (_waitingProject == projectId || _waitingCondition is null) _waitingCondition = condition;
-            CodingCapacityReserved?.Invoke(_waitingCondition);
+            PublishReservation();
         }
     }
+
+    private void PublishReservation() => CodingCapacityReserved?.Invoke(_reservedSince is null ? null : _waitingCondition);
 
     /// <summary>Releases the reservation now, of any project when <paramref name="projectId"/> is null.</summary>
     private void ReleaseReservation(string? projectId)
@@ -256,6 +299,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             _waitingProject = null;
             _waitingCondition = null;
             _reservedSince = null;
+            _loadWaitSince = null;
             CodingCapacityReserved?.Invoke(null);
         }
     }
@@ -272,14 +316,18 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         finally
         {
             lock (_capacityGate)
-                CodingCapacityReserved?.Invoke(_waitingProject is not null && !ct.IsCancellationRequested ? _waitingCondition : null);
+            {
+                if (ct.IsCancellationRequested) CodingCapacityReserved?.Invoke(null);
+                else PublishReservation();
+            }
         }
     }
 
     private Task<T> Request<T>(Func<CancellationToken, Task<T>> request, CancellationToken ct, TimeSpan? limit = null)
         => PostMergeDeadline.RequestAsync(request, clock, ct, limit);
 
-    private async Task TickProjectsAsync(string? activeProjectId, CancellationToken ct, Action? requestWindowCapacity = null)
+    private async Task TickProjectsAsync(string? activeProjectId, CancellationToken ct,
+        Action? requestWindowCapacity = null, string? activeKind = null)
     {
         if (hostOptions is { } options && (!options.PostMergeEnabled || IsDrained(options)))
         {
@@ -294,9 +342,11 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             ReleaseReservation(null);
         if (!placementOnly && YieldedProject() is { } yielded && projects.All(project => project.ProjectId != yielded))
             ClearYield(yielded);
-        // A window whose reservation yielded keeps its place first (AGT-5344).
+        // A yielded window keeps its place among windows. Discovery supplies the
+        // cross-project order, and the current grant decides the actual run kind.
         var first = _waitingProject ?? YieldedProject();
-        await RunPassAsync(projects.OrderByDescending(project => project.ProjectId == first), "window");
+        await RunPassAsync(projects.OrderByDescending(project => project.NightlyPriority)
+            .ThenByDescending(project => project.ProjectId == first), "window");
         if (!placementOnly && _waitingProject is null && YieldedProject() is null) await RunPassAsync(nightlyCandidates, "nightly");
 
         async Task RunPassAsync(IEnumerable<PostMergeProjectTarget> targets, string mode)
@@ -308,7 +358,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                 if (project.ProjectId == activeProjectId) continue;
                 try
                 {
-                    var outcome = await TryRunAsync(project, mode, activeProjectId, requestWindowCapacity, ct);
+                    var outcome = await TryRunAsync(project, mode, activeProjectId, activeKind, requestWindowCapacity, ct);
                     if (outcome == ProjectOutcome.YieldedToWindow) break;
                     if (outcome == ProjectOutcome.NightlyCandidate)
                         nightlyCandidates.Add(project);
@@ -329,10 +379,11 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
     }
 
     private async Task<ProjectOutcome> TryRunAsync(PostMergeProjectTarget project, string mode, string? activeProjectId,
-        Action? requestWindowCapacity, CancellationToken ct)
+        string? activeKind, Action? requestWindowCapacity, CancellationToken ct)
     {
         var placementOnly = activeProjectId is not null;
         var activeRunRefusal = placementOnly ? $"run of {activeProjectId} active" : null;
+        if (activeKind == "nightly") activeRunRefusal = $"nightly run of {activeProjectId} active";
         if (!System.Text.RegularExpressions.Regex.IsMatch(project.ProjectId, "^PROJ-[0-9]{3,}$"))
             throw new IOException("Post-merge target has an invalid stable project ID.");
 
@@ -350,6 +401,8 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         }
         var needsCapacity = false;
         var reservationSkipped = false;
+        var overdue = false;
+        PostMergeHostJournal? journal = null;
         void ReleaseCapacityReservation() => ReleaseReservation(project.ProjectId);
         PostMergeRunCommand Command(string mode, TextWriter writer)
             => new(new PostMergeRunOptions(project.Project, checkout, http.BaseAddress!.ToString(),
@@ -362,7 +415,8 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             {
                 Progress = progress, ObservedTip = tip, MemoryRefusal = MemoryRefusal, CommandExecutor = CommandExecutor,
                 PlacementOnlyReason = activeRunRefusal,
-                OnWindowNeedsCodingCapacity = condition =>
+                PriorityNightly = overdue,
+                OnRunNeedsCodingCapacity = wait =>
                 {
                     if (activeRunRefusal is not null)
                     {
@@ -373,10 +427,11 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                     else
                     {
                         needsCapacity = true;
-                        Reserve(project.ProjectId, condition);
+                        if (wait.RecoveryRunId is { } runId) ReportRecoveryWait(project.ProjectId, runId, wait.Condition);
+                        Reserve(project.ProjectId, wait);
                     }
-                    // A due window can still preempt a nightly run.
-                    requestWindowCapacity?.Invoke();
+                    // A due window can still preempt a nightly run; an interrupted nightly cannot.
+                    if (journal?.Started.Kind != "nightly") requestWindowCapacity?.Invoke();
                 },
                 OnCodingCapacityAcquired = () =>
                 {
@@ -385,20 +440,34 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                 },
             };
 
+        var planRefused = hostOptions?.CheckContainer?.RefusedProject == project.ProjectId;
+        // The poll can reach the bound before the watchdog. Yield before renewing the dedicated request.
+        if (_dedicated) YieldOverdueReservation();
+        var dedicated = PostMergeSchedulingPolicy.RequestsDedicatedWindow(
+            _dedicated, planRefused, YieldedProject() == project.ProjectId);
+        if (activeRunRefusal is not null && dedicated)
+            activeRunRefusal = $"{PostMergeClaimProtocol.DedicatedHostWait(hostOptions!.Hostname)}: {activeRunRefusal}";
+
         var worker = Command(mode, output);
-        var journal = placementOnly ? null : worker.RecoveryJournal();
+        // Also beside another project's run: the owner lets this host deliver a stored result (AGT-5652).
+        journal = worker.RecoveryJournal();
         var nightly = mode == "nightly";
-        var recoveryOnly = nightly && !NightlyHours(clock.GetUtcNow());
-        if (nightly && (journal is not null && journal.Started.Kind != mode || recoveryOnly && journal is null))
-            return ProjectOutcome.None;
+        var recoveryOnly = false;
+        if (nightly && journal is not null && journal.Started.Kind != mode) return ProjectOutcome.None;
 
         var load = probeHost();
-        var capacityUnavailable = PostMergeCodingAdmission.Share(load, maxSlots()) is not null
-            || PostMergeCodingAdmission.SlotsOrLoad(load, maxSlots()) is not null
+        var capacityUnavailable = planRefused
+            || PostMergeCodingAdmission.Share(load, maxSlots(), hostOptions?.CheckContainer is not null) is not null
+            || PostMergeCodingAdmission.SlotsOrLoad(load, maxSlots(), _maxLoadPerCore) is not null
             || MemoryRefusal?.Invoke() is not null;
+        var term = PostMergeLeaseTerm.Send(clock, PostMergeClaimProtocol.GrantDuration);
         using var response = await Request(token => http.PostAsJsonAsync(StateUrl(project.ProjectId) + "/claim",
             new PostMergeClaimRequest(project.RepositoryUrl, project.Branch, tip, load.ReservableSlots,
-                load.LoadPerCore, journal?.Owner) { PlacementOnly = placementOnly || capacityUnavailable }, token), ct);
+                load.LoadPerCore, journal?.Owner)
+            {
+                PlacementOnly = placementOnly || capacityUnavailable,
+                MaxLoadPerCore = _maxLoadPerCore, Dedicated = dedicated,
+            }, token), ct);
         if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound)
         {
             if (Refusal(response) is { } refusal) ReportRefusal(project.ProjectId, "claim: " + refusal);
@@ -412,32 +481,49 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
 
         http.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, grant.Id);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        using var yieldToWindow = nightly && !grant.PlacementOnly ? new CancellationTokenSource() : null;
-        var renew = RenewAsync(http, project.ProjectId, lifetime, progress);
+        var renew = RenewAsync(http, project.ProjectId, term.Until(grant.ExpiresAtUtc), lifetime, progress);
         var executing = false;
         try
         {
             if (placementOnly && !grant.PlacementOnly || hostOptions is not null && IsDrained(hostOptions))
                 return ProjectOutcome.None;
-            if (nightly)
+            if (!placementOnly && (nightly || PostMergeNightlySchedule.DayHasOpened(clock.GetUtcNow())))
             {
-                var now = clock.GetUtcNow();
-                var state = await Request(token => ReadStateAsync(http, StateUrl(project.ProjectId), token), lifetime.Token);
-                recoveryOnly = !NightlyHours(now) || !NeedsNightly(state, now);
-                if (recoveryOnly && (journal is null || grant.PlacementOnly)) return ProjectOutcome.None;
+                var state = await Request(token => ReadStateAsync(http, StateUrl(project.ProjectId), token), lifetime.Token)
+                    ?? throw new IOException("Post-merge state was unavailable.");
+                var schedule = PostMergeNightlySchedule.Decide(state, clock.GetUtcNow());
+                overdue = journal is null ? schedule.TakesPriority
+                    : journal.Started.Kind == "nightly" && schedule.Overdue && journal.Terminal is null;
+                if (overdue)
+                {
+                    nightly = true;
+                    worker = Command("nightly", output);
+                }
+                else if (nightly)
+                {
+                    recoveryOnly = !schedule.Eligible;
+                    if (recoveryOnly && (journal is null || grant.PlacementOnly)) return ProjectOutcome.None;
+                }
             }
+            using var yieldToWindow = nightly && !overdue && !grant.PlacementOnly ? new CancellationTokenSource() : null;
             executing = true;
-            await ExecuteAsync(lifetime.Token);
+            await ExecuteAsync(lifetime.Token, yieldToWindow);
             executing = false;
             // AGT-5237: the run's end releases its reservation unless the run is waiting for
             // coding capacity again. An interrupted or timed-out run never keeps it.
             if (!needsCapacity || progress.InterruptionReason is not null) ReleaseCapacityReservation();
+            if (!needsCapacity && !placementOnly) _recoveryWaits.TryRemove(project.ProjectId, out _);
             if (yieldToWindow?.IsCancellationRequested == true) return ProjectOutcome.YieldedToWindow;
             if (nightly || placementOnly) return ProjectOutcome.None;
-            if (journal?.Started.Kind == "nightly") return ProjectOutcome.NightlyCandidate;
-            var completedAt = clock.GetUtcNow();
-            return NightlyHours(completedAt) && NeedsNightly(
-                await Request(token => ReadStateAsync(http, StateUrl(project.ProjectId), token), lifetime.Token), completedAt)
+            if (journal?.Started.Kind == "nightly")
+            {
+                // The capacity its recovery waited for is here, so a yield must not hold back the nightly pass.
+                if (!grant.PlacementOnly) ClearYield(project.ProjectId);
+                // Only an unfinished command needs a second grant outside routine hours.
+                return !grant.PlacementOnly && (journal.Terminal is null || PostMergeNightlySchedule.InHours(clock.GetUtcNow()))
+                    ? ProjectOutcome.NightlyCandidate : ProjectOutcome.None;
+            }
+            return PostMergeNightlySchedule.InHours(clock.GetUtcNow())
                 ? ProjectOutcome.NightlyCandidate : ProjectOutcome.None;
         }
         finally
@@ -459,14 +545,14 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             }
         }
 
-        async Task ExecuteAsync(CancellationToken token)
+        async Task ExecuteAsync(CancellationToken token, CancellationTokenSource? yieldToWindow)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, yieldToWindow?.Token ?? default);
             // The command owns the execution deadline and settles its journal before releasing the checkout.
             var observation = ObserveActiveAsync(deadline.Token);
             Action? yieldNightly = yieldToWindow is null ? null : yieldToWindow.Cancel;
             var otherProjects = grant.PlacementOnly ? Task.CompletedTask
-                : ObserveOtherProjectsAsync(project.ProjectId, deadline.Token, yieldNightly);
+                : ObserveOtherProjectsAsync(project.ProjectId, nightly ? "nightly" : "window", deadline.Token, yieldNightly);
             try
             {
                 await worker.ExecuteAsync(deadline.Token, placementOnly: grant.PlacementOnly,
@@ -503,17 +589,9 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         }
     }
 
-    private static bool NightlyHours(DateTimeOffset now)
-        => now.TimeOfDay >= new TimeSpan(2, 15, 0) && now.TimeOfDay < new TimeSpan(6, 15, 0);
-
-    private static bool NeedsNightly(PostMergeProjectState? state, DateTimeOffset now)
-        => state is not null && state.Runs.Count(run => run.Kind == "nightly"
-            && run.StartedAtUtc.UtcDateTime.Date == now.UtcDateTime.Date
-            && run.Status is "green" or "red") < NightlyRunsPerDay;
-
     private static string StateUrl(string projectId) => $"api/runner/post-merge/projects/{Uri.EscapeDataString(projectId)}";
 
-    private async Task ObserveOtherProjectsAsync(string activeProjectId, CancellationToken ct, Action? requestWindowCapacity)
+    private async Task ObserveOtherProjectsAsync(string activeProjectId, string activeKind, CancellationToken ct, Action? requestWindowCapacity)
     {
         try
         {
@@ -521,7 +599,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             {
                 await Task.Delay(PollInterval, clock, ct);
                 if (hostOptions is { } host && IsDrained(host)) return;
-                try { await TickProjectsAsync(activeProjectId, ct, requestWindowCapacity); }
+                try { await TickProjectsAsync(activeProjectId, ct, requestWindowCapacity, activeKind); }
                 catch (Exception exception) when (!ct.IsCancellationRequested
                     && exception is HttpRequestException or OperationCanceledException or TimeoutException or System.Text.Json.JsonException)
                 {
@@ -532,17 +610,18 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
-    private async Task RenewAsync(HttpClient http, string projectId, CancellationTokenSource lifetime, PostMergeRunProgress progress)
+    private async Task RenewAsync(HttpClient http, string projectId, PostMergeLeaseTerm term,
+        CancellationTokenSource lifetime, PostMergeRunProgress progress)
     {
-        try
-        {
-            while (true)
+        var renewal = new PostMergeRenewal("grant renewal", PollInterval, clock,
+            line => log($"post-merge project={projectId}: {line}"), async (limit, token) =>
             {
-                await Task.Delay(PollInterval, clock, lifetime.Token);
-                using var response = await Request(token => http.PostAsync(StateUrl(projectId) + "/grant", null, token), lifetime.Token, TimeSpan.FromSeconds(20));
+                var sent = PostMergeLeaseTerm.Send(clock, PostMergeClaimProtocol.GrantDuration);
+                using var response = await Request(stop => http.PostAsync(StateUrl(projectId) + "/grant", null, stop), token, limit);
                 EnsureAccepted(response, "grant renewal");
-            }
-        }
+                return sent.Until(await ReadExpiryAsync(response, token));
+            });
+        try { await renewal.RunAsync(term, lifetime.Token); }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception exception)
         {
@@ -552,6 +631,26 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             lifetime.Cancel();
             throw;
         }
+    }
+
+    /// <summary>The expiry of an accepted renewal, or null when the answer names none.</summary>
+    private static async Task<DateTimeOffset?> ReadExpiryAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<PostMergeGrant>(await response.Content.ReadAsStringAsync(ct),
+                System.Text.Json.JsonSerializerOptions.Web)?.ExpiresAtUtc;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    /// <summary>Logs why a recovery waits, once per reason. A changed measurement is not a new reason.</summary>
+    private void ReportRecoveryWait(string projectId, string runId, string condition)
+    {
+        var reason = System.Text.RegularExpressions.Regex.Replace(condition, "[0-9]+", "#");
+        if (_recoveryWaits.TryGetValue(projectId, out var logged) && logged == reason) return;
+        _recoveryWaits[projectId] = reason;
+        log($"post-merge project={projectId}: recovery of run {runId} waits for a coding slot: {condition}");
     }
 
     private void ReportRefusal(string projectId, string? reason)

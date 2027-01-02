@@ -27,18 +27,49 @@ internal static class DecisionDeskDelivery
             : DeskEvidence<IReadOnlyList<DeskResult>>.Known(results);
     }
 
+    /// <summary>
+    /// The brief view lists few files. Reports and then pictures come first, so
+    /// a long list of logs does not hide them.
+    /// </summary>
+    public static DeskEvidence<IReadOnlyList<DeskResult>> PicturesFirst(DeskEvidence<IReadOnlyList<DeskResult>> results)
+        => results.Value is { } files ? results with { Value = files.OrderBy(file => Path.GetExtension(file.Path).ToLowerInvariant() switch
+        {
+            ".html" or ".pdf" => 0,
+            _ => IsPicture(file.Path) ? 1 : 2,
+        }).ToArray() } : results;
+
+    public static bool IsPicture(string path)
+        => Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif";
+
     public static bool HasConcern(ReviewAttempt? attempt)
         => attempt is null || attempt.Aspects.Any(aspect =>
             AgentStudio.TestRuns.TaskScopedTestEvidenceReader.IsBlocking(aspect.Status));
 
-    public static DeskEvidence<IReadOnlyList<DeskCommit>> Commits(TaskInfo card, bool integrationRequired,
-        Func<string, string> taskUrl)
+    public static IReadOnlyList<TaskCommitInfo> CommitRecords(TaskInfo card)
+        => card.Commits.Count > 0 ? card.Commits : card.Commit is { } commit ? [commit] : [];
+
+    /// <summary>
+    /// The listed commits. Their file names share one limit across the answer;
+    /// each commit's file route serves its complete list.
+    /// </summary>
+    public static DeskEvidence<IReadOnlyList<DeskCommit>> Commits(IReadOnlyList<TaskCommitInfo> commits,
+        bool integrationRequired, Func<string, string> taskUrl, int limit, int fileNames,
+        Func<IReadOnlyList<string>, IReadOnlyDictionary<string, string>> authors)
     {
-        IReadOnlyList<TaskCommitInfo> commits = card.Commits.Count > 0 ? card.Commits : card.Commit is { } commit ? [commit] : [];
         if (commits.Count == 0 && !integrationRequired) return DeskEvidence<IReadOnlyList<DeskCommit>>.Inapplicable();
-        return DeskEvidence<IReadOnlyList<DeskCommit>>.Known(commits.Select(commit =>
-            new DeskCommit(commit, new OperatorEvidenceLink("Commit files",
-                taskUrl("commits/" + Uri.EscapeDataString(commit.Sha) + "/files")))).ToArray());
+        var listed = DecisionDeskLimits.First(commits, limit);
+        var names = authors(listed.Select(commit => commit.Sha).ToArray());
+        var left = fileNames;
+        var rows = new List<DeskCommit>(listed.Count);
+        foreach (var commit in listed)
+        {
+            var shown = Math.Min(left, commit.Files.Count);
+            left -= shown;
+            rows.Add(new DeskCommit(shown == commit.Files.Count ? commit : commit with { Files = commit.Files.GetRange(0, shown) },
+                new OperatorEvidenceLink("Commit files", taskUrl("commits/" + Uri.EscapeDataString(commit.Sha) + "/files")),
+                Math.Max(commit.FilesChanged, commit.Files.Count), names.GetValueOrDefault(commit.Sha)));
+        }
+        return DeskEvidence<IReadOnlyList<DeskCommit>>.Known(rows);
     }
 
     public static DeskEvidence<ReviewAttempt> CurrentReview(TaskInfo card, ReviewProjectionView projection,

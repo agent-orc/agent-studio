@@ -8,13 +8,17 @@ import { Subscription } from 'rxjs';
 import { magazineHref, teamHref } from '../../studio-shell/services/studio-route';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { DecisionVersionsComponent } from '../decision-versions/decision-versions.component';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp } from '../../../services/step-up-error';
 import { decisionChoice, decisionRecordUrl, sourceRows, teamFlow, type DecisionContext, type DecisionCost, type DecisionRecord } from '../decision-record';
 import { ChangeConsequencesComponent } from '../../change-impact/change-consequences/change-consequences.component';
 import { ChangeComparisonComponent } from '../change-comparison/change-comparison.component';
 import { ChangeEffectComponent } from '../change-effect/change-effect.component';
+import { MemberButtonComponent } from '../../member-menu';
 import { TeamDecisionFlowComponent } from '../team-decision-flow/team-decision-flow.component';
 import { RevertProposalComponent } from '../revert-proposal/revert-proposal.component';
+import { MemberPresentationApprovalComponent, PRESENTATION_PROPOSAL } from '../../member-presentation';
+import { DecisionOverrideFormComponent } from '../decision-override-form/decision-override-form.component';
 import { ChangeWatchStepComponent } from '../change-watch-step/change-watch-step.component';
 
 @Component({
@@ -23,7 +27,7 @@ import { ChangeWatchStepComponent } from '../change-watch-step/change-watch-step
   imports: [DatePipe, TitleCasePipe, DecimalPipe, CurrencyPipe, JsonPipe, NgTemplateOutlet,
     LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, OwnerStepUpComponent, DecisionVersionsComponent,
     ChangeConsequencesComponent, ChangeComparisonComponent, ChangeEffectComponent, TeamDecisionFlowComponent,
-    RevertProposalComponent, ChangeWatchStepComponent],
+    RevertProposalComponent, DecisionOverrideFormComponent, ChangeWatchStepComponent, MemberButtonComponent, MemberPresentationApprovalComponent],
   templateUrl: './decision-record-view.component.html',
   styleUrl: './decision-record-view.component.scss',
 })
@@ -44,29 +48,38 @@ export class DecisionRecordViewComponent {
     return record ? teamFlow(record) : null;
   });
   protected readonly teamVersions = computed(() => this.record()?.versions?.filter(version => version.kind === 'team') ?? []);
-  protected readonly replacement = signal('');
-  protected readonly reason = signal('');
+  protected readonly design = computed(() => this.record()?.timeline[0]?.designGrounds);
   protected readonly saving = signal(false);
-  protected readonly saveError = signal('');
-  protected readonly saved = signal(false);
   protected readonly approvalError = signal('');
-  protected readonly verification = signal(false);
+  protected readonly verification = signal<StepUpTarget | null>(null);
   protected readonly teamChange = computed(() => this.record()?.timeline[0]?.teamChange);
   protected readonly teamApproval = computed(() => this.record()?.timeline[0]?.teamHireApproval);
   protected readonly consequences = computed(() => this.record()?.timeline[0]?.consequencesShown ?? null);
   /** AGT-4980: an open revert proposal of the Organisation department, answered by its addressee. */
   protected readonly revertProposal = computed(() => this.record()?.timeline[0]?.revertProposal ?? null);
+  /** AGT-5580: a member's proposal for its own look and voice. */
+  protected readonly presentation = computed(() => {
+    const proposal = this.record()?.timeline[0]?.chatProposal;
+    return proposal?.kind === PRESENTATION_PROPOSAL ? proposal : null;
+  });
 
   /** AGT-4978: change and team-change records measure their effect before and after. */
   protected readonly isChange = computed(() => ['change', 'team-change'].includes(this.record()?.timeline[0]?.kind ?? ''));
   /** AGT-4979: a prompt or skill change offers a comparison run of its old and new version. */
   protected readonly isComparable = computed(() => this.record()?.timeline[0]?.kind === 'change'
     && ['prompt', 'skill'].includes(this.record()?.timeline[0]?.change?.objectKind ?? ''));
-  protected readonly alternatives = computed(() => this.record()?.options.filter(option => option.id !== this.record()?.choice) ?? []);
-  protected readonly showOverride = computed(() => this.context()?.canOverride && (this.record()?.status !== 'open'
-    || this.record()?.timeline[0]?.kind === 'prod-promotion-grounds' && this.record()?.timeline.at(-1)?.teamDecision?.role === 'outcome')
+  protected readonly ownerEscalation = computed(() => {
+    const record = this.record();
+    const first = record?.timeline[0];
+    const last = record?.timeline.at(-1);
+    const eligible = first?.designGrounds?.shadow === false
+      || ['prod-promotion-grounds', 'beta-release-grounds'].includes(first?.kind ?? '');
+    return eligible && last?.teamDecision?.role === 'outcome' && !last.choice;
+  });
+  protected readonly showOverride = computed(() => this.context()?.canOverride
+    && (this.record()?.status !== 'open' || this.ownerEscalation())
     && !this.teamApproval() && !this.revertProposal() && (!this.teamChange() || this.record()?.status === 'decided')
-    && (this.alternatives().length > 0 || !this.record()?.options.length));
+    && (!this.record()?.options.length || this.record()?.options.some(option => option.id !== this.record()?.choice)));
   protected readonly visiblePlaces = computed(() => {
     const record = this.record();
     const context = this.context();
@@ -95,17 +108,14 @@ export class DecisionRecordViewComponent {
       const url = decisionRecordUrl(this.id());
       this.reloads();
       this.record.set(null);
+      this.saving.set(false);
       this.context.set(null);
       this.cost.set(null);
       this.error.set('');
       this.contextError.set(false);
       this.costError.set(false);
-      this.replacement.set('');
-      this.reason.set('');
-      this.saved.set(false);
-      this.saveError.set('');
       this.approvalError.set('');
-      this.verification.set(false);
+      this.verification.set(null);
       const requests = new Subscription();
       requests.add(this.http.get<DecisionRecord>(url).subscribe({
         next: value => {
@@ -146,33 +156,6 @@ export class DecisionRecordViewComponent {
     return parts.filter(Boolean).join(' ');
   }
 
-  protected saveOverride(): void {
-    const record = this.record();
-    const choice = this.teamChange() ? 'undo' : this.replacement().trim();
-    const reason = this.reason().trim();
-    if (!record || !this.showOverride() || this.saving() || !choice || choice === record.choice || !reason) return;
-    this.saving.set(true);
-    this.saved.set(false);
-    this.saveError.set('');
-    this.http.post<DecisionRecord>(decisionRecordUrl(record.id) + '/override', {
-      expectedSteps: record.timeline.length, choice, reason,
-    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: updated => {
-        if (this.record()?.id === record.id) {
-          this.record.set(updated);
-          this.replacement.set('');
-          this.reason.set('');
-          this.saved.set(true);
-        }
-        this.saving.set(false);
-      },
-      error: (error: HttpErrorResponse) => {
-        this.saving.set(false);
-        if (this.record()?.id === record.id) this.saveError.set(error.error?.message ?? 'The override could not be saved.');
-      },
-    });
-  }
-
   protected approveHire(): void {
     const record = this.record();
     if (!record || record.status !== 'open' || !this.context()?.canOverride || this.saving()) return;
@@ -187,7 +170,8 @@ export class DecisionRecordViewComponent {
         error: (error: HttpErrorResponse) => {
           this.saving.set(false);
           if (this.record()?.id !== record.id) return;
-          this.verification.set(stepUpErrorCode(error) === 'step-up-required');
+          this.verification.set(refusedStepUp(error, STEP_UP_ACTIONS.teamMemberChange,
+            `You confirm: hire ${this.teamApproval()?.candidate ?? 'this candidate'}.`));
           this.approvalError.set(error.error?.message ?? 'The hire could not be approved.');
         },
       });

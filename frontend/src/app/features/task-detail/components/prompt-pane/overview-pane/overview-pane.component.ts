@@ -94,11 +94,12 @@ import {
   reconcileCoreVerdict,
   modelSourceLabel,
 } from './pipeline-step-tooltips.util';
+import { IconComponent } from '../../../../../components/icon/icon.component';
 @Component({
   selector: 'app-overview-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [EvidenceTargetDirective, FormsModule, StatusIndicatorComponent, CliModelSelectorComponent, RegressionRadarComponent, TooltipDirective, CompletionLoopIndicatorComponent, SteeringReceiptStatusComponent, PipelineRunHistoryComponent, PipelineTokenUsageComponent, PipelineStepDetailsComponent, PipelineStepToggleComponent, PostStepControlsComponent, StudioIconComponent, DisclosureMarkerComponent, CostBreakdownTriggerDirective, PipelineHistoryNoticeComponent, OverviewRunsComponent, OverviewTitleBlockComponent, OverviewStepTokenModalComponent, OverviewAgentWorkComponent, PipelineAspectResultComponent, PipelineDecisionChainComponent],
+  imports: [IconComponent, EvidenceTargetDirective, FormsModule, StatusIndicatorComponent, CliModelSelectorComponent, RegressionRadarComponent, TooltipDirective, CompletionLoopIndicatorComponent, SteeringReceiptStatusComponent, PipelineRunHistoryComponent, PipelineTokenUsageComponent, PipelineStepDetailsComponent, PipelineStepToggleComponent, PostStepControlsComponent, StudioIconComponent, DisclosureMarkerComponent, CostBreakdownTriggerDirective, PipelineHistoryNoticeComponent, OverviewRunsComponent, OverviewTitleBlockComponent, OverviewStepTokenModalComponent, OverviewAgentWorkComponent, PipelineAspectResultComponent, PipelineDecisionChainComponent],
   templateUrl: './overview-pane.component.html',
   styleUrl: './overview-pane.component.scss',
 })
@@ -116,13 +117,9 @@ export class OverviewPaneComponent {
   readonly formatDuration = formatDuration;
 
   readonly job = input.required<TaskInfo>();
-  /**
-   * Which part of the Overview a pane shows (AGT-5021): `brief` is the title
-   * block and status in the Brief pane, `runs` the pipeline, token usage,
-   * agent work, runs and regression radar in the Runs pane.
-   */
   readonly inlinePipeline = input(false);
-  readonly section = input<'brief' | 'runs'>('brief');
+  /** Overview shows status, Activity shows the pipeline and runs, and Cost shows usage and agent work. */
+  readonly section = input<'brief' | 'runs' | 'cost'>('brief');
   /** Raw task prompt markdown (`promptMarkdown`), surfaced via the Prompt
    *  popover next to the title. Empty/absent hides the trigger. */
   readonly promptMarkdown = input<string | null | undefined>('');

@@ -12,6 +12,9 @@ do not inflate the count. A new target tip is a new collision. Task moves, archi
 process restarts and worktree cleanup do not remove records. Include this directory
 in local-state backups. Existing historical conflicts are not backfilled.
 
+The append-only record of the stops of one card is its `merge_stopped` timeline
+row, see [Stops at the merge](../domains/pipeline.md#stops-at-the-merge-agt-5864).
+
 ## Stable record
 
 The wire and disk record uses camelCase and `version: 1`. Add fields compatibly;
@@ -113,6 +116,11 @@ id changes, explicit integration retries and process restarts cannot erase the
 failed collision. Integration can run again only when the delivery SHA changes,
 or when a changed target tip includes commits or a tree change on the conflicting
 paths. Missing delivery identity or unknown Git evidence retains the collision.
+The one other release is an operator move that takes back the queued round. It
+deletes the receipt only when Git proves that this delivery is already on the
+integration branch and no agent run has started since the round was queued
+(`IntegrationConflictPolicy.QueuedRoundMove`). See
+[Take back a queued integration round](../../operations/setup/studio-op.md#take-back-a-queued-integration-round).
 
 Receipt reads catch filesystem and JSON failures, including missing required
 fields. A missing receipt is normal. An unreadable receipt is logged and leaves

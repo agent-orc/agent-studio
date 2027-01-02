@@ -45,5 +45,10 @@ Each release is recorded on the source card's timeline as
 owner, attempt, and release reason. A release whose timeline write was interrupted
 is audited on retry using the same receipt ID.
 
+An operator can take back a queued round whose delivery is already on the
+integration branch. The card's timeline records it once as
+`integration_round_taken_back` with the integration commit. See
+[Take back a queued integration round](../setup/studio-op.md#take-back-a-queued-integration-round).
+
 See the [integration workflow](../../concepts/task-integration-and-merge-workflow.md)
 for the gate, publication, and acceptance rules.

@@ -5,6 +5,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
+[Trait("Category", "Guard")]
 public sealed class IntegrationCompilePlanTests
 {
     [Theory]
@@ -113,8 +114,56 @@ public sealed class IntegrationCompilePlanTests
         Assert.Null(IntegrationCompilePlan.TryPlan(root, Request(), VerifyCommandPlanner.Plan(root, null), [path]));
     }
 
+    [Theory]
+    [InlineData("backend/Features/Gates/RemoteGateWorker.cs", "docs/system/domains/pipeline.md", 2, "backend")]
+    [InlineData("frontend/src/app/app.ts", "docs/a.md", 1, "frontend")]
+    public void A_document_beside_code_selects_no_build(string code, string document, int builds, string stack)
+    {
+        using var fixture = new DefinitionFixture();
+        var root = fixture.Root;
+        fixture.Add(code, document);
+
+        var selected = IntegrationCompilePlan.TryPlan(root, Request(), VerifyCommandPlanner.Plan(root, null), [document, code]);
+
+        Assert.NotNull(selected);
+        Assert.Equal(builds, selected.Commands.Count(command => command.Kind == VerifyCommandKind.Build));
+        Assert.EndsWith(stack, Assert.Single(selected.PreparationCommands!));
+    }
+
+    [Theory]
+    [InlineData("backend/a.cs", "docs/missing.md")]
+    [InlineData("docs/a.md", "scripts/check-release-build.sh")]
+    [InlineData("prompts/runtime/a.md", null)]
+    [InlineData("docs/a.md", null)]
+    public void A_deleted_document_a_script_a_prompt_or_documents_alone_keep_the_complete_build(string first, string? second)
+    {
+        using var fixture = new DefinitionFixture();
+        var root = fixture.Root;
+        string[] paths = second is null ? [first] : [first, second];
+        fixture.Add(paths.Where(path => path != "docs/missing.md").ToArray());
+
+        Assert.Null(IntegrationCompilePlan.TryPlan(root, Request(), VerifyCommandPlanner.Plan(root, null), paths));
+    }
+
     [Fact]
-    public void Review_and_release_plans_do_not_use_the_integration_map()
+    public void A_declared_documentation_row_keeps_its_own_build()
+    {
+        using var fixture = new DefinitionFixture();
+        var root = fixture.Root;
+        var definition = Path.Combine(root, ".agent-studio/project.yml");
+        var yaml = File.ReadAllText(definition);
+        var declared = yaml.Replace("frontend/, ", "frontend/, docs/, ", StringComparison.Ordinal);
+        Assert.NotEqual(yaml, declared);
+        File.WriteAllText(definition, declared);
+        fixture.Add("docs/a.md");
+
+        var selected = IntegrationCompilePlan.TryPlan(root, Request(), VerifyCommandPlanner.Plan(root, null), ["docs/a.md"]);
+
+        Assert.EndsWith("frontend", Assert.Single(selected!.PreparationCommands!));
+    }
+
+    [Fact]
+    public void Other_gate_requests_do_not_use_the_integration_plan()
     {
         using var fixture = new DefinitionFixture();
         var root = fixture.Root;
@@ -231,6 +280,16 @@ public sealed class IntegrationCompilePlanTests
                 File.Copy(Path.Combine(RepositoryRoot.Find(), file), Path.Combine(Root, file));
             var read = ProjectDefinitionReader.ReadWorkspace(Root);
             Assert.True(read.IsValid, string.Join("; ", read.Issues.Select(issue => issue.Message)));
+        }
+
+        internal void Add(params string[] files)
+        {
+            foreach (var file in files)
+            {
+                var target = Path.Combine(Root, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.WriteAllText(target, "");
+            }
         }
 
         public void Dispose() => Directory.Delete(Root, true);

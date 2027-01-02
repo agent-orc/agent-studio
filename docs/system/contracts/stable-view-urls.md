@@ -13,6 +13,7 @@ that origin.
 |---|---|---|
 | Task or epic card | `/?task=AGT-1234` | Public task key |
 | All Projects Board | `/#/board` | Global workspace scope |
+| Workspaces | `/#/workspaces` | Every registry workspace, independent of the header's workspace scope |
 | Activity Feed | `/#/feed` | Global workspace scope |
 | Decisions | `/#/decisions` | Global workspace scope with optional view suffix |
 | Dossier overview | `/#/workbenches[?<document-view-query>]` | Global workspace scope plus optional view state |
@@ -20,6 +21,10 @@ that origin.
 | Project Hub rail | `/#/projects/PROJ-002/<rail-key>` | Project id plus documented rail key |
 | Project Dossier overview | `/#/projects/PROJ-002/workbenches[?<document-view-query>]` | Project id plus optional view state |
 | Project Dossier detail | `/#/projects/PROJ-002/workbenches/<dossier-id>` | Project id plus catalogued Dossier id |
+| Team page, tab Work | `/#/workspace/team[?workspace=<workspace-id>]` | Optional workspace registry ID |
+| Team page, tab People | `/#/workspace/team?tab=people[&workspace=<workspace-id>]` | Fixed tab name plus optional workspace registry ID |
+| Team page, tab Manage | `/#/workspace/team?tab=manage[&workspace=<workspace-id>]` | Fixed tab name plus optional workspace registry ID |
+| Agent roles | `/#/workspace/team/roles[?workspace=<workspace-id>]` | Optional workspace registry ID |
 | Project Goals page | `/#/workspace/team/goals%3APROJ-002` | Project registry ID |
 | Goal | `/#/workspace/team/goals%3APROJ-002?focus=AGT-G1` | Project registry ID plus public Goal key |
 | Goal page | `/#/goals/PROJ-002/AGT-G1` | Project registry ID plus public Goal key |
@@ -72,7 +77,7 @@ For example, the workspace board filtered to plans and research is
 Percent-encode `goals:<project-id>` as one path segment after
 `/#/workspace/team/`. Use `focus=<goal-key>` to open the project's Goals
 page and focus the heading of a matching Outcome or Guardrail after it
-loads. The `focus` value is the public key, such as `AGT-G1`. For graph
+loads. A goal in the archive opens on the tab Archive. The `focus` value is the public key, such as `AGT-G1`. For graph
 links, use a graph object ID such as `goal:AGT-G1`.
 
 Omitting `focus`, passing a blank value, or naming a key absent from the

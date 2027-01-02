@@ -1,5 +1,5 @@
 import { Injectable, inject, signal, type WritableSignal } from '@angular/core';
-import { switchMap, takeWhile, timer } from 'rxjs';
+import { exhaustMap, takeWhile, timer } from 'rxjs';
 import { BatchMoveJobResponse, TaskInfo, TaskState } from '../../../models/task.model';
 import { laneName } from '../../../models/lane-presentation';
 import { TaskService } from '../../../services/task.service';
@@ -72,9 +72,12 @@ export class BoardMutationsService {
     }
     const snapshot = this.jobService.applyOptimisticMove(event.jobId, event.watchPath, event.targetState, event.targetIndex);
     this.jobService.beginOptimisticPersist();
+    // AGT-5331: name the lane the board showed. A claim that moved the card
+    // to Progress meanwhile makes the server refuse instead of revoking a run
+    // the operator never saw.
     this.jobService.moveJob(event.jobId, event.targetState, event.watchPath, event.targetIndex,
       withdrawFromBatch ? `Operator withdrew the card to move it to ${laneName(event.targetState)}.` : undefined,
-      false, 'revoke', withdrawFromBatch).subscribe({
+      false, 'revoke', withdrawFromBatch, undefined, moving?.state).subscribe({
       next: () => this.jobService.endOptimisticPersist(),
       error: (err) => {
         this.jobService.endOptimisticPersist();
@@ -411,12 +414,12 @@ export class BoardMutationsService {
       next: (accepted) => {
         progress(accepted);
         timer(0, 250).pipe(
-          switchMap(() => this.jobService.getBatchMove(accepted.id)),
+          exhaustMap(() => this.jobService.getBatchMove(accepted.id)),
           takeWhile((job) => !this.isBatchTerminal(job), true),
         ).subscribe({
           next: (job) => {
             progress(job);
-            if (this.isBatchTerminal(job)) this.finishBatch(job, progressToastId, busy, copy);
+            if (this.isBatchTerminal(job)) this.finishBatch(job, tasks, progressToastId, busy, copy);
           },
           error: (err) => this.failBatchPolling(err, progressToastId, busy, copy),
         });
@@ -453,10 +456,17 @@ export class BoardMutationsService {
     this.notifications.update(notificationId, { message: copy.progress(job.completed, job.total) });
   }
 
-  private finishBatch(job: BatchMoveJobResponse, notificationId: number, busy: WritableSignal<boolean>, copy: BatchMoveCopy): void {
+  private finishBatch(
+    job: BatchMoveJobResponse,
+    tasks: readonly TaskInfo[],
+    notificationId: number,
+    busy: WritableSignal<boolean>,
+    copy: BatchMoveCopy,
+  ): void {
     busy.set(false);
     this.notifications.dismiss(notificationId);
     this.jobService.refresh(true);
+    this.noticeMovedCards(job, tasks, copy.source);
 
     const failures = job.results.filter((result) => result.status !== 'moved');
     const unprocessed = Math.max(job.total - job.completed, 0);
@@ -480,6 +490,30 @@ export class BoardMutationsService {
       details,
       durationMs: 0,
     });
+  }
+
+  /**
+   * AGT-5487: what the moved cards of one batch could not do, for example stop
+   * a merge that has started. One notice per sentence names its cards, so a
+   * large batch never stacks a warning per card.
+   */
+  private noticeMovedCards(job: BatchMoveJobResponse, tasks: readonly TaskInfo[], source: string): void {
+    const cards = new Map<string, string[]>();
+    for (const result of job.results) {
+      if (result.status !== 'moved' || !result.message) continue;
+      const task = tasks[result.index];
+      cards.set(result.message, [...(cards.get(result.message) ?? []), task?.key || task?.displayKey || result.jobId]);
+    }
+    for (const [message, keys] of cards) {
+      this.notifications.notify({
+        kind: 'warning',
+        title: keys.length === 1 ? keys[0] : `Applies to ${keys.length} cards`,
+        message,
+        source,
+        // One line for all keys: a row per card would outgrow a phone.
+        details: keys.length === 1 ? undefined : [keys.join(', ')],
+      });
+    }
   }
 
   private failBatchPolling(err: unknown, notificationId: number, busy: WritableSignal<boolean>, copy: BatchMoveCopy): void {

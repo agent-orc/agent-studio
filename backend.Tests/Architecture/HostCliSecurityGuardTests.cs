@@ -12,6 +12,7 @@ namespace AgentStudio.Tests.Architecture;
 public sealed class HostCliSecurityGuardTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public void Host_spawn_boundary_has_one_guarded_process_start()
     {
         var path = Path.Combine(RepositoryRoot.Find(), "backend", "Features", "Cli",
@@ -29,6 +30,7 @@ public sealed class HostCliSecurityGuardTests
         .ToArray();
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Host_cli_launchers_have_no_permission_skip_and_use_empty_workspaces()
     {
         var root = RepositoryRoot.Find();
@@ -175,6 +177,7 @@ public sealed class HostCliSecurityGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_host_provider_process_launcher_uses_the_spawn_boundary()
     {
         var root = RepositoryRoot.Find();
@@ -218,13 +221,13 @@ public sealed class HostCliSecurityGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Configured_provider_executables_pass_the_spawn_guard()
     {
         var root = RepositoryRoot.Find();
         var expected = new Dictionary<string, (int Resolutions, int ConfigPaths, int Guards)>
         {
             ["backend/Features/Cli/Execution/CliExecutionServiceBase.cs"] = (2, 0, 1),
-            ["backend/Features/Cli/Execution/HostCliSpawnGuard.cs"] = (1, 1, 1),
             ["backend/Features/Cli/Routing/OneShot/ClaudeOneShot.cs"] = (1, 1, 2),
             ["backend/Features/Cli/Routing/OneShot/CodexOneShot.cs"] = (1, 1, 1),
             ["backend/Features/Git/GitService.cs"] = (2, 1, 2),

@@ -4,45 +4,56 @@
       <section aria-label="Team chart" data-testid="team-chart">
         @if (members().length) {
           <div class="chart-legend">
-            @if (relations().length) {
+            @if (relations().length && !stacked()) {
               <span><i class="reporting-key" aria-hidden="true"></i>Reports to</span>
               <span><i class="relation-key" aria-hidden="true"></i>Relations of the selected member</span>
             }
             <span><sui-status-indicator tone="info" label="Shadow" /> acts without effect</span>
           </div>
-          <div class="chart" #chart>
+          <div class="chart" [class.chart--stacked]="stacked()" #chart>
             <svg class="connections" aria-hidden="true">
-              @for (connection of connections(); track connection.relation) {
-                <svg:path [attr.d]="connection.path" [class.related]="connection.relation.kind !== 'reports-to'">
-                  <svg:title>{{ connection.label }}</svg:title>
-                </svg:path>
+              @for (connection of connections(); track $index) {
+                <svg:path data-testid="team-chart-line" [attr.d]="connection.path" [class.related]="connection.related" />
               }
             </svg>
-            @for (tier of tiers(); track tier.label) {
-              <section class="tier" [attr.aria-label]="tier.label">
-                <h2 class="studio-label">{{ tier.label }}</h2>
-                <div class="tier-members">
-                  @for (member of tier.members; track member.id) {
-                    <button #node type="button" class="member-node" [attr.data-member-id]="member.id"
-                      [attr.data-testid]="'team-node-' + (member.card?.entry?.id ?? member.id)"
-                      [attr.aria-current]="selected()?.id === member.id ? 'true' : null" (click)="select(member.id)">
-                      <span class="node-identity">
-                        <span class="initials" aria-hidden="true">{{ initials(member.name) }}</span>
-                        <span><strong>{{ member.name }}</strong><small>{{ member.role }}@if (place(member, true); as location) { · {{ location }} }</small></span>
-                      </span>
-                      @if (member.card?.entry?.activation; as active) {
-                        <span class="node-meta">
-                          <span>{{ model(member)?.model ?? modelCategory(member) ?? 'Model not recorded' }}</span>
-                          <span>v{{ active.activationRevision }}</span>
-                        </span>
-                        <span class="node-meta node-state">
-                          <sui-status-indicator [tone]="status(member).tone" [label]="status(member).label" [compact]="true" />
-                          @if (profiles().get(member.id); as profile) {
-                            <span [title]="profile.costs.thisWeekUnknownPriceSessions ? 'Priced sessions only' : 'Cost this week'">{{ profile.costs.thisWeekPricedUsd | currency:'USD' }} / wk</span>
+            @for (row of rows(); track row.key) {
+              <section class="tier" [attr.aria-label]="row.label">
+                <h2 class="studio-label">{{ row.label }}</h2>
+                <div class="tier-members" [class.tier-members--framed]="row.framed" [style.--lanes]="row.lanes">
+                  @for (group of row.groups; track group.key) {
+                    @if (row.grouped) { <h3>{{ group.label }}</h3> }
+                    @for (member of group.members; track member.id) {
+                      <!-- Picture and name open the menu; the button with role and state covers the rest of the card. -->
+                      <div role="group" class="member-node" [class.selected]="selected()?.id === member.id" [attr.aria-label]="member.name" [attr.data-member-id]="member.id"
+                        [attr.data-testid]="'team-node-' + (member.card?.entry?.id ?? member.id)">
+                        <div class="node-identity">
+                          @if (member.card; as card) {
+                            <span class="initials">
+                              <app-member-button class="member-picture" [picture]="true" [id]="member.id" [name]="member.name" [workspaceId]="workspace().id" (click)="select(member.id)">
+                                <app-member-picture [monogram]="initials(member.name)" [url]="card.entry.activation?.presentation?.portraitUrl" />
+                              </app-member-button>
+                            </span>
+                            <strong [appTooltip]="member.name"><app-member-button [id]="member.id" [name]="member.name" [workspaceId]="workspace().id" (click)="select(member.id)"><span class="node-text">{{ member.name }}</span></app-member-button></strong>
+                          } @else {
+                            <span class="initials" aria-hidden="true"><app-member-picture [monogram]="initials(member.name)" /></span>
+                            <strong class="node-text" tabindex="0" [appTooltip]="member.name">{{ member.name }}</strong>
                           }
-                        </span>
-                      } @else { <small>Human</small> }
-                    </button>
+                        </div>
+                        @let profile = member.card ? profiles().get(member.id) : null;
+                        @let costHint = profile?.costs?.thisWeekUnknownPriceSessions ? 'Priced sessions only' : 'Cost this week';
+                        <button type="button" class="node-details" [appTooltip]="profile ? cardRole(member) + '\n' + costHint : cardRole(member)" [attr.aria-current]="selected()?.id === member.id ? 'true' : null" (click)="select(member.id)">
+                          <small class="node-text">{{ cardRole(member) }}</small>
+                          <span class="node-meta">
+                            @if (member.card) {
+                              <sui-status-indicator [tone]="status(member).tone" [label]="status(member).label" [compact]="true" />
+                              @if (profile) {
+                                <span [appTooltip]="costHint">{{ profile.costs.thisWeekPricedUsd | currency:'USD' }} / wk</span>
+                              }
+                            } @else { <span>Human</span> }
+                          </span>
+                        </button>
+                      </div>
+                    }
                   }
                 </div>
               </section>
@@ -65,16 +76,18 @@
             <tbody>
               @for (member of filtered(); track member.id) {
                 @let profile = profiles().get(member.id);
-                <tr [class.selected]="selected()?.id === member.id"
+                <tr [class.selected]="selected()?.id === member.id" [attr.aria-current]="selected()?.id === member.id ? 'true' : null"
                   [attr.data-testid]="'team-card-' + (member.card?.entry?.id ?? member.id)">
                   <th scope="row">
-                    <button type="button" class="name-button" [attr.aria-current]="selected()?.id === member.id ? 'true' : null" (click)="select(member.id)">
-                      {{ displayName(member) }}
-                    </button>
+                    @if (member.card) {
+                      <app-member-button [id]="member.id" [name]="member.name" [workspaceId]="workspace().id" (click)="select(member.id)"><span class="list-name">{{ displayName(member) }}</span></app-member-button>
+                    } @else {
+                      <button type="button" class="name-button" (click)="select(member.id)">{{ displayName(member) }}</button>
+                    }
                     @if (member.card?.entry?.activation?.handle; as handle) { <small>{{ handle }}</small> }
                   </th>
                   <td>{{ place(member) || '–' }}</td>
-                  <td>{{ member.card ? (model(member)?.model ?? modelCategory(member) ?? '–') : 'Human' }}</td>
+                  <td>{{ member.card ? (modelLine(member) ?? '–') : 'Human' }}</td>
                   <td>{{ member.card ? 'v' + member.card.entry.activation?.activationRevision : '–' }}</td>
                   <td class="number">{{ (profile?.decisions?.count | number) ?? '–' }}</td>
                   <td class="number">@if (profile && profile.decisions.acceptancePercent !== null) { {{ profile.decisions.acceptancePercent | number:'1.0-1' }}% } @else { – }</td>
@@ -95,9 +108,15 @@
   @if (selected(); as member) {
     <aside class="inspector" aria-label="Member details" data-testid="team-member-details">
       <header class="inspector-heading">
-        <span class="initials" aria-hidden="true">{{ initials(member.name) }}</span>
+        <span class="initials">
+          @if (member.card) {
+            <app-member-button class="member-picture" [picture]="true" [id]="member.id" [name]="member.name" [workspaceId]="workspace().id">
+              <app-member-picture [monogram]="initials(member.name)" [url]="member.card.entry.activation?.presentation?.portraitUrl" />
+            </app-member-button>
+          } @else { <app-member-picture aria-hidden="true" [monogram]="initials(member.name)" /> }
+        </span>
         <div>
-          <h2>{{ member.name }}</h2>
+          <h2>@if (member.card) { <app-member-button [id]="member.id" [name]="member.name" [workspaceId]="workspace().id">{{ member.name }}</app-member-button> } @else { {{ member.name }} }</h2>
           <p>{{ member.role }}@if (place(member); as location) { · {{ location }} }</p>
         </div>
         @if (member.card) { <sui-status-indicator [tone]="status(member).tone" [label]="status(member).label" /> }
@@ -129,6 +148,8 @@
             }
             @if (model(member); as latest) {
               <dt>Last used model</dt><dd>{{ latest.model }}@if (latest.thinkingLevel) { · {{ latest.thinkingLevel }} }</dd>
+            } @else if (profile?.plannedModel; as planned) {
+              <dt>Model</dt><dd>{{ planned.model }}@if (planned.thinkingLevel) { · {{ planned.thinkingLevel }} } planned</dd>
             }
             @if (modelCategory(member); as category) {
               <dt>Model category</dt><dd>{{ category }}</dd>
@@ -145,6 +166,11 @@
                 <meter [max]="card.allowance" [value]="card.used" aria-label="Weekly token allowance used"></meter>
               }
             </dd>
+            @if (card.goals.length) {
+              <dt>Goal sessions</dt><dd class="goal-budget" data-testid="member-goal-budget">
+                @for (goal of card.goals; track goal.project + ':' + goal.key) { <span>{{ goalBudgetLine(goal) }}</span> }
+              </dd>
+            }
             <dt>Last report</dt><dd>{{ (card.report?.publishedAtUtc | date:'mediumDate':'UTC') ?? 'None yet' }}@if (card.overdue) { · Overdue }</dd>
             @if (card.highest !== null) { <dt>Highest open</dt><dd [class.acute]="card.highest >= 90">{{ card.highest }}</dd> }
             @for (relation of reportsTo(); track relation) {
@@ -194,6 +220,12 @@
             </ul>
           </section>
         }
+      }
+      @if (owner() ? looks().get(member.id) : undefined; as look) {
+        <a class="look" data-testid="team-member-look" [href]="look.href">
+          <span><strong>Look and voice</strong><small>{{ look.summary }}</small></span>
+          <app-studio-icon name="chevronRight" [size]="14" aria-hidden="true" />
+        </a>
       }
     </aside>
   }

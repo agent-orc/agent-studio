@@ -1,5 +1,5 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
-import { Observable, Subscription, timeout } from 'rxjs';
+import { EMPTY, Observable, Subscription, expand, retry, switchMap, timeout, timer } from 'rxjs';
 import { TaskDetail, TaskInfo, TaskState } from '../../../models/task.model';
 import { TaskService } from '../../../services/task.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
@@ -291,7 +291,7 @@ export class TaskSelectionService {
   private activeAttempt: string | null = null;
   /** The full detail read is the acceptance authority for the current core. */
   private acceptanceDetail: { taskKey: string; integration: TaskInfo['integration'] } | null = null;
-  private acceptanceReadVersion = 0;
+  private acceptanceRequest?: Subscription;
   private pageEvidenceVisible = false;
   private expandedTab: string | null = null;
 
@@ -516,7 +516,8 @@ export class TaskSelectionService {
     return {
       ...base, id: core.id, taskKey: core.taskKey, key: core.key,
       watchPath: core.watchPath, folderPath: core.folderPath,
-      title: core.title, summary: core.summary ?? null, goal: core.goal ?? null, projectName: core.projectName, state: core.lane,
+      title: core.title, summary: core.summary ?? null,
+      shortVersion: core.shortVersion ?? null, shortVersionGenerated: core.shortVersionGenerated ?? false, goal: core.goal ?? null, projectName: core.projectName, state: core.lane,
       archiveState: core.archiveState, enteredLaneAt: core.enteredLaneAt,
       order: core.order, mode: core.mode as TaskInfo['mode'],
       kind: core.kind as TaskInfo['kind'], released: core.released,
@@ -531,12 +532,13 @@ export class TaskSelectionService {
       // Detail-only facts come from enrichment reads, never from the clicked
       // card. Human Review integration comes from the fresh full-detail read.
       ...(preserveDetails ? {} : {
+        designDecisions: null,
         ...(core.lane === TaskState.HumanReview ? { integration: null } : {}),
         decision: null, planningSpawn: null, conceptDossier: null,
         olderBriefDelivery: null, relatedWikiPages: [], creationSource: undefined,
         completionClaim: null, parkedBlocker: null, needsInput: null,
         reviewProjection: null, provenance: null, references: undefined, waitsOn: null,
-        acceptanceAttemptGap: null, waitingReason: null, transitiveWaiters: null, briefCheck: null,
+        acceptanceAttemptGap: null, waitingReason: null, plainReason: null, transitiveWaiters: null, briefCheck: null, quick: null,
       }),
     };
   }
@@ -676,10 +678,17 @@ export class TaskSelectionService {
   }
 
   private loadAcceptanceDetail(core: TaskCore, project: string, token: number): void {
-    const readVersion = ++this.acceptanceReadVersion;
-    const request = this.withDetailTimeout(this.jobService.getFreshDetail(core.id, project)).subscribe({
+    this.acceptanceRequest?.unsubscribe();
+    const read = () => this.withDetailTimeout(this.jobService.getFreshDetail(core.id, project));
+    const request = read().pipe(
+      // A team verdict can settle without changing the card's core generation.
+      // Recheck only while this card is selected and still waiting.
+      expand(detail => detail?.info?.taskKey === core.taskKey && detail.info.designDecisions?.some(item => item.blocksAcceptance)
+        && this.isCurrent(token, core)
+        ? timer(30_000).pipe(switchMap(() => read().pipe(retry({ delay: 30_000 })))) : EMPTY),
+    ).subscribe({
       next: detail => {
-        if (!detail?.info || readVersion !== this.acceptanceReadVersion || !this.isCurrent(token, core)
+        if (!detail?.info || !this.isCurrent(token, core)
           || detail.info.taskKey !== core.taskKey) return;
         this.acceptanceDetail = { taskKey: core.taskKey, integration: detail.info.integration };
         // AGT-3845: the acceptance read carries the review projection too, so
@@ -689,12 +698,12 @@ export class TaskSelectionService {
         const selected = this.selected();
         if (selected) {
           this.selected.set({ ...selected, info: { ...selected.info,
-            integration: detail.info.integration,
+            integration: detail.info.integration, designDecisions: detail.info.designDecisions,
             commit: detail.info.commit, commits: detail.info.commits, ...review } });
         } else {
           const preview = this.detailPreview();
           if (preview) this.detailPreview.set({ ...preview,
-            integration: detail.info.integration,
+            integration: detail.info.integration, designDecisions: detail.info.designDecisions,
             commit: detail.info.commit, commits: detail.info.commits, ...review });
         }
       },
@@ -702,6 +711,7 @@ export class TaskSelectionService {
         // Keep acceptance held. A later core refresh retries the authority read.
       },
     });
+    this.acceptanceRequest = request;
     this.activeRequests.push(request);
   }
 
@@ -814,11 +824,10 @@ export class TaskSelectionService {
       this.detailPreview.set(null);
       if (this.resourceStates().documents.phase === 'loading')
         this.setResourceState('documents', 'ready', null);
-      // Usage and the expanded tab's resource are requested only after the
+      // Overview and the selected tab's resource are requested only after the
       // rich view has a paint opportunity.
       afterNextPaint(() => {
         if (!current()) return;
-        this.loadResource('usage');
         this.loadResource('overview');
         // Review facts feed the round-budget banner, the escalation summary
         // and the delivery-claim panel, which show without opening a tab on
@@ -990,7 +999,7 @@ export class TaskSelectionService {
     }, TaskSelectionService.WARMING_RETRY_MS);
   }
 
-  /** The desktop page shows its evidence alongside the brief. */
+  /** Tests and Team share the guarded evidence projection. */
   setPageEvidenceVisible(visible: boolean): void {
     this.pageEvidenceVisible = visible;
     if (visible && this.selected() && this.selectedCore()) this.loadResource('review', true);
@@ -1215,6 +1224,17 @@ export class TaskSelectionService {
     if (!entry) return false;
     this.loadPagerEntry(entry);
     return true;
+  }
+
+  /** Use the captured order, even after a live lane refresh. */
+  readonly pagerJobs = computed(() => this.pager.snapshot()?.jobs ?? []);
+
+  goToPeer(index: number): void {
+    const snapshot = this.pager.snapshot();
+    if (!snapshot || !snapshot.jobs[index] || index === snapshot.index) return;
+    this.persistCurrentPagerInHistory();
+    this.pager.restore({ ...snapshot, index });
+    this.loadPagerEntry(snapshot.jobs[index]);
   }
 
   private loadPagerEntry(entry: LanePagerEntry): void {

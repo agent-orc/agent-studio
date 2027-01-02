@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect, type Page, type TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
@@ -211,7 +212,7 @@ test.describe('Task detail Activity chat is message-only', () => {
     const input = page.getByTestId('activity-chat-input');
     const send = page.getByTestId('activity-chat-send');
     await expect(send).toHaveText('Send');
-    await expect(send).toHaveAttribute('title', /Pause the current run/i);
+    expect(await readStudioHint(send)).toMatch(/Pause the current run/i);
 
     await input.fill('Apply this safely');
     await send.click();

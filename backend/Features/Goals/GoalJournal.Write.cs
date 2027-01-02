@@ -60,21 +60,42 @@ public sealed partial class GoalJournal
 
     /// <summary>
     /// The platform's team member publication path stores a team-lead report
-    /// of <paramref name="memberHandle"/>; no route reaches this until AGT-5286
-    /// (GS-15) admits the goal's team lead. Null when the member does not lead
+    /// of <paramref name="memberHandle"/>. Null when the member does not lead
     /// the goal or the report is invalid. A replay of the same publication
     /// (same author and time) returns the stored entry instead of a second one.
     /// </summary>
     internal GoalJournalEntry? AppendTeamLeadReport(string project, string key, string memberHandle, DateTime atUtc,
         string text, IReadOnlyList<string>? refs)
     {
-        if (GoalJournalEntryPolicy.Validate(text, refs) is not null || !goals.HoldsPursue(key, memberHandle)) return null;
+        if (GoalJournalEntryPolicy.Validate(text, refs) is not null) return null;
         var storeProject = StoreProject(project);
         var at = atUtc.ToUniversalTime();
-        return store.List(storeProject, key).FirstOrDefault(entry => entry.Kind == GoalJournalKinds.TeamLeadReport
-                && entry.Author == memberHandle && entry.At == at)
-            ?? store.Append(storeProject, key, at, memberHandle, "team-member", GoalJournalKinds.TeamLeadReport,
-                text, GoalJournalEntryPolicy.Normalize(refs));
+        var existing = store.List(storeProject, key).FirstOrDefault(entry => entry.Kind == GoalJournalKinds.TeamLeadReport
+                && entry.Author == memberHandle && entry.At == at);
+        if (existing is not null) return existing;
+        if (!goals.HoldsPursue(key, memberHandle) || goals.Get(project, key)?.TeamLeadInstance != memberHandle) return null;
+        return store.Append(storeProject, key, at, memberHandle, "team-member", GoalJournalKinds.TeamLeadReport,
+            text, GoalJournalEntryPolicy.Normalize(refs));
+    }
+
+    /// <summary>
+    /// Stores what a saved Dossier answer did to its cards (AGT-5556); null
+    /// when the goal is unknown or the installation keeps no journal. A repeat
+    /// of the same decision at the same time returns the stored entry.
+    /// </summary>
+    internal GoalJournalEntry? AppendDecision(string project, string key, string author, DateTime atUtc,
+        string decision, string outcome, IReadOnlyList<string> refs)
+    {
+        if (!store.Available || goals.Get(project, key) is not { } goal) return null;
+        var storeProject = StoreProject(project);
+        var room = GoalJournalEntryPolicy.MaxText - 1;
+        var head = decision.Length > room / 2 ? decision[..(room / 2 - 3)] + "..." : decision;
+        var text = $"{head} {outcome}";
+        if (text.Length > GoalJournalEntryPolicy.MaxText) text = text[..(room - 2)] + "...";
+        return store.List(storeProject, goal.Key).FirstOrDefault(entry => entry.Kind == GoalJournalKinds.Decision
+                && entry.At == atUtc && entry.Author == author.Trim() && entry.Text.StartsWith(head, StringComparison.Ordinal))
+            ?? store.Append(storeProject, goal.Key, atUtc, author, "owner", GoalJournalKinds.Decision, text,
+                GoalJournalEntryPolicy.Normalize(refs).Take(GoalJournalEntryPolicy.MaxRefs).ToArray());
     }
 
     /// <summary>Entries are stored under the registered project id, so a route name and a project id read the same journal.</summary>

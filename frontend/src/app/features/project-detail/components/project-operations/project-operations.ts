@@ -1,10 +1,11 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ReviewCapabilityBlockersComponent } from '../../../../components/review-capability-blockers/review-capability-blockers';
 import { IsolatedTestsComponent } from '../isolated-tests/isolated-tests';
 import { historyRunStateTone } from '../../state/deploy-status-tone';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, HostListener, computed, effect, inject, input, output, signal, type WritableSignal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, HostListener, computed, effect, inject, input, output, signal, viewChildren, type WritableSignal } from '@angular/core';
 import { take } from 'rxjs';
 import { hostStateLabel, hostStateTone, metric, ratio, type IntegrationConflictReservation, type OperationsLogResult, type OperationsTrace, type OperationsSpan, type ProjectOperations } from './project-operations.model';
 import { OperationsTrendComponent } from '../operations-trend/operations-trend';
@@ -22,7 +23,7 @@ interface AfterMergeRun {
 }
 
 @Component({
-  selector: 'app-project-operations', standalone: true, imports: [IsolatedTestsComponent, StatusIndicatorComponent, DatePipe, OperationsTrendComponent, LoadingSurfaceComponent, PendingButtonDirective, ReviewCapabilityBlockersComponent],
+  selector: 'app-project-operations', standalone: true, imports: [AppTooltipDirective, IsolatedTestsComponent, StatusIndicatorComponent, DatePipe, OperationsTrendComponent, LoadingSurfaceComponent, PendingButtonDirective, ReviewCapabilityBlockersComponent],
   templateUrl: './project-operations.html', styleUrl: './project-operations.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -42,6 +43,15 @@ export class ProjectOperationsComponent {
   readonly error = signal<string | null>(null);
   readonly afterMergeRuns = signal<AfterMergeRun[]>([]);
   readonly afterMergeError = signal(false);
+  /** AGT-5584: the run that a link names with `run=`, for example from a missed fault on Improvements. */
+  readonly linkedRun = signal<string | null>(null);
+  readonly linkedRunMissing = computed(() => {
+    const id = this.linkedRun();
+    return id !== null && this.afterMergeRuns().length > 0 && !this.afterMergeRuns().some(run => run.id === id);
+  });
+  /** The link already scrolled to; a refresh of the list must not move the page again. */
+  private scrolledRun: string | null = null;
+  private readonly runRows = viewChildren<ElementRef<HTMLElement>>('runRow');
   readonly conflictReservations = signal<readonly IntegrationConflictReservation[]>([]);
   readonly pendingWindow = signal<{ starved: boolean; openedAtUtc: string; admissionReason: string } | null>(null);
   readonly selectedEnvironment = signal('');
@@ -70,6 +80,8 @@ export class ProjectOperationsComponent {
   private applyIncidentWindow(): void {
     const query = window.location.hash.split('?')[1] ?? '';
     const params = new URLSearchParams(query);
+    this.scrolledRun = null;
+    this.linkedRun.set(params.get('view') === 'operations' ? params.get('run') : null);
     if (params.get('view') !== 'operations' || !params.get('environmentId') || !params.get('since')) return;
     const since = new Date(params.get('since')!);
     if (Number.isNaN(since.getTime())) return;
@@ -79,7 +91,17 @@ export class ProjectOperationsComponent {
     if (this.snapshot()) this.search();
   }
 
-  constructor() { effect(() => this.load(this.projectName())); }
+  constructor() {
+    this.applyIncidentWindow();
+    effect(() => this.load(this.projectName()));
+    effect(() => {
+      const id = this.linkedRun();
+      const row = this.runRows().find(item => item.nativeElement.dataset['run'] === id)?.nativeElement;
+      if (!row || this.scrolledRun === id) return;
+      this.scrolledRun = id;
+      row.scrollIntoView?.({ block: 'center' });
+    });
+  }
 
   load(project: string): void {
     this.loadCoverage(project);

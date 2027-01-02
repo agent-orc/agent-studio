@@ -5,12 +5,12 @@ import { resolve } from 'node:path';
 const routes = [
   { path: 'overview', title: 'Overview' },
   { path: 'board', title: 'Board' },
-  { path: 'decision-desk', title: 'Decision desk' },
+  { path: 'decision-desk', title: 'Decisions' },
 ] as const;
 const results = resolve(process.env['JOB_RESULTS_DIR'] ?? 'test-results', 'responsive-shell');
 const controls = [
   'studio-nav-menu', 'studio-project-picker-trigger', 'studio-titlebar-auto-toggle', 'studio-global-search-trigger',
-  'studio-deploy-state', 'studio-titlebar-defaults', 'studio-titlebar-theme',
+  'studio-live-deploy', 'studio-deploy-state', 'studio-titlebar-defaults', 'studio-titlebar-theme',
   'session-manager-toggle', 'studio-titlebar-account', 'studio-attention-trigger', 'studio-topbar-more',
 ];
 
@@ -85,13 +85,19 @@ for (const theme of ['light', 'dark']) {
         const topbar = page.getByTestId('studio-titlebar');
         const footer = page.getByTestId('studio-statusbar');
         const nav = page.getByTestId('studio-nav-overview');
-        const gate = page.getByTestId('studio-deploy-state');
+        // AGT-5402: the desktop live state button carries develop; the phone keeps the gate in More.
+        const gate = page.getByTestId(width === 390 ? 'studio-deploy-state' : 'studio-live-state');
         await expect(title).toBeVisible();
         await expect(title).toContainText(new RegExp(viewTitle, 'i'));
         await expect(banner).toBeVisible();
         await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
-        await expect(gate).toContainText('Develop green');
-        await expect(gate).toBeVisible({ visible: width > 390 });
+        if (width === 390) {
+          await expect(gate).toContainText('Develop green');
+          await expect(gate).toBeHidden();
+        } else {
+          await expect(gate).toBeVisible();
+          await expect(gate).toHaveAttribute('data-tone', 'success');
+        }
         const blockedAction = page.getByRole('status').filter({
           has: page.getByTestId('notification-title').filter({ hasText: 'Action blocked' }),
         });
@@ -105,7 +111,8 @@ for (const theme of ['light', 'dark']) {
 
         await checkHeader(page, width);
         expect.soft(await topbar.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(width);
-        expect.soft((await bounds(footer)).height).toBeLessThanOrEqual(48);
+        if (width === 390) await expect.soft(footer).toBeHidden();
+        else expect.soft((await bounds(footer)).height).toBeLessThanOrEqual(48);
         expect.soft((await bounds(banner)).y).toBeGreaterThanOrEqual((await bounds(topbar)).bottom - 1);
         expect.soft((await bounds(title)).y).toBeGreaterThanOrEqual((await bounds(banner)).bottom);
         if (width === 390) await page.getByTestId('studio-nav-menu').click();
@@ -134,28 +141,22 @@ for (const theme of ['light', 'dark']) {
         await expect(more).toBeFocused();
       }
 
-      const status = page.getByTestId(width === 390 ? 'status-bar-summary' : 'status-bar-stale');
-      await expect(status).toContainText('2 stale');
-      if (width === 390) {
-        await expect(status).toContainText('2 recoveries');
-        await expect(status).toContainText('Review idle');
-        await expect(status).toContainText('40% left');
+      // The phone has no status bar (AGT-5489).
+      if (width === 1440) {
+        const status = page.getByTestId('status-bar-stale');
+        await expect(status).toHaveAccessibleName('Two accounts have only old quota readings.');
+        const stale = page.getByTestId('status-bar-stale-details');
+        await expect(stale).toBeHidden();
+        await status.click();
+        await expect(page.getByTestId('footer-usage-claude')).toHaveCount(1);
+        await expect(page.getByTestId('footer-usage-codex')).toHaveCount(1);
+        await expect(stale.getByRole('listitem')).toHaveCount(2);
+        await expect(stale).toContainText('Probe failed');
+        await page.screenshot({ path: resolve(results, `status-details-${width}x${height}-${theme}.png`) });
+        await page.keyboard.press('Escape');
+        await expect(stale).toBeHidden();
+        await expect(status).toBeFocused();
       }
-      await expect(page.getByTestId('status-bar-stale-details')).toBeHidden();
-      await status.click();
-      await expect(page.getByTestId('footer-usage-claude')).toHaveCount(1);
-      await expect(page.getByTestId('footer-usage-codex')).toHaveCount(1);
-      const stale = page.getByTestId('status-bar-stale-details');
-      await expect(stale.getByRole('listitem')).toHaveCount(2);
-      await expect(stale).toContainText('Probe failed');
-      if (width === 390) {
-        await expect(page.getByTestId('crash-recovery-entry')).toBeVisible();
-        await expect(page.getByTestId('footer-usage-claude')).toBeVisible();
-      }
-      await page.screenshot({ path: resolve(results, `status-details-${width}x${height}-${theme}.png`) });
-      await page.keyboard.press('Escape');
-      await expect(stale).toBeHidden();
-      await expect(status).toBeFocused();
       expect(pageErrors).toEqual([]);
     });
   }

@@ -4,6 +4,8 @@ using AgentStudio.TeamMembers;
 using AgentStudio.Security;
 using AgentStudio.Review;
 using AgentStudio.Runner;
+using AgentStudio.Orchestrator;
+using AgentStudio.Tasks;
 
 namespace AgentStudio.DecisionRecords;
 
@@ -18,10 +20,10 @@ internal static class StudioDecisionEndpoints
     {
         var records = app.MapGroup(Prefix);
         records.MapGet("/team-changes", (HttpContext context, StudioDecisionStore store,
-            ProjectRegistry projects, AccessSecurityStore security) =>
+            ProjectRegistry projects, AccessSecurityStore security, StudioDesignReferrals referrals) =>
         {
             var owner = StudioDecisionContext.Owner(context, security) is not null;
-            return Results.Ok(TeamEntries(context, store, projects, owner));
+            return Results.Ok(TeamEntries(context, store, projects, owner, referrals));
         }).RequirePermission(IamPermissions.ProjectRead);
 
         // AGT-4976: the decision log filter "Changes": change and team-change records, newest first.
@@ -45,13 +47,13 @@ internal static class StudioDecisionEndpoints
             return Results.NoContent();
         }).RequirePermission(IamPermissions.WorkspaceAdminister);
 
-        records.MapPost("/{id}/approve-team-hire", (string id, HttpContext context, StudioDecisionStore store,
+        records.MapPost("/{id}/approve-team-hire", (string id, ApproveTeamHireRequest? request, HttpContext context, StudioDecisionStore store,
             ProjectRegistry projects, AccessSecurityStore security, TeamHiring hiring) => AccessSecurityEndpoints.Execute(() =>
         {
             if (StudioDecisionContext.Owner(context, security) is not { } owner) return Results.StatusCode(403);
             if (store.Read(id) is not { } record || !CanRead(context, record, projects) || record.Timeline[0].TeamHireApproval is null)
                 return Results.NotFound();
-            return Results.Ok(hiring.Approve(record, owner));
+            return Results.Ok(hiring.Approve(record, owner, request?.Reason));
         })).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         records.MapGet("/citations", (string kind, string key, string? project, HttpContext context,
@@ -97,16 +99,36 @@ internal static class StudioDecisionEndpoints
             if (store.Read(id) is not { } record || !CanRead(context, record, projects)
                 || record.Timeline[0].ChatProposal is not { Mode: TeamDecisionRight.OwnerOnly } proposal)
                 return Results.NotFound();
-            if (ChatActionKinds.IsConfigurationChange(proposal.Kind))
+            // A presentation proposal can be rejected here, also when its chat has no block for it any more.
+            if (ChatActionKinds.IsConfigurationChange(proposal.Kind)
+                && !(proposal.Kind == ChatActionKinds.MemberPresentationSet && request.Choice == "reject"))
                 return Results.Conflict(new { error = "chat-preview-required", message = "Decide this change in the chat with its impact preview." });
             if (!record.Options.Any(option => option.Id == request.Choice))
                 return Results.BadRequest(new { error = "invalid-decision-choice" });
+
+            var presentation = proposal.Kind == ChatActionKinds.MemberPresentationSet;
+            using var claim = presentation ? store.TryClaimPresentation(record.Id) : null;
+            if (presentation && claim is null)
+                return Results.Conflict(new { error = "decision-changed", message = "Approval is running for this proposal." });
 
             store.ResolveOpen(id, StudioDecisionWriter.Step("chat-proposal-" + request.Choice,
                 clock.GetUtcNow().UtcDateTime, request.Choice, null, "human:" + owner.User.Id, "owner"));
             var settled = store.Read(id)!;
             return settled.Choice == request.Choice ? Results.Ok(settled)
                 : Results.Conflict(new { error = "decision-changed", message = "This decision already has an outcome." });
+        }).RequirePermission(IamPermissions.WorkspaceAdminister);
+
+        // AGT-5580: the chat proposal of a decision, so the Owner can approve it outside the chat too.
+        records.MapGet("/{id}/chat-proposal", (string id, HttpContext context, StudioDecisionStore store,
+            ProjectRegistry projects, AccessSecurityStore security, TaskScannerService scanner, ChatActionService actions) =>
+        {
+            if (StudioDecisionContext.Owner(context, security) is null) return Results.StatusCode(403);
+            return store.Read(id) is { } record && CanRead(context, record, projects)
+                && record.Timeline[0].ChatProposal is { Kind: ChatActionKinds.MemberPresentationSet } link
+                && OrchestratorContextKey.TryParse(link.ContextKey, out var key)
+                && scanner.GetWatchPaths().FirstOrDefault(entry => entry.Name == key.ProjectId) is { } entry
+                && actions.Find(entry.Path, link.ContextKey, link.ProposalId) is { } proposal
+                    ? Results.Ok(proposal) : Results.NotFound();
         }).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         // AGT-4975: each listed version then and today, marked when it changed since.
@@ -160,8 +182,7 @@ internal static class StudioDecisionEndpoints
                 message = "Choose a valid outcome and write a reason of up to 1,600 characters." });
 
         var design = record.Timeline[0].DesignGrounds;
-        var ownerEscalation = (design is { Shadow: false } || record.Timeline[0].ProdPromotion is not null)
-            && record.Timeline.Last() is { TeamDecision.Role: TeamDecisionCoordinator.Outcome, Choice: null };
+        var ownerEscalation = record.EscalatedToOwner();
         if (record.Timeline.Count == request.ExpectedSteps
             && (record.Status == StudioDecisionStatuses.Open && !ownerEscalation || record.Choice == choice))
             return Results.Conflict(new { error = "decision-override-unavailable", message = "A settled decision needs a different outcome." });
@@ -201,12 +222,12 @@ internal static class StudioDecisionEndpoints
             : Results.Conflict(new { error = "decision-changed", message = "The decision changed. Reload it before overriding." });
     }
 
-    internal static IReadOnlyList<TeamDecisionEntry> TeamEntries(HttpContext context, StudioDecisionStore store,
-        ProjectRegistry projects, bool owner)
+    internal static IReadOnlyList<TeamDecisionEntry> TeamEntries(AccessViewer viewer, StudioDecisionStore store,
+        ProjectRegistry projects, bool owner, StudioDesignReferrals referrals)
     {
         var seen = owner ? store.SeenTeamChanges() : [];
         var team = store.TeamDecisions(approvals: owner)
-            .Where(record => CanRead(context, record, projects)
+            .Where(record => CanRead(viewer, record, projects)
                 && (record.Timeline[0].TeamChange is not null || record.Status == StudioDecisionStatuses.Open))
             .Select(record =>
             {
@@ -217,14 +238,25 @@ internal static class StudioDecisionEndpoints
                     first.TeamHireApproval);
             });
         // AGT-4980: a revert proposal stays pinned until its addressee has decided it.
-        var reverts = store.RevertProposals().Where(record => CanRead(context, record, projects))
+        var reverts = store.RevertProposals().Where(record => CanRead(viewer, record, projects))
             .Select(record => new TeamDecisionEntry(record.Id, record.Question, record.Timeline[0].Kind,
                 record.Timeline[0].AtUtc, record.Status == StudioDecisionStatuses.Open, 0, null)
             {
                 Status = record.Status,
                 AddresseeKind = record.Timeline[0].RevertProposal?.AddresseeKind,
             });
-        return team.Concat(reverts)
+        // AGT-5580: a member's proposal for its own look and voice waits for the Owner alone.
+        var own = (owner ? store.ChatProposals(ChatActionKinds.MemberPresentationSet) : [])
+            .Where(record => record.Status == StudioDecisionStatuses.Open && CanRead(viewer, record, projects))
+            .Select(record => new TeamDecisionEntry(record.Id, record.Question, record.Timeline[0].Kind, record.Timeline[0].AtUtc, true, 0, null)
+                { Status = record.Status, AddresseeKind = "owner" });
+        var design = (owner
+                ? referrals.Current(store.OpenDesignDecisions().Where(record => CanRead(viewer, record, projects)))
+                : [])
+            .Select(record => new TeamDecisionEntry(record.Id, record.Question, DesignReviewDecisions.GroundsStep,
+                record.Timeline[0].AtUtc, true, 0, null)
+                { Status = record.Status, AddresseeKind = "owner" });
+        return team.Concat(reverts).Concat(own).Concat(design)
             .OrderByDescending(entry => entry.Pinned).ThenByDescending(entry => entry.AtUtc).ToArray();
     }
 
@@ -239,16 +271,16 @@ internal static class StudioDecisionEndpoints
         return store.Read(id) is { } record && CanRead(context, record, projects) ? record.Id : null;
     }
 
-    internal static bool CanRead(HttpContext context, StudioDecisionRecord record, ProjectRegistry projects)
-        => CanReadProject(context, record.Project, projects);
+    internal static bool CanRead(AccessViewer viewer, StudioDecisionRecord record, ProjectRegistry projects)
+        => CanReadProject(viewer, record.Project, projects);
 
-    internal static bool CanReadProject(HttpContext context, string? project, ProjectRegistry projects)
+    internal static bool CanReadProject(AccessViewer viewer, string? project, ProjectRegistry projects)
     {
-        if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access)
+        if (viewer.Access is { } access)
             return project is not null
                 ? access.AllowsProject(IamPermissions.ProjectRead, project)
                 : access.Allows(IamPermissions.WorkspaceRead, PermissionTarget.WorkspaceWide);
 
-        return ProjectAccessAuthorization.ShowsProject(context, project, projects);
+        return ProjectAccessAuthorization.ShowsProject(viewer, project, projects);
     }
 }

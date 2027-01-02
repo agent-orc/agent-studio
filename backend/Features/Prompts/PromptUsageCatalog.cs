@@ -34,7 +34,11 @@ internal static class PromptUsageCatalog
     {
         ["prod-promotion-verdict.md"] = new[]
         {
-            new PromptUsageRef("ProdPromotionVerdictRunner", "ReadAsync", "Requests a read-only verdict on an exact production promotion candidate."),
+            new PromptUsageRef("ReleaseVerdictRunner", "ReadAsync", "Requests a read-only verdict on an exact production promotion candidate."),
+        },
+        ["beta-release-verdict.md"] = new[]
+        {
+            new PromptUsageRef("ReleaseVerdictRunner", "ReadAsync", "Asks the release manager whether the ready Beta version of a project goes to Master."),
         },
         ["runner-fresh-start.md"] = new[]
         {
@@ -65,6 +69,22 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("ProjectRunner", "BuildReissuePlan", "Structured treatment arm for the finding-first reissue prompt experiment."),
         },
+        ["card-short-version.md"] = new[]
+        {
+            new PromptUsageRef("SummaryGenerationService", "GenerateShortVersionAsync", "Writes the plain-language introduction to an open card."),
+        },
+        ["card-short-brief.md"] = new[]
+        {
+            new PromptUsageRef("SummaryGenerationService", "GenerateShortBriefAsync", "Writes the short form of a brief for the Brief tab."),
+        },
+        ["morning-round-voice.md"] = new[]
+        {
+            new PromptUsageRef("VoiceSessionService", "StartAsync", "Instructs the voice conversation of the Owner with one team member."),
+        },
+        ["phone-voice.md"] = new[]
+        {
+            new PromptUsageRef("VoiceSessionService", "StartAsync", "Instructs a voice conversation that starts on a page of the phone view."),
+        },
         ["summary-protocol.md"] = new[]
         {
             new PromptUsageRef("SummaryGenerationService", "Generate", "Produces the run summary and the closing evidence assessment."),
@@ -93,6 +113,10 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Coding-mode verification scope and public contract checklist injected via {{mode_framing}}."),
         },
+        ["mode-framing-picture-pairs.md"] = new[]
+        {
+            new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Before and after pictures and results/picture-pairs.json of a coding run that changes the interface."),
+        },
         ["documentation-impact-severity.md"] = new[]
         {
             new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Shared severity rules injected into the author checklist via {{documentation_impact_severity}}."),
@@ -111,6 +135,10 @@ internal static class PromptUsageCatalog
         ["mode-framing-web.md"] = new[]
         {
             new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Web-access framing injected via {{mode_framing}}."),
+        },
+        ["mode-framing-web-readonly.md"] = new[]
+        {
+            new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Tool limits of a research run with web access, injected via {{mode_framing}}."),
         },
         ["code-review-step.md"] = new[]
         {

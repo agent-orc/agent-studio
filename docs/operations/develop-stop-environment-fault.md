@@ -77,7 +77,8 @@ incidents and older questions no longer hide this item.
 
 The button calls `POST /api/projects/<project>/develop-check/lift-environment-stop`
 with the body `{"reason": "...", "runId": null}` from the Owner's Studio session;
-the route consumes a step-up verified in the last five minutes. `runId` is
+the route consumes a step-up verified for this request (action
+`develop-stop.lift`) in the last five minutes. `runId` is
 optional and defaults to the latest red receipt. A lift
 of an older red receipt answers `409 newer-red-receipt`; without a stop the
 answer is `409 develop-not-stopped`.

@@ -56,6 +56,9 @@ public static class DeployRefusalReasons
 
     /// <summary>The configured release card attribution source (the Task Server, AGT-3320) could not answer.</summary>
     public const string AttributionUnavailable = "attribution-unavailable";
+
+    /// <summary>The commit lacks a quick change that is live at the target (AGT-5568).</summary>
+    public const string QuickChangesMissing = "quick-changes-missing";
 }
 
 public static class EnvironmentHealth
@@ -93,6 +96,12 @@ public sealed record Release(
 {
     public ReleaseSuiteVerdict? PreDeliveryVerdict { get; init; }
     public ReleaseQuality? Quality { get; init; }
+
+    /// <summary><c>quick</c> for the release of a quick change (AGT-5567); null for a normal release.</summary>
+    public string? Kind => Quick is null ? null : QuickReleasePolicy.Kind;
+
+    /// <summary>The base commit and the card of a quick release; null for a normal release.</summary>
+    public QuickReleaseDetails? Quick { get; init; }
 }
 
 public sealed record DeploymentStep(string Name, string State, DateTime? StartedAtUtc,

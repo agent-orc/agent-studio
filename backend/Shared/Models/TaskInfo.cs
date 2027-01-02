@@ -30,6 +30,10 @@ public record TaskInfo
     public string? Key { get; init; }
     public string Title { get; init; } = "";
     public string? Summary { get; init; }
+    public string? ShortVersion { get; init; }
+    public bool ShortVersionGenerated { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? ShortVersionHash { get; init; }
     [JsonPropertyName("goal")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TaskGoalLink? Goal { get; init; }
@@ -97,6 +101,8 @@ public record TaskInfo
     /// </summary>
     public bool ModelExplicit { get; init; } = true;
     public string PinMode { get; init; } = "preference";
+    /// <summary>UTC time of the explicit route choice for the next coding round.</summary>
+    [JsonIgnore] internal DateTime? NextRoundRouteSetAt { get; init; }
     /// <summary>Intake size estimate (<c>small</c> or <c>large</c>); null before intake (AGT-4659).</summary>
     public string? EstimatedSize { get; init; }
     public string? PreferenceModel { get; init; }
@@ -270,6 +276,10 @@ public record TaskInfo
     /// operator override. Null otherwise.
     /// </summary>
     public AgentStudio.Shared.AcceptanceAttemptGap? AcceptanceAttemptGap { get; init; }
+
+    /// <summary>Active design decisions for the current delivery on the Human Review detail read.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TaskDesignDecision>? DesignDecisions { get; init; }
 
     /// <summary>
     /// Snapshot of the auto-mode "stuck loop" counter for this job, populated
@@ -586,6 +596,17 @@ public record TaskInfo
     public ExclusiveMark? Exclusive { get; init; }
 
     /// <summary>
+    /// AGT-5565: the change of this card should go live at the named target
+    /// after a short check. Persisted as <c>task.json.quick</c>; null when not marked.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public QuickMark? Quick { get; init; }
+
+    /// <summary>AGT-5422: the loss this card should reduce, its target and the measured effect; null when not set.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TaskImprovement? Improvement { get; init; }
+
+    /// <summary>
     /// AGT-2818 - read-time projection of why a card sitting in a pickup lane
     /// cannot be picked: the mechanism, the specific reason, when it started,
     /// how long it has been true, and the ways out. Folded on by
@@ -598,6 +619,13 @@ public record TaskInfo
 
     /// <summary>Short server-computed reason a Ready card cannot be claimed; absent without a recorded hold.</summary>
     public string? WaitingReason { get; init; }
+
+    /// <summary>
+    /// AGT-5405: the reason line of an escalated or waiting card for a person who does not know
+    /// the code; the stored reason stays in <see cref="ParkedBlocker"/> and <see cref="WaitingReason"/>.
+    /// Read-time only, never persisted to <c>task.json</c>.
+    /// </summary>
+    public string? PlainReason { get; init; }
     public int? DispatchPlanPosition { get; init; }
 
     /// <summary>
@@ -680,8 +708,9 @@ public sealed record TaskLiveQueue
     public string? Reason { get; init; }
     /// <summary>
     /// AGT-3579: the <see cref="RunnerPickupWaitCodes"/> token for a Ready card
-    /// the runner is not picking (runner gate or candidate skip). Null when the
-    /// runner recorded no reason for this card.
+    /// the runner is not picking (runner gate or candidate skip), or the
+    /// <see cref="PickupHoldMechanisms.RunnerProjectBinding"/> hold of a card no
+    /// assigned runner may claim. Null when no reason is known for this card.
     /// </summary>
     public string? ReasonCode { get; init; }
     /// <summary>
@@ -695,7 +724,7 @@ public sealed record TaskLiveQueue
     public string State { get; init; } = TaskLiveQueueStates.Queued;
     /// <summary>Executor holding the review lease; set only while <c>reviewing</c>.</summary>
     public string? ExecutorId { get; init; }
-    /// <summary>UTC instant the review lease was acquired; set only while <c>reviewing</c>.</summary>
+    /// <summary>UTC instant the review lease was acquired (<c>reviewing</c>) or the sign-in wait began (<c>capacity-wait</c>).</summary>
     public DateTime? Since { get; init; }
     /// <summary>Terminal review outcome token (e.g. <c>infrastructureFailure</c>) behind a <c>stalled</c> or retrying review.</summary>
     public string? Outcome { get; init; }
@@ -782,6 +811,8 @@ public static class TaskLiveQueueStates
     public const string Integration = "integration";
     /// <summary>AGT-3690: the review attempt was lost and an automatic retry is due.</summary>
     public const string RetryScheduled = "retry-scheduled";
+    /// <summary>AGT-5481: a claimed run holds its slot but has no provider sign-in yet.</summary>
+    public const string CapacityWait = "capacity-wait";
 }
 
 /// <summary>
@@ -878,7 +909,12 @@ public record TaskExecutionLocation
     /// disconnected or stale remote run. Null while the run is live.
     /// </summary>
     public string? LastRunnerEvent { get; init; }
+    /// <summary>The result files a live remote run has sent so far; null while it sends none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TaskResultUpload? ResultUpload { get; init; }
 }
+
+public sealed record TaskResultUpload(int Sent, int Total);
 
 /// <summary>
 /// AGT-4782: why and by whom an operator took a card out of dispatch without
@@ -909,6 +945,31 @@ public sealed record ExclusiveMark
 
     [JsonPropertyName("reason")]
     public string Reason { get; init; } = "";
+    [JsonPropertyName("at")]
+    public DateTime At { get; init; }
+    [JsonPropertyName("by")]
+    public string By { get; init; } = "";
+}
+
+/// <summary>Where a quick change goes: Beta is the declared Staging environment, Master is Production.</summary>
+public static class QuickMarkTargets
+{
+    public const string Beta = "beta";
+    public const string Master = "master";
+
+    public static bool IsValid(string? value) => value is Beta or Master;
+}
+
+/// <summary>
+/// AGT-5565: who marked a card as a quick change, when and for which target.
+/// Written and removed by <c>PUT /api/tasks/{id}/quick</c>.
+/// </summary>
+public sealed record QuickMark
+{
+    public const string FieldName = "quick";
+
+    [JsonPropertyName("target")]
+    public string Target { get; init; } = "";
     [JsonPropertyName("at")]
     public DateTime At { get; init; }
     [JsonPropertyName("by")]
@@ -948,6 +1009,14 @@ public sealed record RemoteDispatchRejection
     /// current run attempt still owns a pending completion.
     /// </summary>
     public const string CompletionPendingCode = "completion-pending";
+
+    /// <summary>AGT-5481: rejection codes of a claim that skipped a Codex card because its host has no free Codex sign-in.</summary>
+    public const string CodexResultsWriteUnavailableCode = "codex-results-write-unavailable";
+    public const string CodexSignInBusyCode = "codex-sign-in-busy";
+    public const string CodexSignInRequiredCode = "codex-sign-in-required";
+
+    [JsonIgnore]
+    public bool IsSignInWait => Code is CodexSignInBusyCode or CodexSignInRequiredCode;
 
     [JsonIgnore]
     public bool IsCompletionPending => string.Equals(Code, CompletionPendingCode, StringComparison.Ordinal);

@@ -1,0 +1,14 @@
+@if (total()) {
+  <button type="button" class="disclosure" [attr.aria-expanded]="open()" (click)="open.set(!open())">
+    <app-disclosure-marker [open]="open()" /> {{ summary() }}
+  </button>
+  @if (open()) {
+    <ul class="commit-files" tabindex="0" [attr.aria-label]="'Files of commit ' + (item().commit.shortSha || item().commit.sha)"
+      (keydown)="containScrollKeys($event)">
+      @for (name of names(); track name) { <li><code>{{ name }}</code></li> }
+    </ul>
+    <app-decision-list-count [shown]="names().length" [total]="total()" noun="files" [loading]="loading()"
+      (allRequested)="load()" />
+    @if (error()) { <p role="alert">The complete file list is not available yet. Try again.</p> }
+  }
+}

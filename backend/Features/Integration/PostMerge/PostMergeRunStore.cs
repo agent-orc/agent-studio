@@ -24,6 +24,8 @@ public sealed class PostMergeRunStore
         _root = root ?? LocalStateRoot.Combine("agentstudio", "post-merge");
     }
 
+    internal const string ExpiredCustodyReason = "runner claim expired before a terminal receipt";
+
     internal string Root => _root;
 
     internal event Action<string>? GreenRecorded;
@@ -89,8 +91,7 @@ public sealed class PostMergeRunStore
                 return cached.Evidence;
             var json = File.ReadAllText(file.FullName);
             var state = ParseState(json, projectId);
-            var receipts = state.Runs.Where(run => run.Status == "green" && run.FinishedAtUtc.HasValue && !run.HasMissingEnvelopeEvidence())
-                .Reverse().Select(run => new PostMergeLastReport(run.TipSha, run.FinishedAtUtc!.Value)).ToArray();
+            var receipts = PostMergeGreenRunPolicy.GreenRuns(state.Runs).Select(run => new PostMergeLastReport(run.TipSha, run.FinishedAtUtc!.Value)).ToArray();
             var window = state.PendingWindow;
             var waitingSince = window?.AdmissionReason is { Length: > 0 }
                 ? JsonSerializer.Deserialize<StoredMetadata>(json, Json)?.AdmissionWaitingSinceUtc ?? window.ObservedAtUtc
@@ -101,7 +102,8 @@ public sealed class PostMergeRunStore
             var active = state.ActiveRun is { Status: "running" } run
                 ? new PostMergeRunSummary(run.Id, run.Kind, run.Status, run.TipSha, run.StartedAtUtc, run.ExecutionHost)
                 : null;
-            var evidence = new PostMergeAcceptanceEvidence(receipts, state.LastGreenSha, window, waitingSince, version, active);
+            var evidence = new PostMergeAcceptanceEvidence(receipts, state.LastGreenSha, window, waitingSince, version, active)
+                { FullChecks = PostMergeGreenRunPolicy.FullChecks(state.Runs), FaultRate = FaultRatePolicy.Facts(state) };
             _acceptance[projectId] = (file.LastWriteTimeUtc, file.Length, evidence);
             return evidence;
         }
@@ -184,6 +186,35 @@ public sealed class PostMergeRunStore
     }
 
     /// <summary>
+    /// AGT-5683: asks for a fresh run of the requested tip for held quarantines and counts the request
+    /// in the same write, so no restart separates the two. Returns null when another request or a run came first.
+    /// </summary>
+    internal PostMergeProjectState? RequestQuarantineCheck(string projectId, string requestedBy,
+        Func<PostMergeProjectState, PostMergeQuarantineCheckRequest?> decide)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            if (state.FreshRun is not null || state.ActiveRun is not null) return null;
+            if (decide(state) is not { } request) return null;
+            state = WithFreshRun(state, requestedBy, request.Reason, request.RequestedAtUtc, liftedRunId: null, request.TipSha) with
+                { QuarantineCheckRequests = [.. state.QuarantineCheckRequests.TakeLast(15), request] };
+            WriteLocked(projectId, state);
+            return state;
+        }
+    }
+
+    internal void SetQuarantineChecks(string projectId, IReadOnlyList<PostMergeQuarantineCheck> checks)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            if (JsonSerializer.Serialize(state.QuarantineChecks, Json) == JsonSerializer.Serialize(checks, Json)) return;
+            WriteLocked(projectId, state with { QuarantineChecks = checks });
+        }
+    }
+
+    /// <summary>
     /// AGT-4760: the owner's "Lift develop stop: environment fault". In one write it records the
     /// lift, marks the run as an environment fault, resolves the incidents that sustained the
     /// stop, clears the stop and requests a fresh measurement. The red receipt stays unchanged.
@@ -222,9 +253,9 @@ public sealed class PostMergeRunStore
     }
 
     private static PostMergeProjectState WithFreshRun(PostMergeProjectState state, string requestedBy, string reason,
-        DateTimeOffset now, string? liftedRunId)
+        DateTimeOffset now, string? liftedRunId, string? knownTip = null)
     {
-        var tip = state.PendingWindow?.TipSha ?? state.LastWindowTipSha ?? state.Runs.LastOrDefault()?.TipSha
+        var tip = knownTip ?? state.PendingWindow?.TipSha ?? state.LastWindowTipSha ?? state.Runs.LastOrDefault()?.TipSha
             ?? throw new InvalidOperationException("No develop tip has been observed yet.");
         return state with
         {
@@ -308,7 +339,7 @@ public sealed class PostMergeRunStore
                     state = state with { Runs = [.. state.Runs.TakeLast(510), active with
                     {
                         Status = "inconclusive", FinishedAtUtc = now,
-                        Reason = "runner claim expired before a terminal receipt",
+                        Reason = ExpiredCustodyReason,
                     }] };
                 custody = owner is null ? null : new(run.Id, owner, 1, now + PostMergeCustodyPolicy.LeaseDuration);
                 state = state with { DevelopState = state.LineStop is null ? "running" : "red", ActiveRun = run, PendingWindow = state.PendingWindow?.TipSha == run.TipSha ? null : state.PendingWindow };
@@ -529,8 +560,59 @@ public sealed class PostMergeRunStore
         lock (_gate) WriteLocked(projectId, ReadLocked(projectId), grant: grant, replaceGrant: true);
     }
 
+    /// <summary>AGT-5583: the last claim of a dedicated host, kept across restarts.</summary>
+    internal PostMergeDedicatedRequest? ReadDedicatedRequest(string projectId)
+    {
+        lock (_gate) return ReadMetadata(PathFor(projectId))?.DedicatedRequest;
+    }
+
+    internal void WriteDedicatedRequest(string projectId, PostMergeDedicatedRequest? request)
+    {
+        lock (_gate) WriteLocked(projectId, ReadLocked(projectId), dedicated: request, replaceDedicated: true);
+    }
+
+    /// <summary>
+    /// AGT-5583: names the dedicated host a pending window is left to. The dedicated host's own
+    /// observation says more (its load, memory or slots) and stays, as does the progress of a live run.
+    /// </summary>
+    internal void ObserveDedicatedWait(string projectId, string hostId)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            var reason = PostMergeClaimProtocol.DedicatedHostWait(hostId);
+            if (state.PendingWindow is not { OwnerRunId: null } pending
+                || pending.HostId == hostId || pending.AdmissionReason == reason) return;
+            WriteLocked(projectId, state with { PendingWindow = pending with { AdmissionReason = reason } });
+        }
+    }
+
+    /// <summary>
+    /// AGT-5701: a drained runner gives the window free. Its dedicated request ends, and a pending
+    /// window no longer names its host. The progress of a live run stays.
+    /// </summary>
+    internal void LeaveWindow(string projectId, string runnerId, string hostId)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            var asked = ReadMetadata(PathFor(projectId))?.DedicatedRequest;
+            var ends = asked?.RunnerId == runnerId;
+            var wait = PostMergeClaimProtocol.DedicatedHostWait(hostId);
+            var named = state.PendingWindow is { OwnerRunId: null } window && (window.HostId == hostId
+                || window.AdmissionReason is { } reason
+                    && (reason == wait || reason.StartsWith(wait + ":", StringComparison.Ordinal)));
+            if (!ends && !named) return;
+            if (named)
+                state = state with { PendingWindow = state.PendingWindow! with { HostId = null,
+                    AdmissionReason = state.PendingWindow.AdmissionReason is null ? null : PostMergeClaimProtocol.AvailableHostWait } };
+            WriteLocked(projectId, state, dedicated: ends ? null : asked, replaceDedicated: true);
+        }
+    }
+
     private sealed record StoredMetadata(PostMergeCustody? Custody, PostMergeWindowObservation? PendingWindow,
-        DateTimeOffset? AdmissionWaitingSinceUtc, PostMergeWindowGrant? Grant, CreateGateSubjectRequest? GateCreation);
+        DateTimeOffset? AdmissionWaitingSinceUtc, PostMergeWindowGrant? Grant, CreateGateSubjectRequest? GateCreation,
+        PostMergeDedicatedRequest? DedicatedRequest);
 
     private static StoredMetadata? ReadMetadata(string path) => File.Exists(path)
         ? JsonSerializer.Deserialize<StoredMetadata>(File.ReadAllText(path), Json) : null;
@@ -563,7 +645,8 @@ public sealed class PostMergeRunStore
     private void WriteLocked(string projectId, PostMergeProjectState state,
         PostMergeCustody? custody = null, bool replaceCustody = false,
         PostMergeWindowGrant? grant = null, bool replaceGrant = false,
-        CreateGateSubjectRequest? gateCreation = null, bool replaceGateCreation = false)
+        CreateGateSubjectRequest? gateCreation = null, bool replaceGateCreation = false,
+        PostMergeDedicatedRequest? dedicated = null, bool replaceDedicated = false)
     {
         var path = PathFor(projectId);
         Directory.CreateDirectory(_root);
@@ -574,6 +657,8 @@ public sealed class PostMergeRunStore
         document["custody"] = JsonSerializer.SerializeToNode(replaceCustody ? custody : previous?.Custody, Json);
         if ((replaceGateCreation ? gateCreation : previous?.GateCreation) is { } creation)
             document["gateCreation"] = JsonSerializer.SerializeToNode(creation, Json);
+        if ((replaceDedicated ? dedicated : previous?.DedicatedRequest) is { } asked)
+            document["dedicatedRequest"] = JsonSerializer.SerializeToNode(asked, Json);
         if (state.PendingWindow is { AdmissionReason.Length: > 0 } pending)
         {
             var since = previous?.PendingWindow is { AdmissionReason.Length: > 0 } prior && prior.TipSha == pending.TipSha
@@ -598,8 +683,20 @@ public sealed class PostMergeRunStore
 }
 
 internal sealed record PostMergeAcceptanceEvidence(IReadOnlyList<PostMergeLastReport> GreenReceipts,
-    string? LastGreenSha, PostMergeWindowObservation? PendingWindow, DateTimeOffset? AdmissionWaitingSinceUtc, string Version, PostMergeRunSummary? ActiveRun);
+    string? LastGreenSha, PostMergeWindowObservation? PendingWindow, DateTimeOffset? AdmissionWaitingSinceUtc, string Version, PostMergeRunSummary? ActiveRun)
+{
+    /// <summary>The green runs that left out no suite, newest first. Not part of <see cref="Version"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<TaskFullCheck> FullChecks { get; init; } = [];
+
+    /// <summary>AGT-5585: what the fault rate is made of. Not part of <see cref="Version"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public FaultRateFacts FaultRate { get; init; } = FaultRateFacts.None;
+}
 
 public sealed record PostMergeCustody(string RunId, string Owner, long Fence, DateTimeOffset ExpiresAtUtc, string? RecoveryId = null);
 
 internal sealed record PostMergeWindowGrant(string RunnerId, string InstanceId, string HostId, PostMergeGrant Lease);
+
+/// <summary>AGT-5583: when a dedicated host last asked for a project's window.</summary>
+internal sealed record PostMergeDedicatedRequest(string RunnerId, string HostId, DateTimeOffset AskedAtUtc);

@@ -6,6 +6,7 @@ import {
   listedReporterTokens,
   type CreatedDeployReporterToken,
   type DeployReporterToken,
+  type ReporterTokenScope,
 } from '../models/deploy-reporter-token.model';
 import { accessErrorMessage } from './access.service';
 
@@ -54,9 +55,11 @@ export class DeployReporterTokensService {
   }
 
   /** Issues a token; the list gains it at once, the secret goes only to the caller. */
-  async issue(name: string, expiresAt: string | null): Promise<ReporterTokenOutcome<CreatedDeployReporterToken>> {
+  async issue(name: string, expiresAt: string | null, scope: ReporterTokenScope): Promise<ReporterTokenOutcome<CreatedDeployReporterToken>> {
     return this.mutate(async () => {
-      const created = await firstValueFrom(this.http.post<CreatedDeployReporterToken>(DEPLOY_REPORTER_TOKENS_PATH, { name, expiresAt }));
+      const created = await firstValueFrom(this.http.post<CreatedDeployReporterToken>(DEPLOY_REPORTER_TOKENS_PATH, {
+        name, expiresAt, scopes: [scope],
+      }));
       this.all.update(tokens => [...tokens.filter(token => token.id !== created.token.id), created.token]);
       return created;
     }, 'The token could not be issued.');

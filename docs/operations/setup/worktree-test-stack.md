@@ -28,6 +28,38 @@ Because each worktree allocates its own ports and its own temp workspace,
 
 ## Usage
 
+### Quick frontend check
+
+From the repository root with frontend dependencies and Playwright Chromium installed,
+set `QUICK_OUTPUT_DIR` to an existing empty directory. Use a fresh directory for each run.
+
+```sh
+export QUICK_OUTPUT_DIR="$(mktemp -d)"
+bash scripts/quick-check.sh
+```
+
+The command runs the Studio build (`build`), template lint (`templates`) and a
+mocked Chromium check (`pages`) in order. It serves the build on loopback,
+uses intercepted API responses and deploys nothing. Each page must show its
+main content, fit the window horizontally and load without console errors,
+uncaught exceptions or failed scripts or stylesheets.
+
+On success (exit 0), the directory contains three outputs.
+
+- `site/` contains the browser build served during the check.
+- `pages/` contains six viewport screenshots named `<page>-<width>.png`.
+  The task board (`board`), task detail (`card`) and project Deploy view
+  (`project`) each run at 1440 x 900 and 390 x 844.
+- `result.json` contains a `steps` array in execution order. Each entry has
+  `name`, `result` (`passed` or `failed`) and `durationMs` (elapsed milliseconds).
+  `buildMode` is `normal`, or `warm` when `QUICK_WARM_DIR` named a ready
+  [warm copy](../remote-hosts.md#warm-copy-of-the-interface-for-quick-checks-agt-5573).
+
+An invalid or missing directory exits 2 before the build. The first failed
+step stops the check with exit 1 and prints `quick-check failed: <step>`.
+The report includes attempted steps through the failure. Any PNGs already
+captured stay in `pages/`.
+
 ### Routine task verification
 
 From the worktree root, pass the spec path relative to `frontend/`.
@@ -41,6 +73,15 @@ fresh ports and an isolated workspace, then sets `PW_BASE_URL` to its frontend
 for browser navigation and `PW_BACKEND_URL` to its backend for REST calls.
 It replaces any previously exported URLs. With no spec or other arguments,
 `npm run e2e` runs the full profile matrix by default.
+
+The test server works on a copy without a remote.
+`scripts/serve-prebuilt-backend.sh` clones the worktree with `git clone --shared`
+into `PW_E2E_CHECKOUT`, checks out the same commit, removes `origin` and keeps
+the local branches `develop` and `main`. The server therefore never fetches from
+GitHub and never writes into the repository of the host. A spec that needs
+published refs calls `addCheckoutOrigin` from
+`frontend/e2e/helpers/checkout-origin.ts`, which adds a bare repository inside
+`PW_E2E_WORKSPACE` as `origin`. Never point the copy at a real remote.
 
 ### Test a manually prepared stack
 
@@ -128,6 +169,7 @@ bash scripts/worktree-test-stack.sh down
 ```sh
 bash scripts/worktree-test-stack.test.sh   # port allocator, proxy, api.sh guards
 bash scripts/api-port-files.test.sh        # independent PID and log files per port
+bash scripts/serve-prebuilt-backend.test.sh # private checkout copy without a remote
 ```
 
 The script exercises the parts that don't require a .NET build. The full

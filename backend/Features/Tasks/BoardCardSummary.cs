@@ -101,7 +101,8 @@ internal static class BoardCardSummary
         DateTimeOffset? gitStateAt,
         bool stale,
         Func<TaskInfo, byte[]>? serializeCard = null,
-        StudioBoardWindow? window = null)
+        StudioBoardWindow? window = null,
+        bool brief = false)
     {
         serializeCard ??= Serialize;
         var cards = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -110,15 +111,16 @@ internal static class BoardCardSummary
             if (!cards.TryGetValue(job.TaskKey, out var bytes))
                 cards[job.TaskKey] = bytes = serializeCard(job);
             return bytes;
-        }, gitStateAt, stale, window, Reference);
+        }, gitStateAt, stale, window, Reference, brief);
     }
 
     /// <summary>The grouped body from already serialized cards (the persisted board, S5).</summary>
     public static byte[] SerializeSummaryGrouped(
         IReadOnlyDictionary<string, IReadOnlyList<byte[]>> lanes,
         DateTimeOffset? gitStateAt,
-        bool stale, StudioBoardWindow? window = null, Func<byte[], StudioBoardCardReference>? reference = null)
-        => WriteGrouped(lanes, card => card, gitStateAt, stale, window, reference);
+        bool stale, StudioBoardWindow? window = null, Func<byte[], StudioBoardCardReference>? reference = null,
+        bool brief = false)
+        => WriteGrouped(lanes, card => card, gitStateAt, stale, window, reference, brief);
 
     private static byte[] WriteGrouped<T>(
         IReadOnlyDictionary<string, IReadOnlyList<T>> lanes,
@@ -126,7 +128,8 @@ internal static class BoardCardSummary
         DateTimeOffset? gitStateAt,
         bool stale,
         StudioBoardWindow? window,
-        Func<T, StudioBoardCardReference>? reference)
+        Func<T, StudioBoardCardReference>? reference,
+        bool brief)
     {
         var totals = new Dictionary<string, int>();
         var references = new Dictionary<string, IReadOnlyList<StudioBoardCardReference>>();
@@ -150,14 +153,14 @@ internal static class BoardCardSummary
                         if (done)
                             rows = OrderCompleted(rows);
                         var ordered = rows.ToList();
-                        if (limit < items.Count)
+                        if (limit < items.Count && !brief)
                             references[name] = ordered.Select(row => row.Reference).ToList();
                         page = ordered.Select(row => row.Item);
                     }
                     page = page.Take(limit);
                 }
                 foreach (var item in page)
-                    writer.WriteRawValue(card(item), skipInputValidation: true);
+                    writer.WriteRawValue(brief ? Brief(card(item)) : card(item), skipInputValidation: true);
                 writer.WriteEndArray();
             }
             if (window is not null)
@@ -255,6 +258,8 @@ internal static class BoardCardSummary
         // An absent top-level value reads as null on every consumer.
         foreach (var name in fields.Where(field => field.Value is null or "").Select(field => field.Key).ToList())
             fields.Remove(name);
+        Add(fields, "shortVersion", job.ShortVersion);
+        if (job.ShortVersionGenerated) fields["shortVersionGenerated"] = true;
         if (job.CodeActivityDetected) fields["codeActivityDetected"] = true;
         if (job.NoBranchExpected) fields["noBranchExpected"] = true;
         if (job.Released) fields["released"] = true;
@@ -480,6 +485,9 @@ internal static class BoardCardSummary
         Add(fields, "blockedBy", job.BlockedBy.Count == 0 ? null : job.BlockedBy);
         Add(fields, "transitiveWaiters", job.TransitiveWaiters);
         Add(fields, "waitingReason", job.WaitingReason);
+        // Sent only when it adds something to the stored text the card already carries.
+        Add(fields, "plainReason", job.PlainReason == (job.WaitingReason ?? Short(job.ParkedBlocker?.Reason, 100))
+            ? null : job.PlainReason);
         if (job.PickupHold is { } hold)
             fields["pickupHold"] = new
             {
@@ -540,12 +548,12 @@ internal static class BoardCardSummary
             location.HostDisplayName, location.StartedAt, location.LastHeartbeat, location.ProcessId,
             location.ConnectionState == "none" ? null : location.ConnectionState,
             location.LeaseState == "none" ? null : location.LeaseState,
-            location.Historical ? true : null, location.LastRejection, location.LastRunnerEvent);
+            location.Historical ? true : null, location.LastRejection, location.LastRunnerEvent, location.ResultUpload);
     }
 
     private static readonly string[] CompletedFields =
     [
-        "id", "key", "title", "summary", "state", "order", "createdAt", "watchPath", "projectName", "enteredLaneAt", "tags", "goal",
+        "id", "key", "title", "summary", "shortVersion", "shortVersionGenerated", "state", "order", "createdAt", "watchPath", "projectName", "enteredLaneAt", "tags", "goal",
     ];
 
     /// <summary>
@@ -555,7 +563,7 @@ internal static class BoardCardSummary
     public static byte[] SerializeCompleted(TaskInfo job)
         => JsonSerializer.SerializeToUtf8Bytes(new
         {
-            job.Id, job.Key, job.Title, job.Summary, job.State, job.Order,
+            job.Id, job.Key, job.Title, job.Summary, job.ShortVersion, shortVersionGenerated = job.ShortVersionGenerated ? true : (bool?)null, job.State, job.Order,
             createdAt = WholeSeconds(job.CreatedAt), job.WatchPath, job.ProjectName,
             job.EnteredLaneAt, job.Tags, job.Goal, completedSummary = true,
         }, Json);
@@ -564,18 +572,48 @@ internal static class BoardCardSummary
     public static byte[] SerializeCompleted(byte[] card)
     {
         using var document = JsonDocument.Parse(card);
+        return Pick(document.RootElement, CompletedFields, completedSummary: true);
+    }
+
+    /// <summary>What every page of Studio reads: identity, lane, and the run facts behind the footer counts.</summary>
+    private static readonly string[] BriefFields =
+    [
+        "id", "taskKey", "key", "title", "state", "order", "agent", "createdAt", "watchPath", "projectName",
+        "lastActivity", "enteredLaneAt", "kind", "mode", "phase", "execution", "executionLocation", "runner", "liveStatus",
+        "betterCandidates",
+    ];
+
+    /// <summary>Added on a card that waits for a person: what the Decisions rows and their round actions read.</summary>
+    private static readonly string[] BriefDecisionFields =
+    [
+        .. BriefFields, "shortVersion", "plainReason", "parkedBlocker", "integration", "model", "cliType", "thinkingLevel",
+    ];
+
+    /// <summary>
+    /// The card of <c>view=brief</c> (AGT-5641) from the serialized board card,
+    /// so a live and a restored read cannot disagree on it.
+    /// </summary>
+    internal static byte[] Brief(byte[] card)
+    {
+        using var document = JsonDocument.Parse(card);
+        var waitsForPerson = document.RootElement.GetProperty("state").GetString() is TaskStates.HumanReview or TaskStates.Escalated;
+        return Pick(document.RootElement, waitsForPerson ? BriefDecisionFields : BriefFields);
+    }
+
+    private static byte[] Pick(JsonElement card, IEnumerable<string> names, bool completedSummary = false)
+    {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
-            foreach (var name in CompletedFields)
-                if (document.RootElement.TryGetProperty(name, out var value)
+            foreach (var name in names)
+                if (card.TryGetProperty(name, out var value)
                     && (name != "summary" || value.ValueKind == JsonValueKind.String))
                 {
                     writer.WritePropertyName(name);
                     value.WriteTo(writer);
                 }
-            writer.WriteBoolean("completedSummary", true);
+            if (completedSummary) writer.WriteBoolean("completedSummary", true);
             writer.WriteEndObject();
         }
         return stream.ToArray();
@@ -616,4 +654,4 @@ internal sealed record BoardExecutionLocation(
     string State, string ExecutionKind, string? RunnerId, string? ConfiguredRunnerId,
     string? HostDisplayName, DateTime? StartedAt, DateTime? LastHeartbeat, int? ProcessId,
     string? ConnectionState, string? LeaseState, bool? Historical,
-    RemoteDispatchRejection? LastRejection, string? LastRunnerEvent);
+    RemoteDispatchRejection? LastRejection, string? LastRunnerEvent, TaskResultUpload? ResultUpload);

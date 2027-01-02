@@ -1,6 +1,5 @@
 <section class="proj-detail__group" data-testid="project-meta-cycle-section">
   <h3>
-    <span class="pmc__icon">🔁</span>
     Meta-cycle
     <app-status-indicator class="pmc__status" [tone]="statusTone()" [label]="statusLabel()" [compact]="true"
                           testId="project-meta-cycle-status" />
@@ -11,8 +10,7 @@
   } @else if (!enabled()) {
     <p class="studio-empty" data-testid="project-meta-cycle-disabled">
       The meta-cycle is off. Enable it via <code>Supervisor:MetaCycleEnabled</code>
-      in <code>backend/appsettings.Local.json</code> and restart the backend, then
-      opt this project in via per-project settings. Off by default; see
+      in the orchestrator configuration, then opt this project in via per-project settings. Off by default; see
       <code>docs/mockups/orchestrator-meta-cycle/</code> for the full design.
     </p>
   } @else if (reports().length === 0) {

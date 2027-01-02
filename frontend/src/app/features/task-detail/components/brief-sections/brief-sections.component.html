@@ -1,0 +1,19 @@
+@for (section of sections(); track $index) {
+  <section class="brief-sections__panel" data-testid="brief-section">
+    <h2 class="brief-sections__title">{{ section.title || 'Brief' }}</h2>
+    @if (section.markdown) { <cac-markdown class="brief-sections__text" [source]="section.markdown" [resolveImageSrc]="imageResolver()" /> }
+  </section>
+} @empty {
+  <section class="brief-sections__panel">
+    <h2 class="brief-sections__title">Brief</h2>
+    <p class="brief-sections__note">This card has no brief.</p>
+  </section>
+}
+@for (order of newestFirst(); track order.id) {
+  <section class="brief-sections__panel" data-testid="brief-order">
+    <h2 class="brief-sections__title">Later order
+      <span class="brief-sections__note"><time [attr.datetime]="order.at">{{ order.time }}</time>, {{ order.author }}</span>
+    </h2>
+    <cac-markdown class="brief-sections__text" [source]="order.markdown" [resolveImageSrc]="imageResolver()" />
+  </section>
+}

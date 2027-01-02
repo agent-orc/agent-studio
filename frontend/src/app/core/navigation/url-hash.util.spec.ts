@@ -8,6 +8,20 @@ import {
 } from './url-hash.util';
 
 describe('url-hash.util', () => {
+  it('keeps report filters and impacted cards with their own routes across navigation', () => {
+    const report = '/projects/NORTH/code-quality?view=metrics&group=All&topic=Change&metric=changes';
+    const checks = '/projects/NORTH/builds-tests?view=impacted&card=FIX-72';
+    const hash = withRouteSegment('#' + report + '&filters=a', checks);
+    expect(hash).toBe('#' + checks + '&filters=a');
+    expect(routeSegmentOf(hash)).toBe(checks);
+    expect(withRouteSegment(hash, report)).toBe('#' + report + '&filters=a');
+  });
+
+  it('drops the check id and the test history together while preserving board state', () => {
+    expect(withRouteSegment('#/projects/NORTH/builds-tests?view=tests&test=17&name=loads&run=first&filters=a',
+      '/projects/NORTH/builds-tests?view=red')).toBe('#/projects/NORTH/builds-tests?view=red&filters=a');
+  });
+
   describe('hashSegments', () => {
     it('splits a composite hash and drops empty parts', () => {
       expect(hashSegments('#/workspace/settings&filters=a&&diff')).toEqual([

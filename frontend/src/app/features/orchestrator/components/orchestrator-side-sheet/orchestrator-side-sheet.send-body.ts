@@ -19,6 +19,10 @@ export interface ChatSendSnapshot {
   selectionSource: FollowUpSendBody['selectionSource'];
   /** TM-5: the recipient chosen in the composer for this message; absent lets the backend resolve it. */
   recipient?: FollowUpSendBody['recipient'];
+  /** AGT-5102: the handover offer this message confirms; the offered member answers instead of the recipient. */
+  handover?: FollowUpSendBody['handover'];
+  /** AGT-5437: the message was sent with the Artifact switch on. */
+  artifact?: boolean;
 }
 
 /**
@@ -38,7 +42,9 @@ export function buildChatSendBody(snapshot: ChatSendSnapshot): FollowUpSendBody 
     model: snapshot.model,
     thinkingLevel: snapshot.thinkingLevel,
     selectionSource: snapshot.selectionSource,
+    ...(snapshot.artifact ? { artifact: true } : {}),
     ...(snapshot.answer ? { answer: snapshot.answer } : {}),
-    ...(snapshot.recipient ? { recipient: snapshot.recipient } : {}),
+    ...(snapshot.handover ? { handover: snapshot.handover }
+      : snapshot.recipient ? { recipient: snapshot.recipient } : {}),
   };
 }

@@ -2,7 +2,7 @@
 
 .ws-settings {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -10,27 +10,54 @@
   background: var(--studio-bg-editor);
 }
 
-.ws-settings__tabs {
+.ws-settings__rail {
   display: flex;
-  flex: 0 0 auto;
-  min-height: var(--studio-tabbar-h);
-  padding: 0 var(--studio-spacing-5);
-  border-bottom: 1px solid var(--studio-border);
-}
+  flex-direction: column;
+  flex: 0 0 200px;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  padding: var(--studio-spacing-3);
+  border-inline-end: 1px solid var(--studio-border);
+  background: var(--studio-bg-surface);
+  font-size: var(--studio-font-size-sm);
 
-.ws-settings__tabs > app-pane-tabs { flex: 1 1 auto; }
+  h3, label {
+    font-size: inherit;
+    font-weight: 600;
+    color: var(--studio-fg-strong);
+    margin: var(--studio-spacing-4) var(--studio-spacing-2) var(--studio-spacing-2);
+  }
 
-.ws-settings__sections {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--studio-spacing-1);
-  padding: var(--studio-spacing-1) var(--studio-spacing-5);
-  border-bottom: 1px solid var(--studio-border);
-}
-
-.ws-settings__sections button[aria-current='page'] {
-  background: var(--studio-bg-selected);
-  color: var(--studio-fg-strong);
+  h3:first-child { margin-top: var(--studio-spacing-1); }
+  select {
+    width: 100%;
+    margin-top: var(--studio-spacing-2);
+    background: var(--studio-bg-editor);
+    padding: var(--studio-spacing-2);
+    border-radius: var(--studio-card-compact-radius);
+    border: 1px solid var(--studio-border-strong);
+    color: var(--studio-fg-strong);
+  }
+  .studio-button {
+    justify-content: flex-start;
+    text-align: start;
+    white-space: normal;
+    flex-shrink: 0;
+    background: transparent;
+    border-color: transparent;
+    color: var(--studio-fg-strong);
+    &:hover { background: var(--studio-bg-hover); }
+  }
+  .studio-button:focus-visible, select:focus-visible {
+    outline: 2px solid var(--studio-accent);
+  }
+  .studio-button[aria-current='page'] {
+    background: var(--studio-nav-active-bg);
+    color: var(--studio-fg-strong);
+    font-weight: 600;
+    &:hover { background: var(--studio-nav-active-bg-hover); }
+    border-radius: var(--studio-shell-radius-sm);
+  }
 }
 
 .ws-settings__picker { display: none; }
@@ -40,8 +67,13 @@
   min-height: 0;
   min-width: 0;
   overflow: auto;
+  overscroll-behavior-y: contain;
   background: var(--studio-bg-editor);
   padding: var(--studio-spacing-4) var(--studio-spacing-5);
+}
+.ws-settings__panel:is([data-section='overview'], [data-section='standards'], [data-section='changes']) {
+  padding: 0;
+  overflow: hidden;
 }
 .ws-settings__panel-title {
   margin: var(--studio-spacing-0) var(--studio-spacing-0) var(--studio-spacing-1);
@@ -93,6 +125,7 @@
 @media (max-width: 760px) {
   .ws-settings__picker {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--studio-spacing-2);
     padding: var(--studio-spacing-3);
     color: var(--studio-fg);
@@ -100,13 +133,19 @@
   }
   .ws-settings__picker select {
     width: 100%;
+    min-width: 0;
     min-height: var(--studio-target-coarse-min);
     color: var(--studio-fg-strong);
     background: var(--studio-bg-surface);
     border: 1px solid var(--studio-border-strong);
     border-radius: var(--studio-card-compact-radius);
   }
-  .ws-settings__tabs,
-  .ws-settings__sections { display: none; }
+  .ws-settings { flex-direction: column; }
+  .ws-settings__rail { display: none; }
   .ws-settings__panel { padding: var(--studio-spacing-3); }
+  // The models panel already supplies its own page inset, including around wide tables.
+  .ws-settings__panel[data-section='models'] {
+    padding-inline: 0;
+    .ws-settings__section { padding-inline: var(--studio-spacing-3); }
+  }
 }

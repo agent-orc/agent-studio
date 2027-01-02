@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { DocumentDecisionEntry, WorkbenchDecisionResponse, WorkbenchDocument } from '../../../models/project-docs.model';
 import {
-  allConfirmed, canConfirm, changedQuestion, choiceLabels, confirmationResponses, decisionCounts, decisionStates,
-  reportResponses, withChoice,
+  addedNote, allConfirmed, canConfirm, changedQuestion, choiceLabels, confirmationResponses, decisionCounts, decisionStates,
+  documentSettled, extendNote, markedQuestions, progressSummary, reportResponses, withChoice,
 } from './decision-state.model';
 
 const HTML = `<!DOCTYPE html><html><body>
@@ -115,6 +115,41 @@ describe('dossier decision states', () => {
     expect(withChoice(states, 'ER-D2', { note: 'Ask support.' })[1]).toEqual(own('ER-D2', ['A'], 'Ask support.'));
   });
 
+  it('keeps a comment without a choice open and reads a chosen recommendation as an own choice', () => {
+    expect(decisionStates(doc(), [own('window', ['window-30'], 'Ask legal.')])[0]).toMatchObject({ status: 'open', note: 'Ask legal.' });
+    const states = decisionStates(doc(), [own('window', ['window-30'])], ['window']);
+    expect(states.map(item => item.status)).toEqual(['marked', 'open']);
+    expect(markedQuestions(states)).toEqual(['window']);
+  });
+
+  it('keeps the space the person has just written and sends the comment without it', () => {
+    const states = decisionStates(doc(), [own('window', ['window-7'], 'Ask ')]);
+    expect(states[0].note).toBe('Ask ');
+    expect(confirmationResponses(states, ['window'])).toEqual([own('window', ['window-7'], 'Ask')]);
+    const recorded = doc([ENTRY], [own('window', ['window-7'], 'Short.')]);
+    expect(addedNote(decisionStates(recorded, [own('window', ['window-7'], 'Short.\n\nUntil ')])[0])).toBe('Until ');
+  });
+
+  it('never lets an own draft change the recorded comment and shows what it adds', () => {
+    const recorded = doc([ENTRY], [{ ...own('window', ['window-7'], 'Short is enough.'),
+      commentEntries: [{ text: 'Short is enough.', by: 'Ada Owner', at: '2027-01-19T08:00:00Z' }] }]);
+    const changed = decisionStates(recorded, [own('window', ['window-7'], 'Short is not enough.')])[0];
+    expect(changed).toMatchObject({ status: 'confirmed', note: 'Short is enough.' });
+    expect(changed.comments).toEqual([{ text: 'Short is enough.', by: 'Ada Owner', at: '2027-01-19T08:00:00Z' }]);
+
+    const added = decisionStates(recorded, [own('window', ['window-7'], extendNote('Short is enough.', 'Until June.'))])[0];
+    expect(added.status).toBe('marked');
+    expect(addedNote(added)).toBe('Until June.');
+  });
+
+  it('reads the answers of a settled document from its decision', () => {
+    const settled = doc([ENTRY]);
+    Object.assign(settled.workbench, { status: 'decided', decision: { state: 'succeeded', outcome: 'feature-spawn', confirmedBy: 'Ada', responses: [own('window', ['window-7'])] } });
+    expect(documentSettled(settled)).toBe(true);
+    expect(documentSettled(doc())).toBe(false);
+    expect(decisionStates(settled)[0]).toMatchObject({ status: 'confirmed', confirmedBy: 'Ada' });
+  });
+
   it('sends only inline questions to the report and finds the question a report change touched', () => {
     const states = decisionStates(doc());
     const before = reportResponses(states);
@@ -123,5 +158,27 @@ describe('dossier decision states', () => {
     expect(changedQuestion(before, [own('window', ['window-7'])])).toBe('window');
     expect(changedQuestion(before, [own('window', ['window-30'], 'Note')])).toBe('window');
     expect(changedQuestion(before, before)).toBeNull();
+  });
+
+  it('carries the progress of an answer and never claims that an answer with cards has none', () => {
+    const progress = { step: 'in-work' as const, cards: [{ key: 'AGT-12', live: null }], heldBy: null };
+    const answers = [own('window', ['window-7']), own('ER-D2', ['A'])];
+    const known = decisionStates(doc([{ ...ENTRY, progress }, PROOF], answers));
+    expect(known.map(item => item.progress)).toEqual([progress, { step: 'decided', cards: [], heldBy: null }]);
+    expect(progressSummary(known)).toBe('2 decided, 1 in work, 0 live');
+
+    // A server without the field sends the cards of the option only.
+    const unknown = decisionStates(doc([{ ...ENTRY, optionCards: { 'window-7': [{ key: 'AGT-12' }] } }, PROOF], [answers[0]]));
+    expect(unknown.map(item => item.progress)).toEqual([null, null]);
+    expect(progressSummary(unknown)).toBe('1 decided, 0 in work, 0 live');
+  });
+
+  it('names the responsible member for an answer that stands only in the page', () => {
+    const page = doc([PROOF], [own('window', ['window-7']), own('ER-D2', ['A'])]);
+    page.workbench.plannedBy = 'Harper';
+    const [window, proof] = decisionStates(page);
+    expect(window.progress).toEqual({ step: 'decided', cards: [], heldBy: null, plannedBy: 'Harper' });
+    // An entry carries its own progress; the field of the document says nothing about it.
+    expect(proof.progress?.plannedBy).toBeUndefined();
   });
 });

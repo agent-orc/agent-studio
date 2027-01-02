@@ -54,7 +54,7 @@ public static class RunnerRouteAuthorization
             case RunnerRouteFamily.LeasedCard:
             {
                 var (access, _) = context.Request.RouteValues.ContainsKey("taskKey")
-                    ? await store.RunnerCardKeyAccessAsync(runnerId, Route("taskKey"), ct)
+                    ? await store.RunnerCardKeyAccessAsync(runnerId, Route("taskKey"), Route("fileName"), ct)
                     : await store.RunnerCardAccessAsync(runnerId, Route("projectId"), Route("taskIdentity"), ct);
                 if (access is RunnerCardAccess.Missing or RunnerCardAccess.Leased) return null;
                 // Salvage retention asks whether a card it once ran is finished;
@@ -116,7 +116,7 @@ public static class RunnerRouteAuthorization
         => context.Items.TryGetValue(CardLifecycleOnlyItem, out var value) && value is true;
 
     public static TaskDto LifecycleOnly(TaskDto task)
-        => task with { Title = string.Empty, Body = null, Mode = null, MagazineDeliverable = null };
+        => task with { Title = string.Empty, Body = null, Mode = null, MagazineDeliverable = null, RemoteClaimFailure = null };
 
     /// <summary>The credential role check of a claim route, or null when admitted.</summary>
     public static async Task<IResult?> ClaimRefusalAsync(HttpContext context, TaskServerStore store, string claimRole)

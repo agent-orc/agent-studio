@@ -92,7 +92,9 @@ import { taskNavigationHref, taskUrl } from '../../../state/task-url';
 import { LayoutPanesService } from '../../../services/layout-panes.service';
 import { TaskReferenceNavigationService } from '../../../../../services/task-reference-navigation.service';
 import { StudioTabStateService } from '../../../../../core/navigation/studio-tab-state.service';
-/** Activity shows in the Runs pane, Result (`protocol`) in the Result pane (AGT-5021). */
+import { copyFeedback, type CopyState } from '../../../../../services/copy-feedback.util';
+import { IconComponent } from '../../../../../components/icon/icon.component';
+/** Activity owns the transcript. Overview embeds the recorded result. */
 export type InspectorTab = 'activity' | 'protocol';
 
 /**
@@ -125,7 +127,7 @@ interface InterimSummaryState {
   selector: 'app-protocol-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [GraphMentionsDirective,
+  imports: [IconComponent, GraphMentionsDirective,
     StatusIndicatorComponent,
     ActivityLogViewComponent,
     PlanStripComponent,
@@ -654,12 +656,12 @@ export class ProtocolPaneComponent implements OnDestroy {
     return d.log.length > 0 || d.info.lastUsage != null;
   });
 
-  readonly copyState = signal<'idle' | 'copied' | 'failed'>('idle');
+  readonly copyState = signal<CopyState>('idle');
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * Live "interim status" banner state. Populated when the user clicks the
-   * `📊 Interim status` button while a run is in flight. The button calls
+   * `Interim status` button while a run is in flight. The button calls
    * `POST /api/tasks/{id}/summary/interim`, which fires a one-shot Haiku
    * against the current cli-output.log but does NOT touch status.md. The
    * banner is transient: dismissing it clears the markdown back to null.
@@ -679,11 +681,11 @@ export class ProtocolPaneComponent implements OnDestroy {
     return Math.max(0, Math.floor((this.nowTick() - s.startedAt) / 1000));
   });
 
-  /** True while a `📊 Interim status` request is in flight. Drives the button disabled state. */
+  /** True while an `Interim status` request is in flight. Drives the button disabled state. */
   readonly interimInFlight = computed<boolean>(() => this.interimSummary().status === 'pending');
 
   /**
-   * Whether to show the "📊 Interim status" button in the protocol-pane
+   * Whether to show the "Interim status" button in the protocol-pane
    * header. We surface it whenever the agent is running so the user can
    * peek at progress without stopping the run. Hidden otherwise to keep
    * the header from looking like a control panel when the task is idle.
@@ -937,19 +939,9 @@ export class ProtocolPaneComponent implements OnDestroy {
     this.runsPortalRef = null;
   }
 
-  copyLabel(): string {
-    const s = this.copyState();
-    if (s === 'copied') return '✓ Copied';
-    if (s === 'failed') return '⚠ Copy failed';
-    return '📋 Copy';
-  }
-
-  copyIconLabel(): string {
-    const s = this.copyState();
-    if (s === 'copied') return '✓';
-    if (s === 'failed') return '⚠';
-    return '📋';
-  }
+  /** The icon-only copy button; the text is its accessible name and tooltip. */
+  readonly copyAction = computed(() =>
+    copyFeedback(this.copyState(), { icon: 'clipboard-list', text: 'Copy protocol markdown' }));
 
   activityCopyLabel(): string {
     const s = this.copyState();

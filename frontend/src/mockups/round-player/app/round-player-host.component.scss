@@ -1,0 +1,23 @@
+main {
+  max-width: 1120px;
+  margin-inline: auto;
+  padding: var(--studio-spacing-5) var(--studio-spacing-4);
+}
+
+hr {
+  margin-block: var(--studio-spacing-5);
+  border: 0;
+  border-block-start: 1px solid var(--studio-border);
+}
+
+ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--studio-spacing-3);
+  margin: 0 0 var(--studio-spacing-4);
+  padding: 0;
+  color: var(--studio-fg-muted);
+  list-style: none;
+}
+
+progress { width: 100%; }

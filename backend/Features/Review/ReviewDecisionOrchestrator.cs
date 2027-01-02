@@ -1145,6 +1145,23 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         }
     }
 
+    private static ReviewDecisionRecord? LatestBackfillDecision(
+        string workspace, TaskInfo job,
+        Dictionary<string, IReadOnlyDictionary<string, ReviewDecisionRecord>> decisionsByProject)
+    {
+        if (!decisionsByProject.TryGetValue(job.ProjectName, out var latest))
+        {
+            try { latest = ReviewDecisionLog.ReadLatestByJob(workspace, job.ProjectName); }
+            catch (Exception ex)
+            {
+                SilentCatch.Note(ex, "ReviewDecisionOrchestrator: backfill journal unavailable");
+                latest = new Dictionary<string, ReviewDecisionRecord>();
+            }
+            decisionsByProject[job.ProjectName] = latest;
+        }
+        return latest.GetValueOrDefault(job.Id);
+    }
+
     /// <summary>
     /// One-shot boot-sweep backfill for the "concern tags bleiben kleben" bug.
     /// Scans <c>4-auto-review</c> and <c>5-human-review</c> and, for every card
@@ -1165,7 +1182,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             return;
         }
 
-        var decisionsByProject = new Dictionary<string, IReadOnlyList<ReviewDecisionRecord>>(StringComparer.OrdinalIgnoreCase);
+        var decisionsByProject = new Dictionary<string, IReadOnlyDictionary<string, ReviewDecisionRecord>>(StringComparer.OrdinalIgnoreCase);
         var cleaned = 0;
 
         foreach (var job in jobs)
@@ -1175,18 +1192,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             if (job.Tags.Count == 0 || !job.Tags.Any(TagDriftRule.IsAspectConcernTag)) continue;
             if (string.IsNullOrWhiteSpace(job.ProjectName)) continue;
 
-            if (!decisionsByProject.TryGetValue(job.ProjectName, out var records))
-            {
-                try { records = ReviewDecisionLog.ReadAll(workspace, job.ProjectName); }
-                catch { records = Array.Empty<ReviewDecisionRecord>(); }
-                decisionsByProject[job.ProjectName] = records;
-            }
-
-            ReviewDecisionRecord? latest = null;
-            for (var i = records.Count - 1; i >= 0; i--)
-            {
-                if (records[i].JobId == job.Id) { latest = records[i]; break; }
-            }
+            var latest = LatestBackfillDecision(workspace, job, decisionsByProject);
 
             // AC2 gate: only touch cards the orchestrator accepted, with no
             // active outcome issue. accept-with-concerns is preserved because we
@@ -1235,7 +1241,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             return;
         }
 
-        var decisionsByProject = new Dictionary<string, IReadOnlyList<ReviewDecisionRecord>>(StringComparer.OrdinalIgnoreCase);
+        var decisionsByProject = new Dictionary<string, IReadOnlyDictionary<string, ReviewDecisionRecord>>(StringComparer.OrdinalIgnoreCase);
         var cleaned = 0;
 
         foreach (var job in jobs)
@@ -1251,18 +1257,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             var accepted = job.State == TaskStates.Completed;
             if (!accepted)
             {
-                if (!decisionsByProject.TryGetValue(job.ProjectName, out var records))
-                {
-                    try { records = ReviewDecisionLog.ReadAll(workspace, job.ProjectName); }
-                    catch { records = Array.Empty<ReviewDecisionRecord>(); }
-                    decisionsByProject[job.ProjectName] = records;
-                }
-
-                ReviewDecisionRecord? latest = null;
-                for (var i = records.Count - 1; i >= 0; i--)
-                {
-                    if (records[i].JobId == job.Id) { latest = records[i]; break; }
-                }
+                var latest = LatestBackfillDecision(workspace, job, decisionsByProject);
                 accepted = latest?.Kind == ReviewDecisionKind.AcceptAsDone;
             }
             if (!accepted) continue;
@@ -2730,8 +2725,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             var action = applied?.State == TaskStates.Ready
                 ? AgentStudio.OrchestrationDecisions.TransitionAction.ReturnToReady
                 : AgentStudio.OrchestrationDecisions.TransitionAction.Escalate;
-            var reason = ReviewDecisionLog.ReadAll(workspace, entry.Name)
-                .LastOrDefault(record => record.JobId == current.Id)?.Reason
+            var reason = ReviewDecisionLog.ReadLatestByJob(workspace, entry.Name)
+                .GetValueOrDefault(current.Id)?.Reason
                 ?? buildGateResult?.Reason ?? string.Empty;
             _orchestration.RecordMonolithDecision(run.RunId, action.ToString(), reason);
         }
@@ -2756,7 +2751,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             .Where(id => PipelineStepConfigResolver.ShouldRun(settings, $"aspect-{id}", conditionContext)
                 && (!string.Equals(id, "visual-review", StringComparison.OrdinalIgnoreCase)
                     || changedPaths is null
-                    || VisualReviewEvidence.IsFrontendVisualChange(changedPaths)))
+                    || VisualReviewEvidence.IsFrontendVisualChange(changedPaths)
+                    || LocalVisualScreenshotEvidence.ReadDesign(current.FolderPath) is not null))
             .ToList();
         var scopedReview = PlanLocalScopedReview(current, entry, enabledAspects, projectSettings);
         enabledAspects = scopedReview.RunAspects.ToList();
@@ -2893,7 +2889,6 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                     await ReissueOnBlockAsync(workspace, entry, pending, current, report, repeatedBlock: null, ct);
                 return;
             }
-            if (_aspectRunner.DesignDecisions.Refusal(current, designSha) is not null) return;
         }
 
         if (ReviewConcernRoundStore.Read(current.FolderPath) is { StillOpen: true } usedConcernRound)
@@ -3762,7 +3757,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             task.CreationSource == "review-budget-follow-up"
             && string.Equals(task.Title, title, StringComparison.Ordinal));
         var findings = string.Join("\n\n", report.Verdicts
-            .Where(verdict => verdict.Status != AspectStatus.Pass)
+            .Where(verdict => verdict.Status != AspectStatus.Pass
+                && !ReviewContentClaimPolicy.IsRefuted(verdict.ReviewClassification))
             .Select(verdict => $"### {verdict.Aspect}: {verdict.Summary}\n\n{verdict.Body}"));
         if (created is null)
         {
@@ -7788,22 +7784,12 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         if (DateTime.UtcNow - lastWriteUtc < TimeSpan.FromMinutes(graceMinutes))
             return null;
 
-        IReadOnlyList<ReviewDecisionRecord> records;
-        try { records = ReviewDecisionLog.ReadAll(workspace, project); }
+        ReviewDecisionRecord? latest;
+        try { latest = ReviewDecisionLog.ReadLatestByJob(workspace, project).GetValueOrDefault(info.Id); }
         catch { return null; }
 
-        ReviewDecisionRecord? latest = null;
-        var currentEpoch = OperatorReviewRequeueService.ReadEpoch(info.FolderPath);
-        for (var i = records.Count - 1; i >= 0; i--)
-        {
-            if (records[i].JobId == info.Id
-                && IsInAttemptEpoch(records[i], currentEpoch))
-            {
-                latest = records[i];
-                break;
-            }
-        }
-        if (latest == null) return null;
+        if (latest is null || !IsInAttemptEpoch(latest, OperatorReviewRequeueService.ReadEpoch(info.FolderPath)))
+            return null;
 
         // Operator authority (AGT-2260): a verdict recorded BEFORE the card's
         // current review-cycle epoch has already had its move - and someone

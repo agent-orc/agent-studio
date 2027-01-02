@@ -1,9 +1,9 @@
-import { createHmac } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
-import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { ownerWithSecondFactor } from '../helpers/step-up';
+import { openProjectsPage, openSidebarItem } from '../helpers/studio-nav';
 
 /**
  * AGT-3668: a Product (contributor) user bound to one project signs in through
@@ -20,30 +20,13 @@ const noProjectSentence = 'You have no project yet; ask a workspace owner to add
 test.describe.configure({ mode: 'serial', retries: 0 });
 
 let owner: APIRequestContext;
-
-function base32(secret: string): Buffer {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let bits = '';
-  for (const char of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(char).toString(2).padStart(5, '0');
-  const bytes: number[] = [];
-  for (let index = 0; index + 8 <= bits.length; index += 8) bytes.push(parseInt(bits.slice(index, index + 8), 2));
-  return Buffer.from(bytes);
-}
-
-/** RFC 6238 code, the same algorithm the authenticator app uses. */
-function totp(secret: string, at = Date.now()): string {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
-  const digest = createHmac('sha1', base32(secret)).update(counter).digest();
-  const offset = digest[digest.length - 1] & 0x0f;
-  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-}
+let confirmed: Awaited<ReturnType<typeof ownerWithSecondFactor>>['confirmed'];
 
 const sameOrigin = { 'Sec-Fetch-Site': 'same-origin' };
 
 /** Invites a Product user on `projects` and sets the password the browser signs in with. */
 async function inviteProduct(username: string, displayName: string, projects: string[], password: string) {
-  const invite = await owner.post('/api/auth/invitations', { data: { username, displayName, role: 'contributor', projects } });
+  const invite = await confirmed('user.invite', '/api/auth/invitations', { username, displayName, role: 'contributor', projects });
   expect(invite.ok(), `${invite.status()}: ${await invite.text()}`).toBeTruthy();
   const anonymous = await playwrightRequest.newContext({ baseURL: process.env.PW_BASE_URL, ignoreHTTPSErrors: true, timeout: 60_000 });
   const token = new URL((await invite.json()).signInLink as string, 'https://studio.invalid').searchParams.get('invite');
@@ -95,10 +78,7 @@ test.beforeAll(async () => {
   expect(session && csrf).toBeTruthy();
   owner = await playwrightRequest.newContext({ baseURL, ignoreHTTPSErrors: true, timeout: 60_000, extraHTTPHeaders: {
     Cookie: `__Host-agentstudio-session=${session}`, 'X-CSRF-Token': csrf, ...sameOrigin } });
-  const factor = await owner.post('/api/auth/totp/start');
-  expect(factor.ok(), await factor.text()).toBeTruthy();
-  const confirm = await owner.post('/api/auth/totp/confirm', { data: { code: totp((await factor.json()).secret) } });
-  expect(confirm.ok(), await confirm.text()).toBeTruthy();
+  ({ confirmed } = await ownerWithSecondFactor(owner));
   // Both projects exist for the Owner; only the first is shared below.
   const ownerPaths = await owner.get('/api/watch-paths');
   expect((await ownerPaths.json() as { name: string }[]).map(entry => entry.name).sort()).toEqual([granted, hidden].sort());
@@ -123,11 +103,11 @@ test('a Product user sees only the bound project and files a card from the Add t
     await expect(page.getByTestId('studio-nav-group-administration')).toHaveCount(0);
     await expect(page.getByTestId('studio-nav-group-run')).toHaveCount(0);
 
-    // Project directory: the bound project, nothing else.
-    await openProjectDirectory(page);
-    const row = page.getByTestId(`studio-explorer-project-row-${granted}`);
+    // Projects page portfolio: the bound project, nothing else.
+    const projects = await openProjectsPage(page);
+    const row = projects.getByRole('button', { name: `Open project ${granted}`, exact: true });
     await expect(row).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId(`studio-explorer-project-row-${hidden}`)).toHaveCount(0);
+    await expect(projects.getByRole('button', { name: `Open project ${hidden}`, exact: true })).toHaveCount(0);
     await expect(page.getByTestId('studio-welcome-no-projects')).toHaveCount(0);
     await expect(page.locator('body')).not.toContainText(hidden);
 
@@ -153,8 +133,8 @@ test('a Product user sees only the bound project and files a card from the Add t
 
   // Add task dialog: the bound project is the only option and the default.
   await setTheme(page, 'light');
-  await openProjectDirectory(page);
-  await expect(page.getByTestId(`studio-explorer-project-row-${granted}`)).toBeVisible();
+  const portfolio = await openProjectsPage(page);
+  await expect(portfolio.getByRole('button', { name: `Open project ${granted}`, exact: true })).toBeVisible();
   await openSidebarItem(page, 'taskboard');
   await page.getByTestId('studio-board-add-task').click();
   await expect(page.getByTestId('create-title')).toBeVisible();

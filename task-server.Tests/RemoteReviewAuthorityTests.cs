@@ -813,6 +813,32 @@ public sealed class RemoteReviewQuotaAuthorityTests(InitializedStoreFixture fixt
 
 public sealed class RemoteReviewSettlementAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Review_measurement_is_optional_and_part_of_the_replayed_report(bool measured)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        await SeedReviewSubjectAsync(store);
+        await RegisterReviewerAsync(store, "review-a", "review-instance-a", "review-host-a");
+        var claim = await store.ClaimReviewAsync(
+            new ReviewClaimRequest("review-a", "review-instance-a"), "review-a", default);
+        var attempt = claim.Attempt!.AttemptId;
+        var request = PassingReport(claim) with
+        {
+            WorkerResources = measured ? new(2.5, 16777216, "process-tree") : null,
+        };
+        var json = JsonSerializer.Serialize(request, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal(measured, json.Contains("workerResources", StringComparison.Ordinal));
+        var accepted = await store.ReportReviewAsync(attempt, request, "review-a", default);
+        Assert.Equal(accepted, await store.ReportReviewAsync(attempt, request, "review-a", default));
+        var changed = request with { WorkerResources = new(3.5, 16777216, "process-tree") };
+        await Assert.ThrowsAsync<TaskServerConflictException>(() =>
+            store.ReportReviewAsync(attempt, changed, "review-a", default));
+    }
+
     [Fact]
     public async Task Fenced_review_cleanup_queues_full_envelope_decision_and_reaches_human_review_idempotently()
     {
@@ -2512,8 +2538,10 @@ public sealed class RemoteReviewDiagnosisAuthorityTests(InitializedStoreFixture 
     [Theory]
     [InlineData(false, "ProductFailure")]
     [InlineData(true, "IntegrationBranchDefect")]
+    [InlineData(true, "IntegrationBranchDefect", true)]
+    [InlineData(false, "ProductFailure", true)]
     public async Task Failed_isolated_build_retains_product_or_integration_branch_verdict(
-        bool branchBuildRed, string expectedOutcome)
+        bool branchBuildRed, string expectedOutcome, bool frontend = false)
     {
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path);
@@ -2521,11 +2549,11 @@ public sealed class RemoteReviewDiagnosisAuthorityTests(InitializedStoreFixture 
         var plan = new ReviewPlanDto(
             [
                 new ReviewCommandDto("verify-build", "build", "sh",
-                    ["-c", "dotnet build Fixture.csproj"], CompareToBaseline: true,
-                    BaselineMode: ReviewBaselineModes.ExitStatus),
+                    ["-c", frontend ? "npm run build" : "dotnet build Fixture.csproj"], CompareToBaseline: true,
+                    BaselineMode: ReviewBaselineModes.ExitStatus) { VerifyKind = "Build" },
                 new ReviewCommandDto("verify-test", "test", "sh",
-                    ["-c", "dotnet test Fixture.csproj --no-build"], CompareToBaseline: true,
-                    BaselineMode: ReviewBaselineModes.ExitStatus),
+                    ["-c", frontend ? "npm test" : "dotnet test Fixture.csproj --no-build"], CompareToBaseline: true,
+                    BaselineMode: ReviewBaselineModes.ExitStatus) { VerifyKind = "Test" },
             ],
             ["build", "test"], IntegrationRef: "refs/heads/develop");
         await SeedReviewSubjectAsync(store, plan: plan);
@@ -3017,6 +3045,63 @@ public sealed class RemoteReviewDiagnosisAuthorityTests(InitializedStoreFixture 
         Assert.Equal("Pass", report.Outcome);
         Assert.Equal(ReviewVerdictCitationPolicy.BlockWithoutCitation, report.FailureClassification);
         Assert.False(report.RetryScheduled);
+    }
+
+    /// <summary>
+    /// AGT-5491: this server has no repository, so it searches the file that the runner attached.
+    /// An older runner attaches no file and names no item; its block is judged as before.
+    /// A file that does not match its digest makes the whole report invalid evidence.
+    /// </summary>
+    [Theory]
+    [InlineData("found", "Pass", ReviewContentClaimPolicy.BlockRefuted)]
+    [InlineData("missing", "ProductFailure", "ReviewFinding")]
+    [InlineData("tampered", "ReviewInfra", "ArtifactEvidenceInvalid")]
+    [InlineData("older-runner", "ProductFailure", "ReviewFinding")]
+    public async Task Content_block_is_checked_against_the_attached_file(
+        string delivery, string outcome, string classification)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path, new ManualTimeProvider(CheckoutFixtureAt));
+        await store.InitializeAsync();
+        await SeedReviewSubjectAsync(store, fullPrompt: "Document `usage.key`.", authoredVersion: "v1",
+            plan: new ReviewPlanDto(
+                [new ReviewCommandDto("aspect-documentation-impact", "documentation-impact", "codex", [],
+                    ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Review the documentation.",
+                    CliType: "codex", Model: "gpt-5.4-mini")],
+                ["documentation-impact"], IntegrationRef: "refs/heads/develop"));
+        await RegisterReviewerAsync(store, "review-a", "instance-a", "host-a");
+        await AdvertiseCheckoutAsync(store, "review-a", "instance-a", "ready");
+        var claim = await store.ClaimReviewAsync(new ReviewClaimRequest("review-a", "instance-a"), "review-a", default);
+        var older = delivery == "older-runner";
+        var file = Encoding.UTF8.GetBytes(delivery == "missing" ? "# Usage" : "# Usage\n\n`usage.key` counts tokens.");
+        var passing = PassingReport(claim);
+        var request = passing with
+        {
+            Workspace = passing.Workspace with { ChangedPaths = ["docs/usage.md"] },
+            Outcome = "ProductFailure",
+            FailureClassification = "ReviewFinding",
+            Verdicts =
+            [
+                new ReviewVerdictDto("documentation-impact", "block", older ? "RemoteAspectVerdict" : "missing-content",
+                    "The document does not list the key.", "docs/usage.md:1", "usage.key")
+                {
+                    Expected = older ? null : ["usage.key"],
+                    ExpectedIn = older ? null : "docs/usage.md",
+                },
+            ],
+            Artifacts = older ? passing.Artifacts : [.. passing.Artifacts, new ReviewArtifactEvidenceDto(
+                ReviewContentClaimPolicy.FileArtifactName("documentation-impact"), "text/plain",
+                delivery == "tampered" ? new string('0', 64) : Convert.ToHexStringLower(SHA256.HashData(file)),
+                file.Length, ContentBase64: Convert.ToBase64String(file))],
+        };
+
+        var report = await store.ReportReviewAsync(claim.Attempt!.AttemptId, request, "review-a", default);
+        var replay = await store.ReportReviewAsync(claim.Attempt.AttemptId, request, "review-a", default);
+
+        Assert.Equal(outcome, report.Outcome);
+        Assert.Equal(classification, report.FailureClassification);
+        Assert.Equal(outcome, replay.Outcome);
+        Assert.Equal(classification, replay.FailureClassification);
     }
 
     [Theory]

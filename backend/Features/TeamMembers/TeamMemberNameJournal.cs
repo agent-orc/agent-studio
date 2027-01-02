@@ -55,12 +55,10 @@ internal sealed class TeamMemberNameJournal(string? root)
 
     private SqliteConnection Connect(bool create)
     {
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        return PooledSqliteConnection.Open(new SqliteConnectionStringBuilder
         {
             DataSource = _path,
             Mode = create ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadOnly,
         }.ToString());
-        try { connection.Open(); return connection; }
-        catch { connection.Dispose(); throw; }
     }
 }

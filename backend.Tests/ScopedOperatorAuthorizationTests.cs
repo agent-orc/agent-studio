@@ -115,6 +115,7 @@ public sealed class ScopedOperatorAuthorizationTests : IDisposable
     [InlineData("POST", "/api/tasks/reorder", "?project={foreign}")]
     [InlineData("GET", "/api/tasks", "?project={foreign}")]
     [InlineData("GET", "/api/projects/settings", "?project={foreign}")]
+    [InlineData("GET", "/api/git/inventory", "?project={foreign}&view=branches")]
     public async Task A_project_query_never_replaces_the_route_project(string method, string pathTemplate, string queryTemplate)
     {
         var fixture = NewTaskFixture();
@@ -140,6 +141,13 @@ public sealed class ScopedOperatorAuthorizationTests : IDisposable
     [InlineData("POST", "/api/runner/project:{project}/orchestrator-chat/recipient")]
     [InlineData("POST", "/api/runner/task:{project}/{task}/orchestrator-chat/recipient")]
     [InlineData("POST", "/api/runner/workbench:{project}/DOS-1/orchestrator-chat/recipient")]
+    [InlineData("POST", "/api/runner/project:{project}/orchestrator-chat/opinions")]
+    [InlineData("POST", "/api/runner/task:{project}/{task}/orchestrator-chat/opinions/ask")]
+    [InlineData("POST", "/api/runner/workbench:{project}/DOS-1/orchestrator-chat/opinions/preview")]
+    [InlineData("POST", "/api/runner/task:{project}/{task}/orchestrator-chat/opinions/DEC-DF-1/override")]
+    [InlineData("POST", "/api/runner/project:{project}/orchestrator-chat/lookups")]
+    [InlineData("GET", "/api/runner/project:{project}/orchestrator-chat/lookups/look-1/events")]
+    [InlineData("POST", "/api/runner/project:{project}/orchestrator-chat/lookups/look-1/stop")]
     public async Task Context_routes_authorize_the_project_id_before_the_task_or_workbench_key(
         string method, string pathTemplate)
     {

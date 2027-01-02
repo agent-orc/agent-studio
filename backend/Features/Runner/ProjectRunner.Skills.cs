@@ -57,7 +57,8 @@ public partial class ProjectRunner
                 selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed",
                     "skill-extension-session-changed", skillRun.Extension!
                         .Where(entry => entry.Reason == RunSkillSelection.Extension).ToArray());
-                return (false, "skill-extension-session-changed", execution);
+                return (false, MonolithTransitionAdapter.SkillDeliveryFailure(
+                    "skill-extension-session-changed", skillRun.Extension!), execution);
             }
             var revision = selection.Revise(skillRun.Extension!);
             selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), revision);
@@ -68,7 +69,12 @@ public partial class ProjectRunner
             return (false, null, execution);
 
         IReadOnlyList<string> paths;
-        try { paths = _git.ReadSkillDeliveryPaths(directory, skillRun.BaseSha); }
+        try
+        {
+            var integrationBranch = TaskIntegrationBranch.Name(_git.ResolveIntegrationBranch(
+                run.RepositoryRoot ?? directory, _projectSettings.Get(ConfiguredName).IntegrationBranch));
+            paths = _git.ReadSkillDeliveryPaths(directory, skillRun.BaseSha, integrationBranch);
+        }
         catch (IOException ex)
         {
             _logger.LogWarning(ex, "Developer skill delivery diff could not be read for {JobId}", task.Id);
@@ -84,7 +90,7 @@ public partial class ProjectRunner
             selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), selection.Revise(
                 entries.Where(entry => entry.Reason != RunSkillSelection.Extension).ToArray()));
             selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", failure.Code, failure.Skills);
-            return (false, failure.Code, execution);
+            return (false, MonolithTransitionAdapter.SkillDeliveryFailure(failure.Code, entries, failure), execution);
         }
         var extensions = entries.Where(entry => entry.Reason == RunSkillSelection.Extension).ToArray();
         if (extensions.Length == 0)
@@ -92,9 +98,10 @@ public partial class ProjectRunner
             selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), selection.Revise(entries));
             return (false, null, execution);
         }
-        if (completingExtension)
+        if (MonolithTransitionAdapter.NextSkillExtension(selection) is null)
         {
-            const string reason = "The skill extension changed paths requiring another skill.";
+            var reason = MonolithTransitionAdapter.SkillDeliveryFailure(
+                "The last skill extension changed paths requiring another skill.", entries);
             selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, extensions);
             return (false, reason, execution);
         }
@@ -102,7 +109,8 @@ public partial class ProjectRunner
         var session = cli.GetCapturedSessionId(jobKey) ?? run.Plan?.SessionToResume;
         if (!cli.IsCompatibleSessionName(session))
         {
-            const string reason = "The skill extension requires the original CLI session.";
+            var reason = MonolithTransitionAdapter.SkillDeliveryFailure(
+                "The skill extension requires the original CLI session.", entries);
             selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, extensions);
             return (false, reason, execution);
         }
@@ -116,16 +124,18 @@ public partial class ProjectRunner
             var prompt = selection.ExtensionPrompt(entries);
             WriteCliLog(task, cli);
 
-            var extending = skillRun with { InitialTurn = execution, Extension = entries, Session = session };
+            // The revised selection carries the skills of earlier extensions into the next check.
+            var extending = skillRun with { Selection = selection, InitialTurn = execution, Extension = entries, Session = session };
             SaveSkillRun(task, extending);
             run.SkillRun = extending;
             var (started, error) = await cli.StartAsync(task.Id, jobKey, prompt, run.WorkingDirectory ?? directory,
                 session, true, execution.Model, execution.ThinkingLevel, jobFolderPath: task.FolderPath,
-                permissionMode: _projectSettings.ResolveCliMode(ProjectName, cli.CliType).Mode,
-                contextMode: _projectSettings.ResolveContextMode(ProjectName, cli.CliType, task.ContextMode).Mode,
+                permissionMode: _projectSettings.ResolveCliMode(ConfiguredName, cli.CliType).Mode,
+                contextMode: _projectSettings.ResolveContextMode(ConfiguredName, cli.CliType, task.ContextMode).Mode,
                 environment: run.Preparation?.Environment, ct: CancellationToken.None);
             if (started is not null) return (true, null, execution);
-            var reason = $"Could not start the skill extension. {error}";
+            var reason = MonolithTransitionAdapter.SkillDeliveryFailure(
+                $"Could not start the skill extension. {error}", entries);
             selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", reason, extensions);
             return (false, reason, execution);
         }

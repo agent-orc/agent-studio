@@ -13,7 +13,7 @@ async function pickWatchPath(): Promise<string> {
 async function openDetail(page: Page, jobId: string, watchPath: string) {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto(`/?job=${encodeURIComponent(jobId)}&watchPath=${encodeURIComponent(watchPath)}`);
-  await expect(page.getByTestId('pane-prompt')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('task-pane-tab-overview')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('task-header')).toBeVisible();
 }
 
@@ -23,7 +23,7 @@ async function openDetail(page: Page, jobId: string, watchPath: string) {
  *    base on dark) and carries no border / radius "rand".
  *  - Active header tab is visually distinct from inactive (background
  *    + 2 px accent underline + bumped font weight).
- *  The pane splitters went with the one-pane-at-a-time layout (AGT-5021).
+ *  All widths use a single active panel beneath the card tabs.
  */
 test.describe('Task detail layout polish', () => {
   test('detail surface uses bg-surface token and renders flush (no border/radius)', async ({ page }) => {
@@ -77,7 +77,7 @@ test.describe('Task detail layout polish', () => {
     try {
       await openDetail(page, job.id, watchPath);
 
-      const promptHeader = page.getByTestId('pane-prompt-header');
+      const promptHeader = page.getByRole('tablist', { name: 'Task panes' });
       const activeTab = promptHeader.locator('.pane-tab.pane-tab--active').first();
       const inactiveTab = promptHeader.locator('.pane-tab:not(.pane-tab--active):not([disabled])').first();
       await expect(activeTab).toBeVisible();
@@ -85,10 +85,10 @@ test.describe('Task detail layout polish', () => {
 
       const visuals = await page.evaluate(() => {
         const active = document.querySelector(
-          '[data-testid="pane-prompt-header"] .pane-tab.pane-tab--active',
+          'app-pane-tabs.detail__pane-tabs .pane-tab.pane-tab--active',
         ) as HTMLElement | null;
         const inactive = document.querySelector(
-          '[data-testid="pane-prompt-header"] .pane-tab:not(.pane-tab--active):not([disabled])',
+          'app-pane-tabs.detail__pane-tabs .pane-tab:not(.pane-tab--active):not([disabled])',
         ) as HTMLElement | null;
         if (!active || !inactive) return null;
         const a = getComputedStyle(active);
@@ -140,21 +140,9 @@ test.describe('Task detail layout polish', () => {
 
     try {
       await openDetail(page, job.id, watchPath);
-
-      // Files / Description tab is testid="pane-prompt-tab-description".
-      // Overview is the boot default; click description and observe
-      // the active class moves.
-      const overviewTab = page.locator('[data-testid="pane-prompt-header"] .pane-tab').first();
+      const overviewTab = page.getByTestId('task-pane-tab-overview');
       await expect(overviewTab).toHaveClass(/pane-tab--active/);
-
-      const descriptionTab = page.locator(
-        '[data-testid="pane-prompt-header"] .pane-tab',
-        { hasText: /Files|Description/i },
-      ).first();
-      if (await descriptionTab.count() === 0) {
-        test.info().annotations.push({ type: 'note', description: 'No description tab visible — view-model differs' });
-        return;
-      }
+      const descriptionTab = page.getByTestId('task-pane-tab-brief');
       await descriptionTab.click();
       await expect(descriptionTab).toHaveClass(/pane-tab--active/);
       await expect(overviewTab).not.toHaveClass(/pane-tab--active/);

@@ -172,6 +172,62 @@ public sealed class RunnerClaimLoadGateTests
         Assert.Equal(0, Assert.Single(reports).Capacity.Free);
     }
 
+    [Theory]
+    [InlineData(true, "open", "worker-throttled")]
+    [InlineData(false, "closed", "memory-pressure")]
+    public async Task Coding_heartbeat_keeps_the_gate_open_only_when_a_throttled_worker_explains_the_pressure(
+        bool throttled, string state, string reason)
+    {
+        // AGT-5623: on 28.12.2026 one slowed worker closed coding claims while the host had 39 GB available.
+        const string worker = "agent-runner.service/worker-heavy";
+        const long gib = 1024L * 1024 * 1024;
+        using var root = new AdmissionDirectory();
+        var options = root.Options("coding", hostMaxParallelism: 4, hostCodingSlots: 4, hostReviewSlots: 0);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 28, 4, 0, 0, TimeSpan.Zero));
+        var heartbeats = new List<JsonElement>();
+        var reports = new List<HostReportRequest>();
+        using var handler = new AdmissionTransport(async (request, ct) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/capabilities", StringComparison.Ordinal))
+                heartbeats.Add((await request.Content!.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("telemetry"));
+            if (path.EndsWith("/reports", StringComparison.Ordinal))
+            {
+                var report = (await request.Content!.ReadFromJsonAsync<HostReportRequest>(ct))!;
+                reports.Add(report);
+                stop.Cancel();
+                return Json(new HostReportResponse("accepted", report.Sequence,
+                    new HostContractRangeDto(HostOrchestratorContract.Current, HostOrchestratorContract.Current),
+                    1, "active", [], []));
+            }
+            return DefaultResponse(request, options);
+        });
+        using var http = new HttpClient(handler) { BaseAddress = new Uri(options.ServerUrl) };
+        using var client = new TaskServerClient(http, options.RunnerId, options: options,
+            usesDurableTaskServer: true, runnerInstanceId: "instance-admission", supportsHostOrchestrator: true);
+        var daemon = new RemoteRunnerDaemon(options, client, _ => { },
+            telemetryProbe: (active, _) => Sample(clock.GetUtcNow().UtcDateTime, 0, active) with
+            {
+                MemoryTotalBytes = 62 * gib, MemoryAvailableBytes = 36 * gib, MemoryPressureAvg10 = 66,
+            })
+        {
+            AdmissionClock = clock,
+            AdmissionRoleQuotaProbe = () => 12,
+            AdmissionDiskProbe = () => Disk(false),
+            AdmissionEnvelopeProbe = () => WorkerResourceEnvelope.Compute(12, 4, 0),
+            AdmissionWorkerPressureProbe = () => [new(worker, 65.5, throttled)],
+        };
+
+        await daemon.RunAsync(stop.Token);
+
+        var gate = heartbeats[0].GetProperty("claimLoadGate");
+        Assert.Equal(state, gate.GetProperty("state").GetString());
+        Assert.Equal(reason, gate.GetProperty("reason").GetString());
+        Assert.Equal(throttled ? worker : null, gate.GetProperty("throttledWorker").GetString());
+        Assert.Equal(throttled, Assert.Single(reports).Capacity.Free > 0);
+    }
+
     [Fact]
     public void Post_merge_reservation_holds_only_an_otherwise_admitting_host()
     {
@@ -302,6 +358,8 @@ public sealed class RunnerClaimLoadGateTests
         var accepted = new List<string>();
         var reports = new List<HostReportRequest>();
         var starts = new List<PersistedRunnerSlot>();
+        var flushStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowFlush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var closed = false;
         using var handler = new AdmissionTransport(async (request, ct) =>
         {
@@ -332,6 +390,13 @@ public sealed class RunnerClaimLoadGateTests
                 return Json(new LeaseResponse("renewed", lease));
             if (path.EndsWith("/lease/release", StringComparison.Ordinal))
                 return Json(new LeaseResponse("released", lease with { Status = "released" }));
+            // Hold the final send open. The fake server rejects it, so the
+            // shipper still has to append its disconnect record to the outbox.
+            if (path.EndsWith("/events", StringComparison.Ordinal))
+            {
+                flushStarted.TrySetResult();
+                await allowFlush.Task.WaitAsync(ct);
+            }
             return DefaultResponse(request, options);
         });
         using var http = new HttpClient(handler) { BaseAddress = new Uri(options.ServerUrl) };
@@ -343,9 +408,23 @@ public sealed class RunnerClaimLoadGateTests
             AdmissionClock = clock,
             AdmissionRoleQuotaProbe = () => 2,
             AdmissionDiskProbe = () => Disk(closed),
+            AdmissionEnvelopeProbe = () => WorkerResourceEnvelope.Compute(12, 4, 0),
         };
-        await daemon.RunAsync(stop.Token);
+        var running = daemon.RunAsync(stop.Token);
+        try
+        {
+            await Task.WhenAny(flushStarted.Task, running).WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.False(running.IsCompleted, "Daemon returned with an outbox write in flight.");
+            Assert.True(DurableRunOutbox.IsActive(firstRun.RunId), "Attempt closed during the final send.");
+        }
+        finally
+        {
+            allowFlush.SetResult();
+            await running;
+        }
 
+        var outbox = Assert.Single(DurableRunOutbox.OpenAll(Path.Combine(options.WorkDir, "outbox")));
+        Assert.Contains(outbox.Pending, item => item.PayloadJson.Contains("transport disconnected", StringComparison.Ordinal));
         Assert.Equal("/api/v1/work-permits/permit-1/accept", Assert.Single(accepted));
         Assert.Collection(reports,
             first => Assert.Equal(2, first.Capacity.Free),

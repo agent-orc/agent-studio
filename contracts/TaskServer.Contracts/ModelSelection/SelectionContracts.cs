@@ -204,7 +204,10 @@ public sealed record SelectionFacts
     public CliFallbackPreference? OperatorSwitch { get; init; }
     /// <summary>False for a provider the operator conserves; such a provider is never a fallback target.</summary>
     public Func<string, bool>? FallbackProviderAllowed { get; init; }
-    /// <summary>Host acceptance of the primary route; null when no host claims (local runs).</summary>
+    /// <summary>Admission evidence for the resolved route on this runner instance.</summary>
+    public Func<string, string?, ModelAcceptanceAdmission>? HostAdmission { get; init; }
+    internal bool HostTimedOut { get; init; }
+    /// <summary>Boolean compatibility check for callers that supply a conclusive answer.</summary>
     public Func<string, string?, bool>? HostAccepts { get; init; }
     /// <summary>Host acceptance of a fallback route; defaults to <see cref="HostAccepts"/>.</summary>
     public Func<string, string?, bool>? HostAcceptsFallback { get; init; }
@@ -242,6 +245,15 @@ public static class SelectionLedgerKinds
     public const string Returned = "returned";
 }
 
+/// <summary>Token Economy evidence for an automatic coding-card route.</summary>
+public sealed record DialSelection(string LibraryVersion, string WorkClass, int Position, string RungId)
+{
+    public string Explain(string cli, string? model, string? thinking)
+        => $"Token Economy {LibraryVersion} used {WorkClass} at position {Position} (rung {RungId}) and Studio selected {cli}/{model} at {thinking ?? "default"} effort.";
+}
+
+public sealed record EffortDialEvidence(string LibraryVersion, string WorkClass, int Position, string Rung);
+
 /// <summary>
 /// One selection-ledger event: every result that is not a plain primary
 /// launch. MS-2 stores these entries; MS-5 writes them through the ledger
@@ -269,7 +281,9 @@ public sealed record SelectionLedgerEntry(
     DateTime? RetryAt,
     DateTime? ReturnToPrimaryAt)
 {
+    public DialSelection? Dial { get; init; }
     public string? ClosesId { get; init; }
+    public EffortDialEvidence? EffortDial { get; init; }
     public string? DistributionMoveId { get; init; }
     public string? ExecutorId { get; init; }
     public bool NearbyResetWait { get; init; }

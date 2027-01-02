@@ -441,6 +441,7 @@ public sealed class DurableHandoffRecovery
                 ArtifactTransferOutcomes.TransferFailed,
                 Attempts: 1));
         }
+        var verified = new List<ArtifactTransferCandidate>();
         foreach (var file in files)
         {
             if (withheldByPath.ContainsKey(file.RelativePath)) continue;
@@ -463,30 +464,7 @@ public sealed class DurableHandoffRecovery
                         Attempts: 1));
                     continue;
                 }
-                var upload = new RunnerArtifactUpload(file.RelativePath, Convert.ToBase64String(bytes));
-                RemoteTaskRunner.ValidateArtifactAcknowledgement(
-                    outbox.Authority.TaskKey,
-                    [upload],
-                    await _client.UploadArtifactsAsync(new ArtifactIngestRequest(
-                        outbox.Authority.TaskKey,
-                        [upload],
-                        outbox.Authority.RunnerId,
-                        outbox.Authority.LeaseId,
-                        outbox.Authority.Fence,
-                        outbox.Authority.RunId,
-                        outbox.Authority.Fence,
-                        AuthorityEpoch: containerEpoch,
-                        IdempotencyKey: $"artifact:{outbox.Authority.RunId}:{file.RelativePath}:{WireDigest.Hash(upload.ContentBase64)}"),
-                        ct));
-            }
-            catch (TaskServerException ex) when (ArtifactTransferPolicy.IsCapacityRejection(ex))
-            {
-                issues.Add(new ArtifactTransferIssue(
-                    file.RelativePath,
-                    file.SizeBytes,
-                    ex.StatusCode == 413
-                        ? ex.Message
-                        : "was refused because artifact storage is full (HTTP 507)"));
+                verified.Add(file with { SizeBytes = bytes.LongLength, Sha256 = sha });
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -498,6 +476,13 @@ public sealed class DurableHandoffRecovery
                     Attempts: 1));
             }
         }
+        var transfer = await new ResultFileTransfer(_client, _log).SendAsync(
+            new ResultFileOwner(outbox.Authority.TaskKey, outbox.Authority.RunnerId, outbox.Authority.LeaseId,
+                outbox.Authority.Fence, outbox.Authority.RunId, containerEpoch),
+            verified, limits,
+            ArtifactAcknowledgementJournal.Open(_options.WorkDir, outbox.Authority.TaskKey, outbox.Authority.RunId),
+            fileAttempts: 1, ct);
+        issues.AddRange(transfer.Issues);
         try
         {
             await _client.UploadArtifactsAsync(new ArtifactIngestRequest(

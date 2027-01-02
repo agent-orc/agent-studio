@@ -28,16 +28,23 @@ public static class PullGateDaemon
         var build = BuildIdentity.Load(new ConfigurationBuilder().Build());
         var identity = StudioRuntimeReaders.FromBuild(RuntimeReaderRoles.Gate, Guid.NewGuid().ToString("N"),
             build, PublishedArtifactSha.Load(AppContext.BaseDirectory, build));
-        return await PollAsync(client, name, (claim, ct) => ExecuteAsync(client, claim, ct),
-            Task.Delay, Console.Error.WriteLine, shutdown, identity);
+        var quickWarm = QuickWarmCopy.ForThisHost();
+        var exit = await PollAsync(client, name, (claim, ct) => ExecuteAsync(client, claim, ct),
+            Task.Delay, Console.Error.WriteLine, shutdown, identity, quickWarm.RequestStop);
+        await quickWarm.StopAsync(TimeSpan.FromSeconds(20));
+        return exit;
     }
+
+    /// <summary>AGT-5566: the run kinds beside the ordinary gate that this worker knows.</summary>
+    private static readonly string[] RunKinds = [QuickCheckRuns.Kind];
 
     internal static readonly TimeSpan IdleInterval = TimeSpan.FromSeconds(2);
     internal static readonly TimeSpan BusyInterval = TimeSpan.FromSeconds(5);
 
     internal static async Task<int> PollAsync(HttpClient client, string name,
         Func<PullGateClaim, CancellationToken, Task> execute,
-        Func<TimeSpan, CancellationToken, Task> delay, Action<string> log, CancellationToken shutdown, RuntimeReaderIdentity? identity = null)
+        Func<TimeSpan, CancellationToken, Task> delay, Action<string> log, CancellationToken shutdown, RuntimeReaderIdentity? identity = null,
+        Action? drained = null)
     {
         var active = new List<Task>();
         var serverSlots = 1;
@@ -46,10 +53,12 @@ public static class PullGateDaemon
             try
             {
                 using (var registration = await client.PostAsJsonAsync("api/pull-gates/register",
-                    new PullGateRegistration(name, identity), Json, shutdown))
+                    new PullGateRegistration(name, identity, RunKinds), Json, shutdown))
                 {
                     registration.EnsureSuccessStatusCode();
-                    serverSlots = (await registration.Content.ReadFromJsonAsync<PullGateHost>(Json, shutdown))?.Slots ?? 1;
+                    var host = await registration.Content.ReadFromJsonAsync<PullGateHost>(Json, shutdown);
+                    serverSlots = host?.Slots ?? 1;
+                    if (host?.Drained == true) drained?.Invoke();
                 }
                 active.RemoveAll(task => task.IsCompleted);
                 if (active.Count < serverSlots + 1
@@ -74,7 +83,7 @@ public static class PullGateDaemon
         RuntimeReaderIdentity? identity = null)
     {
         using var response = await client.PostAsJsonAsync("api/pull-gates/claim",
-            new PullGateClaimRequest(identity), Json, ct);
+            new PullGateClaimRequest(identity, RunKinds), Json, ct);
         response.EnsureSuccessStatusCode();
         if (response.StatusCode == System.Net.HttpStatusCode.NoContent) return null;
         var body = await response.Content.ReadAsStringAsync(ct);

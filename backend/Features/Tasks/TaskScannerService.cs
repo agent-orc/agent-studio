@@ -21,7 +21,7 @@ namespace AgentStudio.Tasks;
 /// <see cref="TaskMutationService"/> for field-level edits and
 /// attachments, and <see cref="TaskSessionLog"/> for session telemetry.
 /// </summary>
-public class TaskScannerService : ITaskScanner
+public partial class TaskScannerService : ITaskScanner
 {
     private readonly object _fullScanGate = new();
     private long _rawScanCalls;
@@ -31,6 +31,7 @@ public class TaskScannerService : ITaskScanner
     private readonly ILogger<TaskScannerService> _logger;
     private readonly SummaryGenerationService _summaryService;
     private readonly PipelineExecutionLog? _pipelineLog;
+    private readonly TimeProvider _time;
     private readonly FileGenerationIndex? _fileGenerationIndex;
     private readonly AgentStudio.Registry.ProjectRegistry? _projectRegistry;
 
@@ -113,12 +114,14 @@ public class TaskScannerService : ITaskScanner
         FileGenerationIndex? fileGenerationIndex = null,
         AgentStudio.Registry.ProjectRegistry? projectRegistry = null,
         TimeSpan? folderMemoTimestampGranularity = null,
-        PipelineExecutionLog? pipelineLog = null)
+        PipelineExecutionLog? pipelineLog = null,
+        TimeProvider? timeProvider = null)
     {
         _config = config;
         _logger = logger;
         _summaryService = summaryService;
         _pipelineLog = pipelineLog;
+        _time = timeProvider ?? TimeProvider.System;
         _fileGenerationIndex = fileGenerationIndex;
         _projectRegistry = projectRegistry;
         _folderMemoTimestampGranularity =
@@ -274,11 +277,12 @@ public class TaskScannerService : ITaskScanner
     }
 
     /// <summary>Publish one durable mutation to the cache-only core projection.</summary>
-    public void PublishCoreFromFolder(string folder, string watchPath, string projectName, string state)
+    public void PublishCoreFromFolder(string folder, string watchPath, string projectName, string state,
+        bool onBoard = true)
     {
         if (_indexCache is null) return;
         var entry = new WatchPathEntry { Name = projectName, Path = watchPath };
-        _indexCache.PublishCoreFromFolder(folder, () => ReadFolderForPublication(folder, entry, state));
+        _indexCache.PublishCoreFromFolder(folder, () => ReadFolderForPublication(folder, entry, state), onBoard);
     }
 
     /// <summary>Publish a routing edit to both resident projections after its durable write.</summary>
@@ -288,6 +292,31 @@ public class TaskScannerService : ITaskScanner
         var entry = new WatchPathEntry { Name = projectName, Path = watchPath };
         _indexCache.PublishRoutingFromFolder(folder,
             () => ScanJobFolder(folder, entry, state, bypassMemo: true));
+    }
+
+    /// <summary>
+    /// AGT-5691: publish a write to a card's own file that changes neither its
+    /// lane, its identity nor its references, so that no reader waits for a
+    /// refresh of every card. A folder the index does not know invalidates it.
+    /// </summary>
+    internal void PublishRoutingFromKnownFolder(string folder)
+    {
+        if (FindResidentByFolder(folder) is { } known)
+            PublishRoutingFromFolder(folder, known.WatchPath, known.ProjectName, known.State);
+        else
+            InvalidateCache();
+    }
+
+    /// <summary>
+    /// AGT-5691: publish cards whose routing one write changed together, such as
+    /// their positions in a lane, in one publication.
+    /// </summary>
+    internal void PublishRouting(IReadOnlyList<TaskInfo> cards)
+    {
+        if (_indexCache is null || cards.Count == 0) return;
+        var watchPaths = GetWatchPaths();
+        _indexCache.PublishRoutingFromFolders(cards
+            .Select(card => (card.FolderPath, (Func<TaskInfo?>)(() => ReadCurrentCard(card, watchPaths)))).ToList());
     }
 
     /// <summary>Publish a newly created card into the resident board and core indexes.</summary>
@@ -329,11 +358,11 @@ public class TaskScannerService : ITaskScanner
         => _indexCache is null ? FindJob(jobId, watchPath)
             : _indexCache.GetDetailFacts(jobId, watchPath).Info;
 
-    public void PublishCoreFromKnownFolder(string folder)
+    public void PublishCoreFromKnownFolder(string folder, bool onBoard = true)
     {
         var known = _indexCache?.GetCoreByFolder(folder);
         if (known is not null)
-            PublishCoreFromFolder(folder, known.WatchPath, known.ProjectName, known.State);
+            PublishCoreFromFolder(folder, known.WatchPath, known.ProjectName, known.State, onBoard);
     }
 
     public void MoveCoreFromKnownFolder(string sourceFolder, string targetFolder,
@@ -820,6 +849,7 @@ public class TaskScannerService : ITaskScanner
             if (watchPath == null && !candidatePaths.Contains(livePath))
                 _liveFolders.TryRemove(livePath, out _);
         }
+        if (watchPath == null) RetainPublicationFacts(candidatePaths.Contains);
 
         sw.Stop();
         // Only log when the walk is slow enough to matter, so steady-state
@@ -881,6 +911,7 @@ public class TaskScannerService : ITaskScanner
         try
         {
             if (!bypassMemo && _archivedFolders.TryGetValue(jobDir, out var archived)
+                && archived.Task.ProjectName == entry.Name
                 && archived.TaskJsonLength == taskJsonInfo.Length
                 && archived.TaskJsonWriteUtc == taskJsonInfo.LastWriteTimeUtc
                 && archived.ArchiveManifestLength == ReadArchiveManifestLength()
@@ -896,6 +927,7 @@ public class TaskScannerService : ITaskScanner
             // steer / lifecycle / intent chips live even on a hit.
             var fingerprint = ComputeLiveFingerprint(jobDir, taskJsonInfo);
             if (!bypassMemo && _liveFolders.TryGetValue(jobDir, out var live)
+                && live.Task.ProjectName == entry.Name
                 && live.Fingerprint == fingerprint)
             {
                 return ApplyVolatileMarkers(live.Task, jobDir);
@@ -976,6 +1008,8 @@ public class TaskScannerService : ITaskScanner
                 && entered.ValueKind == JsonValueKind.String && entered.TryGetDateTime(out var enteredAt)
                     ? enteredAt : null;
 
+            var shortVersion = CardShortVersion.Text(raw);
+            var shortVersionHash = CardShortVersion.Hash(raw);
             var info = new TaskInfo
             {
                 TaskJsonLength = taskJsonInfo.Length,
@@ -992,6 +1026,9 @@ public class TaskScannerService : ITaskScanner
                 Title = raw.TryGetProperty("title", out var title) ? title.GetString() ?? "" : "",
                 Summary = raw.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String
                     ? summary.GetString() : null,
+                ShortVersion = shortVersion,
+                ShortVersionHash = shortVersionHash,
+                ShortVersionGenerated = shortVersion is not null && shortVersionHash is not null,
                 AcceptanceScope = ReadAcceptanceScope(raw),
                 Goal = raw.TryGetProperty("goal", out var goal) && goal.ValueKind == JsonValueKind.Object
                     && goal.TryGetProperty("key", out var goalKey) && goalKey.ValueKind == JsonValueKind.String
@@ -1032,6 +1069,9 @@ public class TaskScannerService : ITaskScanner
                 // legacy and is conservatively treated as an explicit pin.
                 ModelExplicit = !raw.TryGetProperty("modelExplicit", out var modelExplicit)
                     || modelExplicit.ValueKind != JsonValueKind.False,
+                NextRoundRouteSetAt = raw.TryGetProperty("nextRoundRouteSetAt", out var routeSetAt)
+                    && routeSetAt.ValueKind == JsonValueKind.String && routeSetAt.TryGetDateTime(out var chosenAt)
+                    ? chosenAt : null,
                 PinMode = raw.TryGetProperty("pinMode", out var pinMode) ? pinMode.GetString() ?? "preference" : "preference",
                 EstimatedSize = raw.TryGetProperty("estimatedSize", out var estimatedSize) && estimatedSize.ValueKind == JsonValueKind.String
                     ? estimatedSize.GetString() : null,
@@ -1108,6 +1148,8 @@ public class TaskScannerService : ITaskScanner
                 RemoteDispatchRejection = ReadRemoteDispatchRejection(raw),
                 OperatorPark = ReadOperatorPark(raw),
                 Exclusive = ReadExclusiveMark(raw),
+                Quick = ReadQuickMark(raw),
+                Improvement = ReadImprovement(raw),
                 Decision = ReadDecision(raw),
                 Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview
             };
@@ -1182,8 +1224,82 @@ public class TaskScannerService : ITaskScanner
         return string.Equals(Path.GetFileName(jobsDir), TaskStorageLayout.JobsDirName, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The card with this id or key. A lookup answers from the published index
+    /// while that index is current. Otherwise it reads the card's own files and
+    /// does not wait for the refresh of every other card (AGT-5691).
+    /// </summary>
     public TaskInfo? FindJob(string jobId, string? watchPath = null)
-        => FindJob(jobId, watchPath, usePublicationIndex: false);
+        => ReadLocatedCard(jobId, watchPath, evenWhenIndexIsCurrent: false)
+            ?? FindJob(jobId, watchPath, usePublicationIndex: false);
+
+    /// <summary>
+    /// The card as its own files say now, for a decision that must see the last
+    /// completed write to it (AGT-5691). An unknown or ambiguous identity falls
+    /// back to the published index and waits for it.
+    /// </summary>
+    public TaskInfo? FindCurrentJob(string jobId, string? watchPath = null)
+        => ReadLocatedCard(jobId, watchPath, evenWhenIndexIsCurrent: true)
+            ?? FindJob(jobId, watchPath, usePublicationIndex: false);
+
+    /// <summary>
+    /// <see cref="FindCurrentJob"/> without the wait for the index: null when
+    /// the identity is unknown, names several cards or its folder moved.
+    /// </summary>
+    internal TaskInfo? ReadKnownCard(string jobId) => ReadLocatedCard(jobId, watchPath: null, evenWhenIndexIsCurrent: true);
+
+    private TaskInfo? ReadLocatedCard(string jobId, string? watchPath, bool evenWhenIndexIsCurrent)
+    {
+        if (_indexCache?.LocateCard(jobId, watchPath, out var current) is not { } known
+            || current && !evenWhenIndexIsCurrent) return null;
+        using var lookup = TaskSwitchTrace.Span("index.lookup");
+        return ReadCurrentCard(known, GetWatchPaths()) is { } card && MatchesTaskIdentity(card, jobId) ? card : null;
+    }
+
+    /// <summary>
+    /// Null when the card is no longer in this folder or its project is gone;
+    /// where it went is a question for the index.
+    /// </summary>
+    private TaskInfo? ReadCurrentCard(TaskInfo known, List<WatchPathEntry> watchPaths)
+        => watchPaths.FirstOrDefault(item => WatchPathComparison.PathsEqual(item.Path, known.WatchPath)) is { } entry
+            ? ScanJobFolder(known.FolderPath, entry, known.State, bypassMemo: true) : null;
+
+    /// <summary>
+    /// Takes <paramref name="gate"/> with an index that already holds every
+    /// completed write, so the holder reads every card without a wait
+    /// (AGT-5691). The refresh runs before the gate; a write that finished
+    /// meanwhile gives the gate back for one more refresh. After three rounds
+    /// the holder keeps the gate and waits as before.
+    /// </summary>
+    internal async Task EnterWithCurrentIndexAsync(SemaphoreSlim gate, CancellationToken ct)
+    {
+        for (var round = 1; ; round++)
+        {
+            if (_indexCache is not null) ScanAllJobs();
+            await gate.WaitAsync(ct);
+            if (_indexCache is null || round == 3 || _indexCache.AnswersWithoutWaiting()) return;
+            gate.Release();
+        }
+    }
+
+    /// <summary>The card the index knows in this folder, for its project and id; its other facts can be older.</summary>
+    internal TaskInfo? FindResidentByFolder(string folder) => _indexCache?.GetResidentTaskByFolder(folder);
+
+    /// <summary>
+    /// The cards of one lane, each as its own files say now, without waiting
+    /// for a refresh of the whole index (AGT-5691).
+    /// </summary>
+    internal List<TaskInfo> ReadCurrentLane(string watchPath, string state)
+    {
+        if (_indexCache is null)
+            return ScanAllJobsRaw().Where(card => card.State == state
+                && WatchPathComparison.PathsEqual(card.WatchPath, watchPath)).ToList();
+        var watchPaths = GetWatchPaths();
+        return _indexCache.GetAllResidentTasks()
+            .Where(card => card.State == state && WatchPathComparison.PathsEqual(card.WatchPath, watchPath))
+            .Select(card => ReadCurrentCard(card, watchPaths))
+            .OfType<TaskInfo>().Where(card => card.State == state).ToList();
+    }
 
     internal TaskInfo? FindJobInPublication(string jobId, string? watchPath)
         => FindJob(jobId, watchPath, usePublicationIndex: true);
@@ -1250,7 +1366,7 @@ public class TaskScannerService : ITaskScanner
         return matches.ToList();
     }
 
-    private static bool MatchesTaskIdentity(TaskInfo info, string identity)
+    internal static bool MatchesTaskIdentity(TaskInfo info, string identity)
         => string.Equals(info.Id, identity, StringComparison.OrdinalIgnoreCase)
            || string.Equals(info.TaskKey, identity, StringComparison.OrdinalIgnoreCase)
            || string.Equals(info.Key, identity, StringComparison.OrdinalIgnoreCase);
@@ -1423,6 +1539,38 @@ public class TaskScannerService : ITaskScanner
         catch (JsonException)
         {
             return new ExclusiveMark { Reason = "The exclusive mark is unreadable; allow parallel runs to clear it." };
+        }
+    }
+
+    private static QuickMark? ReadQuickMark(JsonElement raw)
+    {
+        if (!raw.TryGetProperty(QuickMark.FieldName, out var mark) || mark.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            // Without a known target the card is a normal card: nothing goes live by mistake.
+            return mark.Deserialize<QuickMark>(TaskJsonFile.ReadOpts) is { } read && QuickMarkTargets.IsValid(read.Target)
+                ? read : null;
+        }
+        catch (JsonException ex)
+        {
+            SilentCatch.Note(ex, "TaskScannerService: malformed quick mark");
+            return null;
+        }
+    }
+
+    internal static TaskImprovement? ReadImprovement(JsonElement raw)
+    {
+        if (!raw.TryGetProperty(TaskImprovement.FieldName, out var value) || value.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            return value.Deserialize<TaskImprovement>(TaskJsonFile.ReadOpts);
+        }
+        catch (JsonException ex)
+        {
+            SilentCatch.Note(ex, "TaskScannerService: malformed improvement; the card counts as having none");
+            return null;
         }
     }
 
@@ -1984,10 +2132,10 @@ public class TaskScannerService : ITaskScanner
     {
         if (ParkedBlockerCatalog.IsParkedLane(state) && ReadParkedStatus(jobFolder) is { } parked)
             return parked;
-        return _pipelineLog is not null && (state == TaskStates.Completed || GateEnvironmentRetryFactsReader.Lanes.Contains(state))
-            ? AgentStudio.Integration.MergeIntoDevelopRunner.ReadRuntimePublicationBlocker(
-                _pipelineLog, jobFolder, state, DateTime.UtcNow)
-            : null;
+        if (_pipelineLog is not null && (state == TaskStates.Completed || GateEnvironmentRetryFactsReader.Lanes.Contains(state)))
+            return ReadPublicationBlocker(_pipelineLog, jobFolder, state);
+        _publicationFacts.TryRemove(jobFolder, out _);
+        return null;
     }
 
     private NeedsInputStatus? ReadNeedsInput(string jobFolder, string state)

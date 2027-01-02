@@ -1,14 +1,19 @@
+import { ProjectSettingsReads } from '../../../../services/project-settings-reads.service';
 import { hostStatusIndicatorTone } from '../../../remote-hosts/models/remote-host.model';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   OnInit,
   computed,
   inject,
   input,
   signal,
+  output,
 } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { catchError, firstValueFrom, of, switchMap, throwError } from 'rxjs';
@@ -65,17 +70,22 @@ export function probeCheckTone(state: ProbeState): StatusTone {
 @Component({
   selector: 'app-execution-assignment-card',
   standalone: true,
-  imports: [StatusIndicatorComponent, SegmentedControlComponent],
+  imports: [SettingGroupComponent, SettingRowComponent, StatusIndicatorComponent, SegmentedControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './execution-assignment-card.html',
   styleUrl: './execution-assignment-card.scss',
 })
 export class ExecutionAssignmentCardComponent implements OnInit {
   readonly projectName = input.required<string>();
+  /** The first setup step the settings page still misses. */
+  readonly nextStep = input<string | null>(null);
+  readonly saved = output<void>();
+  private readonly destroyRef = inject(DestroyRef);
   readonly hostTone = hostStatusIndicatorTone;
   readonly probeTone = probeCheckTone;
 
   private readonly http = inject(HttpClient);
+  private readonly settings = inject(ProjectSettingsReads);
   private readonly tasks = inject(TaskService);
   private readonly auth = inject(AuthSessionState);
   private readonly placement = signal<SavedPlacement | null>(null);
@@ -102,6 +112,10 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   readonly hostId = (host: RemoteHost) => this.managedPlacement() ? host.clientId || host.id : host.id;
   readonly unavailableReason = (host: RemoteHost) =>
     codingLocationUnavailableReason(host, this.localCodingAdmitted());
+  readonly unavailableHosts = computed(() => this.assignableHosts().flatMap(host => {
+    const reason = this.unavailableReason(host);
+    return reason ? [{ id: host.id, name: host.role === 'local' ? 'Local' : host.name, reason }] : [];
+  }));
   readonly hostClasses = HOST_CLASS_LOCATIONS;
   readonly selectedClass = computed(() =>
     isHostClassLocation(this.selectedHostId())
@@ -196,11 +210,9 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   }
 
   private loadLocalSettings(): void {
-    this.http
-      .get<Record<string, ProjectExecutionSettings>>('/api/projects/settings')
+    this.settings.read<ProjectExecutionSettings>(this.projectName())
       .subscribe({
-        next: (settings) => {
-          const project = settings?.[this.projectName()];
+        next: (project) => {
           this.pickupMode.set(project?.pickupMode || 'manual');
           if (project?.pickupMode) this.tasks.recordProjectPickupMode(this.projectName(), project.pickupMode);
           this.localCodingAdmitted.set(project?.localCodingAdmitted ?? false);
@@ -273,6 +285,7 @@ export class ExecutionAssignmentCardComponent implements OnInit {
           this.selectedHostId.set(response.executionLocation || response.executionRunner || 'local');
           this.saving.set(false);
           this.saveConfirmation.set('Execution location saved.');
+          this.emitSaved();
           this.log('assignment-saved', { hostId: this.selectedHostId() });
         },
         error: () => {
@@ -305,6 +318,7 @@ export class ExecutionAssignmentCardComponent implements OnInit {
         this.selectedHostId.set(placement.pinnedRunnerId ?? UNPINNED);
         this.saving.set(false);
         this.saveConfirmation.set('Execution location saved.');
+        this.emitSaved();
       },
       error: () => {
         this.selectedHostId.set(current.pinnedRunnerId ?? UNPINNED);
@@ -312,6 +326,11 @@ export class ExecutionAssignmentCardComponent implements OnInit {
         this.loadPlacement();
       },
     });
+  }
+
+  /** The write can end after the person left the topic. */
+  private emitSaved(): void {
+    if (!this.destroyRef.destroyed) this.saved.emit();
   }
 
   placementUnavailable(): boolean {

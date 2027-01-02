@@ -168,6 +168,8 @@ public sealed class RemoteReviewEvidenceProjectionWorker : BackgroundService
     private readonly CauseBreakerService? _causeBreakers;
     private readonly IConfiguration? _configuration;
     private readonly StableReleaseIdentity? _stable;
+    private readonly PostMergeIncidentService? _incidents;
+    private readonly ProjectRegistry? _projects;
 
     /// <summary>Test seam: replaces the retry backoff so tests do not wait out the real schedule. Null in production.</summary>
     internal Func<int, TimeSpan>? RetryDelayOverride { get; set; }
@@ -183,8 +185,12 @@ public sealed class RemoteReviewEvidenceProjectionWorker : BackgroundService
         ILogger<RemoteReviewEvidenceProjectionWorker> logger,
         CauseBreakerService? causeBreakers = null,
         IConfiguration? configuration = null,
-        StableReleaseIdentity? stable = null)
+        StableReleaseIdentity? stable = null,
+        PostMergeIncidentService? incidents = null,
+        ProjectRegistry? projects = null)
     {
+        _incidents = incidents;
+        _projects = projects;
         _stable = stable;
         _queue = queue;
         _scanner = scanner;
@@ -265,9 +271,15 @@ public sealed class RemoteReviewEvidenceProjectionWorker : BackgroundService
             return;
         }
         var entry = journal.Entry;
+        // AGT-5621: the integration branch is red whether or not a newer review replaced this one,
+        // and whichever side owns the review report. A failure must not hold back the evidence below.
+        var redBranchFailure = ReportRedIntegrationBranch(task, settledProbe, entry, ct);
         var current = _authority.GetTaskProjection(entry.TaskKey).CurrentReviewAttempt;
         if (current is null || !RemoteReviewSettlementPolicy.MatchesAcceptedReview(entry, current))
+        {
+            RetryRedIntegrationBranch(request, task, entry, redBranchFailure);
             return;
+        }
         if (!engineOwned && current.Outcome == ReviewTerminalOutcome.Pass)
             _causeBreakers?.ObserveGreen(current.TaskKey, current.AttemptId);
         if (entry.EvidenceComplete || entry.RepairReason is not null) return;
@@ -291,6 +303,7 @@ public sealed class RemoteReviewEvidenceProjectionWorker : BackgroundService
             BeforeFencedProjection?.Invoke();
             if (EngineOwnsReviewReport())
             {
+                RetryRedIntegrationBranch(request, task, entry, redBranchFailure);
                 _logger.LogInformation(
                     "remote-review-evidence-grade-only attempt={AttemptId} task={TaskKey} reason=engine-owns-review-report",
                     request.AttemptId, request.TaskKey);
@@ -306,6 +319,13 @@ public sealed class RemoteReviewEvidenceProjectionWorker : BackgroundService
                 _logger.LogInformation(
                     "remote-review-evidence-projection-superseded attempt={AttemptId} task={TaskKey}",
                     request.AttemptId, request.TaskKey);
+                RetryRedIntegrationBranch(request, task, entry, redBranchFailure);
+                return;
+            }
+            if (RetryRedIntegrationBranch(request, task, entry, redBranchFailure))
+            {
+                sw.Stop();
+                _queue.Telemetry.RecordCompletion(DateTime.UtcNow, sw.Elapsed, succeeded: false);
                 return;
             }
             RemoteReviewSettlementJournal.Write(task.FolderPath, entry with { EvidenceComplete = true });
@@ -327,49 +347,7 @@ public sealed class RemoteReviewEvidenceProjectionWorker : BackgroundService
         {
             sw.Stop();
             _queue.Telemetry.RecordCompletion(DateTime.UtcNow, sw.Elapsed, succeeded: false);
-            // The journaled failure count survives a restart, so it alone drives
-            // the backoff, the log and exhaustion: MaxRetries retries follow the
-            // first failed pass.
-            var failures = entry.EvidenceFailures + 1;
-            var retryAttempt = failures - 1;
-            var exhausted = retryAttempt >= MaxRetries;
-            var delay = exhausted
-                ? TimeSpan.Zero
-                : RetryDelayOverride?.Invoke(retryAttempt) ?? RetryDelay(retryAttempt);
-            RemoteReviewSettlementJournal.Write(task.FolderPath, entry with
-            {
-                EvidenceFailures = failures,
-                NextEvidenceAttemptUtc = DateTime.UtcNow.Add(delay),
-                RepairReason = exhausted ? "review-evidence-projection-exhausted" : null,
-            });
-            if (exhausted)
-            {
-                _logger.LogWarning(
-                    exception,
-                    "remote-review-evidence-projection-exhausted attempt={AttemptId} task={TaskKey} attempts={Attempts}",
-                    request.AttemptId, request.TaskKey, failures);
-                return;
-            }
-            _logger.LogWarning(
-                exception,
-                "remote-review-evidence-projection-retry attempt={AttemptId} task={TaskKey} "
-                + "retryAttempt={RetryAttempt} retryInMs={RetryInMs}",
-                request.AttemptId, request.TaskKey, retryAttempt, (long)delay.TotalMilliseconds);
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(delay, CancellationToken.None);
-                    _queue.Enqueue(request with { Attempt = failures, EnqueuedAtUtc = DateTime.UtcNow });
-                }
-                catch (Exception retryException)
-                {
-                    _logger.LogWarning(
-                        retryException,
-                        "remote-review-evidence-projection-retry-enqueue-failed attempt={AttemptId}",
-                        request.AttemptId);
-                }
-            }, CancellationToken.None);
+            ScheduleRetry(request, task, entry, exception, "review-evidence-projection-exhausted");
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -387,6 +365,97 @@ public sealed class RemoteReviewEvidenceProjectionWorker : BackgroundService
                 "remote-review-evidence-projection-failed attempt={AttemptId} task={TaskKey}",
                 request.AttemptId, request.TaskKey);
         }
+    }
+
+    /// <summary>
+    /// Hands the red tests of a review that ended as IntegrationBranchDefect to the repair path.
+    /// Returns the failure, so the evidence is written before the journaled retry.
+    /// </summary>
+    private Exception? ReportRedIntegrationBranch(TaskInfo task, ReviewAttemptDto? review,
+        RemoteReviewSettlementEntry entry, CancellationToken ct)
+    {
+        if (_incidents is null || entry.EvidenceComplete || entry.RepairReason is not null
+            || review is not { Outcome: ReviewTerminalOutcome.IntegrationBranchDefect }
+            || !RemoteReviewSettlementPolicy.MatchesAcceptedReview(entry, review)) return null;
+        var project = _projects?.FindByStorageLocation(task.WatchPath) ?? _projects?.FindByIdOrDisplayName(task.ProjectName);
+        if (project is null)
+        {
+            _logger.LogWarning("remote-review-red-branch-project-missing attempt={AttemptId} project={Project}",
+                entry.AttemptId, task.ProjectName);
+            return null;
+        }
+        try
+        {
+            _incidents.ReportReviewFindings(project, entry.AttemptId, task.Key ?? task.Id,
+                AgentStudio.Review.IntegrationBranchRedFinding.FromReport(entry.Report), ct);
+            return null;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(exception, "remote-review-red-branch-report-failed attempt={AttemptId} task={TaskKey}",
+                entry.AttemptId, entry.TaskKey);
+            return exception;
+        }
+    }
+
+    /// <summary>
+    /// Repeats a failed handoff with the bounded retry of the evidence projection; both steps are
+    /// repeatable. Returns false when there is no failure.
+    /// </summary>
+    private bool RetryRedIntegrationBranch(RemoteReviewEvidenceProjectionRequest request, TaskInfo task,
+        RemoteReviewSettlementEntry entry, Exception? failure)
+    {
+        if (failure is null) return false;
+        ScheduleRetry(request, task, entry, failure, "review-red-branch-report-exhausted");
+        return true;
+    }
+
+    private void ScheduleRetry(RemoteReviewEvidenceProjectionRequest request, TaskInfo task,
+        RemoteReviewSettlementEntry entry, Exception exception, string exhaustedReason)
+    {
+        // The journaled failure count survives a restart, so it alone drives
+        // the backoff, the log and exhaustion: MaxRetries retries follow the
+        // first failed pass.
+        var failures = entry.EvidenceFailures + 1;
+        var retryAttempt = failures - 1;
+        var exhausted = retryAttempt >= MaxRetries;
+        var delay = exhausted
+            ? TimeSpan.Zero
+            : RetryDelayOverride?.Invoke(retryAttempt) ?? RetryDelay(retryAttempt);
+        RemoteReviewSettlementJournal.Write(task.FolderPath, entry with
+        {
+            EvidenceFailures = failures,
+            NextEvidenceAttemptUtc = DateTime.UtcNow.Add(delay),
+            RepairReason = exhausted ? exhaustedReason : null,
+        });
+        if (exhausted)
+        {
+            _logger.LogWarning(
+                exception,
+                "remote-review-evidence-projection-exhausted attempt={AttemptId} task={TaskKey} attempts={Attempts} reason={Reason}",
+                request.AttemptId, request.TaskKey, failures, exhaustedReason);
+            return;
+        }
+        _logger.LogWarning(
+            exception,
+            "remote-review-evidence-projection-retry attempt={AttemptId} task={TaskKey} "
+            + "retryAttempt={RetryAttempt} retryInMs={RetryInMs}",
+            request.AttemptId, request.TaskKey, retryAttempt, (long)delay.TotalMilliseconds);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, CancellationToken.None);
+                _queue.Enqueue(request with { Attempt = failures, EnqueuedAtUtc = DateTime.UtcNow });
+            }
+            catch (Exception retryException)
+            {
+                _logger.LogWarning(
+                    retryException,
+                    "remote-review-evidence-projection-retry-enqueue-failed attempt={AttemptId}",
+                    request.AttemptId);
+            }
+        }, CancellationToken.None);
     }
 
     private bool EngineOwnsReviewReport()

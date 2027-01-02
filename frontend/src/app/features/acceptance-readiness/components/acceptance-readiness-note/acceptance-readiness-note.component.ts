@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { TechnicalDetailsComponent } from '../../../../components/technical-details/technical-details';
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
@@ -15,7 +16,7 @@ import { acceptancePrimaryReason } from '../../models/acceptance-primary-reason'
 @Component({
   selector: 'app-acceptance-readiness-note',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [StatusIndicatorComponent, TechnicalDetailsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './acceptance-readiness-note.html',
   styleUrl: './acceptance-readiness-note.scss',
@@ -31,8 +32,8 @@ export class AcceptanceReadinessNoteComponent {
   /** F12: the same next step the toolbar and the acceptance grounds name. */
   readonly nextStep = computed(() => acceptancePrimaryReason(this.item())?.nextStep ?? null);
 
-  /** The card's Review pane, where the review report renders (AGT-5021). */
-  readonly reportHref = computed(() => this.taskHref('review'));
+  /** The Team tab holds the review report. */
+  readonly reportHref = computed(() => this.taskHref('team'));
 
   readonly acceptanceHref = computed(() => this.taskHref(null));
 

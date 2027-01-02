@@ -1,0 +1,1022 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hosted app observability | Agent Studio</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    td,th,.wire,li { overflow-wrap:anywhere }
+    table { table-layout:fixed }
+    table :is(td,th):first-child { width:4.2rem }
+    thead th { white-space:normal }
+    #evidence tbody th { font: .85rem/1.6 var(--article-mono) }
+    .wire .strip b, .overview strong { font-weight:650 }
+    .wire figcaption { max-width:76ch }
+    .wire table th:first-child { width:4.2rem }
+    @media(min-width:641px) {
+      #logs th:nth-child(3) { width:37% }
+      #logs th:last-child { width:10% }
+      #app .overview { display:grid; grid-template-columns:repeat(4,1fr) }
+    }
+    .wire,.flow { margin:24px 0; padding:20px; background:var(--article-paper); border:1px solid var(--article-line); border-radius:12px; scroll-margin-top:12px }
+    .wire svg,.flow svg { display:block; width:100%; max-width:760px; margin:12px auto }
+    .flow svg { font-size:15px }
+    .wire figcaption,.flow figcaption { border-top:1px solid var(--article-line); padding-top:12px }
+    .strip,.overview { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; align-items:baseline }
+    .strip { padding:8px 0 }
+    .overview { padding:16px 0; border-block:1px solid var(--article-line); font-size:.92rem }
+    .overview strong { display:block; font-size:1.28rem }
+    .timing { display:grid; grid-template-columns: minmax(9rem,20%) 1fr 4.5rem; gap:10px; align-items:center; font-variant-numeric:tabular-nums }
+    .timing div { background:var(--article-surface-strong) }
+    .timing i { display:block; height:15px; background:var(--article-link) }
+    .timing b { text-align:right }
+    .decision .d { display:block }
+    .mobile { display:none }
+    .flow marker path { fill:var(--article-ink) }
+    .matrix td.heat { background:color-mix(in srgb,var(--article-link) calc(var(--v)*.35),var(--article-paper)) }
+    #views .wire { max-width:900px }
+    #views .wire:target { outline:2px solid var(--article-link) }
+    #views .wire figcaption { margin-top:16px }
+    #views .wire svg { max-width:630px }
+    .timing { margin:8px 0 }
+    @media(max-width:640px) {
+      .wire,.flow { padding:12px }
+      .wire svg text { font-size:20px }
+      .chart .seg { font-size:.75rem }
+      .chart .seg.c3[style="--n:2"] { color:transparent }
+      .chart .stack { gap:1px }
+      #evidence tbody th { overflow-wrap:anywhere }
+      .decision { padding:15px }
+      .decision label { padding:10px }
+      .doc-band .lede { font-size:1rem }
+      .flow { overflow-x:auto }
+      .flow svg { display:none }
+      .flow .mobile { display:block; padding-left:1.4rem }
+      table :is(td,th) { overflow-wrap:anywhere }
+      .overview { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+      .overview strong { font-size:1.1rem }
+      .wire table { margin-bottom:8px }
+      .matrix .num { font-variant-numeric:tabular-nums }
+      .jump a { font-size:.8rem }
+      .timing { grid-template-columns: 1fr 4rem }
+      .timing span { grid-column:1/-1 }
+      table :is(td,th):first-child { width:auto }
+    }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>Studio already stores logs, traces and metrics in SQLite.</h1>
+  <p class="lede">Link each MemoWikis error group to its first observed release and one Backlog proposal. Verify the fix after deployment. The team decides when work starts.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-26">26 December 2026</time></span><span><b>Sources</b> AGT-5384, develop 42c1e4cfce4d, engine manuals</span><span><b>Status</b> Decision pending</span></p>
+  <ul class="figures" aria-label="Inventory counts">
+    <li class="figure"><b>3</b><span>OTLP signal routes in TelemetryEndpoints.cs</span></li>
+    <li class="figure"><b>1</b><span>SQLite file per project environment in TelemetryStore.cs</span></li>
+    <li class="figure"><b>7</b><span>earlier architecture questions mapped to hosted apps</span></li>
+    <li class="figure"><b>5</b><span>owner decisions fixed on 26 December</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#recommendation">Recommendation</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#intake">Intake</a>
+    <a href="#model">Data model</a>
+    <a href="#privacy">Privacy and deletion</a>
+    <a href="#storage">Retention and recovery</a>
+    <a href="#views">App view</a>
+    <a href="#lifecycle">Alerts and work</a>
+    <a href="#contract">Architecture amendments</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+<section id="recommendation" data-document-section="recommendation" data-concept-section="recommendation">
+<h2>Recommendation</h2>
+<p class="section-lede">Start with one hosted environment for MemoWikis. Follow one request from the Nuxt server to the .NET backend, find its error by release, open the child span and check the request count in the same window. A synthetic workload can prove that path before any live deployment.</p>
+<figure class="flow">
+<ol class="mobile"><li>Hosted app sends OTLP or JSONL.</li><li>The API binds scope and filters fields.</li><li>The journal stages a safe batch.</li><li>One writer commits it to SQLite.</li><li>Operations joins the group to its release.</li><li>An authorized policy proposes one Backlog card.</li></ol>
+<svg viewBox="0 0 640 174" role="img" aria-label="Exporters and file readers send batches to a scope and privacy gate. It stages safe records for SQLite. Operations reads that store. An approved policy can propose a Backlog card.">
+<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="currentColor"/></marker></defs>
+<g fill="var(--article-surface)" stroke="var(--article-line)"><rect x="2" y="12" width="160" height="57"/><rect x="233" y="12" width="174" height="57"/><rect x="479" y="12" width="158" height="57"/><rect x="479" y="111" width="158" height="57"/><rect x="233" y="111" width="174" height="57"/><rect x="2" y="111" width="160" height="57"/></g>
+<g fill="none" stroke="currentColor" marker-end="url(#arrow)"><path d="M162 41H232"/><path d="M407 41H478"/><path d="M558 69V110"/><path d="M479 140H408"/><path d="M233 140H163"/></g>
+<g text-anchor="middle" fill="currentColor"><text x="82" y="36">Hosted app</text><text x="82" y="55">OTLP · JSONL</text><text x="320" y="36">Scope + field filter</text><text x="320" y="55">Studio API</text><text x="558" y="36">Safe journal</text><text x="558" y="55">replay by batch</text><text x="558" y="135">SQLite · WAL</text><text x="558" y="154">one writer</text><text x="320" y="135">Operations</text><text x="320" y="154">group + release</text><text x="82" y="135">Backlog</text><text x="82" y="154">one proposal</text>
+<g font-size="12"><text x="197" y="32">send</text><text x="443" y="32">stage</text><text x="599" y="94">commit</text><text x="443" y="131">query</text><text x="197" y="131">policy</text></g></g></svg>
+<figcaption>Proposed path. The sender returns control to the app before network I/O. Only the orchestrator can request the final write through the Task API.</figcaption></figure>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Owner decision · 26 December 2026</th><th scope="col">Design consequence</th></tr></thead><tbody>
+<tr><td class="id">O1</td><th scope="row">Studio owns the service</th><td>Studio implements collection, queries, views, grouping, rules and delivery. Standard exporters speak a wire format. Studio runs without an external monitoring service or account.</td></tr>
+<tr><td class="id">O2</td><th scope="row">Free embedded storage</th><td>Keep local SQLite. No paid licence, seat count, metering or product storage ceiling. Operators can change protective budgets within host capacity.</td></tr>
+<tr><td class="id">O3</td><th scope="row">Three signals in version one</th><td>OB1 exercises logs, spans and metric points in a single request scenario. OB2 adds the hosting and release context.</td></tr>
+<tr><td class="id">O4</td><th scope="row">Project team first</th><td>Bind customer, app and environment before decoding. Project grants select which bindings a team may read. Future customer readers use the same boundary.</td></tr>
+<tr><td class="id">O5</td><th scope="row">MemoWikis files</th><td>Accept the host’s rotated structured files, including historical files. Preserve source ownership and timestamps. Collect a sanitized fixture before starting live tailing.</td></tr></tbody></table>
+
+<h3>Team access</h3><p>A project responder starts with the apps on their project. Each environment shows its active version, error groups, alert state, request volume, last collection time and effective retention. A scoped link carries the time window through every view. Studio checks the grant again before returning any row.</p>
+<h3>Scope of the pilot</h3>
+<p>The fixture runs entirely in a Studio test installation. MemoWikis continues writing structured files on its host during the transition. The deployment adapter owns future wiring. This proposal introduces no source changes on the hosted app, host edits, subscriptions, billing or customer portal.</p>
+<h3>Failure boundary</h3>
+<p>Keep telemetry off the application request path. Use background exporters, a bounded nonblocking enqueue and a separate quota for telemetry files. Disable any sink that waits for Studio during application startup or shutdown. When credentials, disk or the network fail, drop excess samples, count the loss and serve the user request. A canary checks application latency and responses during an outage.</p>
+<h3>Process boundary</h3><p>Keep intake and the writer inside the API for the pilot. They share token checks, release data and one deployment. Four simultaneous 32 MiB decode allowances plus a 128 MiB queue already imply 256 MiB of estimated capacity before request bodies, caches, SQLite and queries. Reserve at most 384 MiB incremental working set in the test. Limit query concurrency to two, set a two-second deadline and measure peak memory against an idle baseline.</p>
+<p>An API outage stops intake, search and rule evaluation. Host buffers bridge short gaps. During a store failure the journal absorbs bounded traffic. A dedicated Studio worker could keep receiving with a local credential snapshot and its own memory limit during API downtime, at the cost of revocation, IPC and upgrade coordination. Move intake and the sole writer together if memory exceeds the gate or independent availability becomes necessary. Fail closed on expired authorization snapshots. The API would still own reads and work authorization.</p>
+<h3>Signal paths</h3>
+<p>Keep the current OTLP routes and embedded engine. Extend <code>backend/Features/Telemetry/Storage/TelemetryStore.Queries.cs</code> and the scoped Operations reader. Keep the hosted profile local by leaving the optional export hook unbound in <code>backend/Features/Telemetry/Export/ITelemetryExportSink.cs</code>. Studio owns every durable copy and query.</p>
+<ul><li><b>Logs.</b> Accept server records, file imports and browser reports. Store sanitized events, search by release and token, then open a trace or group from the result.</li><li><b>Traces.</b> Accept spans from each service over OTLP. Index by scope and trace, order children by parent and start, then render the waterfall.</li><li><b>Metrics.</b> Accept gauges, sums and histograms. Convert cumulative streams to deltas at reset boundaries, then chart the scoped series from minute or hour buckets. Bound the pilot to 1,000 active series per app and reject new label combinations over budget.</li></ul>
+</section>
+<section id="evidence" data-document-section="evidence" data-concept-section="evidence">
+<h2>Evidence</h2>
+<p>Repository inventory at develop <code>42c1e4cfce4d</code>, 26 December 2026. Paths are relative to the repository. The pilot extends the hosted path. The older runtime stream remains useful for interpreting files.</p>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Source</th><th scope="col">Observed responsibility</th><th scope="col">Disposition</th></tr></thead><tbody>
+<tr><td class="id">E1</td><th scope="row">docs/concepts/platform-architecture/telemetry-layer.md · docs/operations/telemetry-layer/index.html · docs/operations/telemetry-layer/workbench.json</th><td>Proposed organization contract. The archived descriptor points to AGT-W58 while the older status paragraph still says pending.</td><td>Replace the hosted assumptions in a later architecture card. Preserve the archive.</td></tr>
+<tr><td class="id">E2</td><th scope="row">docs/operations/runtime/observability.md · docs/operations/runtime/log-capture.md · docs/app/schemas/product-runtime-event.schema.json</th><td>Build and runtime evidence uses structured events. The schema requires schemaVersion, timestamp, level, event and subsystem.</td><td>Reuse field mappings for a file profile. Exclude raw warning sidecars.</td></tr>
+<tr><td class="id">E3</td><th scope="row">backend/Features/Runtime/{RuntimeEventPaths,RuntimeEventWriter,RuntimeEventValidator,ProductRuntimeEventStore,RuntimeEventEndpoints}.cs</th><td>Daily JSONL paths, validation and append feed a snapshot and GET /api/runtime/{project}/events.</td><td>Reuse validation for matching rows. Replace the project-only read model for hosted queries with E6.</td></tr>
+<tr><td class="id">E4</td><th scope="row">backend/Features/Telemetry/{TelemetryEndpoints,TelemetryRecords,TelemetryOptions}.cs · backend/Features/Telemetry/Intake/{TelemetryIntakeService,TelemetryIngestCredentials}.cs</th><td>OTLP/HTTP logs, traces and metrics, project/environment key, signal permissions, bounded decoding.</td><td>Extend server identity and admission. Preserve exporter compatibility.</td></tr>
+<tr><td class="id">E5</td><th scope="row">backend/Features/Telemetry/Intake/{TelemetryIntakeQueue,TelemetryBatchJournal,TelemetryWriter}.cs · contracts/TaskServer.Contracts/CredentialRedactor.cs</th><td>Queue supplies masking functions to staging. Writer masks again. Credential patterns cover secrets.</td><td>Reuse both passes. Add content filtering before the journal and on replay.</td></tr>
+<tr><td class="id">E6</td><th scope="row">backend/Features/Telemetry/Storage/{TelemetryStore,TelemetryStore.Queries}.cs · docs/operations/setup/app-telemetry-intake.md</th><td>SQLite per project/environment, a write lock, span lookup, paged logs and minute/hour aggregates.</td><td>Extend scoped store keys and release indexes. Measure span byte summation per write.</td></tr>
+<tr><td class="id">E7</td><th scope="row">backend/Features/Clients/HostTelemetryStore.cs · backend/Features/Telemetry/Collectors/CollectorNamespaceRouting.cs</th><td>Host history uses per-client JSONL. Collector metrics use namespace mappings.</td><td>Reuse host context. Require a unique app mapping for collector traffic.</td></tr>
+<tr><td class="id">E8</td><th scope="row">backend/Features/Projects/Environments/DeployTelemetry.cs · backend/Features/Telemetry/Deploy/DeployTelemetryCredentials.cs · backend/Features/Deploy/Runs/DeploymentRecord.cs</th><td>Opt-in container policy, secret binding, release and deployment identifiers.</td><td>Extend to automatic wiring for supported hosting adapters.</td></tr>
+<tr><td class="id">E9</td><th scope="row">backend/Features/Projects/Operations/{ProjectOperationsService,StoreOperationsTelemetryReader}.cs · frontend/src/app/features/project-detail/components/project-operations/project-operations.html</th><td>The AGT-3909 Operations contract joins deployment markers and card keys. The template binds trends, log rows and spans.</td><td>Extend the app projection with scoped groups and freshness. Wireframes below specify proposed behaviour.</td></tr>
+<tr><td class="id">E10</td><th scope="row">backend/Features/Projects/HealthChecks/TelemetryAlertPolicy.cs · backend/Features/Bus/AgentMessageBusStore.cs · docs/system/architecture/bus/agent-message-bus.md</th><td>Health thresholds and persisted bus messages have distinct roles.</td><td>Reuse thresholds and publish derived observations only.</td></tr>
+<tr><td class="id">E11</td><th scope="row">backend/Features/Tasks/TaskCrudEndpoints.cs · backend/Shared/Models/TimelineEvent.cs</th><td>Task creation supports Backlog. Timeline kinds describe task history.</td><td>Extend Task API idempotency for proposals. Reuse history for receipts.</td></tr></tbody></table>
+
+<p class="dim">Braces expand to individual files in the named directory. All screens below are proposed wireframes with synthetic data.</p>
+</section>
+
+<section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives">
+<h2>Alternatives</h2>
+<p>SQLite already carries all three signals (E4 to E6). Replacing it would require migrating replay markers, queries and retained signal history. The comparison assumes one local SSD and one Studio writer. The links point to primary documentation, checked on 26 December 2026. Relative costs are design estimates.</p>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Workload</th><th scope="col">SQLite with WAL</th><th scope="col">DuckDB embedded</th><th scope="col">SQLite hot + DuckDB over Parquet</th></tr></thead><tbody>
+<tr><td class="id">A1</td><th scope="row">Append rate</th><td>Amortize full sync across batches. One writer per file, plus the current store-wide gate. <a href="https://www.sqlite.org/faq.html">Transactions</a></td><td>Use the <a href="https://duckdb.org/docs/stable/data/insert.html">bulk load path</a> for large blocks. Small commits give up that advantage.</td><td>Same hot write path. Seal hourly partitions off the request path and account for a second write.</td></tr>
+<tr><td class="id">A2</td><th scope="row">Full-text search</th><td><a href="https://www.sqlite.org/fts5.html">FTS5</a> token and prefix lookup with transactional updates. Verify native build and purge triggers.</td><td><a href="https://duckdb.org/docs/stable/core_extensions/full_text_search.html">FTS extension</a> supports BM25. Budget index rebuilds after changes.</td><td>Keep recent FTS5. Older files need scans or an additional index.</td></tr>
+<tr><td class="id">A3</td><th scope="row">Time ranges</th><td><a href="https://www.sqlite.org/queryplanner.html">Composite indexes</a> support seek and ordered pages for a narrow release window.</td><td>Time-ordered batches allow <a href="https://duckdb.org/docs/stable/guides/performance/indexing.html">zone maps</a> to skip groups.</td><td>Partition by scope and UTC hour. <a href="https://duckdb.org/docs/stable/data/parquet/overview.html">Filter pushdown</a> skips blocks. Split at a published watermark.</td></tr>
+<tr><td class="id">A4</td><th scope="row">Metric aggregation</th><td>Minute and hour rollups bound rows per series. Wide cross-series scans compete for I/O.</td><td>Column scans read the required measures for long GROUP BY queries. <a href="https://duckdb.org/faq">Analytical workload</a></td><td>Serve current windows from buckets. Scan closed files for long comparisons. Merge sum and count before computing averages.</td></tr>
+<tr><td class="id">A5</td><th scope="row">Expiry</th><td>Chunk deletes, reuse freed pages. <a href="https://www.sqlite.org/lang_vacuum.html">VACUUM</a> needs scratch space to shrink.</td><td><a href="https://duckdb.org/docs/stable/sql/statements/delete.html">DELETE</a> marks rows. Checkpoint for reclamation.</td><td>Unlink expired partitions after readers drain. Erasing one subject requires a rewrite.</td></tr>
+<tr><td class="id">A6</td><th scope="row">Read during write</th><td><a href="https://www.sqlite.org/wal.html">WAL</a> allows concurrent readers with a writer on one host. Long readers delay checkpoints.</td><td><a href="https://duckdb.org/docs/stable/connect/concurrency.html">Native file</a> supports concurrent threads in one writing process. Conflicting edits can abort.</td><td>Immutable snapshots isolate large reads. Publish manifest atomically and pin generations.</td></tr>
+<tr><td class="id">A7</td><th scope="row">Backup</th><td><a href="https://www.sqlite.org/backup.html">Online backup</a> copies a live database incrementally.</td><td>Quiesce writes for a tested <a href="https://duckdb.org/docs/stable/sql/statements/export.html">export and import</a>.</td><td>Coordinate a hot snapshot, manifest, offsets and checksums. Extra restore and erasure tests.</td></tr>
+<tr><td class="id">A8</td><th scope="row">.NET</th><td>Existing <a href="https://learn.microsoft.com/en-us/dotnet/standard/data/sqlite/">Microsoft.Data.Sqlite</a> provider (E6).</td><td><a href="https://duckdb.net/docs/introduction.html">DuckDB.NET</a> provides ADO.NET and native bindings. Qualify platform binaries.</td><td>Ship both runtimes and pin file compatibility. Disable remote extension fetching.</td></tr>
+<tr><td class="id">A9</td><th scope="row">Licence</th><td>SQLite core is <a href="https://www.sqlite.org/copyright.html">public domain</a>.</td><td>DuckDB core uses the <a href="https://duckdb.org/faq">MIT licence</a>.</td><td>Both embedded. Preserve applicable provider and binary notices. No product account, usage fee or server.</td></tr></tbody></table>
+
+<h3>Capacity boundary</h3><p>Use SQLite first. No hosted throughput measurement was supplied. The following is a reproducible acceptance load, with decimal bytes for the calculation. Count each metric sample once on entry, even when it updates two buckets.</p>
+<figure class="chart"><ul class="legend"><li class="c1">Logs</li><li class="c2">Spans</li><li class="c3">Metric inputs</li></ul>
+<div class="stack-rows"><div class="stack-row"><span class="stack-label">Records per second</span><div class="stack"><span class="seg c1" style="--n:60">60</span><span class="seg c2" style="--n:30">30</span><span class="seg c3" style="--n:10">10</span></div><span class="stack-total">100</span></div><div class="stack-row"><span class="stack-label">Input kB per second</span><div class="stack"><span class="seg c1" style="--n:48">48</span><span class="seg c2" style="--n:15">15</span><span class="seg c3" style="--n:2">2</span></div><span class="stack-total">65</span></div></div>
+<figcaption>The small green segment in the second row represents 2 kB/s of metric input. Each row sums to its own total. Assume 800 B/log, 500 B/span and 200 B/point. At 100 records/s that is 5.616 GB/day before rollups, indexes and WAL. Seven days of just the first two signals need 38.10 GB of payload at that rate.</figcaption></figure>
+<table class="matrix"><thead><tr><th scope="col">ID</th><th scope="col">Continuous rate</th><th scope="col">24 h input, GB</th><th scope="col">7 d logs + spans, GB</th><th scope="col">8 GiB used by raw payload</th></tr></thead><tbody>
+<tr><td class="id">L1</td><th scope="row">1 record/s</th><td class="num">0.056</td><td class="num">0.38</td><td class="heat num" style="--v:4%">4%</td></tr>
+<tr><td class="id">L2</td><th scope="row">10 records/s</th><td class="num">0.562</td><td class="num">3.81</td><td class="heat num" style="--v:44%">44%</td></tr>
+<tr><td class="id">L3</td><th scope="row">20 records/s</th><td class="num">1.123</td><td class="num">7.62</td><td class="heat num" style="--v:89%">89%</td></tr>
+<tr><td class="id">L4</td><th scope="row">100 records/s</th><td class="num">5.616</td><td class="num">38.10</td><td class="heat num" style="--v:100%">100%</td></tr></tbody></table>
+
+<p class="dim">Cell shading shows raw demand divided by the example budget, clipped at 100%. L4 needs 444%. These are calculated scenarios. Indexes, metrics and reserved space shorten the window further.</p>
+<p>Qualify the pilot on a 4 vCPU, 8 GiB host with local SSD. Preload 70% of the budget. Run 100 records/s for 30 minutes, batches of 50, 500/s for 60 seconds, 1,000 series, two readers and a retention sweep. Test recent error search, one trace and a 24-hour chart. Require p95 stage-to-commit under 2 s, p95 reads under 1 s, API p95 regression below 10%, no lost acknowledged batches and queue recovery within two minutes.</p>
+<p><b>Operating limit.</b> At 6 GiB for logs and spans, seven days at this mix fit about 16.9 records/s before overhead. Plan for 10 sustained per app and benchmark at 100 per host. A day above 10 per app triggers a capacity review. At 60% logs, the 4 GiB log share fills in seven days at about 14.8 total records/s. The 2 GiB span share lasts to 23.7 records/s. The log share fills first. A sustained host rate above 100 for 15 minutes or two consecutive 15-minute latency failures requires a new qualification run. The engine’s actual ceiling must be measured on each host profile.</p>
+<p>Measure contention separately from disk exhaustion. Increase local capacity or shorten approved retention for volume. Batch transactions and replace the span SUM with a transactional counter for writer pressure. If scans still miss the gate, compare sealed Parquet files with the hot store on the same replay. Publish verified partition manifests before pruning SQLite, deduplicate boundary ids and test crashes and deletion across tiers. Split independent app writers by host if commit lag persists. Keep one owner per file.</p>
+</section>
+
+<section id="intake" data-document-section="intake" data-concept-section="intake">
+<h2>Intake</h2>
+<p>Deploy creates a binding before traffic starts. It resolves the registered project, customer, app and environment, assigns a deployment id and release, mints a write-only token and injects its secret reference, HTTPS endpoint, resource names and trace propagation into supported .NET and Nuxt container profiles. Enable asynchronous SDK batches at image build time. An environment variable alone cannot instrument an arbitrary binary.</p>
+<p>On rollout, smoke-test all three exports asynchronously. Display a missing signal as degraded and retry provisioning outside the readiness check. Rollback rebinds the previous release as a new deployment. Allow old and new instance credentials during drain for ten minutes, then revoke the old grant. Revoke immediately on compromise or removal. Reconcile desired bindings after outages. Unsupported images get an explicit coverage gap and host file fallback.</p>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Producer</th><th scope="col">Wire and identity</th><th scope="col">Failure and replay</th></tr></thead><tbody>
+<tr><td class="id">I1</td><th scope="row">.NET and Nuxt server</th><td>POST <code>/api/telemetry/otlp/v1/{logs,traces,metrics}</code> over TLS, protobuf or JSON, optional gzip. Standard <a href="https://opentelemetry.io/docs/specs/otlp/">OTLP/HTTP</a> exporters use a bearer token bound to one scope and signal set. Propagate traceparent only to trusted services.</td><td>SDK background queue, 2,048 records per process, 2 s export deadline, jittered backoff up to 30 s. Drop on overflow and count locally. No synchronous flush on a request.</td></tr>
+<tr><td class="id">I2</td><th scope="row">MemoWikis host files</th><td>Host identity plus app grant. Tail only regular files in an operator-bound read-only root. Reject symlinks. Parse UTF-8 JSON Lines, taking timestamp, level, event/template, subsystem, version and optional trace/span ids. Map timestamp or @t, level or @l, event or approved @mt. Require a reviewed mapping for other shapes.</td><td>Drain renamed files by volume/file id, track generation on truncate, preserve offsets across restarts. Wait for a complete newline. Count malformed rows by reason and skip. Deduplicate by scope, file generation and byte offset. Commit cursor with rows. Preserve unknown release when evidence is missing.</td></tr>
+<tr><td class="id">I3</td><th scope="row">Browser</th><td>Hosting injects a same-origin error and rejected-promise handler. POST a short-lived, audience-bound nonce, release handle, route template, exception type and approved frame id to an app relay. Check Origin, Fetch Metadata, nonce expiry and replay. Relay stamps scope and forwards a sanitized log with the server token.</td><td>Treat client input as untrusted. Limit to 8 KiB, 10 reports/minute per session and 60/minute per app. Sample repeat errors and discard offline. Suppress relay self-reporting and exclude browser-only events from work authority.</td></tr></tbody></table>
+
+<h3>Hosting profiles</h3>
+<p>Use the supported service container as the default. For static sites, inject the same-origin browser relay at the hosting edge and record the absence of a server runtime. For cluster collectors, map each authenticated cluster and namespace to exactly one scope on the server. Refuse collisions and reject scope substitutions through resource attributes. Restrict readers to declared sources and audit credential creation, rotation and revocation without writing secret values.</p>
+<h3>File compatibility</h3>
+<p>For example, the sanitized adapter fixture contains one line per record. The example uses the runtime field names in E2. The MemoWikis file format still needs a source fixture. Match field names and types against the fixture, keep a versioned mapping beside the adapter and report unknown formats by count.</p>
+<pre><code>{"schemaVersion":1,"timestamp":"2026-12-26T10:09:14Z","level":"Error","event":"save-failed","subsystem":"api"}</code></pre>
+<p>Run the signed reader locally before live cutover. The binding selects the directory and app. Authenticate the upload over TLS with a short-lived log-only token. Schedule historical batches below live traffic. Pin a cursor until the server confirms the transaction. Record a hole if rotation outruns the reader or if a historical row has already aged out. Retain the gap even when there are zero imported rows.</p>
+<h3>Adapter contract</h3>
+<p>Provision file and relay settings with the deployment receipt. Store only secret references in the job. At claim, exchange the app binding for a revocable ingest-only credential over TLS. Deploy browser assets with a public relay path and short-lived nonce. At the edge disable body, credential and address logging for telemetry requests. An app team can test all three routes with a scoped canary.</p>
+<h3>Admission and loss</h3><p>Enforce a per-app token bucket shared across credentials and environments, initially 500 records/s and 1 MiB/s with a two-second burst. Also limit the host to 2,000 records/s and 4 MiB/s. Meter decompressed bytes while streaming. Apply the tighter hosted limits of 1 MiB expanded per batch, 1,000 records, 64 KiB per file line and 32 attributes per record. Keep E4’s decode limits and concurrency ceilings. Refuse oversize input with 413, malformed data with 400, invalid credentials with 401 and denied signals with 403. Report permanently invalid records through OTLP partial success. Count rejected reasons without retaining input.</p>
+<p>Return success after the sanitized journal is durable. Commit the stage marker with the data, then remove the stage. Retry by marker on restart. A lost HTTP response can cause a second export. Deduplicate stable producer ids and span keys. Report at-least-once uncertainty for anonymous logs and metric deltas. Keep trace sampling consistent across services and count missing parents.</p>
+<p>Return 429 with Retry-After on pressure and 503 on failed staging. Isolate failing scopes with round-robin retries. Drain on recovery and show oldest pending time and loss counters. The host reader may retain 64 MiB of sanitized batches per app for up to 24 h. Stop reading at capacity, resume from the acknowledged offset and count rotation gaps. Keep live OTLP and file ownership disjoint by source and cutover time. A backfill flag excludes imported history from live actions. Live file errors are eligible after cutover.</p>
+</section>
+<section id="model" data-document-section="model" data-concept-section="model">
+<h2>Data model</h2>
+<p>Store log, span and point dimensions under a single authenticated scope S. Include S in every unique and foreign key across files. Within a file, check its immutable scope header on open. Join a log to its span on (S,traceId,spanId) and to its deployment on (S,deploymentId). Use the same keys in alert links and sanitized exports.</p>
+<p>Use a Studio-owned registry. One immutable assignment maps an authenticated project and environment to exactly one customer and app for the pilot. Seed it from existing project ownership and a server-generated internal customer id. Bind the pilot to a single app and reject ambiguous assignments. No project file change is needed.</p>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Entity and key</th><th scope="col">Stored facts and joins</th></tr></thead><tbody>
+<tr><td class="id">M1</td><th scope="row">Scope S</th><td>Customer(customerId), App(customerId, appId, projectId), Environment(customerId, appId, environmentId). S is (customerId, appId, environmentId). Binding stores owner project, allowed service ids, origins, policy version and credential handles.</td></tr>
+<tr><td class="id">M2</td><th scope="row">Release and deployment</th><td>Release(customerId, appId, releaseId, version, commit, cardKeys). Deployment(S, deploymentId, releaseId, startedUtc, activeUtc, endedUtc, state, rollbackOf). An immutable instance grant maps concurrent releases to the correct deployment.</td></tr>
+<tr><td class="id">M3</td><th scope="row">Common envelope</th><td>S, source, service, observed UTC ns, received UTC ns, releaseId, deploymentId, schema and privacy version, stable source id if present. Trust server bindings. Mark legacy time-only associations as inferred or unknown.</td></tr>
+<tr><td class="id">M4</td><th scope="row">Log(S, rowId)</th><td>Severity number, event code, safe template, exception class, normalized frames, optional traceId/spanId and fingerprint. Index (release,time,id), (fingerprint,time) and trace. Index only approved tokens with FTS5 when available.</td></tr>
+<tr><td class="id">M5</td><th scope="row">Span(S, traceId, spanId)</th><td>Parent span, kind, bounded operation, start/end Unix ns, status, service and release. Index start and parent. Upsert exact replay, quarantine conflicting identities by count. Show missing parent and skew.</td></tr>
+<tr><td class="id">M6</td><th scope="row">MetricPoint(S, seriesId, time, source)</th><td>Name, unit, kind, temporality, start, numeric value or count/sum/bounds, approved labels and release. Series key includes service, instrument, unit, kind, temporality and canonical labels. Keep reset state per emitter. Fold points into UTC minute and hour buckets. Retain count, sum, min, max and last. Merge compatible bucket counts for percentiles or mark unavailable.</td></tr>
+<tr><td class="id">M7</td><th scope="row">Group(S, fingerprint)</th><td>Stable groupId, first/last time, firstSeenRelease, counts by release, distinct correlations, episode, state, candidateFixDeployment, cardKey, last receipt and evidence ids. Keep release history across episodes.</td></tr></tbody></table>
+
+<h3>Cardinality</h3>
+<p>Reserve the scoped series key before accepting a new label set. Reject raw paths and per-request metric dimensions. At 1,000 active pilot series, keep existing series writable, count refused new series and return a retry hint. Bound alert dimensions to 100 per rule. Use a single local transaction for bucket state, processed batch id and replay cursor.</p>
+<h3>Release identity</h3>
+<p>Resolve service names from an app registry. Store the release as an immutable version and revision pair, then map many deployment attempts to that release. A metric without release identity contributes only to the environment total. Grouping and closure require sufficient attributed traffic. Compare cumulative counters with the previous sample from the same instance and start time, detect resets and ignore stale updates.</p>
+<h3>Isolation tests</h3><p>Resolve S before choosing any queue, database, cache, rule, bus destination, backup or card project. Derive a local filename from internal ids under a private root, with one file per S. Bind cursors to S and filter hash. In pilot mode map one verified project/environment to one S and reject reassignment. For wider rollout copy only unambiguous legacy stores under a write fence, verify counts and rollback snapshots, quarantine mixed history and invalidate old tokens, caches and cursors. Disable unscoped legacy access to migrated stores.</p>
+<p>Authorize every list, count, trace, direct link, export and rule change server-side against the project grant and S. Membership changes invalidate sessions and caches. Default deny, including service principals with write-only tokens. Disable ambiguous namespace mappings. Later customer grants can select specific apps. A customer portal is outside scope.</p>
+<p>Seed two customers with the same app slug, then two sibling apps and two environments with identical trace, release and group ids. Swap body tags, route, cursor, journal, file offset and channel destination. Require rejection or an indistinguishable 404, zero leaked counts, and zero writes, deletions or notifications in the neighbour. Repeat after token rotation, restore and role removal.</p>
+</section>
+<section id="privacy" data-document-section="privacy" data-concept-section="privacy">
+<h2>Privacy and deletion</h2>
+<p>App users can appear in structured attributes and free text. Treat pseudonymous request identifiers as potentially personal. Apply the same deny-by-default filter in the host adapter and at intake before staging, indexing, diagnostics, export or grouping. Never log rejected bodies. Raw O5 files remain under the host’s own access and deletion policy.</p>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Possible input</th><th scope="col">Default projection</th></tr></thead><tbody>
+<tr><td class="id">P1</td><th scope="row">IP, postal or email address, referrer, user agent</th><td>Discard addresses, forwarded headers, referrer and raw agent. Permit a coarse browser family and major version only for an approved compatibility rule.</td></tr>
+<tr><td class="id">P2</td><th scope="row">User, account, device or session id</th><td>Discard all four and baggage. Generate random request correlations independent of identity. An approved subject lookup may use an app-local rotating pseudonym with a seven-day expiry.</td></tr>
+<tr><td class="id">P3</td><th scope="row">Headers, cookies, URL, request and response content</th><td>Drop headers, tokens, query, fragments, form values, prompts, documents, SQL and bodies. Keep registered method, route template and status class. Discard unknown label names and unbounded values.</td></tr>
+<tr><td class="id">P4</td><th scope="row">Exception text, stack, file path, log body</th><td>Keep registered event code, bounded error type, safe static template and up to three approved relative frame symbols. Reject interpolated content and absolute paths. Apply provider masking and CredentialRedactor after the allowlist. Reject when the policy cannot load.</td></tr></tbody></table>
+
+<p>Grant scoped project responders read access and project owners rule, channel and purge rights. Require an audited time-bound support grant. Log actor, scope, reason, time and result for reads, rule edits, grants and deletion. Keep payloads out of audit. Disable external sinks by default. Give linked cards a protected evidence URL and safe counts. Recheck grants on every open.</p>
+<p>On verified erasure, revoke intake for the affected range, record a durable deletion fence and stop replay. Locate affected rows by scoped subject tokens across retained key epochs or by the supplied time and evidence ids. If identity cannot be resolved, delete the affected window or app at the owner’s direction. Remove journal entries, rows, full-text postings, caches, links, samples and affected aggregates. Rebuild safe counts where possible. Suppress reimport at the file checkpoint, request host-source deletion and record completion.</p>
+<p>Checkpoint and compact using a clean copy on encrypted storage. Destroy the old volume key on full removal. Purge derived channel copies where controlled and expire protected backups within seven days. Reapply the deletion ledger before restored data can be queried. Keep an audit receipt with counts only. Test a synthetic address, agent, user id and body through restart, search, backup restore, alert and card creation.</p>
+</section>
+
+<section id="storage" data-document-section="storage" data-concept-section="storage">
+<h2>Retention and recovery</h2>
+<p>Assign each app an 8 GiB soft budget across its environments. Reserve host capacity before enabling it. Divide fairly by environment with a production weight of two. Meter SQLite pages, indexes, write-ahead log (WAL), temporary files, queue files and host spill separately. Measure physical bytes alongside logical usage. A free page can serve the next write while the database file stays large.</p>
+<figure class="chart"><ul class="legend"><li class="c1">Logs</li><li class="c2">Spans</li><li class="c3">Metrics</li><li class="c8">Working space</li></ul>
+<div class="stack-row"><span class="stack-label">Pilot allocation</span><div class="stack"><span class="seg c1" style="--n:4">4</span><span class="seg c2" style="--n:2">2</span><span class="seg c3">1</span><span class="seg c8">1</span></div><span class="stack-total">8 GiB</span></div>
+<figcaption>Proposed shares in GiB. Keep seven days of logs and spans where space allows, minute points for 14 days and hourly aggregates for 90 days. Keep sanitized release, group and action receipts for 90 days after closure, subject to erasure. Count those records in working space. Pin the minimal active deduplication key while its card is open.</figcaption></figure>
+<p>Keep the current lower per-environment caps for the isolated fixture. Activate the new budget for the hosted profile after OB4. Every ten minutes remove expired rows in transactions of at most 1,000, including search entries, orphan series, evidence and samples. At 85% compact eligible buckets and evict oldest low-severity logs and successful traces toward 75%. Preserve errors within the share where possible. Show the effective oldest time and loss by reason.</p>
+<p>At 95% suspend backfill and shed low priority input before staging. At the hard allocation or below max(5 GiB, 10% volume free), stop new staging with 503, cap the WAL, cancel slow readers and prioritize cleanup. Use a dedicated telemetry volume or filesystem quota. Check available bytes before each batch and reserve its worst-case journal and checkpoint space. Resume after two checks above the reserve plus 1 GiB and below 85% use. Alert through an independent Studio health counter, avoiding recursive writes.</p>
+<p>Use local encrypted volumes with service-only permissions. Each night take an online backup per scope, recording committed batch markers, import cursors, policy version and deployment receipts. Copy encrypted snapshots to a separate operator-controlled failure domain with seven daily generations. Exclude uncommitted stages and secrets. Expect up to 24 h loss on volume destruction. Process crashes replay the local journal.</p>
+<p>Monthly, restore to a fenced directory, verify manifest, scope and integrity_check, apply erasures and expiry, reconcile the outbox against Task API receipts and verify one query per signal. Rebind fresh credentials before reopening. On corruption, quarantine the file, recover the last good snapshot and replay valid newer stages once. Display gaps and pause automatic closure until coverage returns.</p>
+</section>
+<section id="views" data-document-section="views" data-concept-section="views">
+<h2>App view</h2>
+<p class="section-lede">Proposed wireframes with synthetic MemoWikis data. Follow the same failed request from the release marker to its SQL span. All times are UTC. Identifiers are shortened for this example.</p>
+<figure class="wire" id="app">
+<div class="strip"><b>MemoWikis / production</b><span>10:00 to 10:15 · all releases</span></div>
+<div class="overview"><div><strong>3 / 120</strong>failed requests · 2.5%</div><div><strong>1 open group</strong><a href="#group">G7 · SaveTimeout</a></div><div><strong>3 signals</strong>last batch 10:14:59</div><div><strong>4.1 / 8 GiB</strong>0 reported drops</div></div>
+<div class="strip"><b>Deployment D42 · 10:05</b><span><a href="#metric">Request count</a> · <a href="#logs">Error logs</a> · <a href="#trace">Trace T9</a></span></div>
+<figcaption>W1 · The project team selects the app, environment, release and time once. Links preserve those filters. A gap replaces the affected figure with “Unknown” and the last receipt time.</figcaption></figure>
+<figure class="wire" id="metric">
+<div class="strip"><b>Requests · five-minute sum</b><span>R41 → R42 at 10:05</span></div>
+<svg viewBox="0 0 540 164" role="img" aria-label="Requests per five minutes. 30 at 10:00, 50 at 10:05 and 40 at 10:10. Release R42 began at 10:05.">
+<path stroke="var(--article-line)" d="M48 20H520M48 75H520M48 130H520"/>
+<g fill="currentColor" font-size="14" text-anchor="end"><text x="40" y="25">50</text><text x="40" y="80">25</text><text x="40" y="135">0</text></g>
+<g fill="var(--cat-3)"><rect x="68" y="64" width="116" height="66"/><rect x="224" y="20" width="116" height="110"/><rect x="380" y="42" width="116" height="88"/></g>
+<g text-anchor="middle" fill="var(--cat-3-ink)" font-size="15"><text x="126" y="88">30</text><text x="282" y="45">50</text><text x="438" y="68">40</text></g>
+<path d="M204 12V133" stroke="currentColor" stroke-dasharray="4 3"/><g text-anchor="middle" fill="currentColor" font-size="14"><text x="126" y="151">10:00</text><text x="282" y="151">10:05</text><text x="438" y="151">10:10</text></g></svg>
+<figcaption>W2 · Green bars count requests by bucket start. The dashed line marks deployment. Select the middle bucket to search its 50 requests. Keep gaps distinct from zero and show unit, resolution and reset flags.</figcaption></figure>
+<figure class="wire" id="logs"><div class="strip"><b>Logs · 10:05 to 10:10</b><span>severity ≥ Error · template contains “save” · newest first</span></div>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Time</th><th scope="col">Template</th><th scope="col">Release</th><th scope="col">Trace</th></tr></thead><tbody>
+<tr><td class="id">L93</td><th scope="row">10:09:14</th><td>Save failed · SaveTimeout</td><td>R42</td><td><a href="#trace">T9</a></td></tr>
+<tr><td class="id">L92</td><th scope="row">10:08:46</th><td>Save failed · SaveTimeout</td><td>R42</td><td>T8</td></tr>
+<tr><td class="id">L91</td><th scope="row">10:06:02</th><td>Save failed · SaveTimeout</td><td>R42</td><td>T7</td></tr></tbody></table>
+
+<figcaption>W3 · Search approved text, level, structured fields and trace id. Page backwards by (time,id), 100 rows per page. Open L93 to see safe fields and group G7.</figcaption></figure>
+<figure class="wire" id="trace"><div class="strip"><b>T9 · 10:09:14</b><span>0 to 240 ms · two services</span></div>
+<div class="timing"><span>Nuxt · POST /save</span><div><i style="margin-left:0%;width:100%"></i></div><b>240 ms</b></div><div class="timing"><span>.NET · Save</span><div><i style="margin-left:8.333333333333334%;width:83.33333333333334%"></i></div><b>200 ms</b></div><div class="timing"><span>SQL · timeout</span><div><i style="margin-left:16.666666666666668%;width:66.66666666666667%"></i></div><b>160 ms</b></div>
+<figcaption>W4 · Blue bars show duration against a shared 240 ms axis. The .NET span begins at 20 ms and its SQL child at 40 ms. SQL failed 200 ms after the root began. Select a span for its parent, status and matching logs. A missing root makes the trace partial.</figcaption></figure>
+<figure class="wire" id="group"><div class="strip"><b>G7 · SaveTimeout · Open</b><span>First observed in R42 · 10:06:02</span></div>
+<p>3 errors across 3 traces in 4 minutes. R42 is the suspected source after a healthy R41 baseline. Last seen at 10:09:14. Deployment D42 includes change card C30.</p>
+<div class="strip"><span><a href="#logs">3 examples</a> · <a href="#trace">Slowest span</a></span><b>Backlog proposal C81 · awaiting triage</b></div>
+<figcaption>W5 · The timeline distinguishes the suspected cause C30 from the proposed repair C81. Check access again on drill-down. Show expired samples by date and keep the group timeline.</figcaption></figure>
+<p>Use bounded parameterized queries from E6. Apply half-open UTC ranges, indexed release and severity filters, escaped token queries and stable pagination. Limit a single text search to 24 h and trace detail to 1,000 spans with a truncation flag. Cap chart output at 360 bins and 20 series. Link a group to the release, active alert, rules and scoped evidence. Offer an accessible value table and keyboard paths for each chart.</p>
+</section>
+<section id="lifecycle" data-document-section="lifecycle" data-concept-section="lifecycle">
+<h2>Alerts and work</h2>
+<p>Evaluate one scoped window each minute on committed data with a two-minute allowance for late arrivals. Store rule versions and state in the app database. Advance the watermark, episode and outbox together. Replay a missed interval once after restart. Mark incomplete windows unknown, flag missing collection separately and inhibit recovery during gaps.</p>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Rule as data</th><th scope="col">Trigger</th><th scope="col">Recovery</th></tr></thead><tbody>
+<tr><td class="id">R1</td><th scope="row">Error group · production</th><td>Three errors with the same fingerprint across at least two distinct trusted requests within 30 minutes, or one server Fatal. Deduplicate a failed span and its log by correlation for the threshold.</td><td>Acknowledge silences delivery. Group resolution follows the fix receipt below.</td></tr>
+<tr><td class="id">R2</td><th scope="row">HTTP failures</th><td>5xx count / completed requests ≥ 5% for two consecutive five-minute windows, at least 100 requests per window.</td><td>Two complete windows below 3%. Missing denominator means unknown.</td></tr>
+<tr><td class="id">R3</td><th scope="row">Signal loss</th><td>Three missing one-minute canaries on an active deployment or a full journal.</td><td>Two healthy minutes. Suspend work proposals during replay.</td></tr></tbody></table>
+
+<p><code>Rule(S,id,version,signal,filter,aggregate,window,threshold,minSamples,hold,recovery,cooldown,channelIds,enabled)</code> uses typed operators and bounded dimensions. <code>Channel(S,id,kind,destinationRef,secretRef,template,enabled)</code> resolves approved destinations at send time. Start with a scoped Studio inbox. Owner-enabled email or HTTPS webhook carries a count, severity, release and grant-checked link. Validate destinations against an allowlist, block redirects and local addresses, sign deliveries and rotate secrets.</p>
+<p>Deduplicate by S, rule, dimension or group, episode, transition and channel. Record pending, sent, failed and acknowledged receipts. Suppress repeats for 30 minutes. Send one recovery per firing. Retry after 1, 5 and 15 minutes, then expose a failed receipt for manual retry. Reuse the delivery id so a receiver can suppress duplicates. A mute has an actor, reason and expiry. Rule evaluation continues during a mute.</p>
+<h3>Alert example</h3>
+<p>Save a versioned rule with signal <code>http.server.request.count</code>, filter <code>statusClass=5xx</code>, denominator all completed requests, aggregate ratio, window 5 min, threshold 0.05, hold 2 windows and channel <code>team-inbox</code>. Store the grant as <code>(S,ruleId,channelId)</code>. A project owner can preview the result on a past window and change the threshold without a deployment. Persist a versioned audit receipt for each change.</p>
+<h3>Release history</h3>
+<p>In the wireframe, a Nuxt request reaches .NET and times out in SQL. The third matching failure satisfies R1 at 10:09:14. With complete coverage the evaluator can publish after 10:11:14. C81 is the single proposal. Fix release R43 must explicitly reference G7 and C81.</p>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Transition</th><th scope="col">Durable evidence and authority</th></tr></thead><tbody>
+<tr><td class="id">F1</td><th scope="row">Deploy → active</th><td>The hosting receipt joins S, deployment D42, release R42, commit, version, included card C30 and traffic start. Store failed deployments without marking them active. During a rolling deploy prefer the authenticated instance binding.</td></tr>
+<tr><td class="id">F2</td><th scope="row">Error → group</th><td>Normalize service, exception type, route template, event code and top approved symbols. Hash this versioned tuple within S, excluding version, messages, lines and ids. Upsert G7 by (S,fingerprint). Record first seen R42, last seen, frequency and up to three expiring sample ids.</td></tr>
+<tr><td class="id">F3</td><th scope="row">Group → introduction</th><td>Record R42 as the suspected introducing release only when R41 has comparable healthy coverage and R42 contains the first occurrence. Save the baseline interval, attribution confidence and deployment link. Mark unknown on gaps or overlapping unattributed versions. Allow audited correction. Temporal order alone cannot prove cause.</td></tr>
+<tr><td class="id">F4</td><th scope="row">Threshold → proposal</th><td>Commit an outbox entry with key (S,groupId,healing). The bus carries an inert observation. An authorized orchestrator recipe checks scope, policy and open work, then requests one Backlog proposal through the Task API. Persist the unique key and returned card key C81 atomically at the receiver. Reconcile a lost response by key.</td></tr>
+<tr><td class="id">F5</td><th scope="row">Card → fix</th><td>A maintainer links C81 as a fix for G7. Release R43 carries C81 and fixGroupIds=[G7]. Join on S and the manifest. A merge, unrelated deploy or failed rollout leaves G7 open.</td></tr>
+<tr><td class="id">F6</td><th scope="row">Fix deploy → closed</th><td>On successful D43 traffic cutover with previous replicas drained, record candidateFixDeployment=D43. Under D4’s recommended policy, after 30 healthy minutes and at least 100 comparable requests with zero matches, close G7 with receipt, time and R43. A match cancels verification. Traffic gaps postpone closure. Card lane stays under normal control.</td></tr>
+<tr><td class="id">F7</td><th scope="row">Recurrence → reopened</th><td>A new trusted occurrence after closure reopens G7, increments its episode and links R44 and C81. Update the existing proposal evidence, even for an archived card, through a scoped group link. Flag renewed triage. Late history before closure updates counts only.</td></tr></tbody></table>
+
+<p>Use a unique receiver key across episodes and a compare-and-swap group version under races. Evidence includes a scoped time range, count, normalized error, release diff link, affected service, test suggestion and trace reference. Where board readership is broader, redact to a protected link. With the recipe disabled, retain one draft for manual submission. No message can move a lane, queue a task, start an agent, change Git or deploy a fix.</p>
+</section>
+
+<section id="contract" data-document-section="contract" data-concept-section="contract">
+<h2>Architecture amendments</h2>
+<p>AGT-5384 resolves hosted scope only. The seven questions in <code>docs/concepts/platform-architecture/telemetry-layer.md</code> concern the whole organization. OB17 carries the following replacement text for the hosted subsection. Keep the broader adoption decisions with AGT-W58.</p>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Effect of O1 to O5</th><th scope="col">Proposed wording for the hosted scope</th></tr></thead><tbody>
+<tr><td class="id">1</td><th scope="row">Partial · O1, O2, O5 require local ownership and file compatibility. Mandatory file-first delivery conflicts with direct exporters.</th><td>“Studio accepts direct OTLP/HTTP and checkpointed structured files. Both feed one sanitized journal. Hosted apps may operate offline and may drop telemetry after bounded retries.”</td></tr>
+<tr><td class="id">2</td><th scope="row">Partial · O2, O3 and O5 require searchable retained facts for all signals. File-only truth cannot cover direct inputs. Bus ownership of clusters is a design choice.</th><td>“App files own source evidence where present. Scoped SQLite commits own retained telemetry and group state. The bus projects observations. Orchestrator and Task API receipts own actions.”</td></tr>
+<tr><td class="id">3</td><th scope="row">Settled for hosting · O1 to O4. CI/CD authority outside this scope stays open.</th><td>“Studio owns hosted intake, storage, search, charts, rules and release links for the project team. Other organization surfaces retain their existing remit.”</td></tr>
+<tr><td class="id">4</td><th scope="row">Compatible · O1 to O5 confer no execution power. The card explicitly forbids starting work.</th><td>“The bus is inert. Only an authorized orchestrator recipe may request one idempotent Backlog proposal through the Task API. Scheduling remains a separate decision.”</td></tr>
+<tr><td class="id">5</td><th scope="row">Settled · O3 and O5 plus the named first app supersede the archived chat error pilot for hosting.</th><td>“Pilot MemoWikis logs, traces and metrics together. Use request errors as the first grouping case. Read interim host JSONL.”</td></tr>
+<tr><td class="id">6</td><th scope="row">Partial · O1 and O4 constrain deployment and isolation. They do not grant consent for personal data.</th><td>“Keep data on controlled hosts, deny content and direct identifiers before staging, authorize every read by app and customer, and propagate deletion through derived data and restore.”</td></tr>
+<tr><td class="id">7</td><th scope="row">Partial · O4 and O5 fix the start. Later app order remains open.</th><td>“Start with the MemoWikis project team. Add other hosted teams after isolation, capacity and restore tests. Customer grants follow a separate access review.”</td></tr></tbody></table>
+
+<h3>Non-goals</h3>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Original exclusion</th><th scope="col">Hosted reading</th></tr></thead><tbody>
+<tr><td class="id">N1</td><th scope="row">Cloud vendor, SaaS account, data lake or mandatory OpenTelemetry</th><td>O1 and O2 affirm the exclusions. O3 requires signal coverage. OTLP is an optional input alongside O5. Embedded search of sanitized records is compatible.</td></tr>
+<tr><td class="id">N2</td><th scope="row">Automatic implementation, queueing, Git or lane mutation</th><td>Preserved by the explicit work boundary. A Backlog proposal is inert. A rule cannot start work.</td></tr>
+<tr><td class="id">N3</td><th scope="row">Replacement of runner, review, task, CI or analysis evidence</th><td>Preserved. O2 adds hosted storage. Reference the release and task records.</td></tr>
+<tr><td class="id">N4</td><th scope="row">Full-text capture of users, chat, prompts, code, audio and documents</th><td>Preserved. Search approved static templates and symbols only. O4 adds separation even for sanitized data.</td></tr>
+<tr><td class="id">N5</td><th scope="row">One global logging level</th><td>Preserved. O3 adds spans and points alongside per-app severity controls. A Trace-level log and a distributed trace are different signals.</td></tr></tbody></table>
+
+<p>OB17 also inserts the following status paragraph and transport qualifier. “Owner decisions O1 to O5 of 26 December 2026 govern hosted apps. The organization-wide envelope remains proposed. The earlier telemetry Dossier is archived under AGT-W58 (docs/operations/observation/workbench.json). The following hosted profile supersedes the earlier file, pilot and authority-of-record assumptions for hosted apps.”</p>
+<p>“Hybrid write steps 1 to 5 describe the file adapter. Direct OTLP exporters receive a durable sanitized staging receipt. An app never waits for a collector. Hosted alerts and channels are scoped data, and observations contain protected evidence references.”</p>
+</section>
+<section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions">
+<h2>Open decisions</h2>
+<p>These operating choices apply after the isolated pilot. Use each recommended option unless the recorded operator choice overrides it. The five owner decisions above are fixed. D1 applies to OB4, D2 to OB13, D3 to OB11, D4 to OB14 and D5 to OB19.</p><div class="decision" data-decision-id="history" data-decision-kind="single" data-decision-label="Pilot history"><h3>D1 · Pilot history</h3>
+<label data-option-id="a" data-option-label="Seven days with an 8 GiB app budget"><input type="radio" name="history" value="a" checked><span><b>Seven days with an 8 GiB app budget</b> <span class="badge accent">Recommended</span><span class="d">Limits disk exposure. Older noisy releases lose detail first. Raise the current payload caps only when disk protection is active.</span></span></label>
+<label data-option-id="b" data-option-label="Fourteen days with 16 GiB"><input type="radio" name="history" value="b"><span><b>Fourteen days with 16 GiB</b> <span class="d">A longer investigation window doubles the reserved capacity at the same rate and retains more personal data.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Pilot history note" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="authority" data-decision-kind="single" data-decision-label="Proposal authority"><h3>D2 · Proposal authority</h3>
+<label data-option-id="a" data-option-label="One automatic Backlog proposal per group"><input type="radio" name="authority" value="a" checked><span><b>One automatic Backlog proposal per group</b> <span class="badge accent">Recommended</span><span class="d">An approved recipe gives each qualifying server group an immediate review record. Triage absorbs false positives.</span></span></label>
+<label data-option-id="b" data-option-label="Manual confirmation"><input type="radio" name="authority" value="b"><span><b>Manual confirmation</b> <span class="d">Keep one pending draft and let a responder submit it. This reduces board noise and adds response time.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Proposal authority note" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="delivery" data-decision-kind="single" data-decision-label="Notification reach"><h3>D3 · Notification reach</h3>
+<label data-option-id="a" data-option-label="Studio inbox only at launch"><input type="radio" name="delivery" value="a" checked><span><b>Studio inbox only at launch</b> <span class="badge accent">Recommended</span><span class="d">Team evidence stays on the installation. Responders must check Studio.</span></span></label>
+<label data-option-id="b" data-option-label="Also enable approved project email"><input type="radio" name="delivery" value="b"><span><b>Also enable approved project email</b> <span class="d">Reaches off-shift responders sooner. Requires recipient review and deletion handling for copies.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Notification reach note" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="verification" data-decision-kind="single" data-decision-label="Fix verification"><h3>D4 · Fix verification</h3>
+<label data-option-id="a" data-option-label="Thirty minutes and 100 requests"><input type="radio" name="verification" value="a" checked><span><b>Thirty minutes and 100 requests</b> <span class="badge accent">Recommended</span><span class="d">A successful fix deploy closes the group after a quiet, observed window. Low traffic delays closure.</span></span></label>
+<label data-option-id="b" data-option-label="Successful cutover plus a smoke test"><input type="radio" name="verification" value="b"><span><b>Successful cutover plus a smoke test</b> <span class="d">Closes quickly on quiet apps. Intermittent failures can produce more reopenings.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Fix verification note" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="rollout" data-decision-kind="single" data-decision-label="Second hosted cohort"><h3>D5 · Second hosted cohort</h3>
+<label data-option-id="a" data-option-label="Next .NET and Nuxt apps by traffic"><input type="radio" name="rollout" value="a" checked><span><b>Next .NET and Nuxt apps by traffic</b> <span class="badge accent">Recommended</span><span class="d">Choose the lowest-volume compatible services first. Verify disk sizing before adding the next team.</span></span></label>
+<label data-option-id="b" data-option-label="All remaining supported apps together"><input type="radio" name="rollout" value="b"><span><b>All remaining supported apps together</b> <span class="d">Faster coverage increases the burst load and complicates release attribution during migration.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Second hosted cohort note" placeholder="Note (optional)"></textarea></div></div>
+</section>
+
+<!-- agent-studio:implementation-section:start -->
+<section id="implementation" data-document-section="implementation" data-concept-section="implementation">
+<h2>Implementation</h2>
+<p>Use the project team as the initial reader. The registry, budgets, release map and rule records are service-owned data. Every slice works with existing project declarations. A future project field would require a separate card after all hosts run a compatible reader.</p>
+<p>OB1 is an isolated three-signal check with fixed pilot settings. OB2 and OB3 can then run independently. OB16 verifies the integrated pilot. OB17 documents the scoped contract independently. Read each row as a card to be created. The descriptor carries the complete brief and enforced prerequisites.</p>
+<table><thead><tr><th scope="col">ID</th><th scope="col">Card to be created</th><th scope="col">Prerequisites</th></tr></thead><tbody>
+<tr><td class="id">OB1</td><th scope="row">Prove three signals in one hosted scope</th><td>Independent</td></tr>
+<tr><td class="id">OB2</td><th scope="row">Bind hosted releases to all three signals</th><td>OB1</td></tr>
+<tr><td class="id">OB3</td><th scope="row">Import rotated MemoWikis log files</th><td>OB1</td></tr>
+<tr><td class="id">OB4</td><th scope="row">Protect app and host disk space</th><td>OB1</td></tr>
+<tr><td class="id">OB5</td><th scope="row">Enforce app isolation across stored history</th><td>OB1, OB4</td></tr>
+<tr><td class="id">OB6</td><th scope="row">Recover and erase scoped telemetry</th><td>OB5, OB3</td></tr>
+<tr><td class="id">OB7</td><th scope="row">Relay browser errors through the hosted origin</th><td>OB2, OB5</td></tr>
+<tr><td class="id">OB8</td><th scope="row">Keep app filters across three signal views</th><td>OB2, OB5</td></tr>
+<tr><td class="id">OB9</td><th scope="row">Group errors by fingerprint and release</th><td>OB8, OB6</td></tr>
+<tr><td class="id">OB10</td><th scope="row">Evaluate scoped alert windows</th><td>OB9</td></tr>
+<tr><td class="id">OB11</td><th scope="row">Deliver scoped alert receipts</th><td>OB10</td></tr>
+<tr><td class="id">OB12</td><th scope="row">Deduplicate Backlog proposals at the Task API</th><td>OB5</td></tr>
+<tr><td class="id">OB13</td><th scope="row">Link one group to one Backlog proposal</th><td>OB10, OB12</td></tr>
+<tr><td class="id">OB14</td><th scope="row">Close and reopen groups on release evidence</th><td>OB13, OB2</td></tr>
+<tr><td class="id">OB15</td><th scope="row">Measure the SQLite operating envelope</th><td>OB4, OB8</td></tr>
+<tr><td class="id">OB16</td><th scope="row">Validate the complete hosted pilot</th><td>OB6, OB7, OB11, OB14, OB15</td></tr>
+<tr><td class="id">OB17</td><th scope="row">Reconcile the hosted architecture contract</th><td>Independent</td></tr>
+<tr><td class="id">OB18</td><th scope="row">Deliver approved alert webhooks</th><td>OB11</td></tr>
+<tr><td class="id">OB19</td><th scope="row">Roll out the hosted profile by measured capacity</th><td>OB16</td></tr></tbody></table>
+
+<h3>Delivery record</h3><ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+</ol>
+</section>
+<!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

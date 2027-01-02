@@ -24,23 +24,23 @@ import { MenuComponent, type MenuItem, type MenuItemClickEvent } from '@studio/u
 import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { WorkspaceSettingsService } from '../../state/workspace-settings.service';
 import { WorkspaceQuotaDisclosureComponent } from '../../../quota/lazy';
+import { WorkspaceOrchestratorDefaultsComponent } from '../workspace-orchestrator-defaults/workspace-orchestrator-defaults.component';
 import { OperatorAttentionService } from '../../../operator-attention';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 interface WorkspaceProjectDragData {
   projectId: string;
   sourceWorkspaceId: string | null;
 }
 
-interface WorkspaceManagementRow extends RegistryWorkspaceListItem {
-  synthetic?: 'unassigned';
-}
+interface WorkspaceManagementRow extends RegistryWorkspaceListItem { synthetic?: 'unassigned'; }
 
 /** Global workspace registry section. Reloads when the manager's registry
  * revision changes; inline rename, drag, and delete use WorkspaceSettingsService. */
 @Component({
   selector: 'app-workspace-management',
   standalone: true,
-  imports: [StatusIndicatorComponent, CdkDrag, CdkDropList, CdkDropListGroup, FormsModule, TooltipDirective, SectionHeaderComponent, MenuComponent, WorkspaceQuotaDisclosureComponent],
+  imports: [IconComponent, WorkspaceOrchestratorDefaultsComponent, StatusIndicatorComponent, CdkDrag, CdkDropList, CdkDropListGroup, FormsModule, TooltipDirective, SectionHeaderComponent, MenuComponent, WorkspaceQuotaDisclosureComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-management.component.html',
   styleUrl: './workspace-management.component.scss',
@@ -155,13 +155,12 @@ export class WorkspaceManagementComponent implements OnInit {
     });
   }
 
-  onAddWorkspace(): void {
-    this.workspaceManager.openCreate();
-  }
+  onAddWorkspace(): void { this.workspaceManager.openCreate(); }
 
-  renameRegistryWorkspace(ws: RegistryWorkspaceListItem): void {
-    this.wsSettings.startRename(ws.id, ws.displayName);
-  }
+  /** Opens project onboarding with this workspace preselected. */
+  onAddProject(ws: RegistryWorkspaceListItem): void { this.workspaceManager.openProjectOnboard(ws.id); }
+
+  renameRegistryWorkspace(ws: RegistryWorkspaceListItem): void { this.wsSettings.startRename(ws.id, ws.displayName); }
 
   private readonly renameInputRef = viewChild<ElementRef<HTMLInputElement>>('renameInput');
 
@@ -223,9 +222,7 @@ export class WorkspaceManagementComponent implements OnInit {
     return !ws.isDefault && ws.projects.length === 0;
   }
 
-  isUnassignedWorkspace(ws: WorkspaceManagementRow): boolean {
-    return ws.synthetic === 'unassigned';
-  }
+  isUnassignedWorkspace(ws: WorkspaceManagementRow): boolean { return ws.synthetic === 'unassigned'; }
 
   workspaceDeleteTooltip(ws: RegistryWorkspaceListItem): string {
     if (ws.isDefault) return 'Default workspace cannot be deleted';

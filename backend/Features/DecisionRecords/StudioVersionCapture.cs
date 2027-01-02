@@ -21,6 +21,8 @@ namespace AgentStudio.DecisionRecords;
 public sealed class StudioVersionCapture(IServiceProvider services)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    internal const string CodingBrief = "coding-brief";
+    internal const string CodingRules = "coding-platform-rules";
     internal const string TeamMemberPrompt = "team-member-occurrence";
 
     private StudioDecisionStore? Store => services.GetService<StudioDecisionStore>();
@@ -54,7 +56,7 @@ public sealed class StudioVersionCapture(IServiceProvider services)
 
     internal void StartCodingRun(string project, string job, string attempt, string? template, string? cli,
         string? model, string? thinking, RunSkillSelection? selection, DateTime at,
-        string? briefVersion = null, string? mode = null, string? baseCommit = null, string? platformRules = null)
+        string? briefVersion = null, string? mode = null, string? baseCommit = null, string? platformRules = null, string? brief = null)
     {
         if (Store is not { } store) return;
         var materials = SkillMaterials(selection, watched: false);
@@ -64,10 +66,18 @@ public sealed class StudioVersionCapture(IServiceProvider services)
             platformRules is null ? Platform()?.Version : "sha256:" + Convert.ToHexStringLower(
                 SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(platformRules))),
             cli, model, thinking);
+        var retained = SkillMaterials(selection, watched: false, includeExtensionCandidates: true).ToList();
+        if (input is not null)
+        {
+            if (brief is not null && RunDispositionPolicy.BriefVersion(brief) == input.BriefVersion)
+                retained.Add(new(new(StudioVersionKinds.Document, CodingBrief, input.BriefVersion), brief));
+            if (platformRules is not null)
+                retained.Add(new(new(StudioVersionKinds.Document, CodingRules, input.PlatformRulesVersion!), platformRules));
+        }
         store.StartRun(StudioRunIds.Coding(project, job, attempt),
             StudioVersionIdentity.Union(Run(project, template, cli, model, thinking, at),
                 materials.Select(material => material.Entry)), at,
-            SkillMaterials(selection, watched: false, includeExtensionCandidates: true), input);
+            retained, input);
     }
 
     internal IReadOnlyList<StudioDecisionVersion> DeliveredSkills(RunSkillSelection? selection, DateTime at,
@@ -79,6 +89,23 @@ public sealed class StudioVersionCapture(IServiceProvider services)
                 Store?.KeepVersion(material.Entry.Kind, material.Entry.Id, material.Entry.Version, at, content,
                     current: watched && material.Entry.Kind != StudioVersionKinds.Rule);
         return StudioVersionIdentity.Union(materials.Select(material => material.Entry));
+    }
+
+    /// <summary>
+    /// AGT-5768: the receipt of a team member session's session-kind skill selection, kept as one
+    /// version row whose content is the whole receipt (<c>sessionId</c>, <c>sessionKind</c>,
+    /// <c>roleId</c>, <c>roleRevision</c> and one entry per candidate). Unlike
+    /// <see cref="DeliveredSkills"/>, every candidate is kept, whatever its reason, so a missing
+    /// or budget-omitted required skill stays visible on the run.
+    /// </summary>
+    internal IReadOnlyList<StudioDecisionVersion> SessionSkillSelection(RunSkillSelection? selection, DateTime at)
+    {
+        if (selection is null || selection.Receipt.Candidates.Count == 0) return [];
+        var content = JsonSerializer.Serialize(selection.Receipt, Json);
+        var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
+        var entry = new StudioDecisionVersion(StudioVersionKinds.SkillSession, selection.Receipt.AttemptId, digest);
+        Keep(entry.Kind, entry.Id, entry.Version, at, content);
+        return [entry];
     }
 
     private static IReadOnlyList<StudioVersionMaterial> SkillMaterials(RunSkillSelection? selection, bool watched,
@@ -367,7 +394,7 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         string? provider, string model, string? thinking, string instructions,
         IReadOnlyList<TeamMemberGoalGround>? goals, IEnumerable<StudioDecisionSource> reads, DateTime at,
         IReadOnlyList<string>? templates = null, string promptName = TeamMemberPrompt, string? projectId = null,
-        RunSkillSelection? skills = null)
+        RunSkillSelection? skills = null, RunSkillSelection? sessionSkills = null)
     {
         var instance = activation.InstanceId ?? activation.TeamMemberId;
         var role = activation.RoleId ?? activation.Descriptor.Id;
@@ -396,6 +423,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         entries.AddRange(reads.Select(StudioVersionIdentity.FromSource).OfType<StudioDecisionVersion>());
         // AGT-5256: each delivered role skill as kind skill, its digest as version (and its rule source).
         entries.AddRange(DeliveredSkills(skills, at));
+        // AGT-5768: the session-kind skill selection receipt, every candidate whatever its reason.
+        entries.AddRange(SessionSkillSelection(sessionSkills, at));
         return StudioVersionIdentity.Union(entries);
     }
 

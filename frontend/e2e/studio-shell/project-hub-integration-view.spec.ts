@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { expect, test, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -95,7 +96,7 @@ test('Project Hub Integration shows queue, publisher merges, and promotion file 
   await expect(page.getByTestId('promotion-diff')).toContainText('PublisherTests.cs');
   await expect(page.getByTestId('publisher-merges')).toContainText('AGT-2198');
   await expect(page.getByTestId('publisher-merges')).toContainText('auto-publisher');
-  await expect(page.getByTestId('integration-queue').locator('code[title]')).toHaveAttribute('title', 'd'.repeat(40));
+  expect(await readStudioHint(page.getByTestId('integration-queue').locator('code[tabindex]'))).toBe('d'.repeat(40));
   await expect(page.getByText('Unexpected application error')).toHaveCount(0);
 
   const results = process.env.JOB_RESULTS_DIR ?? path.resolve(__dirname, '..', '..', 'playwright-screenshots', 'project-hub-integration');

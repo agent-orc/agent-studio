@@ -15,11 +15,22 @@ internal interface ITeamChatDecisionCoordinator
 {
     IReadOnlySet<string> Reachable(TeamScope team, TeamMemberActivationV1 member, IEnumerable<string> operations);
     TeamChatProposalResult? Propose(TeamChatProposalRequest request);
+
+    /// <summary>The second-opinion giver and dispute decider the team file names for the member (AGT-5103).</summary>
+    TeamChatOpinionRelations ReadOpinionRelations(TeamScope team, TeamMemberActivationV1 member);
+    /// <summary>The decision record of an exchange: a new one, or the unfinished one of the same question.</summary>
+    string? OpenOpinion(TeamChatOpinionRequest request);
+    /// <summary>Compares the blind verdicts and asks the named dispute decider once when they differ.</summary>
+    Task<TeamDecisionResult> DecideOpinionAsync(TeamChatOpinionRequest request, string decisionId,
+        ITeamVerdictRunner runner, CancellationToken ct);
+    /// <summary>Records the owner's other choice on the exchange, which gives its members a lesson.</summary>
+    bool OverrideOpinion(TeamChatOpinionOverride request);
 }
 
 public sealed partial class TeamDecisionCoordinator
 {
-    private const string ChatProposal = "team-chat-proposal";
+    internal const string ChatProposal = "team-chat-proposal";
+    private readonly object _presentationGate = new();
 
     IReadOnlySet<string> ITeamChatDecisionCoordinator.Reachable(TeamScope team, TeamMemberActivationV1 member,
         IEnumerable<string> operations)
@@ -35,32 +46,42 @@ public sealed partial class TeamDecisionCoordinator
         var source = StudioDecisionWriter.Source(ChatProposal, run, proposal.Id);
         if (records.FindId(source) is { } existing) return ChatResult(records.Read(existing)!);
         if (ChatRight(team, member, operation) is not { } resolution) return null;
+        if (proposal.Kind != TeamPresentationProposal.Kind) return Record(resolution);
 
-        var mode = resolution.Right.Right;
-        var lead = mode == TeamDecisionRight.UpwardOnly
-            ? resolution.ReportsTo ?? resolution.EscalationPath.FirstOrDefault(step => step.Team is not null)?.Id
-            : null;
-        var leadHandle = lead is null ? null : teams.MemberHandle(team.WorkspaceId, lead);
-        if (mode == TeamDecisionRight.UpwardOnly && leadHandle is null) mode = TeamDecisionRight.OwnerOnly;
+        // How a member looks and sounds is the Owner's decision, whatever right the team file gives (AGT-5580).
+        // The gate keeps two chats of one member from opening a proposal each.
+        lock (_presentationGate)
+            return TeamPresentationProposal.MayPropose(records.ChatProposals(proposal.Kind, resolution.MemberId), clock.GetUtcNow().UtcDateTime)
+                ? Record(resolution with { Right = resolution.Right with { Right = TeamDecisionRight.OwnerOnly } }) : null;
 
-        var now = clock.GetUtcNow().UtcDateTime;
-        StudioDecisionOption[] options = [new("approve", "Approve"), new("reject", "Reject")];
-        var step = new StudioDecisionStep(ChatProposal, now, StudioDecisionStatuses.Open, null, proposal.Rationale,
-            [new StudioDecisionDecider("team-member", resolution.MemberId, "proposed", now).WithRun(run)])
+        TeamChatProposalResult Record(TeamResolution resolution)
         {
-            TeamDecision = new(run, Proposal, operation, resolution.Right.Right, resolution.TeamVersion, context, run, false)
+            var mode = resolution.Right.Right;
+            var lead = mode == TeamDecisionRight.UpwardOnly
+                ? resolution.ReportsTo ?? resolution.EscalationPath.FirstOrDefault(step => step.Team is not null)?.Id
+                : null;
+            var leadHandle = lead is null ? null : teams.MemberHandle(team.WorkspaceId, lead);
+            if (mode == TeamDecisionRight.UpwardOnly && leadHandle is null) mode = TeamDecisionRight.OwnerOnly;
+
+            var now = clock.GetUtcNow().UtcDateTime;
+            StudioDecisionOption[] options = [new("approve", "Approve"), new("reject", "Reject")];
+            var step = new StudioDecisionStep(ChatProposal, now, StudioDecisionStatuses.Open, null, proposal.Rationale,
+                [new StudioDecisionDecider("team-member", resolution.MemberId, "proposed", now).WithRun(run)])
             {
-                MemberId = resolution.MemberId,
-                Plan = Plan(resolution, options.Select(option => option.Id).ToArray()),
-            },
-            ChatProposal = new(context, proposal.Id, proposal.Kind, proposal.Args, mode, leadHandle),
-        };
-        var id = records.Create(source, team.ProjectId, proposal.Effect, options, new()
-        {
-            CardKeys = card is null ? [] : [card],
-            TeamMemberIds = lead is null ? [resolution.MemberId] : [resolution.MemberId, lead],
-        }, step)!;
-        return ChatResult(records.Read(id)!);
+                TeamDecision = new(run, Proposal, operation, resolution.Right.Right, resolution.TeamVersion, context, run, false)
+                {
+                    MemberId = resolution.MemberId,
+                    Plan = Plan(resolution, options.Select(option => option.Id).ToArray()),
+                },
+                ChatProposal = new(context, proposal.Id, proposal.Kind, proposal.Args, mode, leadHandle),
+            };
+            var id = records.Create(source, team.ProjectId, proposal.Effect, options, new()
+            {
+                CardKeys = card is null ? [] : [card],
+                TeamMemberIds = lead is null ? [resolution.MemberId] : [resolution.MemberId, lead],
+            }, step)!;
+            return ChatResult(records.Read(id)!);
+        }
     }
 
     private static TeamChatProposalResult ChatResult(StudioDecisionRecord record)

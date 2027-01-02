@@ -1,4 +1,4 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, type HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, effect, inject, output, signal } from '@angular/core';
 import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
 import { copyTextToClipboard } from '../../../../services/clipboard.util';
@@ -13,6 +13,7 @@ import { claudeSignInTarget, providerAuthTone, signInTarget, type ProviderAuthBa
 import { normalizeProjectRegistryEntries } from '../../../remote-hosts/models/deployment-checkpoints';
 import type { InstallationIdentity, ProjectRegistryEntry, ProjectRegistryRead, RepositoryStatus } from '../../../remote-hosts/models/deployment-checkpoints';
 import { credentialFreeRepositoryUrl, deviceLoginTone, downloadTextFile, gitSetupTone, pickProject, providerBadgeWaitReason, savedProof, type DeviceLogin, type GitSetup, type HostJoinToken, type Probe, type ProofCard } from './first-run-checklist.models';
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { firstRunReadiness, scheduleCapabilityExpiry } from './first-run-readiness';
 import { readInstallationIdentity } from './first-run-installation';
@@ -20,11 +21,10 @@ import { ServerCheckoutNoticeComponent, ServerCheckoutStore } from '../../../ser
 import { LocalOwnerSignInComponent } from '../../../../components/local-owner-sign-in/local-owner-sign-in';
 import { requestHostJoin } from './first-run-host-join';
 import { createNetworkProof } from './first-run-network-proof';
-
 /** Installation facts are re-read from the authority and runner probes on every refresh. */
 @Component({
   selector: 'app-first-run-checklist',
-  imports: [StatusIndicatorComponent, DeviceLoginCodeEntryComponent, ServerCheckoutNoticeComponent, LocalOwnerSignInComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent, DeviceLoginCodeEntryComponent, ServerCheckoutNoticeComponent, LocalOwnerSignInComponent],
   templateUrl: './first-run-checklist.component.html',
   styleUrl: './first-run-checklist.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -286,7 +286,8 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
     this.http.post(`${root}/${encodeURIComponent(id)}/verify`, {})
       .subscribe({
         next: () => this.refreshGitSetup(),
-        error: () => this.gitSetupError.set('Read and write verification could not start.'),
+        error: (response: HttpErrorResponse) => this.gitSetupError.set(
+          response.error?.error ?? 'Read and write verification could not start.'),
       });
   }
   async copyDeployKey(): Promise<void> {

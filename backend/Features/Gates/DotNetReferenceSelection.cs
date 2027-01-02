@@ -123,7 +123,17 @@ internal sealed record DotNetFastReviewCandidates(
     IReadOnlyList<string> MandatoryClasses,
     IReadOnlyDictionary<string, string[]> OptionalClassFiles,
     IReadOnlyList<DotNetReviewSource> ReviewSources,
-    IReadOnlyDictionary<string, string[]>? OptionalMatchedTokens);
+    IReadOnlyDictionary<string, string[]> OptionalMatchedTokens,
+    IReadOnlyList<DotNetReviewFile> OptionalFiles,
+    IReadOnlyDictionary<string, int> TypeFrequencies)
+{
+    /// <summary>
+    /// AGT-5785 audit: the mandatory files, priced the same way as an optional
+    /// one, for the "part of the change" rows of the Impacted tests tab. They
+    /// never spend the time budget.
+    /// </summary>
+    internal IReadOnlyList<DotNetReviewFile> MandatoryFiles { get; init; } = [];
+}
 
 /// <summary>
 /// Source scanning shared by the index and the overlay: top-level type
@@ -631,7 +641,7 @@ internal sealed class DotNetReferenceSelectionPlanner
         => path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !IsGeneratedPath(path);
 
     internal IReadOnlyList<DotNetFastReviewCandidates> FastReviewCandidates(
-        GeneratedTestProjectMap map, List<string> reasons, bool recordMatches = false)
+        GeneratedTestProjectMap map, List<string> reasons)
     {
         if (_overlayFailure is not null)
             reasons.Add($"fast .NET review: delivery overlay unavailable ({_overlayFailure}); post-merge verification required");
@@ -691,9 +701,10 @@ internal sealed class DotNetReferenceSelectionPlanner
             var abstractTestBases = files.SelectMany(file => file.AttributedTestClasses.Except(file.TestClasses))
                 .ToHashSet(StringComparer.Ordinal);
             var mandatory = new List<string>();
+            var mandatoryFiles = new Dictionary<string, string[]>(StringComparer.Ordinal);
             var optional = new Dictionary<string, string[]>(StringComparer.Ordinal);
-            var matches = recordMatches ? new Dictionary<string, string[]>(StringComparer.Ordinal) : null;
-            var mandatoryFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var matches = new Dictionary<string, string[]>(StringComparer.Ordinal);
+
             var groups = files.SelectMany(file => file.DeclaredTypes.Select(name => (Name: name, File: file)))
                 .GroupBy(entry => entry.Name, entry => entry.File, StringComparer.Ordinal);
             foreach (var group in groups.OrderBy(group => group.Key, StringComparer.Ordinal))
@@ -714,7 +725,7 @@ internal sealed class DotNetReferenceSelectionPlanner
                         || conventions.Contains(FileName(file.Path).Split('.')[0])))
                 {
                     mandatory.Add(name);
-                    mandatoryFiles.UnionWith(testFiles);
+                    mandatoryFiles[name] = testFiles;
                 }
                 else
                 {
@@ -726,15 +737,23 @@ internal sealed class DotNetReferenceSelectionPlanner
                     // matches, charge the test sources it selected.
                     var directTestFiles = testFiles.Where(matchingParts.Contains).ToArray();
                     optional[name] = directTestFiles.Length > 0 ? directTestFiles : testFiles;
-                    if (matches is not null)
-                        matches[name] = group.SelectMany(file => file.Tokens.Where(tokens.Contains))
-                            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+                    matches[name] = group.SelectMany(file => file.Tokens.Where(tokens.Contains))
+                        .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
                 }
             }
-            result.Add(new(project, mandatory, optional.ToDictionary(pair => pair.Key,
-                pair => pair.Value.Where(path => !mandatoryFiles.Contains(path)).ToArray(), StringComparer.Ordinal),
+            // Include mandatory tests and helpers in the denominator even though they never spend time.
+            var frequencies = tokens.Select(token => (Token: token, Count: files.Count(file => file.Tokens.Contains(token))))
+                .Where(entry => entry.Count > 0).ToDictionary(entry => entry.Token, entry => entry.Count, StringComparer.Ordinal);
+            // AGT-5785 audit: mandatory files never spend the time budget, but
+            // their estimate and case count read the same way as an optional one.
+            var mandatoryMatches = mandatory.ToDictionary(name => name, _ => Array.Empty<string>(), StringComparer.Ordinal);
+            result.Add(new(project, mandatory, optional,
                 index.HasCompleteReviewSources && _overlayFailure is null && missing.Length == 0
-                    ? files.Select(file => file.ReviewSource).ToArray() : [], matches));
+                    ? files.Select(file => file.ReviewSource).ToArray() : [], matches,
+                DotNetReviewFile.Candidates(project, files, optional, matches), frequencies)
+            {
+                MandatoryFiles = DotNetReviewFile.Candidates(project, files, mandatoryFiles, mandatoryMatches),
+            });
         }
         return result;
     }

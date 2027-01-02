@@ -4,7 +4,7 @@ A team describes the owner’s choice of members, hierarchy, communication and d
 
 ## File format
 
-Save a UTF-8 JSON object at `workspaces/<workspaceId>/projects/<projectId>/team.json` or `workspaces/<workspaceId>/team.json`. Use stable registry IDs in the path. Set `schemaVersion` to `1`. All three arrays are required. Empty arrays are valid. The optional `memberSettings` object is described under [Member chat model](#member-chat-model).
+Save a UTF-8 JSON object at `workspaces/<workspaceId>/projects/<projectId>/team.json` or `workspaces/<workspaceId>/team.json`. Use stable registry IDs in the path. Set `schemaVersion` to `1`. All three arrays are required. Empty arrays are valid. The optional `memberSettings` object is described under [Member chat model](#member-chat-model), and the optional `presentationStyle` under [Look and voice](#look-and-voice).
 
 - `members` lists distinct, stable team member instance IDs from the workspace. Use the instance ID from the team member record.
 - Each entry in `relations` has `kind`, `from` and `to`. Both ends use instance IDs. `reports-to` points from the member to the person they report to. `escalates-to` points from the member to the next escalation destination. `second-opinion-for` and `decides-disputes-of` point from the giver or decider to the member they serve. `hands-off-to` points from sender to recipient. `informs` also provides `what` (`report`, `handoff` or `alarm`) and `when` (nonblank text).
@@ -90,8 +90,11 @@ brief length is 24,000 characters. The benchmark start schedules an initial
 occurrence through the normal team-member admission and allowance checks.
 Planning requires a runner advertising `executor:card-planning` and sending
 `cardPlanningSupported: true` when claiming an occurrence. Such leases carry
-`cardPlanning: true` and a bounded envelope of up to 48,000 input and 8,000
-output tokens. Older runners continue to receive ordinary occurrences.
+`cardPlanning: true` and a base allowance of up to 48,000 input and 8,000
+output tokens. The input limit also covers the delivered
+[session skill preface](role-skills.md#session-kind-skills) through the
+optional `sessionSkillInputTokens` allowance. Older runners continue to
+receive ordinary occurrences.
 
 The team member returns optional `cardPlan`, an ordered array of zero to 20
 objects with `title` (120 characters maximum), `summary` (1,000 maximum),
@@ -151,6 +154,151 @@ includes stays valid in the file, does not block other edits of the team, and
 the chat then runs on the default. Studio releases before AGT-5166 reject the
 `memberSettings` field, so write it only after every host runs a release that
 reads it.
+
+## Look and voice
+
+A team has one drawing style, and each member can have a line, a tone, a habit,
+a picture and a spoken voice of its own (AGT-5549, Owner decision of
+28 December 2026). They change pictures and wording only. Facts, rights, tools
+and marks never depend on them. All fields are optional, and a file without
+them reads and shows as before.
+
+```json
+"presentationStyle": {
+  "set": "people",
+  "people": { "family": "Round heads", "palette": "Harbour", "background": "Paper",
+    "stroke": 40, "round": 70, "colour": 55, "contrast": 60, "detail": 30, "rough": 10 }
+},
+"memberSettings": {
+  "prs_11111111111111111111111111111111": {
+    "presentation": {
+      "line": "Objects when a proof is missing.",
+      "tone": { "warmth": 40, "directness": 80, "scepticism": 75, "humour": 10, "length": 25, "formality": 50 },
+      "habit": "Names the source of every number.",
+      "voice": "Short, calm sentences. Says first what is missing.",
+      "answerLength": { "chat": 2, "alert": 1, "round": 1, "report": 4 },
+      "portrait": "<SHA-256 of the stored picture>",
+      "recipe": { "seed": 7 },
+      "speech": { "voice": "Gacrux", "rate": 1.0, "pitch": 1.0 }
+    }
+  }
+}
+```
+
+| Field | Content | Limit |
+|---|---|---|
+| `presentationStyle.set` | The drawing style of the team; required in `presentationStyle` | `flowers`, `birds`, `animals`, `toys`, `patterns` or `people` |
+| `presentationStyle.people.family`, `.palette`, `.background` | Names of the drawn people | 1 to 40 characters each |
+| `presentationStyle.people.stroke`, `.round`, `.colour`, `.contrast`, `.detail`, `.rough` | Sliders of the drawn people | 0 to 100 each |
+| `presentation.line` | Sentence under the name | 1 to 90 characters |
+| `presentation.tone` | Sliders `warmth`, `directness`, `scepticism`, `humour`, `length`, `formality` | 0 to 100 each |
+| `presentation.habit` | What one recognises the member by | 1 to 160 characters |
+| `presentation.voice` | The style text made from tone and habit; the only one of these texts the model gets | 1 to 240 characters |
+| `presentation.answerLength` | `chat`, `alert`, `round` and `report`; `chat` and `alert` are required in it. Without `round` the morning round decides, without `report` a report has length 4 | 1 (one line) to 4 (full) |
+| `presentation.portrait` | Name of the [stored picture](studio-data-repository.md#member-portraits) | Lowercase SHA-256 of the file |
+| `presentation.recipe` | Values from which the picture was drawn | JSON object of at most 2048 bytes |
+| `presentation.speech` | `voice` (name of at most 100 characters) and `rate` for the [spoken round](filesystem.md#speech-agt-5606); a name Studio does not have leaves the voice of the role. `pitch` is stored and not used | 0.5 to 2 for `rate` and `pitch` |
+
+Every text is one line without control characters. Sliders are whole numbers.
+
+**Unknown fields.** A field this version does not know inside
+`presentationStyle` or `presentation`, also in their nested objects, is kept on
+a round trip and reported by the check as the warning
+`presentation-unknown-field`. Everything else in the file stays strict.
+
+**Check.** The [editor check](#team-editor-api), a publish and a hand commit
+apply the same limits, with the error `presentation-style` or
+`member-presentation`. A portrait that is not stored in the workspace is the
+error `portrait-not-stored`. A stored picture cannot be deleted while a team of
+the workspace names it.
+
+**Who and how.** Only the Owner changes these fields, through `POST /publish`
+with its version check and [change record](decision-records.md#team-changes). A
+team top with `team.edit` gets HTTP 403 `team-presentation-owner-only`; its
+other edits keep the look of every member that stays in the team. A member can
+propose a change of its own line, tone, habit and answer length in the chat;
+it applies when the Owner approves it
+([own look and voice](../../concepts/orchestrator-chat.md#own-look-and-voice-of-a-member-agt-5580)).
+
+**Installation setting.** Studio writes these fields only while
+`TeamPresentation:Write` is `true`. It is off by default, because a Studio
+version that does not know the fields refuses a team file that has them, and an
+installation must be able to go back to its former version. The operator turns
+it on when the live version and the one before it both read the fields (both
+contain AGT-5549): in a networked Compose install set
+`STUDIO_TEAM_PRESENTATION_WRITE=true` in the stack's `.env` and recreate the
+API service. The sets `birds` and `animals`, and pictures with
+`shape-rendering`, need AGT-5550 in both versions, because an earlier one
+refuses them. While it is off:
+
+- A draft that sets or changes one of the fields has the error
+  `presentation-off`, so `/publish` returns HTTP 422 and commits nothing.
+- A draft that leaves the fields as the active file has them, or removes them,
+  can be published. Turning the setting off therefore blocks no other edit.
+- Undoing a team change that would bring the fields back returns HTTP 409
+  `presentation-off`.
+- Reading, storing pictures and hand commits are not affected. A hand commit
+  that sets the fields earlier has the same risk on a way back.
+
+- `POST /load` answers `savesPresentation: false`, and the page
+  [Look and voice](../domains/frontend.md#look-and-voice-agt-5550) says so.
+
+**Style text.** Studio makes `voice` from tone and habit as
+`Tone: <words>. Habit: <habit>.` A slider from 0 to 34 gives the word of its
+low end, one from 66 to 100 the word of its high end, and the middle none. The
+rule is `presentationStyleText` on the page and
+`TeamPresentationProposal.StyleText` for the proposals of members; both pass the
+cases in `testdata/presentation-style-text.json`.
+
+**Where Studio shows them.** The lookup is the one of the chat model: the
+project team file, else the workspace team file, each only for the members it
+lists. The first file with a `presentation` for the member counts as a whole.
+
+| Place | Shows | Without a value |
+|---|---|---|
+| Morning round | `line` and picture | Line and drawing of the role |
+| Team page (Work, People) | Picture | Monogram |
+| Chat (answers, recipient, mentions, second opinions) | Picture | Monogram |
+
+**Style note.** The instructions of a member in the chat and in every session of
+the [morning round](filesystem.md#runs-of-the-morning-round-agt-5544) get one line from
+`TeamMemberStyleNote.For`: the `voice`, the answer length of the place, and
+"This note is about wording only. It changes no fact, number, right or mark."
+A member with neither value gets no line. The rest of the instructions, the
+rights and the tools are the same with and without it. In the round the line
+also says that the language, the format, the fields and the limits come first.
+
+**Try a tone (AGT-5579).** `POST
+/api/workspaces/{id}/team-members/{memberId}/presentation/samples` asks a member
+three fixed questions with fixed example facts, each once in the stored and once
+in a draft tone. Only the Owner may call it. It writes neither the team file nor
+a chat.
+
+- Request: `{ "voice": "<style text>", "projectId": "PROJ-001" }`. An empty or
+  missing `voice` is a member without a style text. `projectId` names the project
+  whose team file counts, without it the project the member is placed in. The
+  stored answer length of the chat applies to all answers.
+- Answer: `tokens`, the sum of all calls that reported their usage in time, and three
+  `samples`. Each has `question`, `facts`, `current` and `draft` with `text` or
+  `error` (`time-limit`, `no-quota`, `no-host`, `model-failed`), and `comparison`
+  with `sameFacts`, `missingInCurrent` and `missingInDraft`. `comparison` is null
+  when one of the two answers is missing.
+- The comparison (`SampleFacts`) is a pure function. Every number, time and state
+  word (red, green, blocked, nothing to do) of the facts must be in both answers.
+  It knows other forms, such as `2:20 pm` or "three", but not the meaning of a
+  sentence. It is a hint and blocks no save.
+- The answers come from the chat model of the member, as one-shot calls in an
+  empty folder. Claude gets no tools. Codex has no switch for that: it keeps the
+  read-only sandbox of the chat, and the instructions forbid tools.
+- Limits: six answers, 60 seconds for all of them together, one try at a time per
+  person. At 60 seconds the route answers with what is there and marks each missing
+  answer with `time-limit`, also when a call takes longer to stop; the next try can
+  start at once. Such a call can still end later and use tokens that `tokens` does
+  not count, and the page says so next to the number. The usage of the workspace
+  has the calls that reported their usage under the source `tone-sample`.
+- Refusals: 400 `invalid-voice`; 404 `workspace-not-found`, `project-not-found` or
+  `team-member-instance-not-found`; 409 `team-member-retired`, `samples-running`
+  or `sample-model-unsupported`, when the chat model cannot answer without a chat.
 
 ## Naming strategy
 
@@ -224,8 +372,20 @@ Failed build/test or batch gates, missing integration of a code delivery,
 and owner-kept kinds exclude the card. The same conditions are checked
 again before an effect, together with the delivery revision and current
 published delegation. Both verdicts are required, even if a member rates
-the decision as routine. A split or unavailable verdict stays with the
-Owner, irrespective of the team's ordinary dispute relations.
+the decision as routine. A split stays with the Owner, irrespective of the
+team's ordinary dispute relations, and nobody is asked again.
+
+A missing verdict keeps the decision open. The next pass of the acceptance
+rail asks only for the missing verdict. A verdict already given stays and
+is not shown to the other member. A refusal for capacity or quota does not
+count as an attempt. A failed call, a timeout or an invalid answer counts.
+After three of them for one member the decision goes to the Owner with the
+last reason. The card timeline and the decision record name the member,
+the reason and the time, for example "Jordan: no verdict yet, no Claude
+account with a current usage reading". Passes with the same reason update
+the time on the record entry and add no card timeline row. A new delivery
+revision closes the open decision and starts a new one. Decisions already
+closed for a missing verdict before this rule stay with the Owner.
 
 In Act, agreement on accept applies the existing completion admission with
 a written reason and actor `team-member:<instanceId>`. Agreement on reject
@@ -235,6 +395,20 @@ advisory and a later human acceptance or follow-up is compared against
 both verdicts. The card's decision record and timeline expose the reasons.
 One record is keyed to the Human Review delivery revision. Changing the mode
 takes effect for new decision revisions. No project configuration is added.
+
+The Owner sets both fields in the team editor. For the `card.acceptance`
+decision kind with the `with-second-opinion` right it offers **Advise only**
+(`shadow`, also shown when `mode` is absent) and **Accept or send back when
+both agree** (`act`). **Always leave to me** writes `ownerKeptCardKinds` from
+the execution modes `coding`, `planning`, `research` and `concept`, the card
+kind `decision` and the types `bug`, `feature` and `chore`. Other names in the
+file are shown as well and stay until the Owner clears them. The last cleared
+name removes the field. Choosing another decision right removes both fields.
+The editor states the effect with both member names. It says when a missing
+second opinion, a second holder, an unavailable member or a workspace team
+leaves every card with the Owner, and can add the missing
+`second-opinion-for` relation. Publishing a draft that newly sets `act`
+names the change of authority above the consequences.
 
 ## Design decision rights
 
@@ -351,9 +525,24 @@ proposal includes its context, proposal ID, kind, arguments, mode and lead
 handle when present. Human choices append to that record through the
 [chat action and decision routes](../../concepts/orchestrator-chat.md#team-member-proposal-decisions-agt-5100).
 
+### Second opinions in the chat
+
+A person can ask for a second opinion on any member answer (AGT-5103). This
+needs no entry in `rights`, because the answer applies no effect. The
+coordinator reads the member's `second-opinion-for` giver and
+`decides-disputes-of` decider from the same team, runs the
+[decision flow](#decision-flow) as `with-second-opinion` with the decision kind
+`chat.answer`, and asks the decider once when the verdicts differ. Without a
+decider the split goes to the owner. An accepted proposal with the
+`with-second-opinion` right continues its own record the same way; its effect
+still waits for a person's approval. The
+[chat contract](../../concepts/orchestrator-chat.md#second-opinions-agt-5103)
+defines the routes and what each member sees.
+
 ## Team editor API
 
-In **Team**, the Owner can open the workspace team or a project team. Desktop
+In **Team**, the Owner opens **Manage** and selects **Edit** beside the
+workspace team, or chooses a project and selects **Edit** there. Desktop
 shows the hierarchy, communication and decision layers and a member panel.
 Below 600 px the indented outline takes the place of the canvas. Adding an
 existing team member changes the draft. Activating a new team member uses
@@ -362,10 +551,13 @@ second-factor check. Activation creates the instance before a team version
 is published. Removing a member from the draft clears their local relations
 and rights. The underlying instance retains its activation state.
 
-To grant Design ownership, open **Team**, edit the workspace or project team,
-and select **Check**. The check returns a `design-rights-missing` warning
+To grant Design ownership, open **Team**, then **Manage**, edit the workspace
+or project team, and select **Check**. The check returns a `design-rights-missing` warning
 with the Design lead's instance ID in `memberIds` when the team has a
 `design-lead` member and neither design decision kind appears in its rights.
+Issue messages name members ("Alex (design lead) has no rights for design
+decisions yet."); instance IDs appear in `memberIds`, and in a message only for
+an ID that matches no member of the workspace.
 Select **Add design rights** on the warning to add both rights as `alone`
 for that member in the draft. The action requires the member's adopted role
 revision to include both operations and their autonomy to be A1 or higher.
@@ -382,7 +574,8 @@ as resolution.
 
 | Method and suffix | Request | Successful response |
 |---|---|---|
-| `POST /load` | No body | `scope`, the `owner` display name, `definition`, the active file `version`, and the workspace's `members`, Agent `roles`, decision `operations` and `workspaceMembers` eligible as cross-team escalation targets. An unpublished scope returns an empty schema-1 definition and null version. `members` includes stable IDs, current and previous handles, role revisions, and grantable operations. `roles` includes available activation slots at the requested place. `operations` marks the decisions reserved for the Owner. `installationNamingStrategy` is the installation default strategy as `{kind, theme, names, order}`, which the editor shows as the preselected value. |
+| `POST /load` | No body | `scope`, the `owner` display name, `definition`, the active file `version`, and the workspace's `members`, Agent `roles`, decision `operations` and `workspaceMembers` eligible as cross-team escalation targets. An unpublished scope returns an empty schema-1 definition and null version. `members` includes stable IDs, current and previous handles, role revisions, and grantable operations. `roles` includes available activation slots at the requested place. `operations` marks the decisions reserved for the Owner. `installationNamingStrategy` is the installation default strategy as `{kind, theme, names, order}`, which the editor shows as the preselected value. `savesPresentation` says whether this installation writes [look and voice](#look-and-voice). |
+| `POST /presentation/versions` | No body | `versions`: the last ten changes of [look and voice](#look-and-voice) in the history of the team file, newest first, each with `version`, `atUtc`, `person`, `style` and `members` (the `presentation` per member). Commits that change something else are left out. Studio reads at most 200 commits of the file; when there are more, the oldest change in this window is left out, because the state before it is not known. Owner only. |
 | `POST /check` | The draft definition in file format | `issues` from the fixed limits. Every issue has `severity`, `code`, `message` and `memberIds` with the affected instance IDs when available. Resolution warnings also include `memberIds`. A workspace check includes errors in dependent project teams. |
 | `POST /publish` | `definition` plus `baseVersion` copied from the read, including null for a first publication, and optional `reason` | `version` and `issues`. The server checks again and commits under the caller's name through the data repository. An identical active definition returns its existing version, including on retry after an interrupted response. Use the returned `version` as the base for the next edit. |
 | `POST /members/{memberId}/retire` | Stable instance ID and optional body with `reason`, `successor` and `relations` | The retired member, with its identity and history retained. The handover removes it from the team files, reassigns or empties the relations and rights it holds, and moves its notes and goals ([retirement with handover](people-partner-review.md#retirement-with-handover)). An unknown member in this team returns 404; repeating the retirement of a member the handover already removed returns it. A retirement that would violate a fixed limit of the team checks, as the handover leaves the teams, returns 422 `change-fixed-limit` ([change impact](change-impact.md)). |
@@ -400,9 +593,58 @@ and a repository failure returns HTTP 503. The data repository retains the
 last validated version and manages remote publication through its existing
 push queue.
 
+## Duration of team rights
+
+The Owner chooses once per workspace how long the standing grants of its team
+members last (AGT-5466): `7-days` (the default), `30-days`, `90-days` or
+`until-ended`. Activation, reactivation, a change of attributes and **Renew**
+in **Team**, **Manage** use this duration. Operations, rate and session length
+of a member do not depend on it. The report-only grant of a member on probation
+lasts at least 30 days.
+
+`PUT /api/workspaces/{id}/team-members/grant-duration` with
+`{"duration": "until-ended"}` saves the choice and renews the grants of all
+serving members in the same step. It needs a human Owner session with
+`workspace.administer` and one fresh step-up, and answers `duration`, the
+renewed `grants` and `skipped`, the members without an active access identity.
+The choice is saved even when every member is skipped. An unknown value returns 400 `invalid-grant-duration` and
+leaves the step-up unused. A missing step-up returns 403 `step-up-required`,
+one given for another request or duration `step-up-other-action`.
+Service accounts and member sessions get 403.
+
+A grant with `until-ended` pauses when its member completed no run for 30 days,
+counted from the last completed run, the last renewal or the issue of the grant,
+whichever is latest. A paused grant admits nothing. `POST .../renew-grants`
+with one step-up continues it; choosing a duration does the same. A run counts as
+completed as follows:
+
+| Member | Evidence of a completed run |
+|---|---|
+| Members with sessions | A completed occurrence in the scheduling ledger |
+| Steering | A decision in its case record |
+| Chronicler | A milestone it proposed |
+| Organisation department, People partner | A published report or monthly review; it counts until the end of its calendar month, because the next one can be due 31 days later |
+
+A member that records none of these pauses 30 days after the last renewal.
+
+Three days before a dated grant ends, **Needs you** shows one item per workspace,
+"Team rights end on <date>", with a link to **Manage**. A renewal removes it.
+In the last 24 hours the item [Team stands still](../domains/tasks.md#team-stands-still-agt-5391)
+takes its place and offers the renewal itself.
+Grants with `until-ended` raise no item. The header of the team page shows until
+when the rights last, or which members paused. The Owner continues them there on **People**, or in the
+permission row of **Manage**.
+Stopping a member or the whole team revokes its grants at once, whatever the
+duration.
+
+`GET /api/workspaces/{id}/team-members` returns the state in
+`permissionDuration`, `permissionEndsAtUtc`, `permissionUntilEnded` and
+`pausedPermissions` ([operator API contract](operator-api.md)). The
+installation team keeps seven days and has no such setting.
+
 ## Team catalog
 
-The Team view opens a catalog for the selected workspace. Template versions are
+**Templates** in the Manage tab of the Team page opens a catalog for the selected workspace. Template versions are
 installation-wide. Each row shows its Agent roles and the active teams in that
 workspace associated with the version. An archived project is omitted. Changes
 made in the team editor keep the team's association until a different template
@@ -520,7 +762,7 @@ HTTP 404. Bad JSON or an ambiguous comparison returns HTTP 400. Placement at an
 occupied destination or a preference path already in use returns HTTP 409.
 Policy check errors return HTTP 422 with
 the publication issues. A missing step-up returns HTTP 403 with
-`step-up-required`. Repository failures return HTTP 503 and can be retried
+`step-up-required`, one given for another request or draft `step-up-other-action`. Repository failures return HTTP 503 and can be retried
 using the same placement ID.
 
 ### Template drafts in the editor
@@ -576,6 +818,12 @@ and can hold the environment independently. The right grants no shell or
 deployment token. Other team roles cannot hold it. See the
 [PROD promotion contract](../../operations/agt-prod/promotion-and-rollback.md).
 
+The project right `deploy.release-beta` follows the same rules for every other
+project: only the Release manager may hold it, at A1 or higher, and only through a
+grant of the Owner. Its outcomes are `release` and `wait`. It counts while the
+deploy settings of the project say `betaReleaseBy: release-manager`. See
+[Release from Beta to Master](../../concepts/deployment-first-class.md#release-from-beta-to-master-agt-5572).
+
 Deployment and hosting operates: application health, application backups, application certificates
 and repair cards. Its descriptor and grants hold no deploy-start operation.
 
@@ -625,6 +873,43 @@ through a standing grant. It never holds the escalation; it refers such moves
 to the Owner as decision requests. In `team` mode it chooses and orders a
 round's allowed moves with a one-sentence reason each; see
 [Quota steward in team mode](model-selection-api.md#quota-steward-in-team-mode-agt-5247).
+
+## Performance engineer
+
+The Performance engineer (`performance-engineer`, AGT-5640) watches the speed
+of the Studio pages. It is a role in the Quality aspect at autonomy A1 for a
+workspace or project place, and reports every Tuesday and Friday with the
+template `department-v1`. It has the operations of the Design lead without
+those that begin with `design`. It never edits code and never changes a limit.
+
+`deploy.completed` and `deploy.rolled-back` are its triggers and its alarms, so
+a finished deploy starts a session. Both come from the
+[deploy records](../../operations/deploy-records.md) of Studio itself (no
+`project`); deploys of other apps leave its pages as they are. After a
+successful deploy the session waits until the pages are measured, for at most
+30 minutes. After a rollback it starts at once. Only the last finished deploy of
+the past seven days counts.
+
+The grounds hold the last ten measured deploys of
+[page speed](../../operations/page-speed.md) in area `frontend.speed`:
+
+| Source | Content |
+|---|---|
+| `page-speed:deploys` | The deploys, the limits and the meaning of the columns. |
+| `page-speed:<page>` | One page over these deploys with its values and largest answers. |
+| `page-speed-card:<item>` | One of the last five cards it drafted, with the value before the change, the value to reach and the lane of the card. |
+
+The platform writes the status, the first line and the figures. The first line
+is the short version: how many pages are within their limits and which one is
+slowest. The status is `good` when every page is within its limits, else
+`watch`. Without measurements the first line says so and no speed is named. The
+same holds when the project of Studio is outside the place of the member.
+
+The member drafts at most three cards a week. A card cites the source of a
+measured page (`page-speed-evidence-required`), and its brief has the lines
+"Measured before:" and "Value to reach:" (`page-speed-values-required`). An
+answer that misses one is refused. After delivery the member compares the new
+measurement with the value to reach.
 
 ## Team evaluation and archive
 
@@ -726,3 +1011,23 @@ decision in Studio. Repository writes remain with the operator workflow.
 `GET /api/workspaces/{id}/team-members/items` returns the path array for
 these items so the member page can show it in the feed and proposal list.
 Existing Dossier proposals retain their current format and promotion behavior.
+
+On any `decision-request` the same route takes `chosenOption`, the exact text
+of one of the item's `options`. It implies `outcome: "accepted"`, which may be
+left out. Another kind, another outcome or a text that is no option returns
+`400 invalid-team-member-item-decision` and stores nothing. The stored
+`decisionOutcome` returns `chosenOption`, and so does the decision history in
+the member's next grounds. A decision without it works as before. On an approval
+request of the Platform member only the option that approves the change counts as
+approval; an accepted request with another chosen option admits no proposal.
+
+A decision request may carry `optionNotes`: one consequence of at most 300
+characters per option, in the order of `options`. An occurrence whose notes are
+blank, too long, of another count or on another kind is refused with
+`decision-option-notes-invalid`. Items without notes stay valid.
+
+A proposal with a draft card also accepts the optional object `improvement`; its
+fields and refusals are in [improvements](../../operations/improvements.md#the-improvement-scout).
+The item then returns it as `improvement`. The improvement scout also sends
+`lesson` on a proposal and `modelCard` on a draft card (AGT-5598); the item
+returns `lesson`.

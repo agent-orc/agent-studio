@@ -31,6 +31,7 @@ public static class OperatorScopeKinds
 
 public static class OperatorOperationIds
 {
+    public const string ToolUseRead = TeamMemberToolUseOperation.Id;
     public const string Observe = "observe";
     public const string HostInspect = "host.inspect";
     public const string RouteRequestApply = "project.route-request.apply";
@@ -52,6 +53,8 @@ public static class OperatorOperationIds
     public const string CardPlan = "card.plan";
     /// <summary>AGT-5029: mark a card to run alone in its project with a reason, or clear the mark.</summary>
     public const string CardExclusive = "card.exclusive";
+    /// <summary>AGT-5509: name the loss a card should reduce and its target, or remove both.</summary>
+    public const string CardImprovement = "card.improvement";
     /// <summary>AGT-4746: append a section to the prompt of a card that is not running.</summary>
     public const string CardPromptAppend = "card.prompt-append";
     /// <summary>AGT-4746: set or undo the model of review steps of one project.</summary>
@@ -219,10 +222,11 @@ public static class OperatorOperationCatalog
     internal static IReadOnlyList<string> ScopedTeamMemberOperations { get; } =
         [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft, OperatorOperationIds.GoalPursue, OperatorOperationIds.CardPlan,
             OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi, OperatorOperationIds.CardAcceptance,
-            OperatorOperationIds.DistributionEscalate];
+            OperatorOperationIds.DistributionEscalate, OperatorOperationIds.ToolUseRead];
 
     public static readonly IReadOnlyList<OperatorOperation> Operations =
     [
+        new(OperatorOperationIds.ToolUseRead, OperatorTier.T0, OperatorScopeKinds.Workspace, "Read tool-use metrics"),
         new(OperatorOperationIds.Observe, OperatorTier.T0, OperatorScopeKinds.Workspace,
             "Read board, cards, runs, logs, metrics, host status, audit and credential metadata"),
         new(OperatorOperationIds.HostInspect, OperatorTier.T0, OperatorScopeKinds.Host, "Inspect a host"),
@@ -247,6 +251,8 @@ public static class OperatorOperationCatalog
             "Set the route of a card that is not running"),
         new(OperatorOperationIds.CardExclusive, OperatorTier.T1, OperatorScopeKinds.Project,
             "Mark a card to run alone in its project with a reason, or clear the mark"),
+        new(OperatorOperationIds.CardImprovement, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Name the loss a card should reduce and its target, remove both, or write the lesson of its closed check"),
         new(OperatorOperationIds.CardPromptAppend, OperatorTier.T1, OperatorScopeKinds.Project,
             "Append a section to the prompt of a card that is not running"),
         new(OperatorOperationIds.StepRouteSet, OperatorTier.T1, OperatorScopeKinds.Project,
@@ -379,11 +385,15 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/attention", OperatorOperationIds.CardAttention),
         new("PUT", "/api/tasks/{}/route", OperatorOperationIds.CardRoute),
         new("PUT", "/api/tasks/{}/exclusive", OperatorOperationIds.CardExclusive),
+        new("PUT", "/api/tasks/{}/improvement", OperatorOperationIds.CardImprovement),
+        new("DELETE", "/api/tasks/{}/improvement", OperatorOperationIds.CardImprovement),
+        new("PUT", "/api/tasks/{}/improvement/lesson", OperatorOperationIds.CardImprovement),
         new("POST", "/api/tasks/{}/prompt/append", OperatorOperationIds.CardPromptAppend),
         new("POST", "/api/projects/{}/step-routes", OperatorOperationIds.StepRouteSet),
         new("POST", "/api/projects/{}/step-routes/{}/undo", OperatorOperationIds.StepRouteSet),
         new("POST", "/api/quota-distribution/moves", OperatorOperationIds.DistributionApply),
         new("POST", "/api/quota-distribution/moves/{}/undo", OperatorOperationIds.DistributionApply),
+        new("POST", "/api/quota-distribution/step-moves/{}/undo", OperatorOperationIds.DistributionApply),
         new("POST", "/api/quota-distribution/rounds/{}/undo", OperatorOperationIds.DistributionApply),
         new("W", "/api/model-selection/policy/provider-preference", OperatorOperationIds.ProviderPreferenceSet),
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),
@@ -442,6 +452,7 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/pipeline/steps/{}/run", OperatorOperationIds.GateRerun),
         new("POST", "/api/projects/{}/develop-check/fresh-run", OperatorOperationIds.GateRerun),
         new("POST", "/api/projects/{}/deploy/records", OperatorOperationIds.DeployRecord),
+        new("POST", "/api/projects/{}/deploy/version-summary", OperatorOperationIds.DeployRecord),
         new("POST", "/api/projects/{}/environments/releases", OperatorOperationIds.StageDeploy,
             OperatorRouteRefinement.GateEvidence),
         new("POST", "/api/projects/{}/environments/promotions/approve", OperatorOperationIds.ProductionPromote,

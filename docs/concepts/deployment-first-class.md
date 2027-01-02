@@ -352,7 +352,8 @@ stays the only executor; releases and runs describe and steer it.
 
 The Owner manages the class and automatic hold in Project settings. Studio stores
 them under the project deploy directory in `deploy-settings.json`. A missing
-settings file resolves to K2 with automatic hold off.
+settings file resolves to K2 with automatic hold off, quick changes `off`, the
+Beta release by the `owner`, and the goal 95 and the hold line 90 for quick changes.
 
 | Class | Production admission after a green check |
 |---|---|
@@ -373,15 +374,164 @@ K1 and K3 projects can therefore declare Production alone. A separately
 requested Stage run remains available when the project declares it.
 Automatic rollback remains the existing host recovery path.
 
+#### Quick changes (AGT-5563)
+
+The same settings hold `quickChanges`: how far a small change may go live after a
+short check, while its normal review, integration and all tests follow
+afterwards. Beta is the declared environment of kind Staging, Master the
+environment of kind Production. Only the Owner changes the value.
+
+| Value | In Project settings | Meaning |
+|---|---|---|
+| `off` | Off | Every change waits for the full way. |
+| `beta` | Beta only | A quick change may reach Beta. |
+| `beta-and-master` | Beta and Master | A quick change may reach Beta and Master. |
+
+Studio stores `beta` for every project it creates. A project without a settings
+file, or with a file written before this value existed, reads as `off` until the
+Owner changes it. This includes a project that Studio registers from an existing
+task folder at startup. How a card is marked, checked, put live in Beta and taken
+back is described in [Quick changes](../operations/quick-changes.md). The direct way
+to Master is described in [Live in Master](../operations/quick-changes.md#live-in-master),
+and the way of Agent Studio itself, which has no Beta, in
+[Live in Master of Agent Studio](../operations/quick-changes.md#live-in-master-of-agent-studio).
+
+`quickChangeGoal` and `quickChangeHoldLine` say how sure the live version should be
+while quick changes are open
+([the figure and both settings](../operations/quick-changes.md#how-sure-the-live-version-is)).
+
+`quickScope` defaults to `interface` for both new projects and older files.
+When `isStudio` is true the Owner can also choose `interface-and-server` for
+[small server changes](../operations/quick-changes.md#quick-server-changes).
+The target still depends on `quickChanges`. Studio audits a scope change with
+the other deploy settings.
+
+`quickChangesNote` says why no quick change can go live. For `beta` it speaks about
+the declared Beta, for `beta-and-master` about the declared Master:
+
+| Declared environment | `quickChangesNote` |
+|---|---|
+| Static files | null |
+| None | This application has no Beta. Declare one in the deploy settings. For `beta-and-master` with a declared Beta it names the Master instead. |
+| A container | Quick changes work only for applications with static files. |
+
+In the project the running Studio is built from, the note is about its own Master
+instead. It is null while the program `studio-quick` has asked for work in the last two
+minutes, and otherwise "Quick changes need the program studio-quick on the Studio host."
+It does not depend on the setting, so it also appears for `off`.
+
+A quick change creates a release with `kind` `quick`, except in the Master of Studio
+itself, where no release exists; its field `quick` holds `cardKey`,
+`baseCommit`, `previousReleaseId`, `orderAtUtc` and `target` (`beta` or `master`). Both
+fields are null for every other release. Every environment except the target
+refuses a quick release (409), and the release goes live only through the quick
+change of its card. In Production the short check and the setting
+`beta-and-master` take the place of the full check and the approval; class K3
+refuses it. In the order of
+releases it stands directly after the normal release below it, so the next normal
+release is accepted.
+
+A release that lacks a live quick change does not replace it (AGT-5568). The
+integration release then waits in the state `waiting-for-quick-changes` and is
+created by itself once the cards are integrated. Every other deploy to Staging or
+Production answers 409 with the reason `quick-changes-missing` and the card keys.
+A rollback is never refused for this. `GET /quick-changes/missing` answers the
+same question for one commit. See
+[Large deploys contain the live changes](../operations/quick-changes.md#large-deploys-contain-the-live-changes).
+
+#### Release from Beta to Master (AGT-5572)
+
+The Owner can let the release manager release the Beta to Master. One step
+releases exactly the version that is live in the Beta, and only while every full
+check of its commit is green. The setting is `betaReleaseBy`, shown in Project
+settings as "Beta release by". It is data of the platform; Studio writes no file
+of the project repository.
+
+| Value | Meaning |
+|---|---|
+| `owner` | The Owner releases with the button "Release to Master". |
+| `release-manager` | Studio asks the release manager about each ready version. The button stays available to the Owner. |
+
+Only the Owner changes the value. Each change writes the audit entry
+`deploy-settings-changed` with the old and the new value. Studio stores
+`release-manager` for every project it creates. A project without a stored value
+reads as `owner`. This includes a project that Studio registers from an existing
+task folder at startup. Class K3 stays with the Owner: the value reads as `owner`,
+`release-manager` is refused (400), and a later change of the class does not bring
+an earlier choice back. Class K1 goes to Master by itself after a green check, so
+nobody is asked. The Studio installation uses its own release path and has no
+Beta release.
+
+A Beta version is ready when all of these are true:
+
+- It is the healthy live version of the environment of kind Staging, with no open
+  health-check incident.
+- Its commit is on the integration branch.
+- At least one full check of this commit is green, and none is red, unfinished or
+  unreadable.
+- It is not a release of the kind `quick`.
+- The deploy itself would be accepted: the class evidence exists, no other deploy
+  runs, Master does not run a newer version and has its secrets, and the version
+  contains every quick change that is live in Master.
+
+The release manager is asked only through a grant of the Owner for
+[`deploy.release-beta`](../system/contracts/team-definition.md) in the team
+definition. A worker looks once a minute and asks once per version. The question
+and the answer are one [decision record](../system/contracts/decision-record-versions.md),
+so a restart of Studio asks nothing twice.
+
+| Answer | Effect |
+|---|---|
+| `release` | Studio reads all conditions, the setting, the grant and the hold again. It then approves the Production deploy of the same artifact. While something is missing, nothing is deployed, and the next round looks again. |
+| `wait` | Nothing is deployed. The reason is in the record and in the deploy area. |
+| None | The decision goes to the Owner, who decides it in the record. |
+
+The Owner can release a version after `wait` with the button, or override the
+record. One answer starts one deploy: after a failed deploy, or after the Owner
+rejected the request, only the Owner releases that version again.
+
+`holdAutomatic`, shown as "Hold releases", stops the question and an answered
+release that no deploy host has claimed yet. A deploy that a host already claimed
+goes on; cancel it in its run. While the hold is set, the deploy area shows
+"Releases are on hold" and the step from Beta to Master is refused for everyone.
+The approval of a waiting Production run is not part of this step and stays
+available to the Owner. Without the hold, a `release` answer counts again.
+
+Each decision writes the audit entry `beta-release-decided`. It names the version,
+the decision, the reason, the evidence (the commit and its full checks) and who
+decided.
+
+#### Settings and admission API
+
 The following operations use `/api/projects/{projectName}/deploy` as their base.
 
-- `GET /settings` returns `{deployClass, holdAutomatic, canEdit}`. Unknown
-  projects return 404. `canEdit` reflects the authenticated Owner role.
-- `PUT /settings` accepts `{deployClass, holdAutomatic?}` and returns
-  `{deployClass, holdAutomatic}`. Only K1, K2 and K3 are accepted (400 otherwise).
-  Omitting hold preserves the current value. Only a signed-in Owner may change
+- `GET /settings` returns `{deployClass, holdAutomatic, quickChanges, quickScope, isStudio,
+  quickChangesNote, betaReleaseBy, quickChangeGoal, quickChangeHoldLine, canEdit}`. `quickChangesNote` is null for `off` and when the
+  declared Beta, or for `beta-and-master` the declared Master, has static files. In the project of Studio itself it is null only while `studio-quick` asks for work, also for `off`. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
+- `PUT /settings` accepts `{deployClass?, holdAutomatic?, quickChanges?, quickScope?,
+  betaReleaseBy?, quickChangeGoal?, quickChangeHoldLine?}` and returns
+  `{deployClass, holdAutomatic, quickChanges, quickScope, isStudio, quickChangesNote, betaReleaseBy,
+  quickChangeGoal, quickChangeHoldLine}`. Only K1, K2 and K3, only `off`, `beta` and
+  `beta-and-master`, and only `owner` and `release-manager`, are accepted (400
+  otherwise). An unknown scope or `interface-and-server` for a project other than
+  the running installation returns 400. The goal and the hold line are whole
+  numbers from 50 to 99, and the
+  hold line is lower than the goal (400 otherwise). An omitted value keeps the current one. Only a signed-in Owner may change
   settings (403 otherwise). A changed value and its actor, timestamp and old
   and new values are saved atomically.
+- `GET /beta-release` needs project read. It returns `{betaName, masterName,
+  releaseId, version, commit, state, missing: [{code, text}], held, releaseBy,
+  note, decision, canRelease, canHold}`. `state` is `ready`, `not-ready`,
+  `releasing` or `in-master`. `note` says why the release manager is not asked.
+  `decision` is null or `{id, status, reason, decidedBy, atUtc}` with the status
+  `asked`, `release`, `wait` or `owner`. The checks come from the last round of the
+  worker, so the route starts no scan. A project without a Beta and a Master
+  returns 204, an unknown project 404.
+- `POST /beta-release` accepts `{releaseId}` and queues the Production deploy of
+  that version. It needs the right that approves a Production deploy, and the
+  signed-in Owner as every class approval (403, or 401 without a session). It reads
+  all conditions again and returns 409 with the missing ones, during a hold, or
+  when the Beta runs another version. A missing `releaseId` returns 400.
 - Production `POST /releases/{id}/deployments` and environment redeploy/rollback
   return 409 with the hold or refusal reason when admission fails. K2 and K3
   create a waiting run even if an older client supplies `approve: true`.

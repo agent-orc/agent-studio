@@ -486,6 +486,15 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Answer = turn.Answer is { } answer
                 ? new OrchestratorChatQuestionAnswerDto(answer.QuestionId, answer.OptionId, answer.Text)
                 : null,
+            ArtifactTurn = turn.ArtifactTurn,
+            Artifacts = turn.Artifacts?.Select(item => new OrchestratorChatArtifactDto(
+                item.Name, item.Version, item.Kind, item.Rejection)).ToArray(),
+            Verdict = turn.Verdict is { } verdict ? new(verdict.Position, verdict.Stance, verdict.OptionId) : null,
+            Mark = turn.Mark is { } mark
+                ? new(mark.Mark, [.. mark.Sources.Select(source => new OrchestratorChatMarkSourceDto(source.Kind, source.Ref))]) : null,
+            Opinion = turn.Opinion is { } opinion
+                ? new(opinion.Role, opinion.QuestionTurnId, opinion.DecisionId, opinion.Turns) : null,
+            SendContext = turn.SendContext?.Serialize(),
         };
     }
 
@@ -556,6 +565,15 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Answer = turn.Answer is { } answer
                 ? new ChatQuestionAnswer(answer.QuestionId, answer.OptionId, answer.Text)
                 : null,
+            ArtifactTurn = turn.ArtifactTurn,
+            Artifacts = turn.Artifacts?.Select(item => new StudioData.ChatArtifactOutcome(
+                item.Name, item.Version, item.Kind, item.Rejection)).ToArray(),
+            Verdict = turn.Verdict is { } verdict ? new(verdict.Position, verdict.Stance, verdict.OptionId) : null,
+            Mark = turn.Mark is { } mark
+                ? new(mark.Mark, [.. mark.Sources.Select(source => new MorningRound.RoundSource(source.Kind, source.Ref))]) : null,
+            Opinion = turn.Opinion is { } opinion
+                ? new(opinion.Role, opinion.QuestionTurnId, opinion.DecisionId, opinion.Turns) : null,
+            SendContext = ChatSendContext.Parse(turn.SendContext),
             TokenUsage = usage,
             FirstEventAt = turn.Metadata?.FirstEventAt,
             FirstTextAt = turn.Metadata?.FirstTextAt,

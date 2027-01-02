@@ -16,6 +16,17 @@ describe('team member team routes', () => {
     expect(parseStudioRoute('#/workspace/team')).toEqual({ kind: 'team', teamMemberId: null });
     expect(parseStudioRoute('#/workspace/team/prs_one')).toEqual({ kind: 'team', teamMemberId: 'prs_one' });
     expect(studioRouteForTab({ kind: 'team', teamMemberId: 'prs_one' })).toBe('/workspace/team/prs_one');
+    expect(parseStudioRoute('#/workspace/team/roles')).toEqual({ kind: 'team', teamMemberId: 'roles' });
+  });
+
+  it('keeps the People and Manage tabs of the Team page in the address', () => {
+    const tab = { kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'ws-one' } as const;
+    expect(teamHref(tab)).toBe('#/workspace/team?tab=manage&workspace=ws-one');
+    expect(parseStudioRoute(teamHref(tab))).toEqual(tab);
+    expect(parseStudioRoute('#/workspace/team?tab=manage')).toEqual({ kind: 'team', teamMemberId: null, tab: 'manage' });
+    expect(parseStudioRoute('#/workspace/team?tab=people')).toEqual({ kind: 'team', teamMemberId: null, tab: 'people' });
+    expect(parseStudioRoute('#/workspace/team?tab=work')).toEqual({ kind: 'team', teamMemberId: null });
+    expect(parseStudioRoute('#/workspace/team/prs_one?tab=manage')).toEqual({ kind: 'team', teamMemberId: 'prs_one' });
   });
 
   it('round-trips a member Memory link', () => {
@@ -97,10 +108,25 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/projects/demo-app/progress')).toMatchObject({ kind: 'hub', section: 'progress' });
   });
 
+  it('opens the Journal at #/journal and names the project in #/journal/<project> (AGT-5599)', () => {
+    expect(parseStudioRoute('#/journal')).toEqual({ kind: 'journal' });
+    expect(parseStudioRoute('#/journal/demo-app')).toEqual({ kind: 'journal', projectSlug: 'demo-app' });
+    expect(parseStudioRoute('#/journal/demo-app/extra')).toBeNull();
+    expect(studioRouteForTab({ kind: 'welcome', page: 'journal' })).toBe('/journal');
+    expect(studioRouteForTab({ kind: 'welcome', page: 'journal', projectName: 'Demo App' })).toBe('/journal/demo-app');
+  });
+
   it('opens the Benchmark board at #/benchmark (AGT-5182)', () => {
     expect(parseStudioRoute('#/benchmark')).toEqual({ kind: 'welcome', page: 'benchmark' });
     expect(parseStudioRoute('#/benchmark/extra')).toBeNull();
     expect(studioRouteForTab({ kind: 'welcome', page: 'benchmark' })).toBe('/benchmark');
+  });
+
+  it('reads #/workspaces and writes it back unchanged (AGT-5561)', () => {
+    const route = parseStudioRoute('#/workspaces');
+    expect(route).toEqual({ kind: 'welcome', page: 'workspaces' });
+    expect(studioRouteForTab(route as StudioTab)).toBe('/workspaces');
+    expect(parseStudioRoute('#/workspaces/extra')).toBeNull();
   });
 
   it('gives every Decisions tab its own hash route and keeps the old routes (AGT-5020)', () => {
@@ -131,6 +157,7 @@ describe('Studio route contract', () => {
       [{ kind: 'welcome', page: 'delivery', view: 'environments' }, '/delivery'],
       [{ kind: 'welcome', page: 'delivery', view: 'flow' }, '/delivery/flow'],
       [{ kind: 'welcome', page: 'delivery', view: 'history' }, '/delivery/history'],
+      [{ kind: 'welcome', page: 'delivery', view: 'studio-version' }, '/delivery/studio-version'],
       [{ kind: 'welcome', page: 'operations', view: 'infrastructure' }, '/operations/infrastructure'],
       [{ kind: 'welcome', page: 'operations', view: 'security' }, '/operations/security'],
       [{ kind: 'welcome', page: 'operations', view: 'incidents' }, '/operations/incidents'],
@@ -228,10 +255,10 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/projects/agent-studio/epics')).toEqual({
       kind: 'workbenches', projectSlug: 'agent-studio', legacy: true,
     });
-    expect(parseStudioRoute('#/tasks/AGT-2291/runs')).toEqual({
+    expect(parseStudioRoute('#/tasks/AGT-2291/activity')).toEqual({
       kind: 'task',
       reference: 'AGT-2291',
-      pane: 'runs',
+      pane: 'activity',
       subTab: null,
     });
     expect(parseStudioRoute('#/tasks/AGT-2291')).toEqual({
@@ -386,20 +413,20 @@ describe('Studio route contract', () => {
     const replace = vi.spyOn(history, 'replaceState');
     const push = vi.spyOn(history, 'pushState');
 
-    replaceTaskPaneRoute('AGT-2291', 'review');
+    replaceTaskPaneRoute('AGT-2291', 'team');
 
     expect(replace).toHaveBeenCalledTimes(1);
     expect(push).not.toHaveBeenCalled();
     expect(history.state).toEqual(taskHistoryState);
-    expect(location.hash).toBe('#/tasks/AGT-2291/review&filters=x');
-    expect(parseStudioRoute(location.hash)).toEqual({ kind: 'task', reference: 'AGT-2291', pane: 'review', subTab: null });
+    expect(location.hash).toBe('#/tasks/AGT-2291/team&filters=x');
+    expect(parseStudioRoute(location.hash)).toEqual({ kind: 'task', reference: 'AGT-2291', pane: 'team', subTab: null });
 
     replaceTaskPaneRoute('AGT-2291', null);
     expect(location.hash).toBe('#/tasks/AGT-2291&filters=x');
   });
 
   it('parses every Task pane path and rejects an unknown pane', () => {
-    for (const pane of ['brief', 'concept', 'runs', 'review', 'changes', 'relations', 'result'] as const) {
+    for (const pane of ['overview', 'brief', 'concept', 'code', 'tests', 'delivery', 'pictures', 'team', 'activity', 'cost', 'related'] as const) {
       expect(parseStudioRoute(`#/tasks/AGT-2408/${pane}`)).toEqual({ kind: 'task', reference: 'AGT-2408', pane, subTab: null });
     }
     expect(parseStudioRoute('#/tasks/AGT-2408/history')).toBeNull();
@@ -407,16 +434,16 @@ describe('Studio route contract', () => {
 
   // AGT-5021: every old `?view=<tab>:<inspector>` address opens the pane that now shows its content.
   const legacyViews: [string, { pane: string; subTab: string | null }][] = [
-    ['overview:protocol', { pane: 'brief', subTab: 'overview' }],
+    ['overview:protocol', { pane: 'overview', subTab: 'overview' }],
     ['overview:task', { pane: 'brief', subTab: 'prompt' }],
-    ['overview:activity', { pane: 'runs', subTab: null }],
-    ['overview:chat', { pane: 'brief', subTab: 'overview' }],
+    ['overview:activity', { pane: 'activity', subTab: null }],
+    ['overview:chat', { pane: 'overview', subTab: 'overview' }],
     ['description:protocol', { pane: 'brief', subTab: 'description' }],
     ['concept:protocol', { pane: 'concept', subTab: 'concept' }],
-    ['timeline:activity', { pane: 'runs', subTab: 'timeline' }],
-    ['evidence:protocol', { pane: 'review', subTab: 'evidence' }],
-    ['code-review:activity', { pane: 'review', subTab: 'code-review' }],
-    ['unknown:activity', { pane: 'runs', subTab: null }],
+    ['timeline:activity', { pane: 'activity', subTab: 'timeline' }],
+    ['evidence:protocol', { pane: 'team', subTab: 'evidence' }],
+    ['code-review:activity', { pane: 'team', subTab: 'code-review' }],
+    ['unknown:activity', { pane: 'activity', subTab: null }],
   ];
   it.each(legacyViews)('maps the old ?view=%s address to its pane', (view, expected) => {
     expect(parseStudioRoute(`#/tasks/AGT-2574?view=${encodeURIComponent(view)}`))

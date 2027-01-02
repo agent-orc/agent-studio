@@ -26,30 +26,34 @@ export class ArchivedTaskNoticeComponent {
   readonly bytes = formatRetentionBytes;
 
   constructor() {
-    effect(() => {
+    effect(onCleanup => {
       const taskId = this.taskId();
+      this.manifest.set(null);
+      this.restoreError.set(null);
       if (this.archiveState() !== 'cold' && this.lane() !== '7-archive') {
-        this.manifest.set(null);
         return;
       }
-      this.retention.getManifest(taskId).subscribe({
+      const request = this.retention.getManifest(taskId).subscribe({
         next: manifest => this.manifest.set(manifest.state === 'hot-restored' ? null : manifest),
         error: () => this.manifest.set(null),
       });
-    }, { allowSignalWrites: true });
+      onCleanup(() => request.unsubscribe());
+    });
   }
 
   async restore(): Promise<void> {
     const manifest = this.manifest();
     if (!manifest || this.restoring()) return;
+    const taskId = this.taskId();
     this.restoring.set(true);
     this.restoreError.set(null);
     try {
-      await firstValueFrom(this.retention.restoreTask(this.taskId()));
+      await firstValueFrom(this.retention.restoreTask(taskId));
+      if (taskId !== this.taskId()) return;
       this.manifest.set(null);
       this.restored.emit();
     } catch {
-      this.restoreError.set('The archived task could not be restored.');
+      if (taskId === this.taskId()) this.restoreError.set('The archived task could not be restored.');
     } finally {
       this.restoring.set(false);
     }

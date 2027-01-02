@@ -7,14 +7,19 @@ using Microsoft.Extensions.Logging.Abstractions;
 using AgentStudio.TestSupport;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
+using EffortDial = TokenEconomy.EffortDial;
+using DialCli = TokenEconomy.DialCli;
 
 namespace AgentStudio.Tests;
 
-public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
+public sealed class ProjectRunnerPickupAtomicityTests : IAsyncLifetime
 {
     private const string ProjectName = "demo";
+    // One limit for every wait. A wait ends as soon as the state is reached, so only a failure takes this long.
+    private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(60);
     private readonly string _workspaceRoot;
     private readonly string _watchPath;
+    private ProjectRunner? _runner;
 
     public ProjectRunnerPickupAtomicityTests()
     {
@@ -25,9 +30,21 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         InitializeGitRepository();
     }
 
-    // AGT-2858: this fixture seeds a Git repository, whose read-only objects
-    // defeat a plain recursive delete on Windows.
-    public void Dispose() => TestTempRoot.TryDelete(_workspaceRoot);
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        try
+        {
+            // OnFinished schedules post-processing that can still move the card and remove its worktree.
+            if (_runner is not null) await WaitUntilAsync(() => !_runner.HasPendingCardWork);
+        }
+        finally
+        {
+            // Git marks its objects read-only on Windows.
+            Assert.True(TestTempRoot.TryDelete(_workspaceRoot), $"Failed to remove {_workspaceRoot}");
+        }
+    }
 
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -57,17 +74,14 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
 
         var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
         Assert.NotNull(outcome.Execution);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        string? revisionPath;
-        do
-        {
-            revisionPath = Directory.EnumerateFiles(_watchPath, "skill-selection-*-r2.json", SearchOption.AllDirectories)
-                .SingleOrDefault();
-            if (revisionPath is null || runner.GetStatus().ActiveJobId is not null)
-                await Task.Delay(20, deadline.Token);
-        }
-        while (revisionPath is null || runner.GetStatus().ActiveJobId is not null);
+        using var deadline = new CancellationTokenSource(WaitLimit);
+        // The execution slot is released before finalization moves the job to review.
+        var reviewFolder = Path.Combine(_watchPath, TaskStates.AutoReview, job);
+        while (!Directory.Exists(reviewFolder) || runner.HasPendingCardWork)
+            await Task.Delay(20, deadline.Token);
 
+        var revisionPath = Directory.EnumerateFiles(reviewFolder, "skill-selection-*-r2.json", SearchOption.AllDirectories)
+            .Single();
         var turns = launches.ToArray();
         Assert.Equal(2, turns.Length);
         Assert.Contains("TASKBOARD-SKILL-STUDIO-DOTNET", turns[0].Prompt);
@@ -80,8 +94,110 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         using var revision = JsonDocument.Parse(File.ReadAllText(revisionPath));
         Assert.Equal(2, revision.RootElement.GetProperty("revision").GetInt32());
         var candidates = revision.RootElement.GetProperty("candidates").EnumerateArray().ToArray();
-        Assert.Equal(new[] { "extension", "included", "extension" },
-            candidates.Select(candidate => candidate.GetProperty("reason").GetString()));
+        Assert.Equal(new[]
+        {
+            ("studio/angular", "extension"),
+            ("studio/design", "extension"),
+            ("studio/dotnet", "included"),
+        }, candidates.Select(candidate => (SkillId: candidate.GetProperty("skillId").GetString(),
+                Reason: candidate.GetProperty("reason").GetString()))
+            .OrderBy(candidate => candidate.SkillId, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Extension_that_changes_a_stylesheet_gets_a_second_same_session_turn()
+    {
+        const string job = "skill-second-extension";
+        const string session = "cba0721e-3bec-4d09-8f25-71886ee2ce10";
+        WriteJob(TaskStates.Ready, job);
+        File.WriteAllText(Path.Combine(_watchPath, TaskStates.Ready, job, "prompt.md"), "Finish the requested work.");
+        var launches = new System.Collections.Concurrent.ConcurrentQueue<(string Prompt, string? Session)>();
+        var cli = new ImmediateFinishCliService(finishedStatus: RunStatuses.Completed)
+        {
+            CapturedSession = session,
+            BeforeFinish = (prompt, cwd, inputSession, _) =>
+            {
+                launches.Enqueue((prompt, inputSession));
+                var file = launches.Count switch
+                {
+                    1 => Path.Combine(cwd, "backend", "Delivery.cs"),
+                    2 => Path.Combine(cwd, "frontend", "src", "delivery.scss"),
+                    _ => null,
+                };
+                if (file is null) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllText(file, "// changed");
+            },
+        };
+        cli.AllowStartReturn.TrySetResult();
+        var runner = BuildRunner(cli, promptEnrichment: new PromptEnrichmentService(TokenTestServices.Pricing(),
+            NullLogger<PromptEnrichmentService>.Instance));
+
+        var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
+        Assert.NotNull(outcome.Execution);
+        using var deadline = new CancellationTokenSource(WaitLimit);
+        while (launches.IsEmpty || runner.HasPendingCardWork) await Task.Delay(20, deadline.Token);
+
+        var turns = launches.ToArray();
+        Assert.Equal(3, turns.Length);
+        Assert.Contains("TASKBOARD-SKILL-STUDIO-DOTNET", turns[1].Prompt);
+        Assert.Contains("TASKBOARD-SKILL-STUDIO-DESIGN", turns[2].Prompt);
+        Assert.DoesNotContain("TASKBOARD-SKILL-STUDIO-DOTNET", turns[2].Prompt);
+        Assert.Equal([session, session], turns.Skip(1).Select(turn => turn.Session));
+        var receipts = Directory.EnumerateFiles(_watchPath, "skill-selection-*.json", SearchOption.AllDirectories)
+            .Select(Path.GetFileName).Order(StringComparer.Ordinal).Select(name => name![^7..^5]);
+        Assert.Equal(["r1", "r2", "r3"], receipts);
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fast_forwarded_frontend_files_extend_the_run_only_when_it_changed_one_itself(bool ownFrontendChange)
+    {
+        const string job = "skill-fast-forward";
+        const string foreign = "frontend/src/foreign.scss";
+        // The integration branch the worktree knows is one commit ahead of the run base.
+        RunGit("checkout", "-q", "-b", "newer");
+        Directory.CreateDirectory(Path.Combine(_watchPath, "frontend", "src"));
+        File.WriteAllText(Path.Combine(_watchPath, foreign), ".foreign { display: grid; }");
+        RunGit("add", foreign);
+        RunGit("commit", "-q", "-m", "foreign card");
+        RunGit("update-ref", "refs/remotes/origin/develop", "newer");
+        RunGit("checkout", "-q", "develop");
+        WriteJob(TaskStates.Ready, job);
+        File.WriteAllText(Path.Combine(_watchPath, TaskStates.Ready, job, "prompt.md"),
+            "Update backend/Tasks/Delivery.cs and verify the result.");
+        var prompts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var fastForwarded = false;
+        var cli = new ImmediateFinishCliService(finishedStatus: RunStatuses.Completed)
+        {
+            CapturedSession = "5b0f1c52-8f0e-4b0c-9f0e-0d6f3c1f7a11",
+            BeforeFinish = (prompt, cwd, _, resume) =>
+            {
+                prompts.Enqueue(prompt);
+                if (resume) return;
+                RunGit("-C", cwd, "merge", "-q", "--ff-only", "refs/remotes/origin/develop");
+                fastForwarded = File.Exists(Path.Combine(cwd, foreign));
+                Directory.CreateDirectory(Path.Combine(cwd, "backend"));
+                File.WriteAllText(Path.Combine(cwd, "backend", "Delivery.cs"), "// own");
+                if (ownFrontendChange) File.WriteAllText(Path.Combine(cwd, foreign), ".own { display: grid; }");
+            },
+        };
+        cli.AllowStartReturn.TrySetResult();
+        var runner = BuildRunner(cli, promptEnrichment: new PromptEnrichmentService(TokenTestServices.Pricing(),
+            NullLogger<PromptEnrichmentService>.Instance));
+
+        var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
+        Assert.NotNull(outcome.Execution);
+        using var deadline = new CancellationTokenSource(WaitLimit);
+        while (prompts.IsEmpty || runner.HasPendingCardWork)
+            await Task.Delay(20, deadline.Token);
+
+        Assert.True(fastForwarded);
+        Assert.Equal(ownFrontendChange ? 2 : 1, prompts.Count);
+        Assert.Equal(ownFrontendChange, prompts.Last().Contains("TASKBOARD-SKILL-STUDIO-ANGULAR", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -197,6 +313,127 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         Assert.False(cli.StartCalled);
     }
 
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task ConcurrentStarts_LateModelAdmissionCannotTakeAnOccupiedSlot()
+    {
+        WriteJob(TaskStates.Ready, "slow", model: "claude-opus-5-5", modelExplicit: true);
+        WriteJob(TaskStates.Ready, "fast");
+        var catalog = new TaskCompletionSource<CliModelCatalog>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var launches = new List<string>();
+        var cli = new ImmediateFinishCliService(finishImmediately: false)
+        {
+            Catalogue = catalog.Task,
+            OnLaunch = (id, _) => launches.Add(id),
+        };
+        var runner = BuildRunner(cli);
+        Assert.Equal(1, runner.GetStatus().MaxParallelism);
+
+        var slow = runner.StartJobManualAsync("slow", CancellationToken.None);
+        Assert.False(slow.IsCompleted);
+        try
+        {
+            var fast = await runner.StartJobManualAsync("fast", CancellationToken.None);
+            Assert.NotNull(fast.Execution);
+            catalog.SetResult(ClaudeModelDiscovery.FallbackCatalog(includeVersionGated: true));
+            var late = await slow.WaitAsync(WaitLimit);
+
+            Assert.Equal(RunRejectReason.ProjectBusy, late.Rejection?.Reason);
+            Assert.Equal(["fast"], launches);
+            Assert.Equal(1, runner.ActiveRunCount);
+            Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, "slow")));
+        }
+        finally
+        {
+            catalog.TrySetCanceled();
+            if (cli.HasHeldRun) cli.CompleteHeldRun();
+        }
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task AutoPickup_CardReturnedToPreparationDuringSelectionStaysThere()
+    {
+        const string slug = "lane-change";
+        WriteJob(TaskStates.Ready, slug);
+        TaskScannerService? scanner = null;
+        var cli = new FailingCliService();
+        var selection = new FloorInspectingSelection
+        {
+            OnFirstSelection = () =>
+            {
+                var states = new TaskStateMachine(scanner!, NullLogger<TaskStateMachine>.Instance);
+                var move = states.MoveJob(slug, TaskStates.Preparation, _watchPath);
+                Assert.Equal(MoveJobStatus.Success, move.Status);
+            },
+        };
+        var runner = BuildRunner(cli, scannerObserver: value => scanner = value, modelSelection: selection);
+        runner.SetMode("auto-continuous");
+
+        await runner.TickAsync(CancellationToken.None);
+
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Preparation, slug)));
+        Assert.False(cli.StartCalled);
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task AutoPickup_RefusedClaimRestoresQueuedFollowUp()
+    {
+        const string slug = "claim-refused";
+        WriteJob(TaskStates.Ready, slug);
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        var queued = Path.Combine(folder, "pending-intent.json");
+        var saved = JsonSerializer.Serialize(new PendingIntent
+        {
+            Prompt = "Keep the approved branch.",
+            Mode = ContinueModes.Steer,
+            SavedAt = new DateTime(2026, 10, 16, 12, 0, 0, DateTimeKind.Utc),
+            SavedReason = FollowUpQueueReasons.ProjectBusy,
+        });
+        File.WriteAllText(queued, saved);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance);
+        var local = new LocalRunClaimAdapter(leases,
+            new RunnerIdentity("local-runner", "local", "host", "backend", "token", "1"), NullLogger.Instance);
+        TaskScannerService? scanner = null;
+        var cli = new FailingCliService();
+        var runner = BuildRunner(cli, localRunClaims: local, scannerObserver: value => scanner = value);
+        var key = TaskIdentity.AuthorityKey(scanner!.FindJob(slug)!);
+        Assert.True(leases.TryAcquire(new RunLeaseAcquireRequest(key, "other", "other", "host", 1, "stable")).Granted);
+        runner.SetMode("auto-continuous");
+
+        await runner.TickAsync(CancellationToken.None);
+
+        Assert.False(cli.StartCalled);
+        Assert.True(Directory.Exists(folder));
+        Assert.False(File.Exists(Path.Combine(folder, PickupLockFile.LockFileName)));
+        Assert.True(File.Exists(queued));
+        Assert.Equal(saved, File.ReadAllText(queued));
+        Assert.False(File.Exists(Path.Combine(folder, "pending-intent.consumed.json")));
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task ThrownLaunch_AppliesDeferredModeWhenTheSlotIsReleased()
+    {
+        WriteJob(TaskStates.Ready, "throw");
+        var cli = new ImmediateFinishCliService
+        {
+            OnLaunch = (_, _) =>
+            {
+                _runner!.RequestModeChange("manual");
+                throw new InvalidOperationException("Launch interrupted");
+            },
+        };
+        var runner = BuildRunner(cli);
+        runner.SetMode("auto-continuous");
+
+        var result = await runner.StartJobManualAsync("throw", CancellationToken.None);
+
+        Assert.Equal(RunRejectReason.CliUnavailable, result.Rejection?.Reason);
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, "throw")));
+        var status = runner.GetStatus();
+        Assert.Equal(0, status.OccupiedSlots);
+        Assert.Equal("manual", status.Mode);
+        Assert.Null(status.PendingMode);
+    }
+
     [Fact]
     public async Task AutoPickupSpawnFailure_RevertsReady_RemovesLock_AndFreesSlot()
     {
@@ -301,6 +538,65 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
                 .GetProperty("code").GetString());
     }
 
+    [Theory, Trait("Category", "MachineBound")]
+    [MemberData(nameof(ModelQualificationTests.FreshCards), MemberType = typeof(ModelQualificationTests))]
+    public async Task Local_spawn_replaces_the_stored_preview(string cli, string type, string mode,
+        string title, string workClass, string condition, bool large)
+    {
+        const string slug = "waiting";
+        WriteJob(TaskStates.Ready, slug, cliType: cli, model: cli == "codex" ? "gpt-6-sol" : "claude-sonnet-5");
+        var path = Path.Combine(_watchPath, TaskStates.Ready, slug, "task.json");
+        var card = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        card["thinkingLevelExplicit"] = false;
+        card["thinkingLevel"] = "max";
+        card["taskType"] = type;
+        card["title"] = title;
+        card["mode"] = mode;
+        card["estimatedSize"] = large ? "large" : "small";
+        File.WriteAllText(path, card.ToJsonString());
+
+        var qualification = new ModelQualificationService(new ModelRoutingPolicyRegistry(), new FixedRoutingMode(),
+            new JsonlAppender(), NullLogger<ModelQualificationService>.Instance);
+        var host = new FailingCliService(installedVersion: "2.1.400")
+        {
+            CliType = cli,
+            Catalogue = cli == CliTypes.Claude ? ClaudeModelDiscovery.FallbackCatalog(includeVersionGated: true)
+                : CodexModelDiscovery.FallbackCatalog("ready"),
+        };
+        var runner = BuildRunner(host, modelSelection: new FloorInspectingSelection(), modelQualification: qualification);
+        var attempt = await runner.StartJobManualAsync(slug, CancellationToken.None);
+
+        var provider = cli == CliTypes.Codex ? DialCli.Codex : DialCli.Claude;
+        var dial = EffortDial.Default;
+        var pick = dial.Pick(50, workClass, provider, condition.Length == 0 ? [] : [condition]);
+        var rung = large ? dial.Escalate(workClass, provider, pick.Rung.Id)! : pick.Rung;
+        Assert.True(host.StartCalled, $"{attempt.Rejection?.Reason}: {attempt.Rejection?.Message}");
+        Assert.Equal((rung.ModelId, rung.Effort.ToString().ToLowerInvariant()), host.LaunchRoute);
+        var receipt = Directory.EnumerateFiles(_watchPath, ModelQualificationService.LogFileName, SearchOption.AllDirectories);
+        using var record = JsonDocument.Parse(Assert.Single(File.ReadAllLines(Assert.Single(receipt))));
+        Assert.Equal(rung.Id, record.RootElement.GetProperty("dial").GetProperty("rungId").GetString());
+        Assert.Equal(rung.ModelId, record.RootElement.GetProperty("selectedModel").GetString());
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task Local_catalogue_start_admits_and_records_the_new_model()
+    {
+        const string slug = "catalogue";
+        WriteJob(TaskStates.Ready, slug, cliType: CliTypes.Gemini, model: ModelIds.Gemini25Pro);
+        var host = new FailingCliService { CliType = CliTypes.Gemini };
+        var qualification = new ModelQualificationService(new ModelRoutingPolicyRegistry(), new FixedRoutingMode(),
+            new JsonlAppender(), NullLogger<ModelQualificationService>.Instance);
+        var runner = BuildRunner(host, modelSelection: new FloorInspectingSelection(), modelQualification: qualification);
+        var attempt = await runner.StartJobManualAsync(slug, CancellationToken.None);
+
+        Assert.True(host.StartCalled, $"{attempt.Rejection?.Reason}: {attempt.Rejection?.Message}");
+        Assert.Equal(ModelIds.Gemini25Flash, host.LaunchRoute.Model);
+        var receipt = Directory.EnumerateFiles(_watchPath, ModelQualificationService.LogFileName, SearchOption.AllDirectories);
+        using var record = JsonDocument.Parse(Assert.Single(File.ReadAllLines(Assert.Single(receipt))));
+        Assert.Equal("policy", record.RootElement.GetProperty("selectionSource").GetString());
+        Assert.Equal(host.LaunchRoute.Model, record.RootElement.GetProperty("selectedModel").GetString());
+    }
+
     [Fact]
     public void Local_fallback_selection_receives_the_cards_hard_correctness_floor()
     {
@@ -326,85 +622,66 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
     [Fact]
     public async Task ImmediateCliFinish_WaitsForDurableStartHandshakeBeforeFinalization()
     {
-        WriteJob(TaskStates.Ready, "job-fast-finish");
-        var loadBound = TimeSpan.FromMinutes(2);
-        using var outputReadGate = new ManualResetEventSlim(false);
-        var outputReadEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string job = "job-fast-finish";
+        WriteJob(TaskStates.Ready, job);
+        var progressFolder = Path.Combine(_watchPath, TaskStates.Progress, job);
+        var firstRead = new TaskCompletionSource<List<SessionEvent>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var cli = new ImmediateFinishCliService
         {
+            // Capture what was durable when finalization began. Waiting for TickAsync
+            // before reading could hide a late start write or an early closeout.
             BeforeFirstOutputRead = () =>
             {
-                outputReadEntered.TrySetResult();
-                outputReadGate.Wait(loadBound);
+                try
+                {
+                    firstRead.SetResult(TaskSessionLog.ReadSessionEventsInFolder(progressFolder, requireComplete: true));
+                }
+                catch (Exception ex)
+                {
+                    firstRead.SetException(ex);
+                }
             },
         };
-        var runner = BuildRunner(cli);
+        TaskScannerService? scanner = null;
+        var runner = BuildRunner(cli, scannerObserver: value => scanner = value);
         runner.SetMode("auto-continuous");
 
         var tick = runner.TickAsync(CancellationToken.None);
-        var progressFolder = Path.Combine(_watchPath, TaskStates.Progress, "job-fast-finish");
         try
         {
-            try
-            {
-                await cli.FinishRaised.Task.WaitAsync(loadBound);
+            await cli.FinishRaised.Task.WaitAsync(WaitLimit);
 
-                // Keep StartAsync suspended after it raised OnFinished. Without the
-                // handoff gate, the background finalizer releases the execution slot
-                // and writes post-processing state while admission is still waiting.
-                await Task.Delay(200);
-                Assert.Equal(1, runner.GetStatus().OccupiedSlots);
-                Assert.True(Directory.Exists(progressFolder));
-                Assert.False(File.Exists(Path.Combine(progressFolder, "logs", "session-events.jsonl")));
-            }
-            finally
-            {
-                // A failed assertion must release the fake start and let the
-                // finalizer finish before the fixture deletes its workspace.
-                cli.AllowStartReturn.TrySetResult();
-                await tick.WaitAsync(loadBound);
-            }
-
-            // The fake pauses finalization after the start handshake and before
-            // the closeout rewrite, so this reads the complete durable start.
-            await outputReadEntered.Task.WaitAsync(loadBound);
-            var startEvents = Path.Combine(progressFolder, "logs", "session-events.jsonl");
-            Assert.True(File.Exists(startEvents), "the confirmed start must be durable before finalization is released");
-            Assert.Contains("\"kind\"", File.ReadAllText(startEvents), StringComparison.OrdinalIgnoreCase);
+            // Give the queued finalizer a chance to run while StartAsync is suspended.
+            await Task.WhenAny(firstRead.Task, Task.Delay(200));
+            Assert.False(firstRead.Task.IsCompleted, "finalization began before StartAsync returned");
+            Assert.Equal(1, runner.GetStatus().OccupiedSlots);
+            Assert.True(Directory.Exists(progressFolder));
+            Assert.False(File.Exists(TaskPaths.SessionEventsLog(progressFolder)));
         }
         finally
         {
-            outputReadGate.Set();
+            cli.AllowStartReturn.TrySetResult();
+            await tick.WaitAsync(WaitLimit);
         }
 
-        var sessionEvents = Path.Combine(progressFolder, "logs", "session-events.jsonl");
-
-        var slotWait = Stopwatch.StartNew();
-        while (runner.GetStatus().OccupiedSlots != 0 && slotWait.Elapsed < loadBound)
-            await Task.Delay(20);
+        var started = Assert.Single(await firstRead.Task.WaitAsync(WaitLimit));
+        Assert.Equal("start", started.Kind);
+        Assert.Null(started.FinishedAt);
         Assert.Equal(0, runner.GetStatus().OccupiedSlots);
 
-        SessionEvent? recorded = null;
-        var closeoutWait = Stopwatch.StartNew();
-        while (recorded?.FinishedAt is null && closeoutWait.Elapsed < loadBound)
-        {
-            try
-            {
-                var lines = File.ReadAllLines(sessionEvents);
-                if (lines.Length == 1)
-                    recorded = JsonSerializer.Deserialize<SessionEvent>(lines[0], TaskJsonFile.ReadOpts);
-            }
-            catch (IOException) { /* The closeout writer may still hold this file on Windows. */ }
-            catch (JsonException) { /* A read may overlap the closeout rewrite. */ }
-            if (recorded?.FinishedAt is null) await Task.Delay(20);
-        }
-        Assert.Single(File.ReadAllLines(sessionEvents));
+        // Finalization can move the task and its session log out of Progress.
+        await WaitUntilAsync(() => !runner.HasPendingCardWork);
+        scanner!.InvalidateCache();
+        var settled = scanner.FindJob(job)!.FolderPath;
+        var line = Assert.Single(File.ReadLines(TaskPaths.SessionEventsLog(settled)));
+        var recorded = JsonSerializer.Deserialize<SessionEvent>(line, TaskJsonFile.ReadOpts);
         Assert.NotNull(recorded);
-        Assert.Equal(RunStatuses.Stopped, recorded!.Status);
+        Assert.NotNull(recorded.FinishedAt);
+        Assert.Equal(started.Ts, recorded.Ts);
+        Assert.Equal(RunStatuses.Stopped, recorded.Status);
         Assert.Equal(TerminalRunOutcomeKinds.Interrupted, recorded.Result);
         Assert.Equal(-1, recorded.ExitCode);
         Assert.Equal(0.01, recorded.DurationSeconds);
-        Assert.NotNull(recorded.FinishedAt);
     }
 
     [Fact]
@@ -439,10 +716,10 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         authorityKey = TaskIdentity.AuthorityKey(scanner!.FindJob("job-stop-between-steps")!);
 
         var start = runner.StartJobManualAsync("job-stop-between-steps", CancellationToken.None);
-        await cli.FinishRaised.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cli.FinishRaised.Task.WaitAsync(WaitLimit);
         cli.AllowStartReturn.TrySetResult();
-        await start.WaitAsync(TimeSpan.FromSeconds(10));
-        await stopRecorded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await start.WaitAsync(WaitLimit);
+        await stopRecorded.Task.WaitAsync(WaitLimit);
         await WaitUntilAsync(() => leases.Peek(authorityKey).Outcome == "Free");
 
         Assert.Equal("stopped", authority.GetTaskProjection(authorityKey)
@@ -474,13 +751,13 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var key = TaskIdentity.AuthorityKey(scanner!.FindJob("job-stop-during-launch")!);
 
         var start = runner.StartJobManualAsync("job-stop-during-launch", CancellationToken.None);
-        await cli.FinishRaised.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cli.FinishRaised.Task.WaitAsync(WaitLimit);
         var gate = leases.LocalStopGate(key);
         var stopAdmission = gate.WaitAsync();
         Assert.False(stopAdmission.IsCompleted,
             "the stop endpoint must wait until CLI launch has crossed its process boundary");
         cli.AllowStartReturn.TrySetResult();
-        await stopAdmission.WaitAsync(TimeSpan.FromSeconds(10));
+        await stopAdmission.WaitAsync(WaitLimit);
         try
         {
             var lease = leases.Peek(key).Lease!;
@@ -488,7 +765,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
                 "operator", lease.FencingToken, "launch-boundary-stop");
         }
         finally { gate.Release(); }
-        await start.WaitAsync(TimeSpan.FromSeconds(10));
+        await start.WaitAsync(WaitLimit);
         await WaitUntilAsync(() => leases.Peek(key).Outcome == "Free");
 
         Assert.Equal("stopped", authority.GetTaskProjection(key).CurrentRunAttempt?.TerminalOutcome);
@@ -527,10 +804,10 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var key = TaskIdentity.AuthorityKey(scanner!.FindJob("job-ui-stop")!);
 
         var start = runner.StartJobManualAsync("job-ui-stop", CancellationToken.None);
-        await cli.FinishRaised.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cli.FinishRaised.Task.WaitAsync(WaitLimit);
         cli.AllowStartReturn.TrySetResult();
-        await start.WaitAsync(TimeSpan.FromSeconds(10));
-        await visualQa.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await start.WaitAsync(WaitLimit);
+        await visualQa.Entered.Task.WaitAsync(WaitLimit);
         var lease = leases.Peek(key).Lease!;
         stops.Record(key, RemoteRunStopReasons.User, lease.AttemptId,
             "operator", lease.FencingToken, "visual-qa-stop");
@@ -606,7 +883,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var resetAt = Assert.Single(registry.Active(DateTime.UtcNow)).LimitedUntil;
         var untilReset = resetAt - DateTime.UtcNow + TimeSpan.FromMilliseconds(100);
         if (untilReset > TimeSpan.Zero) await Task.Delay(untilReset);
-        var recoveryDeadline = DateTime.UtcNow.AddSeconds(10);
+        var recoveryDeadline = DateTime.UtcNow + WaitLimit;
         while (!runner.ProviderClaimsAllowedForTest("claude", DateTime.UtcNow)
                && DateTime.UtcNow < recoveryDeadline)
         {
@@ -617,12 +894,13 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
 
         // Normal scheduler ticks resume the same Progress card after the
         // durable marker projection observes that recovery.
-        var resumeDeadline = DateTime.UtcNow.AddSeconds(10);
+        var resumeDeadline = DateTime.UtcNow + WaitLimit;
         while (cli.StartCount < 2 && DateTime.UtcNow < resumeDeadline)
         {
             await runner.TickAsync(CancellationToken.None);
             await Task.Delay(20);
         }
+        await WaitUntilAsync(() => !runner.HasPendingCardWork);
         Assert.Equal(2, cli.StartCount);
     }
 
@@ -643,7 +921,8 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         cli.AllowStartReturn.SetResult();
 
         await runner.TickAsync(CancellationToken.None);
-        await cli.FinishRaised.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cli.FinishRaised.Task.WaitAsync(WaitLimit);
+        await WaitUntilAsync(() => !runner.HasPendingCardWork);
 
         Assert.True(runner.ProviderClaimsAllowedForTest(CliTypes.Codex, DateTime.UtcNow));
     }
@@ -825,7 +1104,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             NullLogger<RemoteDispatchRejectionStore>.Instance,
             scanner);
 
-        return new ProjectRunner(
+        _runner = new ProjectRunner(
             ProjectName, entry,
             logger ?? NullLogger<ProjectRunner>.Instance,
             scanner, states, sessions, router,
@@ -845,6 +1124,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             modelQualification: modelQualification,
             modelSelection: modelSelection,
             promptEnrichment: promptEnrichment);
+        return _runner;
     }
 
     private sealed class FixedRoutingMode : IModelRoutingModeProvider
@@ -852,12 +1132,15 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public bool EconomyMode => false;
     }
 
-    private sealed class FloorInspectingSelection : IModelSelectionService
+    internal sealed class FloorInspectingSelection : IModelSelectionService
     {
+        public Action? OnFirstSelection { get; set; }
         public ModelRoutingTier? Floor { get; private set; }
         public bool IsOperatorSwitchActive(string? cliType) => false;
         public ModelSelectionDecision Select(ModelSelectionCall call)
         {
+            OnFirstSelection?.Invoke();
+            OnFirstSelection = null;
             Floor = call.CorrectnessFloor?.Invoke();
             var route = new SelectionRoute(call.Request.Pins.CliType ?? CliTypes.Claude,
                 call.Request.Pins.Model, call.Request.Pins.ThinkingLevel);
@@ -893,7 +1176,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
 
     private static async Task WaitUntilAsync(Func<bool> predicate)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(10);
+        var deadline = DateTime.UtcNow + WaitLimit;
         while (!predicate() && DateTime.UtcNow < deadline)
             await Task.Delay(20);
         Assert.True(predicate(), "condition was not reached before the test deadline");
@@ -910,7 +1193,9 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             _installedVersion = installedVersion;
         }
 
-        public string CliType => CliTypes.Claude;
+        public string CliType { get; init; } = CliTypes.Claude;
+        public CliModelCatalog? Catalogue { get; init; }
+        public (string? Model, string? Thinking) LaunchRoute { get; private set; }
         public bool StartCalled { get; private set; }
         public bool PickupLockExistedAtStart { get; private set; }
 
@@ -942,9 +1227,11 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             string? permissionMode = null,
             string? contextMode = null,
             IReadOnlyDictionary<string, string>? environment = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            string? webAccess = null)
         {
             StartCalled = true;
+            LaunchRoute = (model, thinkingLevel);
             EnvironmentAtStart = environment;
             PackagesVisibleAtStart = environment is not null
                                      && environment.TryGetValue("NUGET_PACKAGES", out var packages)
@@ -972,7 +1259,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public void SetWatchdogState(string jobKey, WatchdogState state) { }
         public void ReattachOnStartup() { }
         public Task<CliModelCatalog> GetModelCatalogAsync(bool forceRefresh = false, CancellationToken ct = default)
-            => Task.FromResult(new CliModelCatalog { Models = [], Source = "fake", FetchedAt = DateTime.UtcNow });
+            => Task.FromResult(Catalogue ?? new CliModelCatalog { Models = [], Source = "fake", FetchedAt = DateTime.UtcNow });
         public bool IsCompatibleSessionName(string? sessionName) => true;
 
         public event Action<string, CliOutputLine>? OnOutput;
@@ -996,7 +1283,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         }
     }
 
-    private sealed class ImmediateFinishCliService : ICliExecutionService
+    internal sealed class ImmediateFinishCliService : ICliExecutionService
     {
         private readonly bool _finishImmediately;
         private readonly string _finishedStatus;
@@ -1018,13 +1305,31 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public Action? BeforeFirstOutputRead { get; init; }
         public string? CapturedSession { get; init; }
         public Action<string, string, string?, bool>? BeforeFinish { get; init; }
+        public Action<string, string>? OnLaunch { get; init; }
+        public Task<CliModelCatalog>? Catalogue { get; init; }
+        private CliExecution? _heldExecution;
+        public bool HasHeldRun => _heldExecution is not null;
+
+        public void CompleteHeldRun()
+        {
+            var execution = Interlocked.Exchange(ref _heldExecution, null)
+                ?? throw new InvalidOperationException("No held run.");
+            OnFinished?.Invoke(execution.TaskKey, execution with
+            {
+                Status = _finishedStatus,
+                ExitCode = 0,
+                DurationSeconds = 1,
+                RunOutcome = TerminalRunOutcomeKinds.Success
+            });
+        }
+
         public string? GetCapturedSessionId(string jobKey) => CapturedSession;
         private int _outputReads;
 
         public string GetCliPath() => "fake-claude";
         public bool IsAvailable() => true;
         public (bool Available, string? Version, string Path) TestCliPath(string? path = null)
-            => (true, "test", path ?? GetCliPath());
+            => (true, Catalogue is null ? "test" : "2.1.400", path ?? GetCliPath());
 
         public async Task<(CliExecution? Execution, string? Error)> StartAsync(
             string jobId,
@@ -1039,7 +1344,8 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             string? permissionMode = null,
             string? contextMode = null,
             IReadOnlyDictionary<string, string>? environment = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            string? webAccess = null)
         {
             var started = new CliExecution
             {
@@ -1052,7 +1358,12 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
                 ThinkingLevel = thinkingLevel,
             };
             OnStarted?.Invoke(jobKey, started);
-            if (!_finishImmediately) return (started, null);
+            OnLaunch?.Invoke(jobId, workingDirectory);
+            if (!_finishImmediately)
+            {
+                if (OnLaunch is not null) _heldExecution = started;
+                return (started, null);
+            }
             BeforeFinish?.Invoke(prompt, workingDirectory, sessionName, resumeSession);
             OnFinished?.Invoke(jobKey, started with
             {
@@ -1079,7 +1390,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         }
         public void DiscardPersistedOutput(string jobKey) { }
         public void ReleaseOutputResources(string jobKey) { }
-        public CliExecution? GetExecution(string jobKey) => null;
+        public CliExecution? GetExecution(string jobKey) => _heldExecution?.TaskKey == jobKey ? _heldExecution : null;
         public SessionUsage? GetLastUsage(string jobKey)
         {
             _onUsage?.Invoke();
@@ -1091,7 +1402,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public void SetWatchdogState(string jobKey, WatchdogState state) { }
         public void ReattachOnStartup() { }
         public Task<CliModelCatalog> GetModelCatalogAsync(bool forceRefresh = false, CancellationToken ct = default)
-            => Task.FromResult(new CliModelCatalog { Models = [], Source = "fake", FetchedAt = DateTime.UtcNow });
+            => Catalogue ?? Task.FromResult(new CliModelCatalog { Models = [], Source = "fake", FetchedAt = DateTime.UtcNow });
         public bool IsCompatibleSessionName(string? sessionName) => true;
 
         public event Action<string, CliOutputLine>? OnOutput;
@@ -1124,7 +1435,8 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             string? permissionMode = null,
             string? contextMode = null,
             IReadOnlyDictionary<string, string>? environment = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            string? webAccess = null)
         {
             StartCount++;
             var started = new CliExecution

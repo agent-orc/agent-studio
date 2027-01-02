@@ -850,7 +850,19 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var fast = Build(Settings(TestingStrategies.Fast), resultSha, "backend/FooService.cs");
 
         var balanced = Build(Settings(TestingStrategies.Balanced), resultSha, "backend/FooService.cs");
-        Assert.Equal(Json(fast with { TestSelectionDigest = null }), Json(balanced with { TestSelectionDigest = null }));
+        // The fast plan also records the mandatory companion for the tab, even
+        // when the trial adds no command. Compare every other selection field.
+        var suites = Assert.IsType<Contract.ReviewSuiteSelectionDto>(fast.SuiteSelection);
+        var audit = Assert.IsType<Contract.ImpactedTestSelectionAudit>(suites.ImpactedTests);
+        var companion = Assert.Single(audit.Files);
+        Assert.Equal("backend.Tests/FooServiceTests.cs", companion.Path);
+        Assert.True(companion.Selected);
+        Assert.False(companion.ChangedSource);
+        Assert.Equal(JsonSerializer.Serialize(new Contract.ReviewSuiteSelectionDto([], [], [])),
+            JsonSerializer.Serialize(suites with { ImpactedTests = null }));
+        Assert.Null(balanced.SuiteSelection);
+        Assert.Equal(Json(fast with { TestSelectionDigest = null, SuiteSelection = null }),
+            Json(balanced with { TestSelectionDigest = null }));
         Assert.Equal(Json(fast), Json(Build(new ProjectSettings(), resultSha, "backend/FooService.cs")));
     }
 
@@ -878,19 +890,18 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var slice = Assert.Single(shells, command => command.Contains("FullyQualifiedName~ProductStartupFixtureTests", StringComparison.Ordinal));
         Assert.Contains("FullyQualifiedName~FooServiceTests", slice);
         Assert.Contains("Category!=MachineBound", slice);
-        Assert.DoesNotContain(shells, command => command.Contains("FullyQualifiedName~Caller0", StringComparison.Ordinal));
+        Assert.Contains(shells, command => command.Contains("FullyQualifiedName~Caller0", StringComparison.Ordinal));
         Assert.DoesNotContain(BackendTest, shells);
-        Assert.Contains(plan.SuiteSelection!.Reasons, reason => reason.Contains("broad-reference omission", StringComparison.Ordinal)
-            && reason.Contains("33 test-source files", StringComparison.Ordinal)
-            && reason.Contains("post-merge routine suite", StringComparison.Ordinal)
-            && reason.Contains("backend.Tests/Caller32.cs", StringComparison.Ordinal));
+        Assert.Contains(plan.SuiteSelection!.Reasons, reason => reason.Contains("33 optional files", StringComparison.Ordinal)
+            && reason.Contains("0 deferred", StringComparison.Ordinal));
     }
 
     [Fact]
     public void Shadow_preserves_a_stronger_prior_class_filter_until_the_pilot_is_enabled()
     {
         for (var index = 0; index < 33; index++)
-            Write($"backend.Tests/Caller{index}.cs", TestSource($"Caller{index}", "FooService"));
+            Write($"backend.Tests/Caller{index}.cs", TestSource($"Caller{index}", "FooService")
+                .Replace("[Fact]", "[Theory]" + string.Concat(Enumerable.Repeat("[InlineData(0)]", 100)), StringComparison.Ordinal));
         for (var index = 0; index < 70; index++)
             Write($"backend.Tests/Other{index}.cs", TestSource($"Other{index}"));
         Git("add", ".");
@@ -898,12 +909,21 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var sha = Commit("backend/FooService.cs");
 
         var shadow = Build(Settings(TestingStrategies.Fast), sha, "backend/FooService.cs");
-        var pilot = Build(Settings(TestingStrategies.Fast), sha, "backend/FooService.cs", pilot: true);
+        var capture = new PilotLogger();
+        var pilot = Build(Settings(TestingStrategies.Fast), sha, "backend/FooService.cs", pilot: true, measurement: capture);
 
+        using var evidence = JsonDocument.Parse(Assert.Single(capture.Payloads));
+        var matches = evidence.RootElement.GetProperty("Matches").EnumerateArray().ToArray();
+        Assert.Equal(30, matches.Count(match => match.GetProperty("Omission").ValueKind == JsonValueKind.Null));
+        Assert.Equal(3, matches.Count(match => match.GetProperty("Omission").GetString()?.StartsWith("time budget", StringComparison.Ordinal) == true));
         Assert.Contains(shadow.Commands, command => command.Arguments.Any(argument =>
-            argument.Contains("FullyQualifiedName~Caller0", StringComparison.Ordinal)));
+            argument.Contains("FullyQualifiedName~Caller9", StringComparison.Ordinal)));
         Assert.DoesNotContain(pilot.Commands, command => command.Arguments.Any(argument =>
-            argument.Contains("FullyQualifiedName~Caller0", StringComparison.Ordinal)));
+            argument.Contains("FullyQualifiedName~Caller9", StringComparison.Ordinal)));
+        Assert.Contains(shadow.SuiteSelection!.Reasons, reason => reason.Contains("33 optional files (estimated 660.0 s)", StringComparison.Ordinal)
+            && reason.Contains("0 deferred to the post-merge routine suite (estimated 0.0 s)", StringComparison.Ordinal));
+        Assert.Contains(pilot.SuiteSelection!.Reasons, reason => reason.Contains("30 optional files (estimated 600.0 s)", StringComparison.Ordinal)
+            && reason.Contains("3 deferred to the post-merge routine suite (estimated 60.0 s)", StringComparison.Ordinal));
         Assert.All(new[] { shadow, pilot }, plan => Assert.Contains(plan.Commands, command =>
             command.Arguments.Any(argument => argument.Contains("FullyQualifiedName~FooServiceTests", StringComparison.Ordinal))));
     }

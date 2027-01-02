@@ -321,6 +321,7 @@ public sealed class RunLivenessMonitor : IAiOperatorEffect
 
     private static bool HasVisibleWaitingState(string jobFolder)
     {
+        if (EngineDecisionWaitMarker.Read(jobFolder) is not null) return true;
         try
         {
             var path = Path.Combine(jobFolder, "task.json");

@@ -8,6 +8,10 @@ import { catchError, from, map, mergeMap, of, toArray } from 'rxjs';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { TechnicalDetailsComponent } from '../../../components/technical-details/technical-details';
+import { FirstLoadComponent } from '../../../components/first-load/first-load';
+import { ReadStatus, type FirstLoadRead } from '../../../utils/first-load';
+import { ApprovalDecisionComponent, approvalIdFromOccurrence } from '../../access';
 import type { TeamDecisionEntry } from '../../decision-records/decision-record';
 import { TeamDecisionListComponent } from './team-decision-list/team-decision-list';
 import { ChangeDecisionListComponent } from './change-decision-list/change-decision-list';
@@ -16,11 +20,14 @@ import { OperatorAttentionService, attentionReadDenied } from '../services/opera
 import { DecisionEnrollmentComponent } from './decision-enrollment/decision-enrollment';
 import { DecisionActionComponent } from './decision-action/decision-action';
 import { DevelopStopLiftComponent } from './develop-stop-lift/develop-stop-lift';
+import { PendingReleaseComponent } from './pending-release/pending-release';
+import { PendingReleaseNavigationService } from '../../../services/pending-release-navigation.service';
 import { PersonRequiredStepComponent } from './person-required-step/person-required-step';
 import { DecisionBatchComponent } from './decision-batch/decision-batch';
 import { DecisionActionService, decisionError } from './decision-action.service';
 import { DecisionHistoryComponent } from './decision-history/decision-history';
 import { DecisionDetailComponent } from '../decision-detail/decision-detail';
+import { DecisionListCountComponent } from '../decision-list-count/decision-list-count';
 import { decisionBatchCandidates, decisionQueue, hasStoredDecisionBatch, reconcileDecision, type DecisionQueueRow } from './decision-queue';
 import {
   decisionChoiceEffect, decisionDetailQuery, decisionOptions, decisionSubject, decisionTaskLink, evidenceHref, evidenceValue,
@@ -30,6 +37,7 @@ import {
 import { TaskService } from '../../../services/task.service';
 import { DecisionListReads } from '../decisions-area/decision-list-reads';
 import { DecisionWaitingListComponent } from './decision-waiting-list/decision-waiting-list';
+import { DecisionOwnerConfirmComponent } from './decision-owner-confirm/decision-owner-confirm';
 import { DecisionRoundComponent } from './decision-round/decision-round';
 import type { decisionWaitingGroups, WaitingRow } from './decision-waiting';
 
@@ -91,7 +99,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
+  imports: [ApprovalDecisionComponent, CountBadgeComponent, FirstLoadComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PendingReleaseComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionOwnerConfirmComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, TechnicalDetailsComponent, ChangeDecisionListComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -113,6 +121,7 @@ export class DecisionDeskComponent {
   protected readonly openedReceipt = signal<string | null>(null);
   readonly receiptError = signal<string | null>(null);
   readonly receiptLoading = signal(false);
+  private readonly releaseNavigation = inject(PendingReleaseNavigationService);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly pageHeading = input<ElementRef<HTMLElement>>();
@@ -123,6 +132,8 @@ export class DecisionDeskComponent {
   readonly view = input.required<DeskView>();
   readonly queue = input.required<readonly DecisionQueueRow[]>();
   readonly panels = input.required<ReturnType<typeof decisionWaitingGroups>>();
+  /** Whether the panels come from an answer (AGT-5403). */
+  readonly panelsRead = input.required<FirstLoadRead>();
   protected readonly visibleDecisions = computed(() => this.panels().flatMap(panel =>
     panel.groups.flatMap(group => group.rows.flatMap(row => row.decision ? [row.decision] : []))));
   protected readonly round = signal<WaitingRow | null>(null);
@@ -131,10 +142,12 @@ export class DecisionDeskComponent {
     return !!round && this.panels().some(panel => panel.groups.some(group => group.rows.some(row =>
       row.id === round.id && row.since === round.since && row.action === round.action)));
   });
+  /** AGT-5490: the cards the Owner asked to accept together. */
+  protected readonly accepting = signal<readonly WaitingRow[] | null>(null);
   protected readonly teamOpen = signal(false);
   protected readonly teamEntries = signal<readonly TeamDecisionEntry[]>([]);
   protected readonly pinnedTeamEntries = computed(() => this.teamEntries().filter(entry => entry.pinned));
-  protected readonly teamEntriesError = signal(false);
+  protected readonly teamRead = new ReadStatus(() => this.retry.update(version => version + 1));
   readonly choiceEffect = decisionChoiceEffect;
   readonly actionKey = computed(() => {
     const detail = this.detail();
@@ -167,6 +180,11 @@ export class DecisionDeskComponent {
     const row = this.selected();
     return row ? JSON.stringify([row.item.id, this.point()]) : null;
   });
+  /** The default answer lists at most 50 entries per list; the reader can ask for all of them. */
+  protected readonly allEntries = linkedSignal(() => {
+    this.selection();
+    return false;
+  });
   private readonly result = signal<{ key: string; value: DetailRead } | null>(null);
   readonly current = computed(() => {
     const result = this.result();
@@ -176,11 +194,23 @@ export class DecisionDeskComponent {
     const current = this.current();
     return current?.state === 'ready' ? current.detail : null;
   });
+  /** AGT-5467: the approval the Owner decides here; anybody else sees who can act. */
+  protected readonly approvalId = computed(() => {
+    const detail = this.detail();
+    const step = detail?.personStep;
+    return step?.kind === 'approval' && step.status === 'required' && step.canAct ? approvalIdFromOccurrence(detail!.occurrenceId) : null;
+  });
   readonly options = computed(() => {
     const detail = this.detail();
     return detail ? decisionOptions(detail) : [];
   });
   readonly recommendation = computed(() => evidenceValue(this.detail()?.recommendation));
+  /** The recommendation repeats a stored reason of the same answer, which carries its own plain text. */
+  protected plain(text: string | null | undefined): string | null | undefined {
+    const delivery = this.detail()?.delivery;
+    const source = [delivery?.stop, delivery?.readiness].find(row => row?.plainReason && row.reason === text);
+    return source?.plainReason ?? text;
+  }
   readonly recommendedLabel = computed(() => this.options().find(option => option.id === this.recommendation()?.optionId)?.label);
   readonly verifiedWork = computed(() => evidenceValue(this.detail()?.whatWaits));
   readonly ownerLabel = computed(() => {
@@ -210,9 +240,9 @@ export class DecisionDeskComponent {
       const request = this.http.get<TeamDecisionEntry[]>('/api/decision-records/team-changes').subscribe({
         next: entries => {
           this.teamEntries.set(Array.isArray(entries) ? entries : []);
-          this.teamEntriesError.set(false);
+          this.teamRead.succeed();
         },
-        error: () => this.teamEntriesError.set(true),
+        error: () => this.teamRead.fail(),
       });
       onCleanup(() => request.unsubscribe());
     });
@@ -261,13 +291,13 @@ export class DecisionDeskComponent {
       const row = this.selected();
       const key = this.selection();
       const retry = this.retry();
-      if (!row || row.item.enrollmentRequest || !key || this.view() !== 'open') return;
+      if (!row || row.item.enrollmentRequest || row.item.pendingRelease || row.item.teamStandstill || !key || this.view() !== 'open') return;
       const index = row.item.dossierId ? this.dossier() : null;
       if (row.item.dossierId && (index?.row !== row || index.retry !== retry)) return;
       const dossier = index?.read;
       const point = this.points().find(point => point.id === this.point());
       if (!dossier && retry && untracked(() => this.current()?.state !== 'ready')) this.result.set(null);
-      const query = decisionDetailQuery(row.item, point);
+      const query = { ...decisionDetailQuery(row.item, point), ...(this.allEntries() ? { allEntries: true } : {}) };
       const read = dossier && !point ? of(dossier)
         : this.reads.read(query, dossier?.state === 'ready' ? dossier.detail.revision : undefined);
       const subscription = read.subscribe(value => {
@@ -301,6 +331,16 @@ export class DecisionDeskComponent {
         if (this.view() === 'open' && (!allowed || this.host.nativeElement.contains(active) || active === document.body)) {
           this.focusAfterRender();
         }
+      });
+    });
+    effect(() => {
+      const key = this.releaseNavigation.requested();
+      if (!key || !this.allowed() || this.view() !== 'open') return;
+      const row = this.queue().find(entry => entry.item.pendingRelease && entry.item.cardKey?.toLowerCase() === key.toLowerCase());
+      if (!row && this.attention.factsRead.state() === 'not-loaded') return;
+      untracked(() => {
+        this.releaseNavigation.answer(!!row);
+        if (row) this.inspect(row.item.id);
       });
     });
     afterNextRender(() => this.focusSelection());

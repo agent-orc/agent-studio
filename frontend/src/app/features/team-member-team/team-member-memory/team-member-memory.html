@@ -105,6 +105,7 @@
           <p>{{ row.text }}</p>
           @if (row.ownerDecision; as decision) {
             <dl class="memory-facts">
+              @if (decision.chosenOption) { <dt>Chosen option</dt><dd>{{ decision.chosenOption }}</dd> }
               <dt>Reason</dt><dd>{{ decision.reason }}</dd>
               @if (decision.actor) { <dt>Decided by</dt><dd>{{ decision.actor }}</dd> }
               <dt>Decided at</dt><dd><time [attr.datetime]="decision.atUtc">{{ decision.atUtc | date:'medium' }}</time></dd>
@@ -131,8 +132,9 @@
           </div>
           <dl class="memory-facts">
             <dt>Trigger</dt><dd>{{ event.triggers.join(', ') || event.triggerRefs.join(', ') || 'Unavailable' }}</dd>
+            @if (event.reason) { <dt>Reason</dt><dd>{{ reasonLabel(event.reason) }}</dd> }
             @if (event.model) { <dt>Model</dt><dd>{{ event.model }}@if (event.thinkingLevel) { · {{ event.thinkingLevel }} }</dd> }
-            @if (event.kind !== 'run-start') {
+            @if (event.kind !== 'run-start' && event.kind !== 'no-call') {
               <dt>Tokens</dt><dd>{{ event.inputTokens | number }} in · {{ event.outputTokens | number }} out · {{ event.cacheReadTokens | number }} cache read · {{ event.cacheWriteTokens | number }} cache write</dd>
             }
             @if (event.readSources?.length) {

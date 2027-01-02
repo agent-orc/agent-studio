@@ -1,6 +1,7 @@
 using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.Git;
+using AgentStudio.Improvements;
 using AgentStudio.TeamMembers;
 using AgentStudio.Watcher;
 using Microsoft.Extensions.Configuration;
@@ -8,6 +9,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace AgentStudio.Tests;
+
+// clock-independent: every decision gets the fixed Now, and the day of the list is only copied.
 
 /// <summary>
 /// Team member proposal decisions (team member team PT-6) go through the scout
@@ -64,6 +67,68 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
         Assert.Equal(TaskStates.Preparation, card.State);
         using var task = JsonDocument.Parse(File.ReadAllText(Path.Combine(card.FolderPath, "task.json")));
         Assert.Equal(walkId, task.RootElement.GetProperty("triggeredBy").GetString());
+    }
+
+    [Theory]
+    [InlineData(29.4)]
+    [InlineData(12.0)]
+    public void An_accepted_scout_draft_creates_a_card_with_its_improvement(double newest)
+    {
+        var fixture = Build(TaskStates.HumanReview);
+        var item = fixture.Items.Upsert("main", "scout-1", ImprovementScoutRole.Id, "occ-1", Draft() with
+        {
+            Kind = TeamMemberItemKinds.Proposal, DossierKey = fixture.Source.Key ?? fixture.Source.Id, DraftCard = true,
+            Improvement = new("coding.build", 20),
+        }, 0, Now);
+        // The value can fall below the target while the draft waits; the release still works.
+        fixture.Losses.Write(fixture.ProjectId, ImprovementLossList.Empty with
+        {
+            Day = new DateOnly(2026, 11, 13), Losses = [new("coding.build", "Builds in coding runs", "run", 5, newest, null, null, [])],
+        });
+
+        var accepted = fixture.Lifecycle.Decide("main", item.Id, new("accepted"), Now);
+
+        var card = fixture.Scanner.FindJob(accepted.PromotedTaskKey!, fixture.TaskStore)!;
+        Assert.Equal(TaskStates.Preparation, card.State);
+        Assert.Equal(new TaskImprovement
+        {
+            LossKey = "coding.build", TargetMinutesPerCard = 20, StartMinutesPerCard = newest, StartDay = new DateOnly(2026, 11, 13),
+        }, card.Improvement);
+        var plain = fixture.Lifecycle.Decide("main", fixture.Proposal().Id, new("accepted"), Now);
+        Assert.Null(fixture.Scanner.FindJob(plain.PromotedTaskKey!, fixture.TaskStore)!.Improvement);
+    }
+
+    [Fact]
+    public void An_accepted_taken_back_lesson_creates_the_card_that_removes_the_change()
+    {
+        var fixture = Build(TaskStates.HumanReview);
+        var card = fixture.ClosedCheck();
+        var item = fixture.LessonProposal(card);
+
+        var accepted = fixture.Lifecycle.Decide("main", item.Id, new("accepted"), Now, "owner-1");
+
+        var removal = fixture.Scanner.FindJob(accepted.PromotedTaskKey!, fixture.TaskStore)!;
+        Assert.Equal((TaskStates.Preparation, "Add backup check"), (removal.State, removal.Title));
+        var lesson = fixture.Scanner.FindJob(card.Id, fixture.TaskStore)!.Improvement!.Lesson!;
+        Assert.Equal(("taken-back", "The value rose.", removal.Key ?? removal.Id, "human:owner-1"),
+            (lesson.Decision, lesson.Reason, lesson.FollowUpCard, lesson.Author));
+    }
+
+    [Fact]
+    public void A_lesson_that_a_person_wrote_first_stays_and_no_card_is_created()
+    {
+        var fixture = Build(TaskStates.HumanReview);
+        var card = fixture.ClosedCheck();
+        var item = fixture.LessonProposal(card);
+        Assert.Equal(ImprovementLessonStatus.Saved,
+            fixture.Lessons.Save(card, new("standard", "It helps.", "Check each backup."), "human:owner", replace: true).Status);
+
+        Assert.Equal("improvement-lesson-exists", Assert.Throws<TeamMemberDecisionConflictException>(() =>
+            fixture.Lifecycle.Decide("main", item.Id, new("accepted"), Now)).Code);
+
+        Assert.Equal("standard", fixture.Scanner.FindJob(card.Id, fixture.TaskStore)!.Improvement!.Lesson!.Decision);
+        Assert.Equal("draft", fixture.Items.Find("main", item.Id)!.State);
+        Assert.Empty(SpawnedTaskLedger.Read(fixture.Source.FolderPath, NullLogger.Instance));
     }
 
     [Fact]
@@ -124,6 +189,94 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
         Assert.Equal(new TeamMemberDecisionOutcomeV1("changed", "Use a shorter restore window.", "owner-1", Now.AddMinutes(1)),
             memory.OwnerDecision);
         Assert.Equal("Restored in 8 minutes.", memory.MeasuredResult);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Accepted")]
+    public void A_chosen_option_is_stored_with_the_accepted_outcome(string? outcome)
+    {
+        var fixture = Build(TaskStates.Completed);
+        var item = fixture.Request();
+
+        var decided = fixture.Lifecycle.Decide("main", item.Id, new(outcome) { ChosenOption = "Weekly" }, Now.AddMinutes(1), "owner-1");
+
+        Assert.Equal("accepted", decided.State);
+        // A second store reads the file, as the server does after a restart.
+        var stored = new TeamMemberItemStore(Path.Combine(_root, ".metadata", "team-member-items")).Find("main", item.Id)!;
+        Assert.Equal(new TeamMemberDecisionOutcomeV1("accepted", "owner-decision", "owner-1", Now.AddMinutes(1)) { ChosenOption = "Weekly" },
+            TeamMemberDecisionV1.FromItem(stored).OwnerDecision);
+        var record = fixture.Records.Read(stored.DecisionId!)!;
+        Assert.Equal(("Weekly", "accepted"), (record.Choice, record.Deciders.Last().Verdict));
+        Assert.Equal(["Daily", "Weekly"], record.Options.Select(option => option.Id));
+    }
+
+    [Fact]
+    public void A_chosen_option_is_refused_when_it_is_unknown_on_another_kind_or_with_another_outcome()
+    {
+        var fixture = Build(TaskStates.Completed);
+        var request = fixture.Request();
+        var objection = fixture.Request(TeamMemberItemKinds.Objection);
+        void Refused(TeamMemberItemV1 item, TeamMemberItemDecision decision) =>
+            Assert.Throws<ArgumentException>(() => fixture.Lifecycle.Decide("main", item.Id, decision, Now, "owner-1"));
+
+        Refused(request, new() { ChosenOption = "Monthly" });
+        Refused(request, new() { ChosenOption = "" });
+        Refused(request, new("rejected") { ChosenOption = "Weekly" });
+        Refused(request, new());
+        Refused(objection, new() { ChosenOption = "Weekly" });
+        Refused(fixture.Proposal(), new("accepted") { ChosenOption = "Weekly" });
+        Assert.All(new[] { request, objection }, item => Assert.Equal("open", fixture.Items.Find("main", item.Id)!.State));
+
+        // An answer without an option works as before.
+        var answered = fixture.Lifecycle.Decide("main", request.Id, new("accepted", "Agreed"), Now, "owner-1");
+        Assert.Null(answered.DecisionOutcome!.ChosenOption);
+        Assert.Equal("accepted", fixture.Records.Read(answered.DecisionId!)!.Choice);
+    }
+
+    [Fact]
+    public void A_choice_that_could_not_be_saved_leaves_the_question_open_for_another_one()
+    {
+        var fixture = Build(TaskStates.Completed);
+        var item = fixture.Request();
+        var file = Path.Combine(_root, ".metadata", "team-member-items", "main.json");
+        var before = File.ReadAllText(file);
+        // A folder with the name of the file refuses the write.
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+        Assert.ThrowsAny<SystemException>(() =>
+            fixture.Lifecycle.Decide("main", item.Id, new() { ChosenOption = "Weekly" }, Now, "owner-1"));
+        Directory.Delete(file);
+        File.WriteAllText(file, before);
+
+        // Neither the store in memory nor the decision record keeps the lost choice.
+        var open = fixture.Items.Find("main", item.Id)!;
+        Assert.Equal(("open", null, null), (open.State, open.DecisionOutcome, open.DecisionId));
+        Assert.Null(fixture.Records.FindId($"item:main:{item.Id}:{item.History.Count}"));
+
+        var decided = fixture.Lifecycle.Decide("main", item.Id, new() { ChosenOption = "Daily" }, Now, "owner-1");
+        var record = fixture.Records.Read(decided.DecisionId!)!;
+        Assert.Equal("Daily", Assert.Single(record.Timeline).Choice);
+        Assert.Equal("Daily", new TeamMemberItemStore(Path.GetDirectoryName(file)).Find("main", item.Id)!.DecisionOutcome!.ChosenOption);
+    }
+
+    [Fact]
+    public void A_stored_request_without_notes_is_read_and_answered()
+    {
+        var fixture = Build(TaskStates.Completed);
+        var item = fixture.Request();
+        var file = Path.Combine(_root, ".metadata", "team-member-items", "main.json");
+        Assert.DoesNotContain("optionNotes", File.ReadAllText(file));
+
+        var store = new TeamMemberItemStore(Path.GetDirectoryName(file));
+        var old = store.Find("main", item.Id)!;
+        Assert.Null(old.OptionNotes);
+        Assert.Equal(["Daily", "Weekly"], old.Options);
+        // The next occurrence of the same question may add them.
+        var updated = store.Upsert("main", "warden-1", "operations-warden", "occ-2",
+            fixture.RequestDraft() with { OptionNotes = ["More load.", "Less data."] }, 0, Now.AddDays(1));
+        Assert.Equal(item.Id, updated.Id);
+        Assert.Equal(["More load.", "Less data."], new TeamMemberItemStore(Path.GetDirectoryName(file)).Find("main", item.Id)!.OptionNotes);
     }
 
     [Fact]
@@ -194,10 +347,34 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
 
     private sealed record Fixture(TeamMemberProposalLifecycle Lifecycle, TeamMemberItemStore Items,
         WatcherSuppressionStore Suppressions, TaskScannerService Scanner, TaskInfo Source, string TaskStore,
-        ConceptPromotionService Promotion, StudioDecisionStore Records)
+        ConceptPromotionService Promotion, StudioDecisionStore Records, ImprovementLossStore Losses, string ProjectId,
+        TaskMutationService Mutations, ImprovementLessonService Lessons)
     {
+        public TaskInfo ClosedCheck()
+        {
+            var id = Mutations.CreateJob(new CreateTaskRequest { Id = "measured", Title = "Measured change", WatchPath = TaskStore })!;
+            Mutations.WriteImprovement(Scanner.FindJob(id, TaskStore)!, new TaskImprovement
+            {
+                LossKey = "coding.build", TargetMinutesPerCard = 20,
+                Effect = new TaskImprovementEffect { LiveSince = Now.AddDays(-9), Outcome = "worse", Reason = "The value rose." },
+            });
+            return Scanner.FindJob(id, TaskStore)!;
+        }
+
+        public TeamMemberItemV1 LessonProposal(TaskInfo card) => Items.Upsert("main", "scout-1", ImprovementScoutRole.Id, "occ-1", Draft() with
+        {
+            Kind = TeamMemberItemKinds.Proposal, DossierKey = Source.Key ?? Source.Id, DraftCard = true,
+            Lesson = new(card.Key ?? card.Id, "taken-back", "The value rose."),
+        }, 0, Now);
+
         public TeamMemberItemV1 Proposal() => Items.Upsert("main", "warden-1", "operations-warden", "occ-1",
             Draft() with { Kind = TeamMemberItemKinds.Proposal, DossierKey = Source.Key ?? Source.Id, DraftCard = true }, 0, Now);
+
+        public TeamMemberItemDraftV1 RequestDraft(string kind = TeamMemberItemKinds.DecisionRequest) =>
+            Draft() with { Kind = kind, FingerprintKey = kind, Options = ["Daily", "Weekly"], RecommendedOption = "Daily" };
+
+        public TeamMemberItemV1 Request(string kind = TeamMemberItemKinds.DecisionRequest) =>
+            Items.Upsert("main", "warden-1", "operations-warden", "occ-1", RequestDraft(kind), 0, Now);
     }
 
     private Fixture Build(string sourceState)
@@ -254,8 +431,16 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
         var records = new StudioDecisionStore(config, new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
         var items = new TeamMemberItemStore(config, records);
         var suppressions = new WatcherSuppressionStore(NullLogger<WatcherSuppressionStore>.Instance);
-        return new Fixture(new TeamMemberProposalLifecycle(items, suppressions, scanner, promotion, config),
-            items, suppressions, scanner, source, taskStore, promotion, records);
+        var projects = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        var project = projects.EnsureProjectForStorage(taskStore, "Concept project", DefaultWorkspace.Id);
+        var losses = new ImprovementLossStore(Path.Combine(_root, "losses"), NullLogger<ImprovementLossStore>.Instance);
+        var improvements = new ImprovementEffectService(losses, new ImprovementLiveTimes(null!), scanner, mutations, null!,
+            NullLogger<ImprovementEffectService>.Instance);
+        var lessons = new ImprovementLessonService(mutations, scanner, projects,
+            new AgentStudio.Security.AccessSecurityStore(config, NullLogger<AgentStudio.Security.AccessSecurityStore>.Instance),
+            new Microsoft.Extensions.Time.Testing.FakeTimeProvider(Now));
+        return new Fixture(new TeamMemberProposalLifecycle(items, suppressions, scanner, promotion, config, null, improvements, projects, lessons),
+            items, suppressions, scanner, source, taskStore, promotion, records, losses, project.Id, mutations, lessons);
     }
 
     public void Dispose()

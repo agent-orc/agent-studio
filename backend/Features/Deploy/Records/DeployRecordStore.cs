@@ -12,6 +12,13 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
     private readonly object _gate = new();
     private readonly DateTimeOffset _observedAt = clock.GetUtcNow();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { IgnoreReadOnlyProperties = true };
+    private readonly FileVersionedReadCache<IReadOnlyList<DeployRecord>> _snapshot = new(capacity: 1);
+
+    /// <summary>AGT-5469: raised after records were written, still under the write lock. A handler only signals.</summary>
+    internal event Action? Written;
+
+    /// <summary>Every stored record, parsed once for each version of the file.</summary>
+    internal IReadOnlyList<DeployRecord> Records() => _snapshot.Read(RecordsPath(), Read) ?? [];
 
     public DeployRecordPage Page(int offset, int limit)
     {
@@ -58,6 +65,7 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
                 "requested", row.Id, Details: new { row.StartedAtUtc, row.ToCommit, row.Outcome });
             audit.Append(request);
             writer.WriteJson(path, records, Json);
+            Written?.Invoke();
             audit.Append(request with { Outcome = "reported" });
             return DeployOutcome<DeployRecord>.Ok(row.At(clock.GetUtcNow()));
         }
@@ -129,6 +137,7 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
             {
                 audit.Append(request);
                 writer.WriteJson(path, records, Json);
+                Written?.Invoke();
             }
             audit.Append(request with { Outcome = "reported", Details = new { result.Imported, result.Skipped, Ids = idsToImport } });
             return DeployOutcome<DeployRecordImport>.Ok(result);
@@ -169,10 +178,17 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
         if (previous is { CardsInRange: { } known, CardRangeVersion: CurrentCardRangeVersion, CardRangeDetail: null }
             && previous.FromCommit == row.FromCommit && previous.ToCommit == row.ToCommit)
             return row with { CardsInRange = known, CardRangeVersion = CurrentCardRangeVersion };
-        if ((row.Project ?? instance.SourceProject) is not { } project || git.ResolveRepoRootForProject(project) is not { } repo)
-            return row with { CardRangeDetail = "Configure the Studio source project and its repository, then repost this record." };
-        return Directory.Exists(repo) && git.DeployRangeCardKeys(repo, row.FromCommit, row.ToCommit) is { } range
-            ? row with { CardsInRange = range.Keys, CardRangeDetail = range.Detail, CardRangeVersion = CurrentCardRangeVersion }
-            : row with { CardRangeDetail = "Make both commits and their full history available in the Studio source repository, then repost this record." };
+        var (keys, detail) = CardRange(row.Project ?? instance.SourceProject, row.FromCommit, row.ToCommit);
+        return keys is null ? row with { CardRangeDetail = detail + ", then repost this record." }
+            : row with { CardsInRange = keys, CardRangeDetail = detail, CardRangeVersion = CurrentCardRangeVersion };
+    }
+
+    /// <summary>The cards between two commits. Without keys the range cannot be read, and the detail says what is missing.</summary>
+    internal (string[]? Keys, string? Detail) CardRange(string? project, string from, string to)
+    {
+        if (project is null || git.ResolveRepoRootForProject(project) is not { } repo)
+            return (null, "Configure the Studio source project and its repository");
+        return Directory.Exists(repo) && git.DeployRangeCardKeys(repo, from, to) is { } range ? range
+            : (null, "Make both commits and their full history available in the Studio source repository");
     }
 }

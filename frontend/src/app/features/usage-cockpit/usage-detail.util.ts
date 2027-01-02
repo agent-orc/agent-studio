@@ -73,6 +73,22 @@ export function usageCliName(cli: UsageCliIdentity, accounts: readonly UsageCliI
   return accounts.filter(account => sameText(account.cliId, cli.cliId)).length > 1 ? `${provider} · local` : provider;
 }
 
+/**
+ * Short footer names by `usageCliKey`: the provider alone, or numbered when it
+ * has several accounts. Numbers follow the account identity, never the order
+ * of the response, so they survive a refresh. The unkeyed account comes first.
+ */
+export function usageShortNames(accounts: readonly UsageCliIdentity[]): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const account of accounts) {
+    const siblings = accounts.filter(other => sameText(other.cliId, account.cliId)).map(usageCliKey).sort();
+    const key = usageCliKey(account);
+    const provider = cliDisplayName(account.cliId);
+    names.set(key, siblings.length > 1 ? `${provider} ${siblings.indexOf(key) + 1}` : provider);
+  }
+  return names;
+}
+
 export interface UsageInstantView {
   /** `Mon 29 Sept, 09:00`, in the workspace zone named by the table header. */
   local: string;
@@ -409,8 +425,11 @@ function projectNameMap(cost: UsageCostProjection | null | undefined): Map<strin
   return new Map((cost?.projects ?? []).filter(p => p.projectId).map(p => [p.projectId!, p.name]));
 }
 
+const USD_DECIMAL = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 2 });
+
 function cents(value: number): number {
-  return Math.round(value * 100);
+  // Round the decimal amount before scaling. Multiplication can turn 1.005 into 100.49999999999999.
+  return Math.round(Number(USD_DECIMAL.format(value)) * 100);
 }
 
 function centsText(value: number): string {

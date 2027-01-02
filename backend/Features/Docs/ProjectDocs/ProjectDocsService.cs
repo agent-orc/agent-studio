@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -213,7 +214,18 @@ public class ProjectDocsService
         if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
             || !IsLinkFreePath(baseDir, full)
             || !FilesystemPathBoundary.IsRegularFileUnder(baseDir, full)) return null;
-        return File.ReadAllText(full);
+        try
+        {
+            return File.ReadAllText(full);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The file passed the existence/boundary check above but became
+            // unreadable (deleted, permission change) before this read, same
+            // race ReadWikiFileResult already guards against below.
+            _logger.LogWarning(ex, "Security file {Path} could not be read", full);
+            return null;
+        }
     }
 
     public bool WriteSecurityFile(string projectName, string relPath, string content)
@@ -597,10 +609,13 @@ public class ProjectDocsService
             FormatETag("wiki-tree-" + sourceKey + "-" + signature));
 
         var files = ListWikiDocs(wikiDir);
-        var filesByRelPath = files.ToDictionary(
-            file => file.RelPath,
-            file => file,
-            StringComparer.OrdinalIgnoreCase);
+        // A case-sensitive filesystem (Linux) can hold two real files whose
+        // docs-relative paths differ only by case (e.g. "Guide.md" and
+        // "guide.md"); ToDictionary would throw on the duplicate
+        // case-insensitive key and crash the whole project's wiki projection.
+        // Indexing by assignment keeps the last-enumerated file instead.
+        var filesByRelPath = new Dictionary<string, WikiFileEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files) filesByRelPath[file.RelPath] = file;
 
         var folders = new Dictionary<string, WikiFolderView>(StringComparer.OrdinalIgnoreCase);
         var folderPaths = new List<string> { string.Empty };
@@ -696,6 +711,10 @@ public class ProjectDocsService
     internal WikiSourceContext? GetWikiSource(string projectName) =>
         _wikiContentCache.GetSnapshot(projectName)?.Source;
 
+    /// <summary>The same source without a fill; null until the warmup has filled the project (AGT-5397).</summary>
+    internal WikiSourceContext? GetPublishedWikiSource(string projectName) =>
+        _wikiContentCache.TryGetPublished(projectName)?.Source;
+
     internal (string Root, IReadOnlyList<WorkbenchListItem> Documents)? ReadGraphDocuments(string projectName)
     {
         if (_wikiContentCache.TryGetPublished(projectName) is { } snapshot)
@@ -725,6 +744,29 @@ public class ProjectDocsService
         }
         return WorkbenchCatalogueService.BuildOverview(items, projectName);
     }
+
+    // A published snapshot never changes, so its brief rows are read from the pages once.
+    private readonly ConditionalWeakTable<WikiContentSnapshot, IReadOnlyList<WorkbenchBriefDocument>> _briefs = new();
+
+    /// <summary>
+    /// AGT-5396: the small document list of the phone view. Every given project
+    /// is named, also without documents, so the phone can ask for its releases.
+    /// Unlike the full overview it derives no card membership.
+    /// </summary>
+    public WorkbenchBriefResponse GetWikiWorkbenchBrief(IEnumerable<string> projectNames) =>
+        WorkbenchBriefPolicy.Overview(projectNames.Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(name => new WorkbenchBriefProject(FindProject(name)?.Id ?? name, name,
+                _wikiContentCache.GetSnapshot(name) is { } snapshot ? _briefs.GetValue(snapshot, BriefDocuments) : []))
+            .ToArray());
+
+    private static IReadOnlyList<WorkbenchBriefDocument> BriefDocuments(WikiContentSnapshot snapshot) =>
+        (snapshot.Workbenches?.Items ?? [])
+            .Where(item => item.Valid)
+            .OrderByDescending(item => item.UpdatedAtUtc)
+            .ThenBy(item => item.Id, StringComparer.Ordinal)
+            .Select(item => WorkbenchBriefPolicy.Document(item,
+                WorkbenchCatalogueService.ReadEntryHtml(snapshot.Source, item) ?? ""))
+            .ToArray();
 
     public WorkbenchDocument? ReadWikiWorkbench(string projectName, string id)
     {
@@ -789,6 +831,15 @@ public class ProjectDocsService
 
     internal WorkbenchDocument? ReadDecisionWorkbench(ProjectRecord project, string id)
         => _workbenches?.ReadForDecisionDesk(project, id, _wikiContentCache.TryGetPublished(project.Id));
+
+    /// <summary>
+    /// AGT-5395: the Dossiers of the published Wiki snapshot and a reader for their documents. It starts
+    /// no Git and fills no cache, so a GET can use it. Null while the project has no published snapshot.
+    /// </summary>
+    internal (WorkbenchCatalogue Catalogue, Func<string, WorkbenchDocument?> Read)? PublishedDecisionWorkbenches(ProjectRecord project)
+        => _workbenches is { } workbenches && _wikiContentCache.TryGetPublished(project.Id) is { Workbenches: { } catalogue } snapshot
+            ? (catalogue, id => workbenches.ReadFromSource(project.DisplayName, id, snapshot.Source, catalogue, readWorkingTreeStatus: false))
+            : null;
 
     /// <summary>Formats a cache token as a quoted strong HTTP entity tag.</summary>
     // The token can carry arbitrary bytes (the tree source key joins its parts
@@ -1143,7 +1194,11 @@ public class ProjectDocsService
         string full;
         try { full = Path.GetFullPath(Path.Combine(sourceDir, clean)); }
         catch { return false; }
-        if (!full.StartsWith(Path.GetFullPath(wikiDir), StringComparison.OrdinalIgnoreCase)) return false;
+        // A bare StartsWith(wikiDir) without a trailing separator would let a
+        // link into a sibling folder whose name happens to be prefixed by the
+        // wiki folder's name (e.g. "docs-internal") pass as "inside docs/";
+        // the shared boundary check compares whole path segments instead.
+        if (!FilesystemPathBoundary.IsPathUnderWithoutLinks(wikiDir, full)) return false;
         return File.Exists(full) || Directory.Exists(full)
             || File.Exists(full + ".md") || File.Exists(Path.Combine(full, "README.md")) || File.Exists(Path.Combine(full, "index.html"));
     }

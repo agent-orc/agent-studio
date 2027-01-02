@@ -1,0 +1,12 @@
+<sui-setting-group heading="Team" data-testid="project-settings-team">
+  <a class="row" data-testid="project-settings-morning-round" [href]="href()">
+    <span class="row__name">Morning round</span>
+    <span class="row__state">{{ state() }}</span>
+    <app-studio-icon name="chevronRight" [size]="14" aria-hidden="true" />
+  </a>
+  <a class="row" data-testid="project-settings-look-and-voice" [href]="lookHref()">
+    <span class="row__name">Look and voice</span>
+    <span class="row__state">Pictures and tone of the members</span>
+    <app-studio-icon name="chevronRight" [size]="14" aria-hidden="true" />
+  </a>
+</sui-setting-group>

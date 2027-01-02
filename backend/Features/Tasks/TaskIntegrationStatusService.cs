@@ -396,9 +396,9 @@ public sealed partial class TaskIntegrationStatusService
 
             var status = WithServerCheckoutReplay(job, cached.Result, allowRefRefresh, deferRemoteBaseCheck);
             result[job.TaskKey] = memoizeVerification && job.State == TaskStates.HumanReview
-                ? memo is null || !ReferenceEquals(status, cached.Result)
+                ? WithFullCheck(job, cached, memo is null || !ReferenceEquals(status, cached.Result)
                     ? WithAcceptanceReason(job, status, verificationEvidence)
-                    : ProjectionStatus(job, cached, verificationEvidence)
+                    : ProjectionStatus(job, cached, verificationEvidence), verificationEvidence)
                 : status;
         }
 
@@ -827,14 +827,7 @@ public sealed partial class TaskIntegrationStatusService
     {
         try
         {
-            if (currentDeliverySha is { Length: >= 7 and < 40 } abbreviated)
-            {
-                var matches = classified.Repositories.SelectMany(repo => repo.Commits)
-                    .Select(commit => commit.Sha).Where(sha => ReviewSubjectStore.IsValidResultSha(sha)
-                        && sha.StartsWith(abbreviated, StringComparison.OrdinalIgnoreCase))
-                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
-                if (matches is [var full]) currentDeliverySha = full;
-            }
+            currentDeliverySha = DeliveryContainmentPolicy.FullDeliverySha(classified, currentDeliverySha);
             var ownRecord = IntegrationVerificationStore.Read(job.FolderPath);
             bool Published(string sha) => branchHistory?.Invoke(sha) == true && root is not null
                 && currentIntegrationSha is not null && VerificationGraph(root, currentIntegrationSha).IsPublication(sha);
@@ -862,23 +855,6 @@ public sealed partial class TaskIntegrationStatusService
             // index runs, including runs that later reach their deadline.
             GitAncestryGraph Graph() => VerificationGraph(root, currentIntegrationSha);
             bool ContainsInTree(string ancestor, string tree) => Graph().IsAncestor(ancestor, tree);
-            bool TreeContainsDelivery(string tree)
-            {
-                if (ContainsInTree(currentDeliverySha!, tree)
-                    || classified.PublishedResultShas.Any(sha => ContainsInTree(sha, tree))) return true;
-                // Use the commit memberships that produced the card's integrated
-                // and superseded detail. The review result can be a later fence
-                // snapshot while its effective delivery commits are in a merge.
-                var current = classified.Repositories.SelectMany(repository => repository.Commits)
-                    .Where(commit => commit.IntegrationRule is not
-                        (CommitIntegrationRules.Superseded or CommitIntegrationRules.LifecycleMarker))
-                    .ToArray();
-                return current.Length > 0 && current.All(commit =>
-                    ReviewSubjectStore.IsValidResultSha(commit.Sha)
-                    && (commit.OnIntegrationBranch && ContainsInTree(commit.Sha, tree)
-                        || ReviewSubjectStore.IsValidResultSha(commit.SupersededBySha)
-                            && ContainsInTree(commit.SupersededBySha!, tree)));
-            }
 
             // A managed metadata commit can inherit a receipt from its parent.
             // Walk back only from this delivery, stopping at the first product change.
@@ -894,7 +870,7 @@ public sealed partial class TaskIntegrationStatusService
             bool Covers(string tree)
             {
                 if (!ReviewSubjectStore.IsValidResultSha(tree) || !Published(tree)) return false;
-                if (TreeContainsDelivery(tree)) return true;
+                if (DeliveryContainmentPolicy.TreeContainsDelivery(classified, currentDeliverySha!, ContainsInTree, tree)) return true;
                 if (!Graph().IsPublication(currentDeliverySha!) || !ContainsInTree(tree, currentDeliverySha!))
                     return false;
                 var inherited = IntegrationPublicationGatePolicy.InheritedReceipt(currentDeliverySha!, tree, NeutralParent);
@@ -1064,6 +1040,14 @@ public sealed partial class TaskIntegrationStatusService
         return record;
     }
 
+    private static bool IsPrimaryDelivery(RepositoryCommitGroup group, RepoBranchKey? primary, ReviewSubjectRecord subject)
+    {
+        if (group.Key is not null) return group.Key == primary;
+        // Remote runners can name the reviewed checkout by an opaque repository ID.
+        return !string.IsNullOrWhiteSpace(subject.Repository) && group.Commits.Any(commit =>
+            string.Equals(commit.Repository, subject.Repository, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>
     /// The verdict for one card given its repo's cached integration facts. A
     /// verdict is derived entirely from the target-branch ancestry of the card's attributed
@@ -1085,8 +1069,7 @@ public sealed partial class TaskIntegrationStatusService
         // The immutable result of the current epoch is the first proof. A
         // failed merge attempt cannot override reachability on the published
         // target ref; an older attributed commit cannot prove this epoch.
-        if (subject is not null && ReviewSubjectStore.IsValidResultSha(subject.ResultSha)
-            && groups.Count <= 1)
+        TaskIntegrationStatus? CurrentResultStatus(ReviewSubjectRecord subject)
         {
             var subjectKey = card.PrimaryKey;
             if (subjectKey is not null && reaches.TryGetValue(subjectKey, out var subjectReach))
@@ -1139,7 +1122,16 @@ public sealed partial class TaskIntegrationStatusService
                     return MergedLocally(subjectReach.IntegrationBranch, DeliveryRefFor(job),
                         "current result is present locally", [Short(subject.ResultSha)]);
             }
+            return null;
         }
+
+        var reviewedPrimary = subject is not null && ReviewSubjectStore.IsValidResultSha(subject.ResultSha)
+            ? subject : null;
+        if (reviewedPrimary is not null
+            && (groups.Count == 0 || groups.Count == 1 && IsPrimaryDelivery(groups[0], card.PrimaryKey, reviewedPrimary))
+            && CurrentResultStatus(reviewedPrimary) is { } result)
+            return result;
+
         if (groups.Count == 0)
         {
             return card.PrimaryKey is not null
@@ -1198,6 +1190,30 @@ public sealed partial class TaskIntegrationStatusService
         if (currentTotal > 0 && missingByRepository.Count == 0
             && repositoryEntries.All(entry => entry.OnIntegrationBranch))
         {
+            // Secondary attributions cannot prove the reviewed result in the primary checkout.
+            if (reviewedPrimary is not null && !groups.Any(group => IsPrimaryDelivery(group, card.PrimaryKey, reviewedPrimary)))
+            {
+                if (card.PrimaryKey is null || !reaches.TryGetValue(card.PrimaryKey, out var primary)
+                    || !primary.IntegrationReachSucceeded)
+                    return UnavailableIfDelivered(ClassifyNotIntegrated(job, primaryBranch, deliveryRef, repositoryEntries));
+
+                var proof = CurrentResultStatus(reviewedPrimary);
+                if (proof is null)
+                {
+                    var repository = RepositoryLabel(reviewedPrimary.Repository, card.PrimaryKey.Root);
+                    return new TaskIntegrationStatus
+                    {
+                        Status = IntegrationStatuses.Partial,
+                        DeliveryRef = deliveryRef,
+                        IntegrationBranch = primaryBranch,
+                        Detail = $"missing by repository: {repository}: {Short(reviewedPrimary.ResultSha)}",
+                        Repositories = repositoryEntries,
+                    };
+                }
+                if (proof.Status == IntegrationStatuses.MergedLocally)
+                    return proof with { Repositories = repositoryEntries };
+            }
+
             var anchor = delivery!.Sha;
             var hasContentProof = repositoryEntries.SelectMany(entry => entry.Commits)
                 .Any(commit => commit.IntegrationRule == CommitIntegrationRules.IntegratedByContent);
@@ -1423,14 +1439,15 @@ public sealed partial class TaskIntegrationStatusService
         var latestGeneration = attributed.Where(commit => commit.DeliveryGeneration.HasValue)
             .Select(commit => commit.DeliveryGeneration!.Value)
             .DefaultIfEmpty(0).Max();
-        if (latestGeneration == 0) return subject;
         var matching = attributed.Where(commit =>
             string.Equals(commit.RunAttemptId, subject.RunAttemptId, StringComparison.OrdinalIgnoreCase)
             || string.Equals(commit.ResultSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase)).ToArray();
         // A retained earlier envelope is history once a newer attributed
-        // generation exists. It cannot prove the current delivery.
+        // generation exists. It cannot prove the current delivery. Commits that
+        // the integration of this delivery rewrote do not retire it (AGT-5873).
         return matching.Length > 0 && matching.All(commit =>
-            (commit.DeliveryGeneration ?? 0) < latestGeneration) ? null : subject;
+            TaskCommitSupersession.IsReplacedByLaterDelivery(commit)
+            || (commit.DeliveryGeneration ?? 0) < latestGeneration) ? null : subject;
     }
 
     private List<RepositoryCommitGroup> BuildRepositoryGroups(
@@ -1438,16 +1455,32 @@ public sealed partial class TaskIntegrationStatusService
         string primaryBranch, RepositoryLookup repositories, Func<string, string> branchFor)
     {
         var commits = AttributedCommitRecords(job, includeSuperseded: true);
+        if (commits.Count == 0) return [];
+
         var subject = CurrentReviewSubject(job);
-        if (subject is not null && !string.IsNullOrWhiteSpace(subject.RunAttemptId))
+        List<TaskCommitInfo> RepositoryDelivery(IEnumerable<TaskCommitInfo> group)
         {
-            var epochCommits = commits.Where(commit =>
+            // A review in one repository cannot retire a different repository's delivery.
+            if (subject is null || string.IsNullOrWhiteSpace(subject.RunAttemptId)) return group.ToList();
+            var epochCommits = group.Where(commit =>
                 string.Equals(commit.RunAttemptId, subject.RunAttemptId, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(commit.ResultSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            if (epochCommits.Count > 0) commits = epochCommits;
+            if (epochCommits.Count == 0) return group.ToList();
+            // AGT-5873: the published commit of a net-change integration keeps the
+            // producer of the oldest commit it replaced, often an earlier round.
+            // It carries this delivery, so it is checked as part of it.
+            var published = epochCommits
+                .Where(commit => !TaskCommitSupersession.IsReplacedByLaterDelivery(commit))
+                .Select(commit => commit.SupersededBySha)
+                .OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var generation = epochCommits.Max(commit => commit.DeliveryGeneration);
+            epochCommits.AddRange(group
+                .Where(commit => published.Contains(commit.Sha) && !epochCommits.Any(epoch =>
+                    string.Equals(epoch.Sha, commit.Sha, StringComparison.OrdinalIgnoreCase)))
+                .Select(commit => commit with { DeliveryGeneration = generation }).ToList());
+            return epochCommits;
         }
-        if (commits.Count == 0) return [];
 
         string? primaryOrigin = null;
         if (!string.IsNullOrWhiteSpace(primaryRoot)
@@ -1459,7 +1492,7 @@ public sealed partial class TaskIntegrationStatusService
         return commits
             .GroupBy(commit => repositories.Canonical(RepositoryIdentity(commit, primaryOrigin)),
                 StringComparer.OrdinalIgnoreCase)
-            .Select(group => ResolveRepositoryGroup(group.Key, group.ToList(), primaryRoot, primaryOrigin,
+            .Select(group => ResolveRepositoryGroup(group.Key, RepositoryDelivery(group), primaryRoot, primaryOrigin,
                 primaryBranch, repositories, branchFor))
             .ToList();
     }
@@ -1928,7 +1961,7 @@ public sealed partial class TaskIntegrationStatusService
             {
                 // Older parks predate the replayable failure code.
                 var triage = GateFailureRouter.Classify(mergeFailure.Code,
-                    GateFailureRouter.NewestGateLog(job.FolderPath), step);
+                    GateFailureRouter.DeliverySha(job) is { } sha ? GateFailureRouter.NewestGateLog(job.FolderPath, sha) : null, step);
                 var previous = GateFailureRouter.ReadReceipt(job.FolderPath);
                 var repeatsRetryablePark = previous is { Triage.CanReplayEvidence: true,
                     Route.Action: GateFailureRouteAction.ParkUndecidable, DeliverySha: not null }
@@ -2005,6 +2038,35 @@ public sealed partial class TaskIntegrationStatusService
         return $"{failure.Reason} Start the integration recovery action to run a steer round: "
                + $"rebase '{delivery}' onto the current integration branch '{branchName}', "
                + "resolve the conflicts, and deliver the updated branch.";
+    }
+
+    /// <summary>
+    /// AGT-5873: the card's own records say that its current delivery was
+    /// integrated. Independent of the computed status, so the reconciler can
+    /// recognise a verdict that contradicts the recorded outcome.
+    /// </summary>
+    internal bool HasRecordedIntegration(TaskInfo job)
+    {
+        var subject = ReviewSubjectStore.Read(job.FolderPath);
+        if (subject is null || !ReviewSubjectStore.IsValidResultSha(subject.ResultSha)) return false;
+        var latestAttempt = job.Commits.Where(commit => commit.DeliveryGeneration.HasValue)
+            .MaxBy(commit => commit.DeliveryGeneration)?.DeliveryAttemptId;
+        if (!string.IsNullOrWhiteSpace(latestAttempt)
+            && !string.Equals(latestAttempt, subject.RunAttemptId, StringComparison.OrdinalIgnoreCase)) return false;
+
+        if (ReadVerificationRecord(job.FolderPath) is
+                { State: IntegrationVerificationStates.Verified, GateFailed: false } verified
+            && verified.DeliveryShas.Contains(subject.ResultSha, StringComparer.OrdinalIgnoreCase)) return true;
+        if (job.IntegrationRecords.Any(record =>
+                record.Classification is IntegrationRecordClasses.CuratedMapping or IntegrationRecordClasses.IntegratedVerified
+                && ReviewSubjectStore.IsValidResultSha(record.IntegrationSha)
+                && string.Equals(record.SourceSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase))) return true;
+        // The merge step names no delivery; it belongs to this one when it
+        // finished after the delivery was completed.
+        return subject.CompletedAtUtc != default
+            && ReadLatestMergeStep(job) is { Status: PipelineStepStatus.Passed, CompletedAt: { } mergedAt,
+                Verdict: "merged" or "merged-after-rebase" or "already-merged" or "already-on-integration-branch" }
+            && mergedAt.ToUniversalTime() >= subject.CompletedAtUtc.UtcDateTime;
     }
 
     internal PipelineStepExecution? ReadLatestMergeStep(TaskInfo job)

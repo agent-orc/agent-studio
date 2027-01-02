@@ -26,7 +26,7 @@ test('fresh local installation shows no invented runner and explains unavailable
     status: 200, contentType: 'application/json',
     body: JSON.stringify([{ name: projectName, path: devBackend.workspace, rootPath: devBackend.workspace }]),
   }));
-  await page.route('**/api/projects/settings', route => route.fulfill({
+  await page.route('**/api/projects/settings*', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ [projectName]: {
       pickupMode: 'auto', executionLocation: 'local', localCodingAdmitted: false,
@@ -38,10 +38,11 @@ test('fresh local installation shows no invented runner and explains unavailable
   await page.route('**/api/v1/management/remote-hosts', route => route.fulfill({
     status: 200, contentType: 'application/json', body: '[]',
   }));
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings/execution`, { waitUntil: 'domcontentloaded' });
   const card = page.getByTestId('project-execution-card');
   await expect(card).toBeVisible({ timeout: 60_000 });
   const select = card.getByTestId('project-execution-host-select');
+  await expect(card.getByTestId('execution-unavailable-reasons')).toContainText('Local: Local coding is disabled');
   // Local plus the host class; no concrete runner is invented (AGT-4664 adds the class option).
   await expect(select.locator('option')).toHaveCount(2, { timeout: 30_000 });
   await expect(select.locator('option')).toContainText(['Local (Local coding is disabled)', 'Any Linux host']);
@@ -52,6 +53,9 @@ test('fresh local installation shows no invented runner and explains unavailable
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await card.screenshot({ path: path.join(shotDir, `fresh-execution--${theme}.png`) });
+    if (process.env.JOB_RESULTS_DIR) {
+      await page.screenshot({ path: path.join(shotDir, 'execution', `after-${page.viewportSize()!.width}-${theme}.png`) });
+    }
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await card.screenshot({ path: path.join(shotDir, 'fresh-execution--390px.png') });
@@ -79,7 +83,7 @@ test('keeps pickup mode and execution location as independent controls', async (
       body: JSON.stringify([{ name: projectName, path: devBackend.workspace, rootPath: devBackend.workspace }]),
     });
   });
-  await page.route('**/api/projects/settings', async (route) => {
+  await page.route('**/api/projects/settings*', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -151,7 +155,7 @@ test('keeps pickup mode and execution location as independent controls', async (
     });
   });
 
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings/execution`, { waitUntil: 'domcontentloaded' });
   const card = page.getByTestId('project-execution-card');
   await expect(card).toBeVisible({ timeout: 60_000 });
   await expect(card.getByTestId('project-pickup-mode-auto')).toHaveAttribute('aria-pressed', 'true');
@@ -212,7 +216,7 @@ test('shows the assigned host project delivery failure beside provider refusals'
     status: 200, contentType: 'application/json',
     body: JSON.stringify([{ name: projectName, path: devBackend.workspace, rootPath: devBackend.workspace }]),
   }));
-  await page.route('**/api/projects/settings', route => route.fulfill({
+  await page.route('**/api/projects/settings*', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({
       [projectName]: { pickupMode: 'auto', executionLocation: 'agent-runner-01', integrationBranch: 'develop' },
@@ -244,7 +248,7 @@ test('shows the assigned host project delivery failure beside provider refusals'
     }]),
   }));
 
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings/execution`, { waitUntil: 'domcontentloaded' });
   const card = page.getByTestId('project-execution-card');
   const failure = card.getByTestId('project-delivery-preflight');
   const refusal = card.getByTestId('project-provider-refusal');
@@ -271,7 +275,7 @@ test('shows server readiness for a main integration branch beside passed deliver
     status: 200, contentType: 'application/json',
     body: JSON.stringify([{ name: projectName, path: devBackend.workspace, rootPath: devBackend.workspace }]),
   }));
-  await page.route('**/api/projects/settings', route => route.fulfill({
+  await page.route('**/api/projects/settings*', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ [projectName]: {
       pickupMode: 'auto', executionLocation: 'agent-runner-01', integrationBranch: 'main',
@@ -306,7 +310,7 @@ test('shows server readiness for a main integration branch beside passed deliver
     ]) });
   });
 
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings/execution`, { waitUntil: 'domcontentloaded' });
   const card = page.getByTestId('project-execution-card');
   await expect(card.getByTestId('project-delivery-preflight')).toContainText('Delivery preflight passed');
   await card.getByTestId('project-execution-probe').click();
@@ -333,7 +337,7 @@ test('selects Any Linux host, lists qualifying hosts, and switches back to one h
     status: 200, contentType: 'application/json',
     body: JSON.stringify([{ name: projectName, path: devBackend.workspace, rootPath: devBackend.workspace }]),
   }));
-  await page.route('**/api/projects/settings', route => route.fulfill({
+  await page.route('**/api/projects/settings*', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ [projectName]: {
       pickupMode: 'auto', executionLocation: 'run-host-a', integrationBranch: 'main', maxParallelism: 2,
@@ -372,7 +376,7 @@ test('selects Any Linux host, lists qualifying hosts, and switches back to one h
     ]) });
   });
 
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings/execution`, { waitUntil: 'domcontentloaded' });
   const card = page.getByTestId('project-execution-card');
   await expect(card).toBeVisible({ timeout: 60_000 });
   const select = card.getByTestId('project-execution-host-select');

@@ -1,3 +1,4 @@
+import { checkStudioHint } from '../helpers/studio-hint';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -270,9 +271,8 @@ test('meta-panel and section choices survive wiki navigation and reload', async 
   expect(linkedBeforeHistory).toBe(true);
 
   const pageLink = page.getByTestId('project-wiki-linked-element').filter({ hasText: 'Second page' });
-  await expect(pageLink).toHaveAttribute('title', 'Open wiki page: Second page');
-  await expect(page.getByTestId('project-wiki-linked-element').filter({ hasText: 'AGT-2050' }))
-    .toHaveAttribute('title', 'Open task AGT-2050');
+  await checkStudioHint(pageLink, 'Open wiki page: Second page', 'project');
+  await checkStudioHint(page.getByTestId('project-wiki-linked-element').filter({ hasText: 'AGT-2050' }), 'Open task AGT-2050');
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await page.screenshot({

@@ -553,6 +553,8 @@ describe('WorkbenchViewerComponent', () => {
       // Nothing in the bar is enabled: focus still leaves the frame, to the next tab stop.
       expect(start.disabled).toBe(true);
       expect(rework.disabled).toBe(true);
+      expect(start.parentElement?.tabIndex).toBe(0);
+      expect(rework.parentElement?.tabIndex).toBe(0);
       tabFromLastControl();
       expect(document.activeElement).toBe(inlineAction);
 

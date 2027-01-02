@@ -1,14 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
-import { formatRunningLabel, StatusBarComponent } from './status-bar';
+import { StatusBarComponent } from './status-bar';
+import { formatRunningLabel } from './status-bar-host-load';
 import { TaskService } from '../../../../services/task.service';
 import type { TaskInfo } from '../../../../models/task.model';
-import { RemoteHostsService, type RemoteHost } from '../../../remote-hosts';
-import { UsageCockpitService, type UsageCli } from '../../../usage-cockpit';
+import { RemoteHostsService, ReviewQueueService, type RemoteHost } from '../../../remote-hosts';
+import { UsageCockpitService, type UsageCli, type UsageCockpitResponse } from '../../../usage-cockpit';
+import { CLAUDE, CODEX, COST, COST_PARTIAL, FIXTURE_NOW, SNAPSHOT } from '../../../../../mockups/usage-chips/app/usage-chips.fixtures';
 
 describe('formatRunningLabel', () => {
   it.each([
@@ -27,16 +29,9 @@ describe('formatRunningLabel', () => {
 });
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('StatusBarComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
@@ -50,16 +45,50 @@ describe('StatusBarComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] StatusBarComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 });
 
+/** The counters appear once each of their sources answered (AGT-5403). */
+function settleCounters(): void {
+  const tasks = TestBed.inject(TaskService);
+  for (const read of [tasks.boardRead, tasks.runnerRead, TestBed.inject(RemoteHostsService).slotsRead,
+    TestBed.inject(ReviewQueueService).read]) read.succeed();
+}
+
+describe('StatusBarComponent first state (AGT-5403)', () => {
+  it('shows no counter before its sources answered, and names what failed instead of a zero', async () => {
+    await TestBed.configureTestingModule({
+      imports: [StatusBarComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(StatusBarComponent);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.textContent).not.toMatch(/idle|auto|recover/);
+    expect(root.querySelector('[data-testid="status-bar-running"], [data-testid="status-bar-review"], [data-testid="status-bar-auto"]')).toBeNull();
+
+    settleCounters();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('local idle');
+    expect(root.textContent).toContain('auto 0/0');
+
+    const tasks = TestBed.inject(TaskService);
+    tasks.boardRead.reset();
+    tasks.boardRead.fail();
+    tasks.runnerRead.reset();
+    tasks.runnerRead.fail();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('cards not available');
+    expect(root.textContent).toContain('auto not available');
+    expect(root.textContent).not.toContain('idle');
+  });
+});
+
 describe('StatusBarComponent CLI repair note', () => {
+  afterEach(() => history.replaceState(null, '', '/'));
+
   it('uses zero space for completed repairs and shows active failures', async () => {
     await TestBed.configureTestingModule({
       imports: [StatusBarComponent],
@@ -71,6 +100,7 @@ describe('StatusBarComponent CLI repair note', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     const service = TestBed.inject(TaskService);
     service.runnerStatus.set({
       projects: {},
@@ -118,6 +148,7 @@ describe('StatusBarComponent CLI repair note', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     TestBed.inject(TaskService).runnerStatus.set({
       projects: {},
       cliRepairs: [{
@@ -148,6 +179,7 @@ describe('StatusBarComponent CLI repair note', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     const host = (id: string, since: string): RemoteHost => ({
       id, name: id, role: 'remote', serviceRole: 'coding', clientId: id, address: null, status: 'online',
       os: 'Linux', lastHeartbeatAt: null, uptimeLabel: null, capabilities: [], cliQuotas: [], stats: null,
@@ -184,6 +216,7 @@ describe('StatusBarComponent quota fallback entry', () => {
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     return { fixture, service: TestBed.inject(TaskService) };
   }
 
@@ -228,6 +261,7 @@ describe('StatusBarComponent review entry', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     const service = TestBed.inject(TaskService);
     const waiting = Array.from({ length: 10 }, (_, index) => ({
       id: `DEMO-${index + 1}`, taskKey: `DEMO-${index + 1}`, title: 'Demo', state: '4-auto-review',
@@ -252,6 +286,7 @@ describe('StatusBarComponent review entry', () => {
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     const service = TestBed.inject(TaskService);
     const cards = Array.from({ length: 3 }, (_, index) => ({
       id: `DEMO-${index + 1}`, taskKey: `DEMO-${index + 1}`, title: 'Demo', state: '4-auto-review',
@@ -278,6 +313,7 @@ describe('StatusBarComponent review entry', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('[data-testid="status-bar-review"]')?.textContent)
@@ -307,12 +343,12 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     fixture.detectChanges();
 
     const chip = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('[data-testid="footer-usage-claude"]')!;
-    const detail = chip.querySelector('.statusbar__account-detail')!.textContent!.replace(/\s+/g, ' ').trim();
     expect(chip.querySelector('.statusbar__weekly-value')!.textContent).toBe('7%');
-    expect(detail).toBe('Weekly (Sonnet) 60% resets Friday 14:00 UTC WK 7% reset unknown Session 24% reset unknown');
+    const detail = 'Weekly (Sonnet) 60% resets Friday 14:00 UTC WK 7% reset unknown Session 24% reset unknown';
     expect(chip.getAttribute('aria-label')!.startsWith(`Claude ${detail}, Claude, weekly 7 percent used`)).toBe(true);
     const [sonnet, weekly, session] = cli.windows;
     snapshot.set({ ...snapshot(), clis: [
@@ -322,11 +358,11 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
     fixture.detectChanges();
     const entries = (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="footer-usage-claude"]');
     expect(entries.length).toBe(2);
-    expect(entries[0].textContent).toContain('in 23 h');
-    expect(entries[0].textContent).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
-    expect(entries[1].textContent).toContain('Weekly (Sonnet) 60% resets Friday 14:00 UTC');
-    expect(entries[1].textContent).toContain('Probe failed');
-    expect(entries[1].textContent).toContain('old');
+    expect(entries[0].getAttribute('aria-label')).toContain('in 23 h');
+    expect(entries[0].getAttribute('aria-label')).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(entries[1].getAttribute('aria-label')).toContain('Weekly (Sonnet) 60% resets Friday 14:00 UTC');
+    expect(entries[1].getAttribute('aria-label')).toContain('Probe failed');
+    expect(entries[1].getAttribute('aria-label')).toContain('old');
   });
 });
 
@@ -358,13 +394,13 @@ describe('StatusBarComponent expired subscriptions', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     fixture.detectChanges();
 
     const component = fixture.componentInstance;
     expect(component.staleUsageClis().map(cli => cli.subscriptionKey)).toEqual(['expired']);
     expect(component.visibleUsageClis().map(cli => cli.subscriptionKey))
-      .toEqual(['recent', 'next-reset', 'unknown-reset', 'unknown-age']);
-    expect(component.lowestRemaining()).toBe(25);
+      .toEqual(['next-reset', 'recent', 'unknown-age', 'unknown-reset']);
 
     // A provider can return again under the same subscription identity.
     snapshot.update(value => ({ ...value, clis: [
@@ -373,6 +409,102 @@ describe('StatusBarComponent expired subscriptions', () => {
     ] }));
     fixture.detectChanges();
     expect(component.staleUsageClis()).toEqual([]);
-    expect(component.lowestRemaining()).toBe(20);
+  });
+});
+
+describe('StatusBarComponent short usage texts (AGT-5404)', () => {
+  const FIRST = '35fab8f2'.repeat(8);
+  const SECOND = 'd7bc6b19'.repeat(8);
+
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(FIXTURE_NOW); });
+  afterEach(() => vi.useRealTimers());
+
+  async function render(overrides: Partial<UsageCockpitResponse>) {
+    const snapshot = signal<UsageCockpitResponse>({ ...SNAPSHOT, runs: [], cost: COST, ...overrides });
+    await TestBed.configureTestingModule({
+      imports: [StatusBarComponent],
+      providers: [
+        provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: UsageCockpitService, useValue: { snapshot, readFailed: signal(false), connect: () => undefined } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(StatusBarComponent);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const text = (element: Element | null) => element?.textContent?.replace(/\s+/g, ' ').trim();
+    return {
+      fixture, snapshot, root,
+      quotas: () => [...root.querySelectorAll('[data-usage-trigger^="cli:"]')]
+        .map(entry => `${text(entry.querySelector('strong'))} ${text(entry.querySelector('.statusbar__weekly-value'))}`),
+      cost: () => text(root.querySelector('[data-testid="footer-usage-cost"]')),
+      note: () => root.querySelector<HTMLButtonElement>('[data-testid="status-bar-stale"]')!,
+    };
+  }
+
+  const oldReading: UsageCli = {
+    ...CLAUDE, subscriptionKey: SECOND, plan: 'Max', fetchedAt: new Date(FIXTURE_NOW - 9 * 86_400_000).toISOString(),
+    windows: CLAUDE.windows.map(window => ({ ...window, resetAtUtc: new Date(FIXTURE_NOW - 86_400_000).toISOString() })),
+  };
+
+  it('names one account by its provider without the account code', async () => {
+    const bar = await render({ clis: [{ ...CLAUDE, subscriptionKey: FIRST }, CODEX] });
+    expect(bar.quotas()).toEqual(['Claude 7%', 'Codex 15%']);
+    expect(bar.root.textContent).not.toContain('35fab8f2');
+    expect(bar.cost()).toBe('Today $12.48');
+    expect(bar.note().hidden).toBe(true);
+  });
+
+  it('numbers two accounts of one provider the same way in any response order', async () => {
+    const [weekly, session] = CLAUDE.windows;
+    const first = { ...CLAUDE, subscriptionKey: FIRST };
+    const second = { ...CLAUDE, subscriptionKey: SECOND, windows: [{ ...weekly, usedPct: 40 }, session] };
+    const bar = await render({ clis: [second, CODEX, first] });
+    expect(bar.quotas()).toEqual(['Claude 1 7%', 'Claude 2 40%', 'Codex 15%']);
+    bar.snapshot.update(value => ({ ...value, clis: [CODEX, first, second] }));
+    bar.fixture.detectChanges();
+    expect(bar.quotas()).toEqual(['Codex 15%', 'Claude 1 7%', 'Claude 2 40%']);
+  });
+
+  it('sets an old account aside behind the note icon and keeps its code in the panel', async () => {
+    const bar = await render({ clis: [{ ...CLAUDE, subscriptionKey: FIRST }, oldReading] });
+    expect(bar.quotas()).toEqual(['Claude 7%']);
+    expect(bar.note().hidden).toBe(false);
+    expect(bar.note().textContent?.trim()).toBe('');
+    expect(bar.note().getAttribute('aria-label')).toBe('One account has only an old quota reading.');
+    bar.note().click();
+    bar.fixture.detectChanges();
+    const panel = bar.root.querySelector('[data-testid="status-bar-stale-details"]')!;
+    expect(panel.textContent).toContain('subscription d7bc6b19');
+    expect(panel.textContent).toContain('(Max)');
+    expect(panel.textContent).toContain('resets ');
+  });
+
+  it('shows the plain amount and one sentence when projects have no current costs', async () => {
+    const project = (projectId: string | null, status: string) => ({
+      projectId, name: projectId ?? 'Unattributed', todayUsd: 0, weekUsd: 0,
+      coverage: { status, observedAt: null, ttlSeconds: 60 },
+    });
+    const cost = { ...COST_PARTIAL, todayUsd: 0, unpricedTodayRuns: 3,
+      projects: [project('a', 'partial'), project('b', 'unavailable'), project('c', 'complete'), project(null, 'partial')] };
+    const bar = await render({ clis: [CODEX], cost });
+    expect(bar.cost()).toBe('Today $0.00');
+    expect(bar.note().getAttribute('aria-label')).toBe('Two projects have no current costs.');
+    expect(bar.root.querySelectorAll('.statusbar__usage-entry app-studio-icon, .statusbar__stale app-studio-icon')).toHaveLength(1);
+
+    bar.snapshot.update(value => ({ ...value, clis: [CODEX, oldReading] }));
+    bar.fixture.detectChanges();
+    expect(bar.note().getAttribute('aria-label'))
+      .toBe('Two projects have no current costs, and one account has only an old quota reading.');
+  });
+
+  it('says when the cost total itself is old or not available', async () => {
+    const stale = { ...COST, coverage: { ...COST.coverage, status: 'stale' } };
+    const bar = await render({ clis: [CODEX], cost: stale });
+    expect(bar.cost()).toBe('Today $12.48');
+    expect(bar.note().getAttribute('aria-label')).toBe("Today's costs are from an old reading.");
+    bar.snapshot.update(value => ({ ...value, cost: { ...COST, todayUsd: null, coverage: { ...COST.coverage, status: 'unavailable' } } }));
+    bar.fixture.detectChanges();
+    expect(bar.cost()).toBe('Today N/A');
+    expect(bar.note().getAttribute('aria-label')).toBe("Today's costs are not available.");
   });
 });

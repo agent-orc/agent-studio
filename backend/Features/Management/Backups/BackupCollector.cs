@@ -123,11 +123,16 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                 sha256 = hashing.Hash();
                 file.Flush(flushToDisk: true);
             }
+            var record = new BackupRecord(request.Id, fileName, request.CreatedAt.ToString("O"), sizeBytes, sha256,
+                request.Key.Id, request.SecretKeyId, contents.Count, contents.Sum(entry => entry.Size), stats.ToConsistency());
+            // Catalog readers require the final archive. Publish it only once both sidecars exist.
+            catalog.WriteChecksum(record);
+            catalog.Save(record);
             File.Move(partial, final);
+            return record;
         }
         catch
         {
-            if (File.Exists(partial)) File.Delete(partial);
             catalog.ClearInterrupted();
             throw;
         }
@@ -135,12 +140,6 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
         {
             if (Directory.Exists(catalog.StagingDirectory)) Directory.Delete(catalog.StagingDirectory, recursive: true);
         }
-
-        var record = new BackupRecord(request.Id, fileName, request.CreatedAt.ToString("O"), sizeBytes, sha256,
-            request.Key.Id, request.SecretKeyId, contents.Count, contents.Sum(entry => entry.Size), stats.ToConsistency());
-        catalog.Save(record);
-        catalog.WriteChecksum(record);
-        return record;
     }
 
     private (BackupManifest Manifest, IReadOnlyList<(string Member, string Path)> Bundles) BuildManifest(BackupCollectRequest request)
@@ -269,7 +268,7 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                 stats.Count(capture, member);
                 if (capture.Kind == BackupCaptureKind.Vanished) continue;
                 BackupCredentialInventory.RejectPlaintextTotp(member, spool, request.SecretKeyId);
-                BackupArchive.WriteFile(writer, member, spool, file.LastWriteTimeUtc, UnixMode(full));
+                BackupArchive.WriteFile(writer, member, spool, file.LastWriteTimeUtc, capture.Mode);
                 contents.Add(new(member, capture.Length, capture.Sha256, capture.Kind.ToString()));
                 File.Delete(spool);
             }
@@ -377,9 +376,6 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                || full.StartsWith(parent + Path.DirectorySeparatorChar, OperatingSystem.IsWindows()
                    ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
-
-    private static UnixFileMode? UnixMode(string path)
-        => OperatingSystem.IsWindows() ? null : File.GetUnixFileMode(path);
 
     private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 

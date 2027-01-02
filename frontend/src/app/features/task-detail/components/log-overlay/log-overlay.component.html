@@ -34,7 +34,7 @@
             <button class="btn-sm"
                     data-testid="log-overlay-copy-protocol"
                     [cacTooltip]="'Copy the protocol entries to the clipboard'"
-                    (click)="copyProtocol()">{{ copyLabel() }}</button>
+                    (click)="copyProtocol()">@if (copyLabel().icon; as icon) { <app-icon [name]="icon" /> } {{ copyLabel().text }}</button>
           }
         </div>
         @if (log().length > 0) {

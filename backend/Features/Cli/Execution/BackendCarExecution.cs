@@ -35,10 +35,7 @@ public partial class GenericCliExecutionService
     /// Maps Studio's persisted CLI type to the CAR descriptor that launches it.
     /// Studio keeps <c>gemini</c> as Antigravity's persisted identity.
     /// </summary>
-    internal static string CarCliTypeFor(string studioCliType)
-        => string.Equals(studioCliType, CliTypes.Gemini, StringComparison.OrdinalIgnoreCase)
-            ? CliTypes.Agy
-            : studioCliType;
+    internal static string CarCliTypeFor(string studioCliType) => CliTypes.CarDescriptor(studioCliType)!;
 
     private async Task<(CliExecution? Execution, string? Error)> StartCarAsync(
         string jobId,
@@ -53,8 +50,18 @@ public partial class GenericCliExecutionService
         string? permissionMode,
         string? contextMode,
         IReadOnlyDictionary<string, string>? environment,
+        string? webAccess,
         CancellationToken ct)
     {
+        // AGT-5655: a research run with web access writes only its results folder.
+        var resultsDirectory = string.IsNullOrWhiteSpace(jobFolderPath) ? null : Path.Combine(jobFolderPath, "results");
+        if (webAccess == RunWebAccess.ReadOnly)
+        {
+            if (resultsDirectory is null)
+                return (null, "A research run with web access needs a job folder for its results.");
+            Directory.CreateDirectory(resultsDirectory);
+            permissionMode = CliPermissionModes.ReadOnly;
+        }
         var carCliType = CarCliTypeFor(CliType);
         var agyPath = carCliType == CliTypes.Agy ? GetCliPath() : null;
         if (agyPath is not null && BuiltInCliBehaviors.IsRetiredGoogleCliPath(agyPath))
@@ -101,8 +108,8 @@ public partial class GenericCliExecutionService
         }
 
         var extraEnvironment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrWhiteSpace(jobFolderPath))
-            extraEnvironment["JOB_RESULTS_DIR"] = Path.Combine(jobFolderPath, "results");
+        if (resultsDirectory is not null)
+            extraEnvironment["JOB_RESULTS_DIR"] = resultsDirectory;
         if (cleanContext != null)
             foreach (var pair in cleanContext.EnvOverrides)
                 extraEnvironment[pair.Key] = pair.Value;
@@ -165,7 +172,8 @@ public partial class GenericCliExecutionService
         if (durableEnabled)
         {
             durableSpawner = new DurableLocalCliProcessSpawner(
-                GetDurableWorkerDirectory(jobKey, turnId), invocation: workerEvidence);
+                GetDurableWorkerDirectory(jobKey, turnId), invocation: workerEvidence, provider: CliType,
+                taskCodexHome: CliType == CliTypes.Codex ? cleanContext?.TempHome : null);
         }
         var processSpawner = new DecoratingCliProcessSpawner(
             startInfo =>
@@ -173,6 +181,10 @@ public partial class GenericCliExecutionService
                 AddClaudeRulesArgument(startInfo, rulesPath);
                 if (usesStudioThinkingCompatibility)
                     AddClaudeThinkingArgument(startInfo, invocationThinkingLevel);
+                // The task attachments are in the job folder, next to the results.
+                if (webAccess is not null)
+                    RunWebAccess.Narrow(webAccess, CliType, startInfo.ArgumentList, resultsDirectory ?? string.Empty,
+                        startInfo.WorkingDirectory, jobFolderPath is null ? [] : [jobFolderPath]);
                 TaskProcessReaper.WrapStartInfoForProcessGroup(startInfo);
             },
             durableSpawner ?? baseOptions.Spawner,
@@ -193,7 +205,32 @@ public partial class GenericCliExecutionService
                 liveEvidence?.Started();
                 CarAfterSpawnForTest?.Invoke(process);
             },
-            networked: !SecurityProfiles.IsLocal(_configuration));
+            networked: !SecurityProfiles.IsLocal(_configuration),
+            admit: durableSpawner is null && CarOptionsCustomizer is null && CarAfterSpawnForTest is null ? startInfo =>
+            {
+                var admission = ProviderProcessAdmission.ForHost(log: message => _logger.LogInformation("{Message}", message));
+                if (CliType == CliTypes.Codex) admission.MigrateLegacyCodexHome();
+                var lease = admission.AcquireAsync(CliType, heavy: true,
+                    reason => _logger.LogInformation("CLI capacity wait: {Reason}", reason), ct).GetAwaiter().GetResult();
+                try
+                {
+                    if (CliType == CliTypes.Codex && lease.SourceHome is { } sourceHome)
+                    {
+                        if (cleanContext is not null)
+                        {
+                            TaskCleanContextStore.BindCodexCredential(sourceHome, cleanContext.TempHome);
+                            startInfo.Environment["CODEX_HOME"] = cleanContext.TempHome;
+                        }
+                        else startInfo.Environment["CODEX_HOME"] = sourceHome;
+                    }
+                    return lease;
+                }
+                catch
+                {
+                    lease.Dispose();
+                    throw;
+                }
+            } : null);
         var options = baseOptions with { Spawner = processSpawner };
 
         var runner = new CliRunner(options, _logger, carLogPaths);
@@ -205,7 +242,8 @@ public partial class GenericCliExecutionService
         {
             RunId = jobKey,
             Prompt = effectivePrompt,
-            WorkingDirectory = workingDirectory,
+            WorkingDirectory = RunWebAccess.WorkingDirectory(
+                webAccess, CliType, workingDirectory, resultsDirectory ?? string.Empty),
             Model = invocationModel,
             ThinkingLevel = invocationThinkingLevel,
             ResumeSessionId = resumeSession && IsCompatibleSessionName(sessionName)
@@ -493,7 +531,6 @@ public partial class GenericCliExecutionService
         foreach (var outputLine in transformed)
         {
             info.OutputBuffer.Add(outputLine);
-            while (info.OutputBuffer.Count > 5000) info.OutputBuffer.RemoveAt(0);
             try { OnOutputLine(info, outputLine); }
             catch (Exception ex) { _logger.LogWarning(ex, "OnOutputLine hook threw for CAR job {JobId}", jobKey); }
             try { OnOutput?.Invoke(jobKey, outputLine); }
@@ -702,10 +739,11 @@ public partial class GenericCliExecutionService
             RecoveredTerminalPending = !observation.IsLive,
             RecoveredAfterStartup = true,
         };
-        info.OutputBuffer.AddRange(RunLogStore.ReadMerged(logDirectory));
+        var recoveredOutput = RunLogStore.ReadMerged(logDirectory);
+        info.OutputBuffer.AddRange(recoveredOutput);
         if (CliType == CliTypes.Gemini)
         {
-            foreach (var line in info.OutputBuffer)
+            foreach (var line in recoveredOutput)
                 RecoverAgySession(entry.TaskKey, info, line.Stream, line.Text);
         }
         _processes[entry.TaskKey] = info;
@@ -971,12 +1009,12 @@ public partial class GenericCliExecutionService
                 // EmptyFastExit, or deliberate-stop outcome applied later.
                 else if (evt is not CliRunEvent.RunEnded)
                 {
-                    var rawDetail = RawDetailOf(evt);
-                    if (rawDetail != null && RemoveRecentStdErr(rawDetail))
+                    // CAR can report stderr before its typed diagnostic.
+                    var followsStderr = RawDetailOf(evt) is { } detail && RemoveRecentStdErr(detail);
+                    // A quota probe can finish after the last output line. The
+                    // wait has no matching raw line and may need a Stop to end.
+                    if (followsStderr || evt is CliRunEvent.QuotaWaitStarted or CliRunEvent.QuotaWaitEnded)
                     {
-                        // CAR 0.7.0 reports stderr's raw callback before the
-                        // adapter callback. Emit the correlated typed event as
-                        // the immediately following batch.
                         _ready.Enqueue(new CallbackBatch(null, [evt], Finished: null));
                         shouldDrain = true;
                     }

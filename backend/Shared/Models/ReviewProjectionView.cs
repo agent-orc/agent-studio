@@ -20,6 +20,8 @@ public sealed record ReviewAspectVerdict
     public string? Reviewer { get; init; }
 }
 
+public sealed record ReviewRecheckView(string Id, string Disposition, string? Subject, string? Reason);
+
 /// <summary>
 /// One review round, from either plane, normalized to a single shape (AGT-2717).
 /// Every review surface (escalation banner, Evidence tab, Result header, board
@@ -53,6 +55,8 @@ public sealed record ReviewAttempt
 
     /// <summary>Empty for a local attempt; the local grade step carries no per-aspect breakdown.</summary>
     public IReadOnlyList<ReviewAspectVerdict> Aspects { get; init; } = [];
+
+    public IReadOnlyList<ReviewRecheckView>? FindingRechecks { get; init; }
 
     public string? SubjectSha { get; init; }
     public required string ReportRef { get; init; }
@@ -172,6 +176,13 @@ public sealed record ReviewProjectionView
     /// </summary>
     public ReviewAcceptanceEvidenceView? AcceptanceEvidence { get; init; }
 
+    /// <summary>
+    /// AGT-5490: whether a Human Review card can be accepted without the Owner,
+    /// and if not, why. Filled where <see cref="AcceptanceEvidence"/> is; null on
+    /// a card outside Human Review and on the projection folded onto the task.
+    /// </summary>
+    public ReviewAcceptanceHint? AcceptanceHint { get; init; }
+
     public static ReviewProjectionView Empty { get; } = new();
 }
 
@@ -180,3 +191,45 @@ public sealed record ReviewRoundBudgetView(int Delivered, int Maximum, string? S
 /// <summary>An acceptance evidence class; <see cref="EvidenceClass"/> is null when it is not satisfied.</summary>
 public sealed record ReviewAcceptanceEvidenceView(
     string? EvidenceClass, bool Satisfied, string Reason, string? ReviewId, string? IntegrationSha);
+
+/// <summary>
+/// AGT-5490: the answer of the one acceptance rule for operators (OA-D5).
+/// <see cref="Acceptable"/> is true exactly when <see cref="Reasons"/> is empty.
+/// A hint admits nothing: every acceptance route keeps its own checks.
+/// </summary>
+public sealed record ReviewAcceptanceHint(
+    bool Acceptable, IReadOnlyList<AcceptanceHintReason> Reasons, AcceptanceHintEvidence? Evidence);
+
+/// <param name="Code">One of <see cref="AcceptanceHintCodes"/>.</param>
+/// <param name="Detail">The details of all <paramref name="Facts"/>, joined with a space.</param>
+public sealed record AcceptanceHintReason(string Code, string Detail, IReadOnlyList<AcceptanceHintFact> Facts);
+
+/// <summary>One recorded fact behind a reason code.</summary>
+/// <param name="Source">One of <see cref="AcceptanceHintSources"/>.</param>
+/// <param name="Finding">The words of the review or gate, without the sentence around them.</param>
+public sealed record AcceptanceHintFact(string Source, string Detail, string? Finding = null);
+
+/// <summary>The review attempt the hint was read from.</summary>
+public sealed record AcceptanceHintEvidence(string AttemptId, ReviewPlane Plane, string? Outcome, string? BuildTests,
+    string? EvidenceClass, string? SubjectSha, string? ReportRef);
+
+/// <summary>The refusal codes of <c>studio-op accept</c>.</summary>
+public static class AcceptanceHintCodes
+{
+    public const string NotInHumanReview = "not-in-human-review";
+    public const string DecisionCard = "decision-card";
+    public const string DecisionOpen = "decision-open";
+    public const string EvidenceDisputed = "evidence-disputed";
+    public const string EvidenceRed = "evidence-red";
+    public const string EvidenceMissing = "evidence-missing";
+}
+
+public static class AcceptanceHintSources
+{
+    public const string Card = "card";
+    public const string ReviewOutcome = "review-outcome";
+    public const string BuildTests = "build-tests";
+    public const string ReviewAspect = "review-aspect";
+    public const string DeliveryGate = "delivery-gate";
+    public const string OrchestratorVerdict = "orchestrator-verdict";
+}

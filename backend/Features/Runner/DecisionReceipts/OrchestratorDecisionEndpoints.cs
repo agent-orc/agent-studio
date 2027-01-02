@@ -145,9 +145,11 @@ public static class OrchestratorDecisionEndpoints
             if (!projection.Accepted)
                 return Results.Conflict(new { accepted = false, error = "stale decision-job claim" });
             if (projection.Admission?.LedgerId is { } selectionId && projection.Result is { } result
-                && (result.Success || result.TransportFailure || result.Tokens.Total > 0))
+                && result.ProviderCause() is var cause
+                && (result.Success || result.TransportFailure || result.Tokens.Total > 0
+                    || ProviderOutagePolicy.IsOutage(cause)))
             {
-                try { selection.RecordExecution(selectionId, result.Provider, result.TransportFailure); }
+                try { selection.RecordExecution(selectionId, result.Provider, cause); }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
                     SilentCatch.Warn(exception, "Decision job execution receipt write failed");
@@ -440,7 +442,8 @@ public static class OrchestratorDecisionEndpoints
                         item.SubscriptionKey == key && item.Windows.Any(window => window.UsedPct is not null)) is { } current)
                     return current;
                 if (local && readings.FirstOrDefault(item => item.Provider == cli && item.SubscriptionKey == key
-                        && HostQuotaCoordinator.IsFreshForAdmission(item.ObservedAt, item.Error, now, ttl)
+                        && HostQuotaCoordinator.IsFreshForAdmission(item.ObservedAt, item.Error, now,
+                            HostQuotaCoordinator.AdmissionTtl(item.Windows.Select(window => window.UsedPct), ttl))
                         && item.Windows.Any(window => window.UsedPct is not null)) is { } reading)
                     return new QuotaSnapshot
                     {

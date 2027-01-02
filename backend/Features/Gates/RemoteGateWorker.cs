@@ -22,7 +22,7 @@ public static class RemoteGateWorker
         Action<string>? progress = null, CancellationToken shutdown = default,
         Func<ILogger<BuildTestGateRunner>, BuildTestGateRunner>? runnerFactory = null,
         IHostFilesystemProbe? diskProbe = null, GateHostCacheRoots? cacheRoots = null,
-        FileStream? sourceCacheLease = null)
+        FileStream? sourceCacheLease = null, QuickWarmCopy? quickWarm = null)
     {
         if (!OperatingSystem.IsLinux())
         {
@@ -31,6 +31,11 @@ public static class RemoteGateWorker
         }
         if (requestPath.StartsWith(SourceProbePrefix, StringComparison.Ordinal))
             return await RunSourceProbeAsync(requestPath[SourceProbePrefix.Length..], progress ?? Console.WriteLine, shutdown);
+        if (requestPath == QuickCheckRuns.KindsProbe)
+        {
+            (progress ?? Console.WriteLine)(QuickCheckRuns.KindLine + QuickCheckRuns.Kind);
+            return 0;
+        }
         requestPath = Path.GetFullPath(requestPath);
         var directory = Path.GetDirectoryName(requestPath)!;
         if (Path.GetFileName(requestPath) != "request.json"
@@ -260,10 +265,16 @@ public static class RemoteGateWorker
             var previousPhaseReporter = GateRunPhaseProgress.Current;
             GateRunPhaseProgress.Current = (phase, _) => Phase(phase);
             Phase(GateRunPhases.Queue);
+            quickWarm ??= QuickWarmCopy.ForThisHost();
+            if (!quickWarm.Enabled) quickWarm.RequestStop();
             try
             {
-                result = await runner.RunAsync(request, invocation.ChangedFiles, invocation.Profile,
-                    invocation.Mode, TimeSpan.FromSeconds(invocation.TimeoutSeconds), lifetime.Token);
+                var limit = TimeSpan.FromSeconds(invocation.TimeoutSeconds);
+                result = request.IsQuickCheck
+                    ? await runner.RunQuickCheckAsync(request, artifactDirectory, limit, lifetime.Token,
+                        quickWarm.ReadyFor(request.ResourceProject))
+                    : await runner.RunAsync(request, invocation.ChangedFiles, invocation.Profile,
+                        invocation.Mode, limit, lifetime.Token);
             }
             finally
             {
@@ -271,6 +282,8 @@ public static class RemoteGateWorker
                 GateStageProgress.Current = previousStageReporter;
                 GateRunPhaseProgress.Current = previousPhaseReporter;
             }
+            if (request.IsQuickCheck && invocation.CachePath is { } warmSource)
+                await quickWarm.FollowLiveAsync(request.ResourceProject, warmSource, repository, sha, logger, ct);
         }
         catch (OperationCanceledException)
         {
@@ -342,7 +355,11 @@ public static class RemoteGateWorker
                 ? Convert.ToHexStringLower(SHA256.HashData(invocationBytes)) : null,
         };
         var responsePath = Path.Combine(directory, "response.json");
-        await File.WriteAllTextAsync(responsePath + ".tmp", JsonSerializer.Serialize(response, RemoteBuildTestGateRunner.Json));
+        var serialized = JsonSerializer.SerializeToUtf8Bytes(response, RemoteBuildTestGateRunner.Json);
+        if (serialized.Length > 16 * 1024 * 1024 && result.Processes.Any(process => process.CaseReport is not null))
+            serialized = JsonSerializer.SerializeToUtf8Bytes(response with { Result = result.WithoutCaseReports() },
+                RemoteBuildTestGateRunner.Json);
+        await File.WriteAllBytesAsync(responsePath + ".tmp", serialized);
         File.Move(responsePath + ".tmp", responsePath, overwrite: true);
         Phase("result-written");
         if (sessionLost)
@@ -506,7 +523,9 @@ public static class RemoteGateWorker
 
     internal static void Validate(RemoteGateInvocation invocation, string directoryName)
     {
-        if (invocation.Version != 1 || invocation.RunId != directoryName
+        if (invocation.Version != RemoteGateInvocation.VersionOf(invocation.Request)
+            || invocation.Request?.RunKind is not (null or QuickCheckRuns.Kind)
+            || invocation.RunId != directoryName
             || !Regex.IsMatch(invocation.RunId, "^[0-9a-f]{32}$")
             || (invocation.InstallationId.Length > 0
                 && !Regex.IsMatch(invocation.InstallationId, "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"))

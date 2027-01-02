@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
 
@@ -39,7 +40,7 @@ test.describe('Auto-pickup toggle', () => {
     const toggle = page.getByTestId(`auto-toggle-${projectName}`);
     await expect(toggle).toBeVisible();
 
-    const tip = await toggle.getAttribute('title');
+    const tip = await readStudioHint(toggle);
     expect(tip).toBeTruthy();
     expect(tip!.toLowerCase()).toContain('auto');
   });
@@ -67,7 +68,7 @@ test.describe('Auto-pickup toggle', () => {
     expect(status.projects[projectName].mode).toBe('auto-continuous');
 
     // Tooltip now talks about stopping rather than enabling.
-    const tip = await toggle.getAttribute('title');
+    const tip = await readStudioHint(toggle);
     expect(tip!.toLowerCase()).toContain('click to stop');
   });
 

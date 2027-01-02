@@ -16,7 +16,8 @@ public sealed record CardMoveResponse(CardMove? Move, string? Reason);
 public sealed class CardMoveService(CardMoveStore store, TaskScannerService scanner, TimelineLog timeline,
     AttemptAuthorityService authority, PickupLockFile pickup, QuotaService quota, CliQuotaCapsService caps,
     ModelSelectionPolicyStore selectionPolicy, CliQuotaFallbackService fallback, ModelRoutingPolicyRegistry routing,
-    V1ReviewExecutorRegistry hosts, ProviderFitRegistry fitRegistry, DispatchStore dispatch, TimeProvider clock,
+    V1ReviewExecutorRegistry hosts, ProviderFitRegistry fitRegistry, DispatchStore dispatch,
+    RemoteDispatchRejectionStore rejections, TimeProvider clock,
     LaneMutexRegistry? lanes = null, QuotaHistoryStore? history = null)
 {
     /// <summary>The route-move budget of one round (QD-D2 option B).</summary>
@@ -132,7 +133,7 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
             var report = quota.GetCached();
             var windows = QuotaOutlook.Compute(report.Snapshots, caps, selectionPolicy.Get().ShortStepReservePoints,
                 now, TimeSpan.FromSeconds(report.TtlSeconds), history is null ? null : QuotaOutlookHistory.Read(history, scanner, report));
-            var usedPct = ProviderPreferencePolicy.MostUsedPercent(quota.GetRoutingEvidence(target.CliType).Snapshot);
+            var usedPct = ProviderPreferencePolicy.MostUsedPercent(quota.GetRoutingEvidence(target.CliType));
             var result = store.Transact<CardMoveResponse>(rows =>
             {
                 var repeated = rows.FirstOrDefault(m => m.Project == card.ProjectName && m.CardKey == facts.CardKey
@@ -197,7 +198,7 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
     {
         var card = Find(move.Project, move.CardKey);
         var reason = clock.GetUtcNow().UtcDateTime >= move.Until ? "expired" :
-            move.EndsAtUsedPct is { } limit && ProviderPreferencePolicy.MostUsedPercent(quota.GetRoutingEvidence(move.TargetCli).Snapshot) >= limit
+            move.EndsAtUsedPct is { } limit && ProviderPreferencePolicy.MostUsedPercent(quota.GetRoutingEvidence(move.TargetCli)) >= limit
                 ? "quota-limit" : card is null ? "card-not-found" : authority.WithRoutingFence(TaskIdentity.AuthorityKey(card), (_, claimed) =>
                     GuardCurrent(move, claimed));
         if (reason is null) return store.Read().FirstOrDefault(m => m.Id == move.Id && m.EndReason is null);
@@ -271,6 +272,12 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
             if (!timeline.Append(currentCard.FolderPath, evt, e => e.Kind == TimelineEventKinds.DistributionMove &&
                 e.Details?.GetValueOrDefault("moveId") == move.Id && e.Details.GetValueOrDefault("operation") == operation))
                 throw new IOException("Could not record distribution move timeline event.");
+            // AGT-5515: before the receipt, so an interrupted clear is repeated. The late
+            // apply receipt of an ended move changes no route.
+            var cleared = operation == "apply"
+                ? move.EndReason is not null || rejections.ClearForRouteChange(currentCard, move.From, Target(move))
+                : rejections.ClearForRouteChange(currentCard, Target(move), StoredRoute(currentCard));
+            if (!cleared) throw new IOException("Could not clear the obsolete dispatch refusal of the moved card.");
             store.Transact<bool>(rows =>
             {
                 var current = rows.Single(m => m.Id == move.Id);

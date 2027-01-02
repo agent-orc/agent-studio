@@ -72,7 +72,7 @@ public sealed class InstallationModelWatch(
             Scope = new TeamMemberScopeV1(["*"], ["decisions.journal", "magazine.issues"]),
             Operations = [OperatorOperationIds.Observe, OperatorOperationIds.TeamMemberReportPublish],
             Budget = chief.Budget with { TokensPerWeek = 80_000 },
-        }]);
+        }], fromPolicy: true);
     }
 
     internal void RequireInstallationStore()
@@ -334,7 +334,7 @@ public sealed class InstallationModelWatch(
         {
             var current = snapshot.TeamMembers.Single(entry => entry.Id == role).Activation;
             return current is { State: TeamMemberStates.Active or TeamMemberStates.Shadow }
-                && current.ActivationRevision == activationRevision
+                && current.SameTerms(activationRevision)
                 && security.InstallationTeamMemberPrincipal(role) == principal ? use(current) : default!;
         });
 

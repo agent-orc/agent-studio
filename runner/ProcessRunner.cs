@@ -13,6 +13,8 @@ public sealed record ProcessResult(
     internal string? RunnerFailureReason { get; init; }
     internal AgentStudio.TaskServer.Contracts.ReviewTestRunEvidenceDto? ReviewTestRun { get; init; }
     internal string? ReviewTestReportPath { get; init; }
+    /// <summary>How the provider call of a review agent ended, decided before its frames are reduced to the reply.</summary>
+    internal string? ProviderCause { get; init; }
     /// <summary>
     /// AGT-5237: the main process exited, but a descendant kept the redirected
     /// output open past the caller's drain bound. The result carries the main
@@ -120,7 +122,7 @@ public static class ProcessRunner
             if (stdoutDestination is null)
                 process.BeginOutputReadLine();
             else
-                copyStdout = process.StandardOutput.BaseStream.CopyToAsync(stdoutDestination, ct);
+                copyStdout = CopyStdoutAsync(process, stdoutDestination, isolateProcessGroup, ct);
             process.BeginErrorReadLine();
             // Handed out before the first await so a caller-owned watchdog can watch
             // the whole tree from the moment it exists.
@@ -183,6 +185,23 @@ public static class ProcessRunner
         finally
         {
             if (disposeOnReturn) process.Dispose();
+        }
+    }
+
+    private static async Task CopyStdoutAsync(
+        Process process, Stream destination, bool isolateProcessGroup, CancellationToken ct)
+    {
+        var pid = process.Id;
+        try
+        {
+            await process.StandardOutput.BaseStream.CopyToAsync(destination, ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // Once the reader fails the child can block on a full pipe before
+            // it exits, even while the parent is still writing its input.
+            TryKill(process, pid, isolateProcessGroup);
+            throw;
         }
     }
 

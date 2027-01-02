@@ -162,6 +162,21 @@ public sealed class RemoteReviewExecutorTests : IDisposable
         var claim = Claim();
         var clock = new FakeTimeProvider(claim.Lease!.AcquiredAt);
         var slot = state.Create(claim, workspacePath);
+        var activity = new ReviewCodexActivity(slot.WorkerDirectory, logs.Add);
+        Assert.Null(ReviewCodexActivity.Read(slot.WorkerDirectory).Steps);
+        File.WriteAllText(Path.Combine(slot.WorkerDirectory, "review-codex-steps"), "2");
+        var legacy = ReviewCodexActivity.Read(slot.WorkerDirectory);
+        Assert.Equal(2, legacy.Steps);
+        Assert.Null(legacy.Waiting);
+        activity.Start();
+        Assert.Equal((0, 0), ReviewCodexActivity.Read(slot.WorkerDirectory));
+        using var first = activity.Enter();
+        using (var second = activity.Enter())
+        {
+            Assert.Equal((2, 2), ReviewCodexActivity.Read(slot.WorkerDirectory));
+            second.Admitted();
+            Assert.Equal((2, 1), ReviewCodexActivity.Read(slot.WorkerDirectory));
+        }
         var result = new DetachedReviewResult(
             new ReviewExecutionEvidence(
                 "Pass",
@@ -199,7 +214,9 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             Assert.Single(handler.Renewals);
             return;
         }
-        Assert.Single(handler.Renewals);
+        var renewal = Assert.Single(handler.Renewals);
+        Assert.Equal(1, renewal.CodexSteps);
+        Assert.Equal(1, renewal.CodexWaitingSteps);
         Assert.Equal(3, exitCode); // The fixture acknowledges every report as ReviewInfra.
         var report = Assert.Single(handler.Reports);
         Assert.Equal(missing ? "ReviewInfra" : "Pass", report.Outcome);
@@ -305,6 +322,9 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             usesDurableTaskServer: true, options: options);
         var state = new ReviewStateStore(options.StateDir);
         var slot = await CreateCompletedSlotAsync(state);
+        slot = slot with { ProcessId = 987654 };
+        WorkerProcessAccounting.Save(slot.WorkerDirectory, slot.ProcessId.Value, new(WorkerAttachment.Unavailable,
+            new WorkerResourceUsage(12.5, -1, MemoryPeakBytes: 123456, Method: "process-tree")));
         await SeedProductFailureResultAsync(slot);
         var executor = new RemoteReviewExecutor(options, client, state, _ => { })
         {
@@ -324,6 +344,10 @@ public sealed class RemoteReviewExecutorTests : IDisposable
         Assert.Equal(first.FailureClassification, reduced.FailureClassification);
         Assert.Equal(first.Verdicts, reduced.Verdicts);
         Assert.Equal(first.IdempotencyKey, reduced.IdempotencyKey);
+        Assert.Equal(new WorkerResourceMeasurement(12.5, 123456, "process-tree"), first.WorkerResources);
+        Assert.Equal(first.WorkerResources, reduced.WorkerResources);
+        Assert.Equal(first.WorkerResources, JsonSerializer.Deserialize<ReviewReportRequest>(
+            JsonSerializer.Serialize(first, Json), Json)!.WorkerResources);
         Assert.Equal(1, handler.CleanupAttempts);
         Assert.Empty(state.LoadAll());
     }

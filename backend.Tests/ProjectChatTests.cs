@@ -191,6 +191,52 @@ public sealed class ProjectChatStoreAndIndexTests : IDisposable
     }
 
     [Fact]
+    public void Index_AppendDoesNotHideAnEarlierEditFromSearch()
+    {
+        var timestamp = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        var first = new ProjectChatTurn { Ts = timestamp, Body = "original" };
+        var original = _store.Write(_projectFolder, first);
+        File.SetLastWriteTimeUtc(original, timestamp);
+        _index.EnsureFresh(_projectFolder);
+        Assert.Single(_index.Search(_projectFolder, "original", 10));
+
+        // Model a markdown correction followed by a mirrored turn before the next search.
+        _store.Write(_projectFolder, first with { Body = "corrected" });
+        File.SetLastWriteTimeUtc(original, timestamp.AddMinutes(1));
+        var appended = new ProjectChatTurn { Ts = timestamp.AddMinutes(2), Body = "followup" };
+        var path = _store.Write(_projectFolder, appended);
+        File.SetLastWriteTimeUtc(path, appended.Ts);
+        _index.Upsert(_projectFolder, appended, path);
+        Assert.Single(_index.Search(_projectFolder, "followup", 10));
+        _index.EnsureFresh(_projectFolder);
+
+        Assert.Single(_index.Search(_projectFolder, "corrected", 10));
+        Assert.Empty(_index.Search(_projectFolder, "original", 10));
+        Assert.Single(_index.Search(_projectFolder, "followup", 10));
+    }
+
+    [Fact]
+    public void Index_EditIsSearchableWhenAnotherTurnIsFutureDated()
+    {
+        var editTime = new DateTime(2026, 5, 2, 0, 0, 0, DateTimeKind.Utc);
+        var turn = new ProjectChatTurn { TurnId = "edited", Ts = editTime, Body = "original" };
+        var path = _store.Write(_projectFolder, turn);
+        File.SetLastWriteTimeUtc(path, editTime.AddDays(-1));
+        var other = _store.Write(_projectFolder, turn with { TurnId = "other", Body = "unrelated" });
+        File.SetLastWriteTimeUtc(other, editTime.AddYears(10));
+        _index.EnsureFresh(_projectFolder);
+        Assert.Single(_index.Search(_projectFolder, "original", 10));
+
+        _store.Write(_projectFolder, turn with { Body = "corrected" });
+        File.SetLastWriteTimeUtc(path, editTime);
+        _index.EnsureFresh(_projectFolder);
+
+        Assert.Equal(turn.TurnId, Assert.Single(_index.Search(_projectFolder, "corrected", 10)).TurnId);
+        Assert.Empty(_index.Search(_projectFolder, "original", 10));
+        Assert.Single(_index.Search(_projectFolder, "unrelated", 10));
+    }
+
+    [Fact]
     public void Index_RebuildsOnFrontmatterChange_AndRanksByBm25()
     {
         // Seed a 100-turn fixture so BM25 ranking is meaningful.
@@ -375,6 +421,7 @@ public sealed class ProjectChatMigrationTests : IDisposable
     // MachineBound 22.07.: 5s-Laufzeitbudget - unter Gate-Parallellast 17s+ (Nacht-Kaskade 21./22.07.), solo gruen
     [Trait("Category", "MachineBound")]
     [Fact]
+    [Trait("Measurement", "true")]
     public void Migration_IsIdempotent_AndProducesPerMonthFiles()
     {
         // Seed legacy JSONL with 1000 turns spanning two months.

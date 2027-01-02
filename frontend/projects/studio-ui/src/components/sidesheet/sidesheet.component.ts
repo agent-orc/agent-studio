@@ -33,6 +33,7 @@ import { StudioIconComponent } from '../studio-icon/studio-icon.component';
  */
 @Component({
   selector: 'sui-sidesheet, app-sidesheet',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [StudioIconComponent],

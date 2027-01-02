@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideHttpClient } from '@angular/common/http';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
@@ -42,6 +43,7 @@ function fakeSignIn(found: TerminalSignInLookup | null = lookup()) {
       service.confirmed.set(done);
       return done;
     }),
+    confirmRequest: TerminalSignInService.prototype.confirmRequest,
     deny: vi.fn(async (...code: [string]) => { void code; service.denied.set(true); return true; }),
   };
   return service;
@@ -91,7 +93,7 @@ describe('TerminalSignInConfirmComponent', () => {
     expect(byTestId('terminal-sign-in-address')?.textContent).toBe('198.51.100.7');
     expect(byTestId('terminal-sign-in-address-match')?.textContent).toContain('Other network than this browser');
     expect(byTestId('terminal-sign-in-warning')).not.toBeNull();
-    expect(byTestId('terminal-sign-in-thumbprint')?.getAttribute('title')).toBe(lookup().keyThumbprint);
+    expect(studioHint(byTestId('terminal-sign-in-thumbprint'))).toBe(lookup().keyThumbprint);
     expect(byTestId<HTMLSelectElement>('terminal-sign-in-agent')!.value).toBe('opa_ops');
     expect(byTestId<HTMLSelectElement>('terminal-sign-in-lifetime')!.value).toBe('8');
     expect(byTestId<HTMLButtonElement>('terminal-sign-in-confirm')!.disabled).toBe(true);
@@ -116,6 +118,8 @@ describe('TerminalSignInConfirmComponent', () => {
     lifetime.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
+    expect(byTestId('step-up-action')?.textContent?.trim())
+      .toBe('You confirm: sign in opsagent@workstation as ops console, lifetime 2 hours, with Accept with override.');
     await click('terminal-sign-in-confirm');
     expect(service.confirm).toHaveBeenCalledWith(
       { code: 'WDJBMJHT', operatorAgentId: 'opa_ops', classes: ['cards.accept-override'], lifetimeHours: 2 });

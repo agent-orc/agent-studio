@@ -80,16 +80,47 @@ Card reports use the task job's `results/` folder. Repositories opt in to legacy
 
 ### Append-only documentation and registry contention
 
-The individual mechanical stage reads one JSON registration per feature under
-`.agent-studio/append-only-registries/`. Each names a repository `path`,
-`startMarker` and `endMarker`. Add a complete paragraph, section or case row
-between the existing markers. The resolver keeps the integration block before
-the delivery block only when every conflict hunk has an empty merge-base block.
-Conflicts outside the bounds, missing or conflicting markers, replacements,
-deletions, binary files and unregistered files retain ordinary recovery. It
-validates every file before writing any resolution. Both original delivery
-parents survive, and the existing integration gate still verifies the result.
-Batch integration retains its existing general add/add resolver.
+The individual mechanical stage reads the JSON registrations under
+`.agent-studio/append-only-registries/`. Each names one repository `path` and
+has exactly one of two forms.
+
+**Marked section.** `startMarker` and `endMarker` bound the additions. Add a
+complete paragraph, section or case row between the existing markers. The
+resolver keeps the integration block before the delivery block only when every
+conflict hunk has an empty merge-base block. A conflict outside the bounds and
+missing or duplicate markers in the file are refused.
+
+**Whole file.** `wholeFile` names the rule for the complete file:
+
+```json
+{ "path": "CHANGELOG.md", "wholeFile": "additions" }
+{ "path": "docs/list.md", "wholeFile": "rows", "sorted": "ignore-case" }
+```
+
+- `additions` applies the same add/add rule to every hunk of the file.
+- `rows` combines each hunk row by row. Every line in the hunk must be a row:
+  it contains a tab or ` | `, or it is a Markdown table row. The first column is
+  the key and must not be empty. Lines with the same key form one entry. If one
+  side changed, added or removed an entry, that side wins; the same change on
+  both sides counts once; different changes to one entry are refused with
+  `both sides changed "<key>"`.
+- Without `sorted`, the integration entries keep their order and the entries
+  only the delivery has follow. `"sorted": "ordinal"` orders the entries by key.
+  `"sorted": "ignore-case"` ignores case, HTML tags and backticks in the key.
+  Each version of the hunk must already be in that order, otherwise the file is
+  refused.
+
+A registration with both forms, with neither, or with an unknown `wholeFile` or
+`sorted` value counts as not registered. So does a path that two registrations
+name. `sorted` is valid only with `rows`. An invalid registration does not
+affect the registrations of other files.
+
+A combined `.json` file must parse. Refused conflicts, binary files and
+unregistered files retain ordinary recovery. The stage validates every file
+before writing any resolution. Both original delivery parents survive, and the
+existing integration gate still verifies the result. The queued-delivery
+precheck and the conflict reservations read the same registrations. Batch
+integration retains its existing general add/add resolver.
 
 Measure contention with the standard-library script:
 
@@ -112,7 +143,14 @@ explicit card attribution, the report lists its SHA in
 `unattributedIntegrations` and continues measuring the available history.
 These receipts do not contribute to distinct-card counts.
 
+Report mode writes `registry-hotspots.json` and `registry-hotspots.md` to the
+`--output` directory. It defaults to `JOB_RESULTS_DIR` when set and `results/`
+otherwise.
+
 `RegistryHotspotGuardTests` runs `python3 scripts/registry-hotspots.py --guard`.
+The guard prints warnings and card drafts and writes both reports only with
+an explicit `--output` directory, even when Studio sets `JOB_RESULTS_DIR`.
+The test fails on a script error. A hot file produces a warning.
 The guard counts distinct cards per UTC calendar week within the seven days
 ending at the checked revision. Candidates include document tables and section
 collections, TSV inventories, registration calls, policy type lists and
@@ -125,18 +163,23 @@ keeps its net changes in scope. The `Agent-Studio-Task` trailer identifies
 repeat work on the same card. A result without that trailer counts as one
 pending card. If the target is unavailable, fetch it with
 `git fetch origin develop` (substitute the configured target when needed)
-and rerun the review. The guard exits 1 when the card touches
-an unhandled candidate with more than eight distinct cards in the card's week.
-Record the file's strategy, line count and byte count in
-`scripts/registry-hotspots.json`. A `measured-backlog` row describes a planned
-split or generator. The `bounded-union` and `existing-generator` rows describe
-implemented handling.
+and rerun the review.
 
-On integration, new hotspots print warnings and card drafts and the guard
-exits 0. The JSON report also includes the warnings and drafts. This covers
-two cards that each passed review as the eighth contributor. An unrelated
-review also reports the hotspot as a warning. Use `--guard review` or
-`--guard integration` to select the mode explicitly.
+In both modes, an unhandled candidate with more than eight distinct cards in a
+week prints a warning and a card draft, and the guard exits 0. The JSON report
+contains them in `warnings` and `cardDrafts`. If the reviewed card itself
+changes the file, the warning says so and the draft has
+`changedByReviewedCard: true`. The finding does not block that card, and the
+card does not need a new row in `scripts/registry-hotspots.json`. No card is
+created from a draft automatically. The guard exits 1 only for errors of the
+script itself, such as an unavailable target ref or an unreadable
+`scripts/registry-hotspots.json`. Use `--guard review` or `--guard integration`
+to select the mode explicitly.
+
+A row in `scripts/registry-hotspots.json` records a file's strategy, line count
+and byte count and stops its warnings. A `measured-backlog` row describes a
+planned split or generator. The `bounded-union` and `existing-generator` rows
+describe implemented handling.
 
 If all three stages fail, the merge step persists one structured conflict report with every stage outcome, the capped file list and total count, the integration tip, and the delivery SHA. The card renders that record in three lines beginning `Merge into develop conflicted (direct merge, mechanical merge and rebase fallback all failed)`. Raw Git hint text is never card copy.
 
@@ -325,6 +368,8 @@ The one contention allowance and slow-test evidence are documented in
   current completed failure (or its retry receipt if later). An unfinished review
   prevents replay. Configure with `GateEnvironmentRetry:BackoffMinutes`,
   `GateEnvironmentRetry:SweepIntervalSeconds`, and `GateEnvironmentRetry:Enabled`.
+  Disabled retries replay nothing, but the sweep still ends
+  [waits for the gate host](../system/domains/review.md) with an escalation.
 - **No new review.** A rung replays `MergeIntoDevelopRunner` against the
   unchanged delivery SHA and nothing else. It never creates a review attempt, so
   a broken gate host costs zero review slots.
@@ -404,6 +449,9 @@ review tested:
   delivery ancestry, and no replay or conflict resolution. Merge-base equality
   is not evidence that the integration tip stayed unchanged: an unrelated commit
   can advance the branch without changing its merge base.
+- **Deferred builds.** A `fast` review can leave the Release check to the
+  integration step. The record names it in `deferredBuildCommands`, and the
+  policy then never reuses the verdict.
 - **Compile still runs.** The `compile-only` level keeps build commands and
   omits test and lint commands. `TestSelectionPlanner` records both omitted
   inventories in its audit.

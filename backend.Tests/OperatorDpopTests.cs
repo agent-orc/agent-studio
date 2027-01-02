@@ -150,6 +150,7 @@ public sealed class OperatorDpopTests
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public void Verification_median_over_one_thousand_proofs_is_below_two_milliseconds()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

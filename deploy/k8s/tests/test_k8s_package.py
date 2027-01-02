@@ -6,10 +6,15 @@ repository template with the pinned kustomize, validates them with the pinned
 kubeconform against the Kubernetes 1.37 and Flux schemas, and checks the
 package contracts: images only by digest, every Compose service mapped or
 listed in the runbook, nothing cluster-scoped in a Studio overlay, the DEV
-caps and the DEV runner roles (AGT-5033). K8S_TOOLS names the folder of tools.sh; without it the test runs tools.sh.
+caps and the DEV runner roles (AGT-5033). The hosting package has its own class
+(AGT-5601): one public entrance, its trust rule and its firewall. Two of its
+checks need nft, or helm and the Traefik chart, and say so when they are
+skipped; TRAEFIK_CHART names a chart file. K8S_TOOLS names the folder of tools.sh; without it the test runs tools.sh.
 YAML is read through the pinned yq, so the host needs no YAML package.
 """
 
+import base64
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -19,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 PACKAGE = Path(__file__).resolve().parents[1]
 REPOSITORY = PACKAGE.parents[1]
@@ -36,6 +42,11 @@ SCHEMA_LOCATIONS = (
     "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
 )
 ENVIRONMENT_TEMPLATE = PACKAGE / "flux/environment-repository"
+HOSTING = PACKAGE / "hosting"
+HOSTING_PLATFORM = HOSTING / "environment-repository/clusters/hosting/platform"
+HOSTING_SAMPLE = HOSTING / "lab/sample"
+# Where k3s unpacks the charts that it ships. Only root can read it.
+K3S_CHARTS = Path("/var/lib/rancher/k3s/server/static/charts")
 RENDER_TARGETS = (
     "overlays/dev", "overlays/dev/jobs", "overlays/prod", "cluster/dev", "cluster/prod",
     "flux/environment-repository/clusters/dev/studio", "flux/environment-repository/clusters/prod/studio",
@@ -62,6 +73,7 @@ API_SETTINGS_NOT_CARRIED = {
     "Preview__BaseDomain": "the cluster package has no configured preview host",
     "Preview__HostId": "the cluster package has no configured preview host",
     "StudioData__Remote": "empty by default; an installation sets it in its overlay",
+    "TeamPresentation__Write": "off by default; an installation turns it on in its overlay",
     "ServingGeneration__Requested": "empty by default; an installation sets it in its overlay",
     "QUALITY_DOMAIN": "quality-studio is left out of the cluster (runbook)",
     "RemoteGate__SshHost": "the cluster has no gate host binding yet (runbook, api-runtime-compatibility)",
@@ -86,6 +98,17 @@ def tools():
 
 
 TOOLS = tools()
+
+
+def traefik_chart():
+    named = os.environ.get("TRAEFIK_CHART")
+    if named:
+        return Path(named)
+    try:
+        charts = sorted(K3S_CHARTS.glob("traefik-[0-9]*.tgz"))
+    except PermissionError:
+        return None
+    return charts[-1] if charts else None
 
 
 def kustomize(path):
@@ -544,6 +567,216 @@ class KubernetesPackageTests(unittest.TestCase):
                    and not any(key.startswith(f"Backup__Sources__{source}__") for source in API_BACKUP_SOURCES_NOT_CARRIED)}
         self.assertEqual(set(), missing)
         self.assertEqual(set(), set(API_SETTINGS_NOT_CARRIED) - set(compose), "stale exclusion")
+
+
+def key_paths(value, path=()):
+    """Every (path, value) pair of a nested YAML value."""
+    children = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, child in children:
+        yield (*path, key), child
+        yield from key_paths(child, (*path, key))
+
+
+class HostingPackageTests(unittest.TestCase):
+    """The public entrance of the hosted apps (AGT-5601)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rendered = {folder: kustomize(folder) for folder in (HOSTING_PLATFORM, HOSTING_SAMPLE)}
+        cls.platform = documents(cls.rendered[HOSTING_PLATFORM])
+        cls.sample = documents(cls.rendered[HOSTING_SAMPLE])
+        cls.values_text = by_kind(cls.platform, "HelmChartConfig")["traefik"]["spec"]["valuesContent"]
+        [cls.values] = documents(cls.values_text)
+
+    def skip(self, reason):
+        print(f"\nSKIPPED {self.id().rsplit('.', 1)[-1]}: {reason}", file=sys.stderr)
+        self.skipTest(reason)
+
+    def cloudflare_ranges(self):
+        entries = re.findall(r"(?m)^\t(\S+/\d+)", (COMPOSE / "cloudflare-ips.caddy").read_text())
+        ranges = [entry for entry in entries if ipaddress.ip_network(entry).version == 4]
+        self.assertGreater(len(ranges), 10)
+        return ranges
+
+    def test_the_manifests_pass_the_schema_check(self):
+        for folder, text in self.rendered.items():
+            with self.subTest(folder=folder.name):
+                result = kubeconform(text)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertRegex(result.stdout, r"Invalid: 0, Errors: 0, Skipped: 0")
+
+    def test_the_traefik_values_open_only_port_443_on_the_labelled_node(self):
+        self.assertNotRegex(self.values_text, "LoadBalancer|NodePort")
+        self.assertNotIn("type", self.values["service"])
+        self.assertEqual("ClusterIP", self.values["service"]["spec"]["type"])
+        host_ports = {path: value for path, value in key_paths(self.values) if path[-1] in ("hostPort", "hostNetwork")}
+        self.assertEqual({("ports", "websecure", "hostPort"): 443}, host_ports)
+        self.assertEqual({"hosting.studio.io/ingress": "true"}, self.values["nodeSelector"])
+        self.assertEqual(1, self.values["deployment"]["replicas"])
+        self.assertEqual({"maxSurge": 0, "maxUnavailable": 1}, self.values["updateStrategy"]["rollingUpdate"])
+        self.assertEqual("delete", self.values["ports"]["websecure"]["http"]["aliasHeadersStrategy"])
+        self.assertIs(True, self.values["providers"]["kubernetesCRD"]["enabled"])
+
+    def test_no_manifest_opens_a_node_port(self):
+        services = [d for d in self.platform + self.sample if d["kind"] == "Service"]
+        self.assertEqual({"ClusterIP"}, {d["spec"].get("type", "ClusterIP") for d in services})
+        inside = by_kind(self.platform, "Service")["hosting-ingress"]["spec"]
+        self.assertEqual("10.77.0.80", inside["clusterIP"])
+        for document, spec in pod_specs(self.sample):
+            self.assertEqual([], [path for path, _ in key_paths(spec) if path[-1] in ("hostPort", "hostNetwork")])
+
+    def test_the_entrance_demands_and_verifies_the_client_certificate(self):
+        option = by_kind(self.platform, "TLSOption")["default"]
+        self.assertEqual({"minVersion": "VersionTLS12",
+                          "clientAuth": {"secretNames": ["public-entrance-cloudflare-ca"],
+                                         "clientAuthType": "RequireAndVerifyClientCert"}}, option["spec"])
+        store = by_kind(self.platform, "TLSStore")["default"]
+        self.assertEqual({"defaultCertificate": {"secretName": "public-entrance-certificate"}}, store["spec"])
+        # Traefik ignores a default from any other namespace, so an app cannot replace the rule.
+        namespace = self.values["providers"]["kubernetesCRD"]["defaultTLSResourcesNamespace"]
+        self.assertEqual({namespace}, {option["metadata"]["namespace"], store["metadata"]["namespace"]})
+
+    def test_no_file_contains_a_key_or_certificate(self):
+        self.assertEqual([], [d["metadata"]["name"] for d in self.platform + self.sample if d["kind"] == "Secret"])
+        marker = "-----BEGIN "
+        encoded = base64.b64encode(marker.encode()).decode()[:12]
+        for path in sorted(p for p in HOSTING.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+            with self.subTest(path=str(path.relative_to(HOSTING))):
+                text = path.read_text()
+                self.assertNotIn(marker, text)
+                self.assertNotIn(encoded, text)
+                self.assertNotRegex(text, r"(?m)^\s*(tls\.key|tls\.crt|ca\.crt|tls\.ca)\s*:")
+
+    def test_the_cloudflare_ranges_match_their_source(self):
+        expected = self.cloudflare_ranges()
+        self.assertEqual(expected, self.values["ports"]["websecure"]["forwardedHeaders"]["trustedIPs"])
+        firewall = (HOSTING / "firewall/hosting.nft.example").read_text()
+        [block] = re.findall(r"set cloudflare_ipv4 \{.*?elements = \{(.*?)\}", firewall, re.DOTALL)
+        self.assertEqual(expected, re.findall(r"(?m)^\s*([0-9.]+/\d+),$", block))
+
+    def test_the_range_generator_repairs_both_files_and_reports_a_difference(self):
+        scratch = Path(tempfile.mkdtemp(prefix="k8s-ranges-"))
+        self.addCleanup(shutil.rmtree, scratch)
+        hosting = scratch / "deploy/k8s/hosting"
+        shutil.copytree(HOSTING, hosting)
+        source = scratch / "deploy/compose/monolith-networked/cloudflare-ips.caddy"
+        source.parent.mkdir(parents=True)
+        source.write_text("trusted_proxies static \\\n\t192.0.2.0/24 \\\n\t198.51.100.0/24 \\\n\t2001:db8::/32\n")
+
+        def generate(*arguments):
+            return subprocess.run([sys.executable, "-I", str(hosting / "update-cloudflare-ranges"), *arguments],
+                                  capture_output=True, text=True)
+
+        check = generate("--check")
+        self.assertEqual(1, check.returncode)
+        self.assertIn("ingress.yaml differs", check.stderr)
+        self.assertIn("hosting.nft.example differs", check.stderr)
+        self.assertEqual(0, generate().returncode)
+        self.assertEqual(0, generate("--check").returncode)
+        config = by_kind(documents(kustomize(hosting / HOSTING_PLATFORM.relative_to(HOSTING))), "HelmChartConfig")
+        [values] = documents(config["traefik"]["spec"]["valuesContent"])
+        self.assertEqual(["192.0.2.0/24", "198.51.100.0/24"],
+                         values["ports"]["websecure"]["forwardedHeaders"]["trustedIPs"])
+        self.assertIn("192.0.2.0/24,\n            198.51.100.0/24,\n            # END",
+                      (hosting / "firewall/hosting.nft.example").read_text())
+
+    def test_an_unreadable_k3s_chart_folder_still_allows_a_named_chart(self):
+        with patch.dict(os.environ, TRAEFIK_CHART=""), patch.object(Path, "glob", side_effect=PermissionError(K3S_CHARTS)):
+            self.assertIsNone(traefik_chart())
+            os.environ["TRAEFIK_CHART"] = "traefik.tgz"
+            self.assertEqual(Path("traefik.tgz"), traefik_chart())
+
+    def test_the_traefik_chart_renders_the_values(self):
+        helm = shutil.which("helm")
+        chart_path = traefik_chart()
+        if not helm or not chart_path:
+            self.skip("needs helm in PATH and the Traefik chart (TRAEFIK_CHART or the chart folder of k3s)")
+        # k3s sets the tag of the Traefik release in its own HelmChart; the chart checks its options against it.
+        chart = subprocess.run([helm, "show", "chart", str(chart_path)], check=True, capture_output=True, text=True)
+        [about] = documents(chart.stdout)
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as values:
+            values.write(self.values_text)
+            values.flush()
+            result = subprocess.run([helm, "template", "traefik", str(chart_path), "--namespace", "kube-system",
+                                     "--set-string", f"image.tag={about['appVersion']}", "--values", values.name],
+                                    capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        docs = documents(result.stdout)
+        self.assertEqual({"ClusterIP"}, {d["spec"]["type"] for d in docs if d["kind"] == "Service"})
+        [(deployment, spec)] = pod_specs(docs)
+        self.assertEqual({"hosting.studio.io/ingress": "true"}, spec["nodeSelector"])
+        self.assertFalse(spec.get("hostNetwork", False))
+        self.assertEqual({"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}},
+                         deployment["spec"]["strategy"])
+        [container] = containers(spec)
+        self.assertEqual([("websecure", 443)],
+                         [(port["name"], port["hostPort"]) for port in container["ports"] if "hostPort" in port])
+        arguments = {argument.lower() for argument in container["args"]}
+        trusted = ",".join(self.cloudflare_ranges())
+        for expected in ("--entrypoints.websecure.http.aliasheadersstrategy=delete",
+                         f"--entrypoints.websecure.forwardedheaders.trustedips={trusted}",
+                         "--entrypoints.websecure.http.tls=true", "--providers.kubernetescrd",
+                         "--providers.kubernetescrd.defaulttlsresourcesnamespace=kube-system"):
+            self.assertIn(expected, arguments)
+
+    def test_the_firewall_forwards_only_cloudflare_to_port_443(self):
+        text = (HOSTING / "firewall/hosting.nft.example").read_text()
+        chains = {name: [line.strip() for line in body.splitlines() if line.strip()]
+                  for name, body in re.findall(r"(?ms)^    chain (\w+) \{\n(.*?)^    \}", text)}
+        self.assertEqual({"input", "forward"}, set(chains))
+        self.assertEqual(["type filter hook forward priority filter; policy accept;",
+                          "iifname != $public_interface accept",
+                          "ct state established,related accept",
+                          "ip saddr @cloudflare_ipv4 meta l4proto tcp ct original proto-dst 443 accept",
+                          "drop"], chains["forward"])
+        self.assertEqual("drop", chains["input"][-1])
+        self.assertNotIn("flush ruleset", text)
+
+    def test_nft_accepts_the_filled_in_firewall(self):
+        nft = shutil.which("nft") or shutil.which("nft", path="/usr/sbin:/sbin")
+        if not nft:
+            self.skip("needs nft")
+        text = (HOSTING / "firewall/hosting.nft.example").read_text()
+        filled = text.replace("FILL_IN_PUBLIC_INTERFACE", "eth0").replace("FILL_IN_OTHER_NODES", "192.0.2.11, 192.0.2.12")
+        self.assertNotIn("FILL_IN_", filled)
+
+        def check(content, *prefix):
+            with tempfile.NamedTemporaryFile("w", suffix=".nft") as rules:
+                rules.write(content)
+                rules.flush()
+                return subprocess.run([*prefix, nft, "-c", "-f", rules.name], capture_output=True, text=True, timeout=30)
+
+        # nft reads the rules of the kernel even for a check. A user namespace gives that right without root.
+        prefix = []
+        result = check(filled)
+        if "Operation not permitted" in result.stderr and shutil.which("unshare"):
+            prefix = ["unshare", "--map-root-user", "--net"]
+            result = check(filled, *prefix)
+        if "Operation not permitted" in result.stderr:
+            self.skip("nft needs root or a user namespace here")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotEqual(0, check(text, *prefix).returncode, "nft must refuse the file until it is filled in")
+
+    def test_the_samples_bring_their_own_example_names(self):
+        [rule] = by_kind(self.sample, "Ingress")["sample-nginx"]["spec"]["rules"]
+        self.assertEqual("sample.example.test", rule["host"])
+        [route] = by_kind(self.sample, "IngressRoute")["sample-redirect"]["spec"]["routes"]
+        self.assertEqual("Host(`go.example.test`)", route["match"])
+        self.assertEqual([{"name": "sample-redirect"}], route["middlewares"])
+        redirect = by_kind(self.sample, "Middleware")["sample-redirect"]["spec"]["redirectRegex"]
+        self.assertEqual({"regex": "^.*$", "replacement": "https://sample.example.test/", "permanent": False}, redirect)
+
+    def test_nothing_sends_a_hosted_app_through_the_caddy_of_the_studio(self):
+        self.assertFalse((HOSTING / "edge").exists())
+        pattern = re.compile(r"hosted\.caddy|before-hosting|(?:reverse_proxy|upstream)\s+10\.77\.|"
+                             r"hosted domains to the existing Caddy|route domains through Caddy|Caddy ingress")
+        files = [path for folder in (REPOSITORY / "docs/operations", PACKAGE) for path in folder.rglob("*")
+                 if path.suffix in ("", ".md", ".html", ".yaml", ".example") and path.is_file()]
+        files.append(REPOSITORY / "docs/start/README.md")
+        self.assertGreater(len(files), 100)
+        found = [str(path.relative_to(REPOSITORY)) for path in files
+                 if pattern.search(path.read_text(errors="replace"))]
+        self.assertEqual([], found)
 
 
 if __name__ == "__main__":

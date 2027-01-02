@@ -1,8 +1,9 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { DestroyRef, Injectable, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 
 import { clearVisibleInterval, setVisibleInterval, type VisibleIntervalHandle } from '../../../utils/visible-interval';
+import { ReadStatus, type FirstLoadRead } from '../../../utils/first-load';
 import type { UsageCockpitResponse } from '../models/usage-cockpit.model';
 import { ShellAccessService } from '../../../services/shell-access.service';
 
@@ -22,8 +23,10 @@ export class UsageCockpitService {
 
   private readonly snapshotSignal = signal<UsageCockpitResponse | null>(null);
   readonly snapshot = this.snapshotSignal.asReadonly();
-  private readonly readFailedSignal = signal(false);
-  readonly readFailed = this.readFailedSignal.asReadonly();
+  private readonly status = new ReadStatus(() => this.refresh());
+  /** Whether `snapshot` comes from an answer (AGT-5403). */
+  readonly read: FirstLoadRead = this.status;
+  readonly readFailed = computed(() => this.status.state() === 'failed');
 
   private workspaceId: string | null = null;
   private timer: VisibleIntervalHandle | null = null;
@@ -38,7 +41,9 @@ export class UsageCockpitService {
     if (!this.shellAccess.operator()) return;
     if (this.consumers++ === 0) {
       this.refresh();
-      this.timer = setVisibleInterval(() => this.refresh(), USAGE_COCKPIT_REFRESH_MS);
+      this.timer = setVisibleInterval(() => {
+        if (!this.inflight || this.inflight.closed) this.refresh();
+      }, USAGE_COCKPIT_REFRESH_MS);
       document.addEventListener('visibilitychange', this.onVisible);
     }
     destroyRef.onDestroy(() => {
@@ -55,7 +60,7 @@ export class UsageCockpitService {
     if (workspaceId === this.workspaceId) return;
     this.workspaceId = workspaceId;
     this.snapshotSignal.set(null);
-    this.readFailedSignal.set(false);
+    this.status.reset();
     if (this.consumers > 0) this.refresh();
   }
 
@@ -65,15 +70,17 @@ export class UsageCockpitService {
     let params = new HttpParams();
     if (requested) params = params.set('workspaceId', requested);
     this.inflight?.unsubscribe();
-    this.inflight = this.http.get<UsageCockpitResponse>('/api/usage/cockpit', { params }).subscribe({
+    // A stalled request must eventually release the poller through the usual failure path.
+    const timeout = 4 * USAGE_COCKPIT_REFRESH_MS;
+    this.inflight = this.http.get<UsageCockpitResponse>('/api/usage/cockpit', { params, timeout }).subscribe({
       next: snapshot => {
         if (requested !== this.workspaceId) return;
         if (requested && snapshot.workspaceId && snapshot.workspaceId !== requested) return;
         this.snapshotSignal.set(snapshot);
-        this.readFailedSignal.set(false);
+        this.status.succeed();
       },
       // Keep the last good snapshot but mark it stale; a failed first read is unavailable.
-      error: () => this.readFailedSignal.set(true),
+      error: () => this.status.fail(),
     });
   }
 }

@@ -10,6 +10,14 @@ A bounded surface with a title row, body, and optional footer or hover-lift. Tod
 
 See [audit-cards.md](./audit-cards.md) for the inventory.
 
+## Numbers, lists and empty sentences wait for the answer
+
+A tile, list or empty sentence states a fact only after the server answered. Give the store a read state from
+[`utils/first-load.ts`](../../../../frontend/src/app/utils/first-load.ts) and wrap the content in
+[`<app-first-load>`](../../../../frontend/src/app/components/first-load/first-load.ts): a skeleton before the first
+answer, "Not available" with "Try again" after a failure, and the earlier value with its time when a later read fails.
+Never default a visible count to `0` or a visible list to `[]` without that state.
+
 ## Shape contract
 
 A card SCSS class should read all of:

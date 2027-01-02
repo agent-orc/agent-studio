@@ -27,7 +27,6 @@ export class AgentRoleCatalogueComponent {
   readonly projectCreated = output<{ roleId: string; projectId: string }>();
   readonly steeringPreviewed = output<void>();
   readonly steeringConfirmed = output<void>();
-  readonly closed = output<void>();
   readonly projectSelection = signal<{ roleId: string; projectId: string } | null>(null);
   /** AGT-4976: the agent role whose descriptor revisions are open below its row. */
   readonly historyRole = signal<string | null>(null);

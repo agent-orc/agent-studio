@@ -1,8 +1,9 @@
+import { quickWishFlow } from '../helpers/quick-wish';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { ProjectEnvironments } from '../../src/app/models/project-overview.model';
-import { setTheme } from '../helpers/theme';
+import { setSettledTheme, setTheme } from '../helpers/theme';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import {
   ARTIFACT_A,
@@ -42,7 +43,9 @@ const results = process.env.JOB_RESULTS_DIR ?? path.resolve(__dirname, '..', '..
 const MISSING = Symbol('missing route');
 // AGT-3879 running Studio instance fixtures; imports hoist, so this sits apart from the shared import block.
 import { instanceDeployFixture } from '../../src/app/features/project-detail/testing/instance-deploy-fixtures';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openProjectDestination } from '../helpers/studio-nav';
+import { betaNotReadyFixture, betaReleaseFixture } from '../../src/app/features/project-detail/testing/beta-release-fixtures';
+import { quickChangeEstimateFixture, quickChangeFigureFixture, quickChangeShortEstimateFixture, quickChangeShortPeriodFixture } from '../../src/app/features/project-detail/testing/quick-change-figure-fixtures';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /** Refreshes the area after moving the pinned clock: the AGT-3879 instance section re-reads when the area clock moves. */
 async function refreshLater(page: Page, seconds: number): Promise<void> {
@@ -244,12 +247,24 @@ async function openDeploy(page: Page, deploy: DeployMocks, navigationTimeoutMs =
   await expect(page.getByTestId('project-deploy-area')).toBeVisible({ timeout: 60_000 });
 }
 
-/** The project's Operations row lives in the project directory (the former Explorer tree). */
+/** The project's Operations area opens from the project page overview. */
 async function openProjectOperations(page: Page): Promise<void> {
-  await openProjectDirectory(page);
-  const row = page.getByTestId(`studio-explorer-project-operations-${PROJECT}`);
-  if (!(await row.isVisible())) await page.getByTestId(`studio-explorer-project-${PROJECT}`).click();
-  await row.click();
+  // The project page opens on its overview, which reads the wiki pulse and the review economics.
+  await page.route('**/api/projects/*/wiki/pulse**', route => route.fulfill(json({
+    projectName: PROJECT, baseDir: '/mock/repo', exists: true, generatedAtUtc: DEPLOY_FIXTURE_NOW,
+    feed: { available: true, reason: null, items: [] },
+    inbox: { available: true, reason: null, count: 0, items: [] },
+    drift: { available: true, reason: null, overallGrade: 'Fresh', areas: [], counts: { fresh: 0, aging: 0, stale: 0, graded: 0 } },
+    critical: { available: true, reason: null, count: 0, overallGrade: 'none', items: [] },
+  })));
+  const metric = { median: null, p90: null, samples: 0, last7d: [], last30d: [] };
+  await page.route('**/api/projects/*/token-usage/reviews**', route => route.fulfill(json({
+    deliveryTokens: metric, deliveryUsd: metric, roundsUntilAcceptance: metric,
+    tokensPerAcceptedCard: metric, usdPerAcceptedCard: metric, reviewSharePercent: metric,
+    byStepTokens: {}, byStepUsd: {}, byModelLevelTokens: {}, byModelLevelUsd: {},
+    acceptedCards: [], reviews: [], warning: null,
+  })));
+  await openProjectDestination(page, PROJECT, 'operations');
 }
 
 async function capture(page: Page, name: string): Promise<void> {
@@ -263,6 +278,151 @@ const fullMocks = (extra: Partial<DeployMocks> = {}): DeployMocks => ({
 });
 
 test.describe('Project Deploy area (mocked)', () => {
+  test('the Releases tab names the quick changes a Staging release waits for', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await openDeploy(page, fullMocks());
+    await page.route(`**${DEPLOY}/integration-release`, route => route.fulfill(json({
+      project: PROJECT, state: 'waiting-for-quick-changes', commit: 'e'.repeat(40), releaseId: null, canCreate: false,
+      message: 'Quick changes that are live in Beta are missing in commit eeeeeeee: WEB-41, WEB-42.',
+      nextStep: 'Studio creates the release by itself when these cards are integrated.',
+    })));
+    await page.getByTestId('deploy-tab-releases').click();
+    const next = page.getByTestId('deploy-next-release');
+    await expect(next).toContainText('Waiting for quick changes');
+    await expect(page.getByTestId('deploy-next-release-message')).toContainText('WEB-41, WEB-42');
+    await expect(page.getByTestId('deploy-next-release-step')).toContainText('by itself');
+    await expect(page.getByTestId('deploy-next-release-create')).toHaveCount(0);
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await next.scrollIntoViewIfNeeded();
+      const box = (await next.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        fs.mkdirSync(results, { recursive: true });
+        await page.screenshot({ path: path.join(results, `release-waiting-for-quick-changes-${width}-${theme}.png`) });
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('the Owner releases the Beta to Master, sees what is missing, and holds releases', async ({ page }) => {
+    let view = betaReleaseFixture({ releaseBy: 'release-manager', decision: {
+      id: 'DEC-WEB-9', status: 'wait', reason: 'Card WEB-35 has an open report about the login.',
+      decidedBy: 'Release manager Riley', atUtc: '2026-10-19T08:00:00Z',
+    } });
+    const sent: unknown[] = [];
+    // Later routes win, so these sit in front of the mocked area.
+    const routes = async () => {
+      await page.route(`**${DEPLOY}/beta-release`, route => {
+        if (route.request().method() === 'POST') {
+          sent.push(route.request().postDataJSON());
+          view = betaReleaseFixture({ ...view, state: 'releasing', canRelease: false });
+        }
+        return route.fulfill(json(view));
+      });
+      await page.route(`**${DEPLOY}/settings`, route => {
+        const body = route.request().postDataJSON() as { holdAutomatic: boolean };
+        sent.push(body);
+        view = { ...view, held: body.holdAutomatic, canRelease: !body.holdAutomatic };
+        return route.fulfill(json({ deployClass: 'K2', ...body }));
+      });
+    };
+    const shots = async (name: string) => {
+      for (const [width, height] of [[1440, 900], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        for (const theme of ['light', 'dark'] as const) {
+          await setTheme(page, theme);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+          await page.screenshot({ path: path.join(results, `beta-release-${name}-${width}-${theme}.png`), animations: 'disabled' });
+        }
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    };
+    await openDeploy(page, fullMocks());
+    await expect(page.getByTestId('beta-release')).toHaveCount(0);
+    await routes();
+    await refreshLater(page, 1);
+    const section = page.getByTestId('beta-release');
+    await expect(section.getByTestId('beta-release-state')).toContainText('Ready for Master');
+    await expect(section.getByRole('button', { name: 'Release to Master' })).toBeVisible();
+    fs.mkdirSync(results, { recursive: true });
+    await shots('ready');
+
+    await section.getByRole('button', { name: 'Hold releases' }).click();
+    await expect(section.getByTestId('beta-release-held')).toHaveText('Releases are on hold');
+    await expect(section.getByRole('button', { name: 'Release to Master' })).toHaveCount(0);
+    await shots('on-hold');
+    await section.getByRole('button', { name: 'Remove hold' }).click();
+    await expect(section.getByTestId('beta-release-held')).toHaveCount(0);
+
+    const ready = view;
+    view = betaNotReadyFixture({ releaseBy: 'release-manager' });
+    await refreshLater(page, 2);
+    await expect(section.getByTestId('beta-release-missing').getByRole('listitem')).toHaveCount(3);
+    await expect(section.getByRole('button', { name: 'Release to Master' })).toHaveCount(0);
+    await shots('not-ready');
+
+    view = ready;
+    await refreshLater(page, 3);
+    await section.getByRole('button', { name: 'Release to Master' }).click();
+    await expect(section.getByTestId('beta-release-state')).toContainText('Going to Master');
+    expect(sent).toEqual([{ holdAutomatic: true }, { holdAutomatic: false }, { releaseId: 'rel-2' }]);
+  });
+
+  test('shows how sure the live version is while quick changes are open (AGT-5585)', async ({ page }) => {
+    let figure = quickChangeFigureFixture({ targets: [] });
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const shots = async (name: string) => {
+      fs.mkdirSync(path.join(results, 'deploy-area'), { recursive: true });
+      for (const [width, height] of [[1440, 1000], [390, 1400]]) {
+        await page.setViewportSize({ width, height });
+        for (const theme of ['light', 'dark'] as const) {
+          await setSettledTheme(page, theme);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+          await page.screenshot({ path: path.join(results, 'deploy-area', `${name}-${width}-${theme}.png`), animations: 'disabled' });
+        }
+      }
+    };
+    await openDeploy(page, fullMocks());
+    await page.route(`**${DEPLOY}/beta-release`, route => route.fulfill(json(betaReleaseFixture())));
+    await page.route(`**${DEPLOY}/quick-changes/figure`, route => route.fulfill(json(figure)));
+    await refreshLater(page, 1);
+    await expect(page.getByTestId('beta-release')).toBeVisible();
+    await expect(page.getByTestId('quick-figure')).toHaveCount(0);
+
+    figure = quickChangeFigureFixture();
+    await refreshLater(page, 2);
+    const target = page.getByTestId('quick-figure-target');
+    await expect(target).toContainText('97 % sure');
+    await expect(target).toContainText('3 open changes');
+    await expect(page.getByTestId('quick-figure-check')).toContainText('19 Oct 2026');
+    await shots('goal-met');
+
+    figure = quickChangeEstimateFixture();
+    await refreshLater(page, 3);
+    await expect(target).toContainText('estimate');
+    await expect(page.getByTestId('quick-figure-state')).toContainText('Waits for the full check');
+    await shots('after');
+
+    figure = quickChangeShortPeriodFixture();
+    await refreshLater(page, 4);
+    await expect(page.getByTestId('quick-figure-rate')).toContainText('3 of 300 changes in the last 23 days');
+    await expect(page.getByTestId('quick-figure-basis')).toHaveText('test runs of 23 days');
+    await shots('period');
+
+    figure = quickChangeShortEstimateFixture();
+    await refreshLater(page, 5);
+    await expect(page.getByTestId('quick-figure-basis')).toHaveText('estimate, test runs of 12 days');
+    await expect(target).toContainText('94 % sure');
+    await expect(page.getByTestId('quick-figure-rate')).toContainText('200 changes of the last 12 days');
+    await shots('estimate-period');
+    expect(errors).toEqual([]);
+  });
+
   test('Stop and Remove explain retention and require a later host confirmation', async ({ page }) => {
     const environments: ProjectEnvironments = deployEnvironmentsFixture();
     const calls: string[] = [];
@@ -668,6 +828,33 @@ test.describe('Project Deploy area (mocked)', () => {
     expect(firstPageRequests).toHaveLength(0);
     await expect(page.getByTestId('deploy-release-detail')).toContainText('version-35');
     await capture(page, 'operations-older-release');
+  });
+
+  test('a run link from Improvements opens Operations and marks that after-merge run', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openDeploy(page, fullMocks());
+    await page.route(`**/api/projects/${PROJECT}/post-merge-runs`, route => answer(route, ['run-3', 'run-2', 'run-1'].map(id => ({
+      id, kind: 'window', status: 'red', tipSha: id.padEnd(40, '0'), startedAtUtc: '2026-10-19T09:00:00Z', executionHost: 'host-1' }))));
+    await page.route(`**${DEPLOY}/operations`, route => answer(route, {
+      project: PROJECT, since: '2026-09-20T00:00:00Z', until: '2026-10-20T00:00:00Z', environments: [],
+      dora: { successfulProductionDeploys: 0, deploysPerWeek: null, medianCardToProductionHours: null,
+        cardsMeasured: 0, changeFailureRate: null, medianRecoveryHours: null, recoveriesMeasured: 0 },
+    }));
+    await page.evaluate(() => { window.location.hash = '#/projects/website/deploy?view=operations&run=run-2'; });
+    const marked = page.getByTestId('after-merge-runs').locator('tr[aria-current="true"]');
+    await expect(marked).toHaveAttribute('data-run', 'run-2');
+    await expect(marked).toBeInViewport();
+    await expect(page.getByTestId('error-dialog-overlay')).toBeHidden();
+    fs.mkdirSync(results, { recursive: true });
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await marked.evaluate(row => row.scrollIntoView({ block: 'center' }));
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await page.screenshot({ path: path.join(results, `operations-linked-run--${width}x${height}--${theme}--mocked.png`), animations: 'disabled' });
+      }
+    }
   });
 
   test('Operations shows a slow trace waterfall and opens it from a log line', async ({ page }) => {
@@ -1920,4 +2107,10 @@ test('integration stage metrics show percentiles and unknowns in both themes and
       }
     }
   }
+});
+
+quickWishFlow(1440, async (page, theme, install) => {
+  await openDeploy(page, fullMocks({ quotaAvailable: true }));
+  await install();
+  await setSettledTheme(page, theme);
 });

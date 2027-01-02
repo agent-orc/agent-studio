@@ -9,6 +9,17 @@ append-only. Its current status, choice and reasons come from the last
 effective step. A brief-check Shadow result remains in the timeline and
 decider list without replacing that step.
 
+## Sub-app reviews
+
+The `sub_app_reviews` table in the same installation database holds one
+answer per app id and scheduled review day. The occurrence is its primary key.
+The JSON body stores the choice, optional comment, actor and UTC time. An
+extension saves the next review day in that row. A card choice reserves the
+source project and saves the published card id once creation succeeds.
+An interrupted publication resumes with the same choice and exact card id.
+Earlier installations start with an empty table and use the shared registry
+dates. See [sub-app experiments](../../operations/operator-api.md#sub-app-experiments).
+
 ## Read API
 
 Read routes declare `project.read`. The handler checks that permission
@@ -72,7 +83,8 @@ AGT-4975 keep an empty array. A decider that a run made can also carry `runId`.
   and card-based assumptions use the descriptor's existing decision ID.
   Confirming an assumed choice or reopening a recorded choice appends to
   its record. `POST /api/projects/{project}/workbenches/{id}/decisions/confirm`
-  records the confirmation under the existing `operationId`. Both writers link through
+  records the confirmation under the existing `operationId`; saved answers also
+  [start the cards their options name](../../operations/decision-cards.md#cards-that-a-document-option-starts). Both writers link through
   the Dossier path and entry ID in the store. The repository descriptor keeps
   its existing fields. The Dossier viewer and document decision register use
   the Dossier list API and render the short form when a record matches.
@@ -283,9 +295,28 @@ The Decision Desk links to that page from its queue, receipts and journal.
   the open record's options. The handler requires record read access,
   `workspace.administer` and an active human Owner session. It records
   the choice once and returns the current record on a retry of the same
-  choice. The
+  choice. For `member.presentation.set` only `reject` is available here.
+  If approval is running, rejection returns 409 `decision-changed` with a
+  message that approval is running. A completed rejection prevents a later
+  approval from publishing the team file. The
   [chat proposal contract](../../concepts/orchestrator-chat.md#team-member-proposal-decisions-agt-5100)
   defines the chat projection and refusal responses.
+- `GET /api/decision-records/{id}/chat-proposal` returns the chat proposal of
+  a `member.presentation.set` decision, with the request for its change
+  preview. It needs `workspace.administer`. A record without such a proposal
+  returns 404. The
+  [look and voice of a member](../../concepts/orchestrator-chat.md#own-look-and-voice-of-a-member-agt-5580)
+  describes how it is decided.
+- A second opinion asked in the chat opens one record with a
+  `team-chat-opinion` step, the question, its listed options (or `yes`, `no`
+  and `conditional`) and the addressed member. Its idempotency key is the chat
+  context and the question's turn, plus an attempt number that rises only
+  after the giver gave no verdict. The team steps follow on that record. The
+  Owner overrides it through
+  `POST /api/runner/{contextKey}/orchestrator-chat/opinions/{decisionId}/override`,
+  which appends the same `owner-override` step and lessons as below and also
+  accepts an open split. See
+  [second opinions](../../concepts/orchestrator-chat.md#second-opinions-agt-5103).
 - The override and its lesson recipients commit in a single transaction in
   the installation decision database. Each distinct deciding team member
   receives one Lesson note per override. Shadow verdicts do not get a lesson.
@@ -316,7 +347,7 @@ per flow.
 | `no-second-opinion` | "No second opinion in the team." |
 | `comparison` | `teamDecision.comparison` is `agree` or `split`. |
 | `dispute`, `upward` | The deciding member's verdict. Later members on the escalation path use `dispute:1`, `upward:1` and so on. |
-| `unavailable:<role>` | `teamDecision.unavailableRole` and `memberId` name the check that failed with the error in `reasons`. |
+| `unavailable:<role>` | `teamDecision.unavailableRole` and `memberId` name the check that failed with the error in `reasons`. In a held-card acceptance the step also has `teamDecision.missing`, see [below](#held-card-acceptance). |
 | `outcome` | The team's result: `choice` and the deciding member, or no choice for an open owner decision. |
 | `stale-revision` | The target changed before the effect, so nothing was applied. |
 
@@ -339,6 +370,18 @@ pending, or while the Owner decides a split. The card receives both verdicts
 and reasons under `acceptance_rail_acted` with action `team-verdicts` and
 the linked decision ID.
 
+While a verdict is missing there is no `team-outcome` step. The
+`unavailable:<role>` step has `teamDecision.missing` with `reason`,
+`sinceUtc` (the first pass with this reason) and `failedAttempts` (refusals
+for capacity or quota are not counted). It is the one step that later passes
+update in place: `atUtc` is the time of the latest question. It stays as
+history once the verdict arrives. The card receives the same text under
+action `team-verdict-missing`, with one row per new member and reason.
+Until both verdicts are recorded, an Act record's `choice` stays null and
+its `reasons` name the missing verdict. The
+[retry rule](team-definition.md#held-card-acceptance-right) defines when the
+decision goes to the Owner.
+
 In Act, `acceptance-applied` settles the decision only after the correlated
 completion or follow-up is recorded. In Shadow or an open Owner decision,
 `acceptance-human-outcome` records the later actual acceptance or follow-up
@@ -353,9 +396,9 @@ cannot settle the delivery. Existing records omit `acceptanceGrounds`.
 
 The installation decision store writes one `team-change` record for each completed hire, retirement or team publication. The first timeline step holds `teamChange` with the workspace, project, operation, before and after evidence, weekly cost change in USD, and relevant member or team versions. The timeline step also carries the reason and the identity of the Owner or team top. Older records omit the team fields.
 
-`GET /api/decision-records/team-changes` returns the visible Decision Desk rows with `id`, `question`, `kind`, `atUtc`, `pinned`, `weeklyCostChangeUsd` and optional hiring `approval`. The Owner sees unacknowledged team-top changes and open hiring approvals pinned above other rows. Opening a team-top change as Owner sends `POST /api/decision-records/{id}/seen`; it returns 204 and records the acknowledgement for the installation. For the Owner, `GET /api/runner/orchestrator-feed` returns `teamEntries` with one decision row per recent team-top change, including the `decisionId` used by the detail link.
+`GET /api/decision-records/team-changes` returns the visible Decision Desk rows with `id`, `question`, `kind`, `atUtc`, `pinned`, `weeklyCostChangeUsd` and optional hiring `approval`. The Owner sees unacknowledged team-top changes, open hiring approvals and open proposals of a member for its own look and voice (`team-chat-proposal`, for the Owner only) pinned above other rows. Opening a team-top change as Owner sends `POST /api/decision-records/{id}/seen`; it returns 204 and records the acknowledgement for the installation. For the Owner, `GET /api/runner/orchestrator-feed` returns `teamEntries` with one decision row per recent team-top change, including the `decisionId` used by the detail link.
 
-An open `team-hire-approval` step includes `teamHireApproval` with the team, shortlist, candidate, estimated weekly cost, current weekly cost and team budget. `POST /api/decision-records/{id}/approve-team-hire` uses that record ID, needs a human Owner with activation step-up, and returns the settled decision after activation and onboarding. A repeated approval returns the settled record.
+An open `team-hire-approval` step includes `teamHireApproval` with the team, shortlist, candidate, estimated weekly cost, current weekly cost and team budget. `POST /api/decision-records/{id}/approve-team-hire` uses that record ID, needs a human Owner with activation step-up, takes an optional body `{ "reason": "..." }` with a comment of up to 4,000 characters that is stored with the approval, and returns the settled decision after activation and onboarding. A repeated approval returns the settled record.
 
 An open `people-partner-proposal` step includes `memberProposal` with the member, its team, the proposal kind and change and who decides it (`addressedTo`). The team editor's `/proposals/{id}/accept` and `/decline` routes settle it ([People partner review](people-partner-review.md#proposals)); a retirement closes the member's open proposals with `choice: "withdrawn"`.
 
@@ -379,3 +422,17 @@ Use the current timeline count as `expectedSteps` and send `choice` and
 the record's cited rules. An invalid rule yields HTTP 400
 `invalid-design-waiver`. A successful reply returns the updated Decision
 Record. Acceptance reads that record for the same delivery.
+
+An active design decision can wait in Human Review after a passing review
+and successful publication. The move into Human Review records the blocking
+IDs in `lane_changed.details.designDecisionIds` (comma-separated) and the
+questions in `designDecisionReason`. Earlier events omit both details.
+The Owner sees an open referral pinned on the Decision Desk only while it
+blocks acceptance of the card's current delivery. A replacement delivery,
+completion or archival removes the old referral from the desk. The card's
+decision history keeps the original record and its outcome, if any.
+The desk reads these referrals through
+`GET /api/decision-records/team-changes` with kind `design-review-grounds`,
+`status: "open"` and `addresseeKind: "owner"`. The question links to
+`#/decisions/{id}`, where the record supplies the options. A saved outcome
+removes the open row. Shadow decisions stay advisory.

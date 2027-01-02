@@ -20,12 +20,21 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-5256: role skills reach model-backed team member sessions.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
-    [Fact]
-    public async Task Design_lead_walk_session_receives_its_declared_skill_and_records_it_in_the_run_versions()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "Guard")]
+    public async Task Design_lead_walk_session_receives_its_declared_skill_and_records_it_in_the_run_versions(bool bySession)
     {
-        using var factory = BuildFactory();
+        _clock.Advance(TimeSpan.FromDays(14));
+        var skill = Assert.Single(RunSkillSelector.InstalledPackages(), package => package.Sidecar?.Id == DesignWalkSession.DesignSkill);
+        var text = skill.Bundle!;
+        var sidecar = skill.Sidecar!;
+        var reportSkill = skill with { Sidecar = sidecar with { Triggers = sidecar.Triggers with { Sessions = ["report"] } } };
+        using var factory = BuildFactory(configureServices: services =>
+            services.AddSingleton(new WorkspaceSkillStore(_workspace, _clock, product: () => [bySession ? reportSkill : skill])));
         var services = factory.Services;
         var project = RegisterAlpha(factory);
         var workspace = project.WorkspaceId;
@@ -89,12 +98,14 @@ public sealed partial class TeamMemberEndpointsTests
             runnerId, runnerInstance, CapabilityProtocol.CurrentSchemaVersion, now, 180, 1,
             [
                 new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
-                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution"),
-                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, "gpt-6-sol"), "model-acceptance", "ready",
+                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt62MinimumVersion),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Astra), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
-                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, "gpt-5.6-terra"), "model-acceptance", "ready",
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Sol), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
                 new(CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", Version: "2.1.293"),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, "claude-sonnet-5-5"), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
             ]));
@@ -109,15 +120,30 @@ public sealed partial class TeamMemberEndpointsTests
             new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>(), _ => new("ok", true, [runnerId], true)),
             row => row.State == TeamMemberOccurrenceStates.Admitted);
         Assert.Contains("cadence", admitted.TriggerRefs);
+
+        // AGT-5416: a host without the walk, then a walk without pictures, leave the session admitted with the code.
+        async Task AssertSkipped(bool supported, params string[] codes)
+        {
+            Assert.Null(await occurrences.ClaimAsync(new TeamMemberLeaseClaimRequest(
+                runnerId, runnerInstance, RoutedProviderSupported: true, DesignWalkSupported: supported), now, default));
+            var skipped = Assert.Single(scheduling.Receipts(workspace), row => row.Key == admitted.Key);
+            Assert.Equal(TeamMemberOccurrenceStates.Admitted, skipped.State);
+            Assert.Equal(codes, skipped.NoCalls.Select(attempt => attempt.Reason));
+        }
+        await AssertSkipped(false, "design-walk-not-supported");
+        File.Move(Path.Combine(fixture, "walk-id"), Path.Combine(fixture, "walk-id.away"));
+        await AssertSkipped(true, "design-walk-not-supported", "design-walk-material-missing");
+        File.Move(Path.Combine(fixture, "walk-id.away"), Path.Combine(fixture, "walk-id"));
         var lease = Assert.IsType<TeamMemberLeaseV1>(await occurrences.ClaimAsync(new TeamMemberLeaseClaimRequest(
             runnerId, runnerInstance, RoutedProviderSupported: true, DesignWalkSupported: true), now, default));
         Assert.Equal(admitted.Key, lease.Key);
         Assert.NotNull(lease.Images);
 
         // The declared skill precedes the walk instructions and replaces the captured copy.
-        var skill = Assert.Single(RunSkillSelector.InstalledPackages(), package => package.Sidecar?.Id == DesignWalkSession.DesignSkill);
-        var text = skill.Bundle!;
-        Assert.StartsWith("## Role skills\n\n" + text + "\n\nReview the weekly Design walk.", lease.Prompt, StringComparison.Ordinal);
+        var preface = "## Role skills\n\n" + text + "\n\n";
+        var allowance = bySession ? TeamMemberLeaseProtocol.EstimateInputTokens(preface) : 0;
+        Assert.Equal((12_000 + allowance, allowance), (lease.MaxInputTokens, lease.SessionSkillInputTokens));
+        Assert.StartsWith(preface + (bySession ? preface : "") + "Review the weekly Design walk.", lease.Prompt, StringComparison.Ordinal);
         Assert.EndsWith("Studio design skill (studio/design)\n" + DesignWalkSession.DeliveredSkillNote, lease.Prompt);
         Assert.DoesNotContain("Captured design skill fixture", lease.Prompt);
 

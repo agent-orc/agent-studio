@@ -49,8 +49,6 @@ public sealed partial class AspectRunnerService
     /// </summary>
     public Func<string, string, string, string, TimeSpan, CancellationToken, Task<string>> CliRunner { get; set; }
 
-    private Func<string, string, string, string, string?, TimeSpan, string, string, string, CancellationToken, string?, Task<string>>? _thinkingAwareCliRunner;
-
     /// <summary>
     /// Backoff before the single environmental retry of an aspect whose reviewing
     /// CLI call died with no verdict (AGT-2021). Defaults to the AGT-1944
@@ -85,22 +83,17 @@ public sealed partial class AspectRunnerService
         DesignDecisions = designDecisions;
         _versions = versions;
         CliRunner = DefaultRunCliAsync;
-
-        // Wire production CLI invocation to the OneShot service so prompts
-        // travel via stdin (the failure mode this fix exists to prevent
-        // was multi-KB prompts passed as -p argv on Windows). Tests that
-        // construct the service with no registry get DefaultRunCliAsync
-        // and substitute their own stub via the CliRunner property.
-        if (_oneShotRegistry != null)
-        {
-            _thinkingAwareCliRunner = RunViaOneShotAsync;
-        }
     }
 
     internal async Task<string> RunViaOneShotAsync(string aspectId, string cli, string model, string prompt,
         string? thinkingLevel, TimeSpan timeout, string jobFolderPath, string project, string jobId,
-        CancellationToken ct, string? repositoryPath = null)
+        CancellationToken ct, string? repositoryPath = null, LocalVisualScreenshotEvidence.Selection? visualEvidence = null)
     {
+        IReadOnlyList<CliOneShotImage>? Attachments() => aspectId == "visual-review"
+            ? LocalVisualScreenshotEvidence.Images(visualEvidence ?? LocalVisualScreenshotEvidence.Select(
+                jobFolderPath, repositoryPath, _pipelineLog?.Read(jobFolderPath)?.StartedAt), repositoryPath)
+            : null;
+
         var oneShot = _oneShotRegistry?.Get(cli);
         if (oneShot == null)
         {
@@ -132,8 +125,7 @@ public sealed partial class AspectRunnerService
                 var selected = await _oneShotRegistry!.RunSelectedAsync(new CliOneShotRequest(
                     admitted.CliType, admitted.Model ?? model, prompt)
                 {
-                    InlineImages = aspectId == "visual-review"
-                        ? LocalVisualScreenshotEvidence.Images(jobFolderPath, repositoryPath) : null,
+                    InlineImages = Attachments(),
                     ThinkingLevel = admitted.ThinkingLevel,
                     Timeout = timeout,
                     Source = AdHocUsageSources.ReviewDecision,
@@ -154,8 +146,7 @@ public sealed partial class AspectRunnerService
             Model: model,
             Prompt: prompt)
         {
-            InlineImages = aspectId == "visual-review"
-                ? LocalVisualScreenshotEvidence.Images(jobFolderPath, repositoryPath) : null,
+            InlineImages = Attachments(),
             ThinkingLevel = thinkingLevel,
             Timeout = timeout,
             Source = AdHocUsageSources.ReviewDecision,
@@ -464,17 +455,28 @@ public sealed partial class AspectRunnerService
                 promptOverride,
                 pipelineStepId);
             var reviewAttempt = inputs.ReviewAttemptId ?? Guid.NewGuid().ToString("N");
+            LocalVisualScreenshotEvidence.Selection? visualEvidence = null;
+            string? visualBasePrompt = null;
+            string? firstResponse = null;
+            ReviewVerdictDto? firstVisual = null;
             if (def.Id == "visual-review")
             {
                 CaptureVisualReviewVersions(inputs.Project, inputs.JobId, reviewAttempt,
                     inputs.RepositoryPath, "HEAD", cliBinary, model, thinkingLevel);
-                prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath);
+                visualEvidence = LocalVisualScreenshotEvidence.Select(inputs.JobFolderPath, inputs.RepositoryPath,
+                    _pipelineLog?.Read(inputs.JobFolderPath)?.StartedAt,
+                    LocalVisualScreenshotEvidence.ReadDesign(inputs.JobFolderPath) ?? CardDesignReference.Parse(inputs.TaskBody));
                 if (inputs.ChangedPaths is not null)
                     prompt += "\n## Changed files at the reviewed result\n"
                               + (inputs.ChangedPaths.Count == 0
                                   ? "No changed files."
                                   : string.Join("\n", inputs.ChangedPaths));
+                visualBasePrompt = prompt;
+                prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath, visualEvidence)
+                    + VisualReviewEvidence.CoverageInstructions;
             }
+            var callEvidence = visualEvidence;
+            long firstDurationMs = 0;
             var skillPrompt = IncludeReviewSkills(prompt, def.Id,
                 def.Id is "code-quality" or "visual-review" ? ReadReviewSkillReceipt(inputs.JobFolderPath) : null);
             prompt = skillPrompt.Prompt;
@@ -490,6 +492,8 @@ public sealed partial class AspectRunnerService
             // A second non-empty but malformed reply is surfaced as
             // review:unparseable; a second empty/dead reply is infrastructure.
             var envRetries = 0;
+            // One repetition asks a content block for the text and file it did not name.
+            (ReviewVerdictDto Finding, string Response)? contentClaim = null;
             // A verdict retry is a second paid call; the step row carries the
             // sum of every call so the ledger does not drop the first one.
             long spentInput = 0, spentOutput = 0, spentCacheRead = 0, spentCacheCreation = 0;
@@ -497,13 +501,17 @@ public sealed partial class AspectRunnerService
             {
                 var deferredReason = (string?)null;
                 (response, ok, callUsage, durationMs, deferredReason) =
-                    await InvokeAspectCliAsync(def, inputs, cliBinary, model, thinkingLevel, prompt, perAspectTimeout, ct);
+                    await InvokeAspectCliAsync(def, inputs, cliBinary, model, thinkingLevel, prompt,
+                        perAspectTimeout, ct, callEvidence);
+                if (visualEvidence?.Next is not null)
+                    _logger.LogInformation("Visual review pass {Pass} input tokens {InputTokens}",
+                        firstVisual is null ? 1 : 2, callUsage?.InputTokens);
                 spentInput += callUsage?.InputTokens ?? 0;
                 spentOutput += callUsage?.OutputTokens ?? 0;
                 spentCacheRead += callUsage?.CacheReadTokens ?? 0;
                 spentCacheCreation += callUsage?.CacheCreationTokens ?? 0;
 
-                if (deferredReason is not null)
+                if (deferredReason is not null && firstVisual is null)
                 {
                     _pipelineLog?.RecordStep(inputs.JobFolderPath, new PipelineStepExecution
                     {
@@ -523,10 +531,42 @@ public sealed partial class AspectRunnerService
                     });
                 }
 
-                var parsedVerdict = TryBuildVerdict(def, response, prompt, inputs.ChangedPaths);
-                if (parsedVerdict is not null)
+                var finding = TryReadFinding(def, response, prompt, inputs.ChangedPaths);
+                if (firstVisual is not null)
                 {
-                    verdict = parsedVerdict;
+                    finding = VisualReviewEvidence.Combine(firstVisual, ok ? finding : null);
+                    ok = true;
+                    durationMs += firstDurationMs;
+                    response = firstResponse + "\n\n## Second visual pass\n\n" + response;
+                }
+                else if (ok && finding is not null && visualEvidence?.Next is { } next)
+                {
+                    firstVisual = finding;
+                    firstDurationMs = durationMs;
+                    firstResponse = response;
+                    callEvidence = next;
+                    prompt = visualBasePrompt + LocalVisualScreenshotEvidence.PromptSection(
+                        inputs.JobFolderPath, inputs.RepositoryPath, next) + VisualReviewEvidence.FollowUp(finding);
+                    prompt = IncludeReviewSkills(prompt, def.Id, ReadReviewSkillReceipt(inputs.JobFolderPath)).Prompt;
+                    continue;
+                }
+                if (contentClaim is { } claim)
+                {
+                    // A reviewer that could not run named nothing and withdrew nothing: its first verdict stands.
+                    var repeated = ok && !string.IsNullOrWhiteSpace(response);
+                    response = $"{claim.Response}\n\n---\n\nRepeated because the block named no exact text and file:\n\n{response}";
+                    finding = repeated ? ReviewContentClaimPolicy.SettleRepetition(claim.Finding, finding) : claim.Finding;
+                    ok = true;
+                }
+                else if (finding is not null && !inputs.IsReportReview && ReviewContentClaimPolicy.NeedsItems(finding))
+                {
+                    contentClaim = (finding, response);
+                    prompt += ReviewContentClaimPolicy.RepetitionRequest(finding);
+                    continue;
+                }
+                if (finding is not null)
+                {
+                    verdict = BuildVerdict(def, response, ReviewContentClaimCheck.Apply(finding, inputs));
                     break;
                 }
 
@@ -572,7 +612,7 @@ public sealed partial class AspectRunnerService
                 RecordReviewSkillFindings(inputs.Project, inputs.JobId, inputs.JobId, reviewAttempt, def.Id,
                     AgentStudio.TaskServer.Contracts.ReviewFindingIdentity.ReadSkillFindings(response));
 
-            if (def.Id == "visual-review" && !LocalVisualScreenshotEvidence.HasAfterScreenshot(inputs.JobFolderPath)
+            if (visualEvidence is { Delivered.Length: 0 }
                 && verdict.Status != AspectStatus.Block)
             {
                 var changedVisual = (inputs.ChangedPaths
@@ -595,6 +635,20 @@ public sealed partial class AspectRunnerService
                     };
             }
 
+            if (visualEvidence?.Comparison is { Concerns.Count: > 0 } comparison && !verdict.IsInfraFailure)
+            {
+                var finding = comparison.Enforce(new ReviewVerdictDto(def.Id, AspectVerdictParsing.StatusToken(verdict.Status),
+                    "visual", verdict.Summary, verdict.EvidenceChecked, verdict.Missing));
+                verdict = verdict with
+                {
+                    Status = verdict.Status == AspectStatus.Block ? AspectStatus.Block : AspectStatus.Concerns,
+                    Summary = finding.Summary,
+                    Body = string.Join("\n", comparison.Concerns) + "\n" + verdict.Body,
+                    ConcernTagId = verdict.ConcernTagId ?? "visual:concerns",
+                    Missing = finding.Missing,
+                };
+            }
+
             try
             {
                 var resolvedModel = callUsage?.Model ?? model;
@@ -605,12 +659,9 @@ public sealed partial class AspectRunnerService
                     Kind = "aspect",
                     Model = resolvedModel,
                     Cli = cliBinary,
-                    TokensIn = callUsage?.InputTokens ?? 0,
-                    TokensOut = callUsage?.OutputTokens ?? 0,
-                    TokensTotal = (callUsage?.InputTokens ?? 0)
-                        + (callUsage?.OutputTokens ?? 0)
-                        + (callUsage?.CacheReadTokens ?? 0)
-                        + (callUsage?.CacheCreationTokens ?? 0),
+                    TokensIn = spentInput,
+                    TokensOut = spentOutput,
+                    TokensTotal = spentInput + spentOutput + spentCacheRead + spentCacheCreation,
                     StartedAt = startedAt,
                     EndedAt = endedAt,
                     DurationMs = durationMs > 0 ? durationMs : (long)(endedAt - startedAt).TotalMilliseconds,
@@ -871,15 +922,16 @@ public sealed partial class AspectRunnerService
         string? thinkingLevel,
         string prompt,
         TimeSpan perAspectTimeout,
-        CancellationToken ct)
+        CancellationToken ct,
+        LocalVisualScreenshotEvidence.Selection? visualEvidence)
     {
         try
         {
             var sw = AdHocClaudeInvoker.StartTiming();
-            var rawResponse = _thinkingAwareCliRunner is null
+            var rawResponse = _oneShotRegistry is null
                 ? await CliRunner(def.Id, cliBinary, model, prompt, perAspectTimeout, ct)
-                : await _thinkingAwareCliRunner(def.Id, cliBinary, model, prompt, thinkingLevel,
-                    perAspectTimeout, inputs.JobFolderPath, inputs.Project, inputs.JobId, ct, inputs.RepositoryPath);
+                : await RunViaOneShotAsync(def.Id, cliBinary, model, prompt, thinkingLevel,
+                    perAspectTimeout, inputs.JobFolderPath, inputs.Project, inputs.JobId, ct, inputs.RepositoryPath, visualEvidence);
             sw.Stop();
             var durationMs = sw.ElapsedMilliseconds;
             var deferredReason = DeferredReason(rawResponse);
@@ -954,29 +1006,41 @@ public sealed partial class AspectRunnerService
         };
     }
 
-    private static AspectVerdict? TryBuildVerdict(
+    private const string DefaultClassification = "local-aspect";
+
+    private static ReviewVerdictDto? TryReadFinding(
         AspectDefinition def, string response, string prompt, IReadOnlyList<string>? changedPaths)
     {
         var parsed = AspectVerdictParsing.ParseVerdict(response, out var marker);
         if (parsed is null) return null;
 
         var (status, summary) = parsed.Value;
-        const string defaultClassification = "local-aspect";
-        var quality = CodeQualityReviewPolicy.IsCodeQuality(def.Id);
+        var declares = CodeQualityReviewPolicy.IsCodeQuality(def.Id) || ReviewContentClaimPolicy.AppliesTo(def.Id);
         var finding = new ReviewVerdictDto(
             def.Id, AspectVerdictParsing.StatusToken(status),
-            (quality ? marker?.Classification : null) ?? defaultClassification,
+            (declares ? marker?.Classification : null) ?? DefaultClassification,
             summary, marker?.EvidenceChecked, marker?.Missing)
         {
             PreviousEvidenceChecked = marker?.PreviousEvidenceChecked,
             PreviousRecheck = marker?.PreviousRecheck,
+            Expected = marker?.Expected,
+            ExpectedIn = marker?.ExpectedIn,
         };
         finding = CodeQualityReviewPolicy.Normalize(finding, prompt);
         finding = NormalizeLocalCitation(finding, changedPaths);
         if (finding.Classification == ReviewDiffEvidencePolicy.ConcernClassification)
             finding = CodeQualityReviewPolicy.Normalize(finding, prompt);
+        return finding;
+    }
 
-        if (ReviewGradingPolicy.IsConcernToken(finding.Status)) status = AspectStatus.Concerns;
+    private static AspectVerdict BuildVerdict(AspectDefinition def, string response, ReviewVerdictDto finding)
+    {
+        var status = AspectVerdictParsing.ParseStatusToken(finding.Status) ?? AspectStatus.Concerns;
+        // Only code quality stores the reason a reviewer declares. The other
+        // aspects store the classification that Studio itself assigned.
+        var stored = CodeQualityReviewPolicy.IsCodeQuality(def.Id)
+            || finding.Classification is ReviewVerdictCitationPolicy.BlockWithoutCitation
+                or ReviewContentClaimPolicy.BlockRefuted;
         return new AspectVerdict(
             Aspect: def.Id,
             Status: status,
@@ -986,8 +1050,7 @@ public sealed partial class AspectRunnerService
         {
             EvidenceChecked = finding.EvidenceChecked,
             Missing = finding.Missing,
-            ReviewClassification = quality || finding.Classification != defaultClassification
-                ? finding.Classification : null,
+            ReviewClassification = stored ? finding.Classification : null,
         };
     }
 

@@ -37,7 +37,7 @@
       <div class="project-operations__coverage-warning" role="alert" data-testid="operations-post-merge-warning">
         <strong>Post-merge runs missing</strong>
         <p>{{ coverage.message }}</p>
-        <a [href]="'#/projects/' + projectSlug() + '/settings'">Testing strategy in project settings</a>
+        <a [href]="'#/projects/' + projectSlug()  + '/settings/review'">Testing strategy in project settings</a>
       </div>
     }
   }
@@ -47,13 +47,14 @@
       @if (afterMergeError()) {
         <p role="status">After-merge runs could not be loaded.</p>
       } @else {
+        @if (linkedRunMissing()) { <p role="status" data-testid="after-merge-run-missing">The run {{ linkedRun() }} is no longer in this list.</p> }
         <div class="project-operations__table-wrap">
           <table>
             <thead><tr><th scope="col">Started</th><th scope="col">Run</th><th scope="col">Status</th><th scope="col">Tip</th><th scope="col">Host</th></tr></thead>
             <tbody>
               @for (run of afterMergeRuns(); track run.id) {
-                <tr><td>{{ run.startedAtUtc | date:'medium' }}</td><td>{{ run.kind === 'window' ? 'Merge window' : 'Nightly' }}</td>
-                  <td>{{ run.status }}</td><td><code [title]="run.tipSha">{{ run.tipSha.slice(0, 12) }}</code></td>
+                <tr #runRow [attr.data-run]="run.id" [attr.aria-current]="run.id === linkedRun() ? 'true' : null"><td>{{ run.startedAtUtc | date:'medium' }}</td><td>{{ run.kind === 'window' ? 'Merge window' : 'Nightly' }}</td>
+                  <td>{{ run.status }}</td><td><code tabindex="0" [appTooltip]="run.tipSha">{{ run.tipSha.slice(0, 12) }}</code></td>
                   <td>{{ run.executionHost ?? 'Unknown' }}</td></tr>
               }
             </tbody>

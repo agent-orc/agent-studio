@@ -1,10 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
-import { mkdir } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { api } from '../helpers/api';
 import { createJob, getJob } from '../helpers/jobs';
-import { setTheme } from '../helpers/theme';
+import { openPane, openPaneTab } from '../helpers/task-panes';
+import { setSettledTheme } from '../helpers/theme';
+import { measurePanels, report } from '../system/panel-layout';
 
+const panelBaseline = JSON.parse(readFileSync(join(__dirname, '../system/panel-layout-baseline.json'), 'utf8'));
 const startedAt = '2026-12-14T12:00:00Z';
 const completedAt = '2026-12-14T12:04:42Z';
 const brief = '## Summary\n\nRecord the delivery verdict in the task detail.\n\n## Acceptance criteria\n\n- [x] Keep the review receipt with the task.\n- [ ] Send a follow-up to confirm the final check.';
@@ -12,6 +15,20 @@ const brief = '## Summary\n\nRecord the delivery verdict in the task detail.\n\n
 test.use({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
 
 async function installEvidence(page: Page, id: string): Promise<void> {
+  const statusMarkdown = [
+    '# Status', '', '- Result: Success', '', '## Overview', '',
+    '- Problem: The review receipt was missing from the delivery record.',
+    '- Solution: Linked the receipt to the card and checked the delivery pipeline.',
+    '', '## Verification', '', '- All five delivery steps passed.',
+  ].join('\n');
+  await page.route(url => url.pathname.endsWith(`/tasks/${id}/details/documents`)
+    && url.searchParams.get('name') === 'status', async route => {
+    const response = await route.fetch();
+    const document = await response.json();
+    await route.fulfill({ response, json: {
+      ...document, state: 'ready', data: { ...document.data, name: 'status', markdown: statusMarkdown },
+    } });
+  });
   const definitions = [
     { id: 'pre-brief-check', label: 'Brief check', kind: 'module' },
     { id: 'pre-prompt-enrichment', label: 'Prompt enrichment', kind: 'module' },
@@ -54,7 +71,7 @@ async function installEvidence(page: Page, id: string): Promise<void> {
     const response = await route.fetch();
     const task = await response.json();
     await route.fulfill({ response, json: {
-      ...task, info: { ...task.info, tokenSummary }, reviewEvidence: [receipt],
+      ...task, statusMarkdown, info: { ...task.info, tokenSummary }, reviewEvidence: [receipt],
     } });
   });
   await page.route(url => url.pathname.endsWith(`/tasks/${id}/details/review`), async route => {
@@ -73,7 +90,7 @@ async function installEvidence(page: Page, id: string): Promise<void> {
   });
 }
 
-test('the task page renders the brief, evidence and operations together and sends a follow-up', async ({ page }, testInfo) => {
+test('the card loads evidence on demand and sends a follow-up from Activity', async ({ page }, testInfo) => {
   const [{ path: watchPath }] = await api<{ path: string }[]>('/api/watch-paths');
   const { id } = await createJob({
     title: 'Verify the task delivery record',
@@ -92,73 +109,99 @@ test('the task page renders the brief, evidence and operations together and send
     const { key } = await getJob(id, watchPath) as { key?: string };
     expect(key).toBeTruthy();
     const detailUrl = `/#/tasks/${key}`;
+    const expensive: string[] = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.pathname.includes('/tasks/') &&
+        /(?:commits|commit|git)\/diff|\/(output|log|logs)(\/|$)|token-usage\/analysis|details\/usage/.test(url.pathname)) expensive.push(url.pathname);
+    });
     await page.goto(detailUrl);
     const detail = page.getByTestId('detail-panes');
-    await expect(detail.getByRole('heading', { name: 'Brief & acceptance criteria' })).toBeVisible();
-    await expect(detail.getByRole('heading', { name: 'Review evidence & visual proof' })).toBeVisible();
-    await expect(detail.getByRole('heading', { name: 'Git commits, diffs & delivery gates' })).toBeVisible();
-    await expect(detail.getByRole('heading', { name: 'Live protocol & steer' })).toBeVisible();
-    await expect(detail.getByRole('heading', { name: 'Pipeline & cost' })).toBeVisible();
-    await expect(detail.getByRole('heading', { name: 'Version pins & dependencies' })).toBeVisible();
-    await expect(page.getByRole('tablist', { name: 'Task panes' })).toHaveCount(0);
-    await expect(detail.getByText('Keep the review receipt with the task.')).toBeVisible();
+    await expect(page.getByTestId('task-header')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.getByTestId('task-summary-tile-pipeline')).toContainText('5/5 passed');
+    await expect(page.getByTestId('task-summary-tiles')).toBeVisible();
+    await expect(page.getByTestId('overview-status')).toBeVisible();
+    expect(expensive).toEqual([]);
+    const tabs = page.getByRole('tablist', { name: 'Task panes' });
+    await expect(tabs.getByRole('tab')).toHaveCount(10);
+    await page.getByTestId('studio-triage-overflow-btn').click();
+    await expect(page.getByTestId('studio-triage-overflow-item-copy-link')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('studio-triage-overflow-panel')).toBeHidden();
+    await expect(page.getByTestId('task-header')).toBeVisible();
+    for (const width of [1440, 390, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        for (const view of ['overview', 'activity'] as const) {
+          await openPane(page, view);
+          if (view === 'activity') await expect(detail.getByTestId('activity-chat-compose')).toBeVisible();
+          else await expect(detail.getByTestId('overview-status')).toBeVisible();
+          await expect(page.getByTestId('task-header')).toBeVisible();
+          await page.evaluate(() => document.fonts.ready);
+          await expect(detail.locator('.pane').first()).toBeVisible();
+          const scan = await detail.evaluate(measurePanels);
+          const findings = report([{ area: 'task', page: view, width, ...scan }], panelBaseline);
+          expect(findings.added).toEqual([]);
+          const measurements = await detail.evaluate(el => ({
+            width: el.clientWidth, content: el.scrollWidth, inset: parseFloat(getComputedStyle(el).paddingInlineStart),
+            panels: [...el.querySelectorAll('.pane')].filter(node => node.checkVisibility() && node.clientHeight > 0)
+              .map(node => [node.getBoundingClientRect().width, node.clientHeight]),
+          }));
+          expect(measurements.content, JSON.stringify(measurements)).toBeLessThanOrEqual(measurements.width + 1);
+          expect(measurements.panels.length).toBeGreaterThan(0);
+          for (const [panelWidth, panelHeight] of measurements.panels) {
+            expect(panelHeight).toBeGreaterThan(0);
+            expect(Math.abs(panelWidth - measurements.width + 2 * measurements.inset)).toBeLessThanOrEqual(2);
+          }
+          await page.mouse.move(0, 0);
+          await expect(page.getByRole('tooltip')).toHaveCount(0);
+          await page.screenshot({
+            path: join(process.env.JOB_RESULTS_DIR ?? testInfo.outputDir, view, `after-${width}-${theme}.png`),
+            animations: 'disabled',
+          });
+        }
+      }
+    }
+    await openPane(page, 'brief');
+    await openPaneTab(page, 'description');
+    const edit = detail.getByRole('button', { name: 'Edit prompt.md' });
+    await edit.click();
+    await expect(detail.getByTestId('file-card-prompt-cancel')).toBeVisible();
+    await detail.getByTestId('file-card-prompt-cancel').click();
+    await openPaneTab(page, 'evidence');
     await expect(detail.getByText('Delivery review recorded')).toBeVisible();
+    await openPane(page, 'related');
     const pins = detail.getByRole('list', { name: 'Recorded instruction versions' });
     await expect(pins.getByText('angular-components', { exact: true })).toBeVisible();
     await expect(pins.getByText('v1', { exact: true })).toBeVisible();
     await expect(pins.getByText('not-selected')).toHaveCount(0);
-    await expect(page.getByTestId('task-summary-tile-pipeline')).toContainText('5/5 passed · 4m 42s');
-    await expect(page.getByTestId('task-header-duration')).toHaveText('Run 4m 42s');
-    await expect(page.getByTestId('task-header-usage')).toContainText('$1.24');
-    const edit = detail.getByRole('button', { name: 'Edit prompt.md' });
-    await expect(edit).toBeEnabled();
-
-    const feed = detail.locator('[data-task-section="runs"]');
-    const compose = feed.getByRole('textbox', { name: 'Message this task' });
-    const send = feed.getByRole('button', { name: 'Send', exact: true });
-    await expect(compose).toBeInViewport();
-    await expect(send).toBeDisabled();
-    await expect(feed.getByText('The follow-up can confirm the final check.', { exact: false })).toBeVisible();
-
-    await page.evaluate(() => document.fonts.ready);
-    const output = process.env.JOB_RESULTS_DIR ?? testInfo.outputDir;
-    await mkdir(output, { recursive: true });
-    for (const theme of ['light', 'dark'] as const) {
-      await setTheme(page, theme);
-      await page.screenshot({ path: join(output, `task-detail-${theme}.png`), animations: 'disabled' });
-    }
-
-    await edit.click();
-    await expect(detail.getByTestId('file-card-prompt-cancel')).toBeVisible();
-    await detail.getByTestId('file-card-prompt-cancel').click();
+    await openPane(page, 'activity');
+    const compose = detail.getByRole('textbox', { name: 'Message this task' });
     await compose.fill('Confirm the final delivery check.');
-    await send.click();
+    await detail.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(detail.getByTestId('activity-chat-queued')).toContainText('Message queued');
     await expect(compose).toHaveValue('');
     expect(requests).toEqual([{ prompt: 'Confirm the final delivery check.', mode: 'continue' }]);
-
-    await page.getByTestId('task-summary-tile-proof').click();
-    await expect(detail.getByTestId('pane-git')).toBeInViewport();
-    await page.getByTestId('task-summary-tile-cost').click();
-    await expect(detail.getByRole('heading', { name: 'Version pins & dependencies' })).toBeInViewport();
-    for (const theme of ['light', 'dark'] as const) {
-      await setTheme(page, theme);
-      await page.screenshot({ path: join(output, `task-detail-pins-${theme}.png`), animations: 'disabled' });
-    }
-    await page.setViewportSize({ width: 1024, height: 900 });
-    const header = page.getByTestId('task-header');
-    for (const theme of ['light', 'dark'] as const) {
-      await setTheme(page, theme);
-      expect(await header.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    }
-    await page.goto(`${detailUrl}/review`);
-    await expect(page.locator('[data-task-section="review"]')).toBeFocused();
-    await expect(page.getByTestId('activity-chat-compose')).toBeVisible();
-    await page.goto(`${detailUrl}?view=timeline%3Aactivity`);
-    await expect(page.locator('[data-task-section="pipeline"]')).toBeFocused();
-    await expect(page.getByTestId('prompt-tab-timeline')).toHaveAttribute('aria-selected', 'true');
-    await expect.poll(() => new URL(page.url()).hash).toBe(`#/tasks/${key}/runs`);
     expect(errors).toEqual([]);
+    await openPane(page, 'overview');
+    await page.getByTestId('task-summary-tile-proof').click();
+    await expect(detail.getByTestId('pane-git')).toBeVisible();
+    await openPane(page, 'overview');
+    await page.getByTestId('task-summary-tile-cost').click();
+    await expect(page.getByTestId('task-pane-tab-cost')).toHaveAttribute('aria-selected', 'true');
+    const chat = page.getByTestId('task-chat');
+    await chat.click();
+    await expect(page.locator('app-orchestrator-side-sheet')).toBeVisible();
+    await chat.click();
+    await expect(page.locator('app-orchestrator-side-sheet')).toBeHidden();
+    await page.getByTestId('task-reading-mode').click();
+    await expect(page.getByTestId('studio-titlebar')).toBeHidden();
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Show navigation' })).toBeVisible();
+    await page.getByTestId('task-reading-mode').click();
+    await expect(page.getByTestId('studio-titlebar')).toBeVisible();
   } finally {
     await api(`/api/tasks/${id}?watchPath=${encodeURIComponent(watchPath)}`, { method: 'DELETE' });
   }

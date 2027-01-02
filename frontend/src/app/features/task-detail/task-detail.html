@@ -1,16 +1,16 @@
 <app-related-layout class="detail-relations" [fill]="true" [project]="detail().info.projectName"
   [focus]="isHealthIncident() ? null : 'card:' + (detail().info.key ?? detail().info.id)">
 <div class="detail" [attr.data-dossier-item-project]="detail().info.projectName" [attr.data-pane]="activePane()">
-  @if (!isHealthIncident()) {
-  <app-mobile-lane-primary [primary]="mobilePrimary()" [job]="detail().info" [mutationsBlocked]="mutationsBlocked()"
-                           (pressed)="mobilePrimaryRequest.emit()" />
-  <app-task-resource-status />
-  }
-  <!-- The header is the task's way back, pager and lane actions, also for a
-       health incident, whose record replaces the rest of the layout. -->
   <app-task-header
     [info]="detail().info"
+    (chatToggle)="chatToggle.emit()"
+    (jump)="jumpToCard($event)"
+    (showOverview)="selectPane('overview')"
+    (changeModel)="changeModel()"
+    (openLog)="showLogOverlay.set(true)"
+    (openEditor)="openInVsCode()"
     [toolbar]="toolbar()"
+    [peers]="jobSelection.pagerJobs()"
     [mutationsBlocked]="mutationsBlocked()"
     [defaultThinkingLevel]="defaultThinkingLevel()"
     [runControl]="runControl()"
@@ -25,144 +25,29 @@
     (run)="startJob()"
     (stop)="stopJob()"
     (titleSaved)="fileSaved.emit()" />
-  @if (!isHealthIncident()) {
-
-  <app-archived-task-notice [taskId]="detail().info.id" [lane]="detail().info.state"
-    [archiveState]="detail().info.archiveState ?? null" (restored)="fileSaved.emit()" />
-  <!-- AGT-2378: the live strip reads the board-fresh runtime overlay, not the
-       detail snapshot frozen at open time. -->
-  <app-task-live-status [task]="liveRunInfo()" variant="detail" />
-  @if (detail().info.state === '4-auto-review') {
-    <app-review-capability-blockers [projectName]="detail().info.projectName"
-      [taskKey]="detail().info.key ?? detail().info.taskKey"
-      [mutationsBlocked]="mutationsBlocked()" (replanned)="fileSaved.emit()" />
-  }
-  <!-- AGT-3617: an intervention card that holds other cards offers "Re-check now". -->
-  <app-cause-breaker-recheck [job]="detail().info" />
-  <app-card-environment-badges [task]="detail().info" />
-  @defer (when !!detail().info.preview) { <app-task-preview [preview]="detail().info.preview" variant="detail" /> }
-  <app-batch-detail [task]="detail().info" />
-  <app-older-brief-offer [task]="detail().info" (saved)="fileSaved.emit()" (failed)="showError($event)" />
-  <!-- AGT-4727: the brief check verdict and its findings, with run anyway and skip. -->
-  <app-brief-check-panel [task]="detail().info" (saved)="fileSaved.emit()" (failed)="showError($event)" />
-  <!-- AGT-2816: the park is the authoritative statement about why the card is
-       not moving, so it renders ABOVE the derived escalation headline. -->
-  <app-parked-blocker [detail]="detail()" />
-  <!-- AGT-2795: a decision card opens on its question and options; a card
-       waiting on a pending decision says which one blocks it. -->
-  <app-decision-card-panel [job]="detail().info" (changed)="fileSaved.emit()" />
-  <app-decision-blocked-notice [job]="detail().info" />
-  @if (isEscalated() || detail().info.needsInput) {
-    <app-escalation-summary
-      [detail]="detail()"
-      [mutationsBlocked]="mutationsBlocked()"
-      [triageActingId]="triageActingId()"
-      (triageAction)="onTriageAction($event)" />
-  }
-
-  <app-command-deck
-    [job]="detail().info"
-    [watchPaths]="watchPaths()"
-    [cliTypeDraft]="cliTypeDraft()"
-    [modelDraft]="modelDraft()"
-    [thinkingLevelDraft]="thinkingLevelDraft()"
-    [availableModels]="availableModels()"
-    [isRunning]="effectiveRunActive()"
-    [open]="deckOpen()"
-    (toggleOpen)="deckOpen.set(!deckOpen())"
-    (projectChange)="onProjectChange($event)"
-    (agentConfigCommit)="onAgentConfigCommit($event)"
-    (pinSaved)="fileSaved.emit()"
-    (openLog)="showLogOverlay.set(true)"
-    (openInVsCode)="openInVsCode()" />
-
-  <app-task-summary-tiles [info]="detail().info" [outcome]="runOutcomePresentation()" [running]="effectiveRunActive()"
-    [elapsed]="elapsedTime()" [commits]="gitCommitCount()" [pipeline]="pipeline()" (openPane)="selectPane($event)" (openPipeline)="selectPane('runs', 'pipeline')" />
-
-  @if (phone()) {
-    <app-pane-tabs class="detail__pane-tabs" variant="header" ariaLabel="Task panes" panelId="task-pane-panel"
-      [tabs]="paneTabs()" [activeTabId]="activePane()" (tabChange)="onPaneTab($event)" />
-  }
-  }
-
-  @if (isHealthIncident() || phone()) {
-    <div class="detail__panes" id="task-pane-panel" data-testid="detail-panes" [attr.data-pane]="activePane()"
-         [class.detail__panes--split]="!!promptTabIds().length && !!inspectorTab()"
-         [class.detail__panes--incident]="isHealthIncident()"
-         [attr.role]="isHealthIncident() ? null : 'tabpanel'"
-         [attr.aria-labelledby]="isHealthIncident() ? null : 'task-pane-panel-tab-' + activePane()">
-      @if (isHealthIncident()) {
-        <app-health-incident-card [detail]="detail()" />
-      } @else {
-        @if (promptTabIds().length > 0) {
-          <ng-container *ngTemplateOutlet="promptPane; context: { tabs: promptTabIds(), pane: activePane() }" />
-        }
-        @if (inspectorTab(); as tab) {
-          <ng-container *ngTemplateOutlet="protocolPane; context: { $implicit: tab }" />
-        }
-        @if (activePane() === 'changes') {
-          <app-git-pane [wide]="!phone()" [isRunning]="isRunning()" [isActiveJob]="isActiveJob()" />
-        }
-        @if (activePane() === 'relations') {
-          <app-relations-pane [info]="detail().info" (changed)="fileSaved.emit()" />
-          <app-skill-receipts-panel [task]="detail().info" />
-        }
-      }
-    </div>
-
+  @if (isHealthIncident()) {
+    <app-health-incident-card [detail]="detail()" />
   } @else {
-    <div class="detail__page" data-testid="detail-panes" [attr.data-pane]="activePane()">
-      @if (availablePanes().includes('concept')) {
-        <!-- UI-1: the Report and Decisions workspace spans the whole page, above the reading and operations columns. -->
-        <div class="detail__workspace" data-task-section="concept" tabindex="-1">
-          <ng-container *ngTemplateOutlet="promptPane; context: { tabs: conceptTabs, pane: 'concept', heading: 'Concept review' }" />
-        </div>
+    <app-pane-tabs class="detail__pane-tabs" variant="header" overflow="scroll" ariaLabel="Task panes" panelId="task-pane-panel"
+      [tabs]="paneTabs()" [activeTabId]="activePane()" (tabChange)="onPaneTab($event)" />
+    <div class="detail__content" id="task-pane-panel" data-testid="detail-panes" [attr.data-pane]="activePane()"
+         role="tabpanel" tabindex="0" [attr.aria-labelledby]="'task-pane-panel-tab-' + activePane()">
+      <app-task-resource-status />
+      @switch (activePane()) {
+        @case ('overview') { <app-task-overview-tab [card]="this" /> }
+        @case ('brief') { <app-task-brief-tab [card]="this" /> }
+        @case ('concept') { <app-task-concept-tab [card]="this" /> }
+        @case ('code') { <app-task-code-tab [card]="this" /> }
+        @case ('tests') { <app-task-tests-tab [card]="this" /> }
+        @case ('delivery') { <app-task-delivery-tab [card]="this" /> }
+        @case ('pictures') { <app-task-pictures-tab [card]="this" /> }
+        @case ('team') { <app-task-team-tab [card]="this" /> }
+        @case ('activity') { <app-task-activity-tab [card]="this" /> }
+        @case ('cost') { <app-task-cost-tab [card]="this" /> }
+        @case ('related') { <app-task-related-tab [card]="this" /> }
       }
-      <div class="detail__reading">
-        <div data-task-section="brief" tabindex="-1">
-          <ng-container *ngTemplateOutlet="promptPane; context: { tabs: briefTabs, pane: 'brief', heading: 'Brief & acceptance criteria' }" />
-        </div>
-        <div data-task-section="review" tabindex="-1">
-          <ng-container *ngTemplateOutlet="promptPane; context: { tabs: reviewTabs, pane: 'review', heading: 'Review evidence & visual proof' }" />
-        </div>
-        @if (availablePanes().includes('changes')) {
-          <div data-task-section="changes" tabindex="-1" #changes>
-            @defer (on viewport(changes); when activePane() === 'changes') {
-              <app-git-pane [wide]="false" [isRunning]="isRunning()" [isActiveJob]="isActiveJob()"
-                sectionHeading="Git commits, diffs & delivery gates" />
-            } @placeholder {
-              <section class="pane detail__section">
-                <h2 class="detail__section-title">Git commits, diffs &amp; delivery gates</h2>
-              </section>
-            }
-          </div>
-        }
-        <div data-task-section="result" tabindex="-1" #result>
-          @defer (on viewport(result); when activePane() === 'result') {
-            <ng-container *ngTemplateOutlet="protocolPane; context: { $implicit: 'protocol' }" />
-          } @placeholder {
-            <section class="pane detail__section">
-              <h2 class="detail__section-title">Result</h2>
-            </section>
-          }
-        </div>
-      </div>
-      <aside class="detail__operations" aria-label="Task operations">
-        <div data-task-section="runs" tabindex="-1">
-          <ng-container *ngTemplateOutlet="protocolPane; context: { $implicit: 'activity' }" />
-        </div>
-        <div data-task-section="pipeline" tabindex="-1">
-          <ng-container *ngTemplateOutlet="promptPane; context: { tabs: runTabs, pane: 'runs', heading: 'Pipeline & cost' }" />
-        </div>
-        <div data-task-section="relations" tabindex="-1">
-          <app-relations-pane [info]="detail().info" [versionPins]="versionPins()" (changed)="fileSaved.emit()" />
-        </div>
-        <!-- AGT-5262: the skills each attempt received, from its receipts. -->
-        <app-skill-receipts-panel [task]="detail().info" />
-      </aside>
     </div>
   }
-
   @if (!isHealthIncident() && showLogOverlay()) {
     <app-log-overlay
       [cliOutput]="cliOutput()"
@@ -173,73 +58,4 @@
       (closeRequest)="showLogOverlay.set(false)" />
   }
 </div>
-
 </app-related-layout>
-
-
-<ng-template #promptPane let-tabs="tabs" let-pane="pane" let-heading="heading">
-        <app-prompt-pane
-          [tabIds]="tabs"
-          [sectionHeading]="heading"
-          [panelId]="heading ? 'task-panel-' + pane : 'pane-prompt-panel'"
-          [ariaLabel]="pane + ' tabs'"
-          [markdown]="detail().promptMarkdown || ''"
-          [history]="detail().promptHistory || []"
-          [titleHistory]="detail().titleHistory || []"
-          [enrichmentReport]="detail().enrichmentReport ?? null"
-          [refinements]="refinements()"
-          [reviewEvidence]="detail().reviewEvidence || []"
-          [resourceStates]="jobSelection.resourceStates()"
-          [screenshots]="screenshots()"
-          [artifacts]="artifacts()"
-          [screenshotsLoadError]="screenshotsPoll.loadError()"
-          [artifactsLoadError]="artifactsService.loadError()"
-          (retryScreenshots)="screenshotsPoll.refresh()"
-          (retryArtifacts)="artifactsService.refresh()"
-          [job]="detail().info"
-          [isRunning]="isRunning()"
-          [jobId]="detail().info.id"
-          [archived]="(!!detail().info.archiveState && detail().info.archiveState !== 'hot-restored') || detail().info.state === '7-archive'"
-          [watchPath]="detail().info.watchPath"
-          [availableModels]="availableModels()"
-          [cliTypeOverride]="cliTypeDraft()"
-          [modelOverride]="modelDraft()"
-          [routeTab]="routeDetailTab()"
-          [runOutcome]="runOutcomePresentation()"
-          (save)="saveFileContent('prompt.md', $event)"
-          (evidenceAcknowledge)="onEvidenceAcknowledge($event)"
-          (evidenceCreateFollowup)="onEvidenceCreateFollowup($event)"
-          (referencesChanged)="fileSaved.emit()"
-          (activeTabChange)="onDetailSubTab($event)"
-          (retryResource)="jobSelection.retryResource($event)"
-          (reviewAttemptRequested)="openReviewAttempt($event)" />
-</ng-template>
-
-<ng-template #protocolPane let-tab>
-        <app-protocol-pane
-          [detail]="detail()"
-          [activeInspectorTab]="tab"
-          [pageSection]="!phone()"
-          [isRunning]="effectiveRunActive()"
-          [isActiveJob]="isActiveJob()"
-          [reviewAttemptFocus]="reviewAttemptFocus()"
-          [followupPrompt]="followupPrompt()"
-          [canSendChat]="canSendChat()"
-          [chatSendLabel]="chatSendLabel()"
-          [sending]="continuing()"
-          [pauseBeforeSend]="isRunning()"
-          [savedFollowUp]="savedFollowUp()"
-          [chatError]="chatError()"
-          [queuedFollowUp]="showQueuedFollowUp()"
-          [pendingFollowUp]="showPendingFollowUp()"
-          [mutationsBlocked]="mutationsBlocked()"
-          [regenerating]="regeneratingSummary()"
-          [runOutcome]="runOutcomePresentation()"
-          (followupPromptChange)="followupPrompt.set($event)"
-          (openLogOverlay)="showLogOverlay.set(true)"
-          (sendChat)="sendChatMessage()"
-          (decisionApplied)="fileSaved.emit()"
-          (regenerateSummary)="regenerateProtocol()"
-          (evidenceMutated)="fileSaved.emit()"
-          (followupCreatedFromEvidence)="fileSaved.emit()" />
-</ng-template>

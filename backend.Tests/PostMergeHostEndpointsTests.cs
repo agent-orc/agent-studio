@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using AgentStudio.Integration;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Clients;
@@ -37,7 +38,6 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             builder.ConfigureServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
             });
         });
@@ -212,10 +212,11 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _root, ["Security:Profile"] = "local", ["AllowedHosts"] = "*",
+                ["WatchPaths:0:Name"] = "one", ["WatchPaths:0:Path"] = Path.Combine(_root, "one"),
             }));
             builder.ConfigureServices(services =>
             {
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
+                TestHostFactory.RemoveBackgroundHostedServices(services);
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
             });
         });
@@ -241,12 +242,30 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         Assert.Equal(["one", "two"], targets!.Select(target => target.Project).Order().ToArray());
         Assert.Equal("trunk", targets.Single(target => target.Project == "two").Branch);
         Assert.Equal("https://example.invalid/one.git", targets.Single(target => target.Project == "one").RepositoryUrl);
+        // AGT-5585: three open quick changes are 94 percent sure by the estimate, below the goal of 95.
+        async Task<PostMergeProjectState> StateOfOne() => (await client.GetFromJsonAsync<PostMergeProjectState>("/api/runner/post-merge/projects/one"))!;
+        var last = targets[^1].Project;
+        var quick = factory.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>();
+        foreach (var name in new[] { last, "one" })
+        {
+            for (var i = 1; i <= 3; i++)
+            {
+                quick.SaveQuickChange(new(name, "OPEN-" + i, "beta", null, null, null, "live", null, [new("live", _clock.GetUtcNow().UtcDateTime)]));
+                targets = await client.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects");
+                if (name == last) Assert.Equal(i == 3, targets![0].Project == last);
+            }
+        }
+        Assert.Equal((1, PostMergeWindowSuiteModes.Routine), ((await StateOfOne()).WindowMaxMerges, (await StateOfOne()).WindowSuites));
+        quick.SaveQuickChange(new("one", "OPEN-1", "beta", null, null, null, "tested", null, [new("tested", _clock.GetUtcNow().UtcDateTime)]));
+        Assert.NotEqual(1, (await StateOfOne()).WindowMaxMerges);
+        Assert.Equal(PostMergeWindowSuiteModes.Affected, (await StateOfOne()).WindowSuites);
         var now = _clock.GetUtcNow();
         var observation = new PostMergeWindowObservation(new string('a', 40), now.AddMinutes(-31), now, 30, "1 occupied slots");
         using var response = await client.PostAsJsonAsync("/api/runner/post-merge/projects/one/window", observation);
         response.EnsureSuccessStatusCode();
         var store = factory.Services.GetRequiredService<PostMergeRunStore>();
         var one = registered.Single(project => project.DisplayName == "one");
+        var coverage = factory.Services.GetRequiredService<PostMergeCoverageService>();
         foreach (var (id, at, names) in new[]
                  { ("expired", now.AddDays(-15), new[] { "Runner.Old" }),
                    ("first", now.AddDays(-2), new[] { "Runner.Frequent", "Runner.Rare" }),
@@ -258,7 +277,30 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             Assert.NotNull(store.Record(one.Id, run));
             Assert.NotNull(store.Record(one.Id, run with { Status = "green", FinishedAtUtc = at,
                 Verdicts = [new("dotnet test", 0, false, FlakyTests: names, Retried: true)] }));
+            if (id == "first") Assert.True(coverage.Evaluate(one).NightlyOverdue);
         }
+        async Task<bool> NightlyTakesPriority()
+        {
+            var targets = await client.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects");
+            return targets!.Single(target => target.Project == "one").NightlyPriority;
+        }
+        // The second result supersedes the overdue snapshot while the window waits.
+        Assert.False(await NightlyTakesPriority());
+
+        async Task<System.Text.Json.JsonElement> TestingCoverage()
+        {
+            coverage.Evaluate(one);
+            var view = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/projects/one/testing");
+            return view.GetProperty("postMergeCoverage");
+        }
+        var measured = await TestingCoverage();
+        Assert.Equal(now.AddDays(-1), measured.GetProperty("lastNightlyResultAtUtc").GetDateTimeOffset());
+        Assert.False(measured.GetProperty("nightlyOverdue").GetBoolean());
+
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True(await NightlyTakesPriority());
+        Assert.True((await TestingCoverage()).GetProperty("nightlyOverdue").GetBoolean());
+
         // Admission clears the pending observation, so restore it before checking its projection.
         store.ObserveWindow(one.Id, observation);
         var receiptState = await client.GetFromJsonAsync<PostMergeProjectState>("/api/runner/post-merge/projects/one");
@@ -281,6 +323,68 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task DevelopStatesNameTheLatestRedRunOnlyWhileTheLineIsStopped()
+    {
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = _root, ["Security:Profile"] = "local", ["AllowedHosts"] = "*",
+            }));
+            builder.ConfigureServices(services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
+            });
+        });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var registry = factory.Services.GetRequiredService<ProjectRegistry>();
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        var now = _clock.GetUtcNow();
+        Seed("stopped", "Prepare failed", ("older", "red", [1]), ("latest", "red", [0, 1, 137]), ("after", "inconclusive", [1]));
+        Seed("many", "Prepare failed", ("five", "red", [1, 1, 0, 1, 1, 1]));
+        Seed("sorting", null, ("red", "red", [1]));
+
+        var states = await client.GetFromJsonAsync<System.Text.Json.JsonElement[]>("/api/develop-states");
+
+        var stopped = LastRed("stopped");
+        Assert.Equal("latest", stopped.GetProperty("runId").GetString());
+        Assert.Equal(new string('b', 40), stopped.GetProperty("tipSha").GetString());
+        Assert.Equal(now.AddMinutes(-15), stopped.GetProperty("finishedAtUtc").GetDateTimeOffset());
+        Assert.Equal(["command 1", "command 2"], Commands(stopped));
+        Assert.Equal(2, stopped.GetProperty("failedCommandCount").GetInt32());
+        var many = LastRed("many");
+        Assert.Equal(["command 0", "command 1", "command 3"], Commands(many));
+        Assert.Equal(5, many.GetProperty("failedCommandCount").GetInt32());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, LastRed("sorting").ValueKind);
+
+        System.Text.Json.JsonElement LastRed(string name)
+            => states!.Single(state => state.GetProperty("project").GetString() == name).GetProperty("lastRed");
+
+        static string?[] Commands(System.Text.Json.JsonElement run)
+            => run.GetProperty("failedCommands").EnumerateArray().Select(command => command.GetString()).ToArray();
+
+        void Seed(string name, string? lineStop, params (string Id, string Status, int[] ExitCodes)[] receipts)
+        {
+            var path = Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
+            var project = registry.EnsureProjectForStorage(path, name, DefaultWorkspace.Id, _clock);
+            for (var index = 0; index < receipts.Length; index++)
+            {
+                var (id, status, exitCodes) = receipts[index];
+                var commands = exitCodes.Select((_, command) => $"command {command}").ToArray();
+                var started = now.AddMinutes(-30 + index * 10);
+                var run = new PostMergeRunRecord(id, name, "window", new string((char)('a' + index), 40), null,
+                    null, null, 0, commands, [], "running", started, null);
+                Assert.NotNull(store.Record(project.Id, run));
+                Assert.NotNull(store.Record(project.Id, run with { Status = status, FinishedAtUtc = started.AddMinutes(5),
+                    Verdicts = exitCodes.Select((exit, command) => new PostMergeCommandVerdict(commands[command], exit, false)).ToArray() }));
+            }
+            store.SetDevelopDisposition(project.Id, "red", lineStop);
+        }
+    }
+
+    [Fact]
     public async Task Rt3ReceiptFieldsRoundTripAndOlderReceiptsStayValid()
     {
         // RT-3 (AGT-3988): per-test verdicts, focused-run durations, attribution
@@ -294,7 +398,6 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             }));
             builder.ConfigureServices(services =>
             {
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
             });
         });
@@ -342,6 +445,20 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
                 new(PostMergeRunPhases.ControlBuild, green, 0, 0, false, 14_000),
                 new(PostMergeRunPhases.Control, green, 1, 0, false, 790)],
         };
+        // AGT-5506: a further red suite has the bounds and the redaction of the first failure.
+        var further = new PostMergeFailureEvidence("nightly", ["Runner.Tests.Process"], "Failed " + diagnosticSecret, [], [], null, false, false)
+            { SuiteId = "processes" };
+        terminal = terminal with { FurtherFailures = [further] };
+        foreach (var bad in new[]
+                 {
+                     terminal with { FurtherFailures = [further with { SuiteId = " " }] },
+                     terminal with { FurtherFailures = [further with { LogExcerpt = new string('x', 2001) }] },
+                     terminal with { Failure = null },
+                 })
+        {
+            using var rejected = await client.PostAsJsonAsync("/api/runner/post-merge/projects/one/runs", bad);
+            Assert.Equal(System.Net.HttpStatusCode.BadRequest, rejected.StatusCode);
+        }
         var invalid = terminal with { TestVerdicts = [test with { ClassificationHint = "guess" }] };
         using (var rejected = await client.PostAsJsonAsync("/api/runner/post-merge/projects/one/runs", invalid))
             Assert.Equal(System.Net.HttpStatusCode.BadRequest, rejected.StatusCode);
@@ -356,6 +473,9 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
 
         var state = await client.GetFromJsonAsync<PostMergeProjectState>("/api/runner/post-merge/projects/one");
         var stored = state!.Runs.Single(run => run.Id == "rt3");
+        Assert.Equal(["Runner.Tests.Process"], stored.FailureFor("processes")!.FailingTests);
+        Assert.DoesNotContain(diagnosticSecret, stored.FailureFor("processes")!.LogExcerpt);
+        Assert.Equal("fingerprint", stored.FailureFor("runner-routine")!.Fingerprint);
         Assert.Equal(envelope, stored.Envelope);
         Assert.Equal(61_000, stored.Verdicts[0].DurationMs);
         Assert.StartsWith("Expected healthy.", stored.Verdicts[0].FailureMessages![test.Test]);
@@ -534,7 +654,7 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         foreach (var (legacy, rejection) in legacyReceipts)
         {
             var persisted = store.Read(project.Id) with { Runs = [legacy] };
-            var statePath = Path.Combine(_root, "post-merge", project.Id + ".json");
+            var statePath = Path.Combine(store.Root, project.Id + ".json");
             File.WriteAllText(statePath,
                 System.Text.Json.JsonSerializer.Serialize(persisted, System.Text.Json.JsonSerializerOptions.Web));
             using (var replay = await client.PostAsJsonAsync(route, legacy)) replay.EnsureSuccessStatusCode();
@@ -660,6 +780,108 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Container_evidence_is_validated_before_storage_and_redelivery_preserves_the_memory_failure()
+    {
+        using var factory = CreateIsolatedFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var project = Register(factory.Services, "container");
+        var route = $"/api/runner/post-merge/projects/{project.Id}/runs";
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        var memory = new TestMemoryEvidence(4096, null, null, 0, 0)
+        {
+            LowEvents = 0, MaxEvents = 5, OomEvents = 2, OomKills = 1, OomGroupKills = 0,
+            PartialStallMicroseconds = 14, ContainerLifetimePeakBytes = 4096, SampledRunPeakBytes = 3840,
+        };
+        var envelope = new PostMergeEnvelopeFingerprint("0123456789abcdef", "fedcba9876543210", "container",
+            null, 3, null, "suite=1", null, null) { Memory = memory };
+        var start = new PostMergeRunRecord("container", project.DisplayName, "window", new string('a', 40),
+            null, null, null, 1, ["test"], [], "running", _clock.GetUtcNow(), null)
+        {
+            Envelope = envelope,
+        };
+        using (var invalid = await client.PostAsJsonAsync(route, start with
+            { Envelope = envelope with { Memory = memory with { ContainerLifetimePeakBytes = -1 } } }))
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Null(store.Read(project.Id).ActiveRun);
+        using (var response = await client.PostAsJsonAsync(route, start)) response.EnsureSuccessStatusCode();
+
+        var command = new PostMergeCommandMemory(new string('f', 64), 137, false, memory);
+        var terminal = start with
+        {
+            Status = "red", FinishedAtUtc = _clock.GetUtcNow(), Verdicts = [new("test", 137, false)],
+            CommandMemory = [command], ReferenceEnvelope = envelope,
+        };
+        foreach (var invalid in new[]
+        {
+            terminal with { CommandMemory = [command with { Memory = memory with { OomKills = -1 } }] },
+            terminal with { CommandMemory = [command with { Memory = memory with { SampledRunPeakBytes = -1 } }] },
+            terminal with { ReferenceEnvelope = envelope with { Memory = memory with { PartialStallMicroseconds = -1 } } },
+        })
+        {
+            using var rejected = await client.PostAsJsonAsync(route, invalid);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            Assert.Equal(start.Id, store.Read(project.Id).ActiveRun!.Id);
+            Assert.Empty(store.Read(project.Id).Runs);
+        }
+
+        for (var delivery = 0; delivery < 2; delivery++)
+        {
+            using var response = await client.PostAsJsonAsync(route, terminal);
+            response.EnsureSuccessStatusCode();
+            var state = (await response.Content.ReadFromJsonAsync<PostMergeProjectState>())!;
+            var stored = Assert.Single(state.Runs);
+            Assert.Equal("inconclusive", stored.Status);
+            Assert.Contains("kernel OOM kill", stored.Reason);
+            Assert.Equal(envelope, stored.Envelope);
+            Assert.Equal(envelope, stored.ReferenceEnvelope);
+            Assert.Equal(command, Assert.Single(stored.CommandMemory!));
+            Assert.Null(state.ActiveRun);
+            Assert.Null(state.LineStop);
+        }
+    }
+
+    [Fact]
+    public async Task Failed_throttled_receipt_survives_http_replay_without_stopping_develop()
+    {
+        using var factory = CreateIsolatedFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var project = Register(factory.Services, "pressure");
+        var route = $"/api/runner/post-merge/projects/{project.Id}/runs";
+        var started = new PostMergeRunRecord("pressure", project.DisplayName, "window", new string('a', 40),
+            null, null, null, 1, ["test"], [], "running", _clock.GetUtcNow(), null);
+        using (var response = await client.PostAsJsonAsync(route, started)) response.EnsureSuccessStatusCode();
+        var sample = new TestMemoryEvidence(1000, 900, 948, 15, 20_000_000);
+        var command = new PostMergeCommandMemory(new string('f', 64), 1, false, sample);
+        var terminal = started with
+        {
+            Status = "red", FinishedAtUtc = _clock.GetUtcNow(), Verdicts = [new("test", 1, false)],
+            CommandMemory = [command],
+            Envelope = new("0123456789abcdef", "fedcba9876543210", "worker", null, 3, null, "suite=1", null, null)
+                { Memory = sample },
+        };
+        using (var invalid = await client.PostAsJsonAsync(route, terminal with
+            { CommandMemory = [command with { Memory = sample with { HighEvents = -1 } }] }))
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        for (var delivery = 0; delivery < 2; delivery++)
+        {
+            using var response = await client.PostAsJsonAsync(route, terminal);
+            response.EnsureSuccessStatusCode();
+            var state = (await response.Content.ReadFromJsonAsync<PostMergeProjectState>())!;
+            var stored = Assert.Single(state.Runs);
+            Assert.Equal("inconclusive", stored.Status);
+            Assert.Equal("inconclusive", state.DevelopState);
+            Assert.Equal(sample, stored.Envelope!.Memory);
+            Assert.Equal(command, Assert.Single(stored.CommandMemory!));
+            Assert.Contains("20.000 s", state.InconclusiveReason);
+            Assert.Null(state.LineStop);
+            Assert.Empty(state.Incidents ?? []);
+            Assert.Empty(state.Quarantines);
+        }
+    }
+
+    [Fact]
     public async Task HostWithoutAnEnvelopeCannotDiscoverClaimOrRenewAndItsReceiptIsInconclusive()
     {
         using var factory = CreateIsolatedFactory(networked: true);
@@ -718,6 +940,399 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         }
         using var released = await runner.PostAsync(route + "/grant?release=true", null);
         Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+    }
+
+    /// <summary>
+    /// AGT-5652: a busy host may deliver the terminal result of its own active run with a
+    /// placement-only grant, also before the takeover bound. Every other run write stays refused.
+    /// </summary>
+    [Fact]
+    public async Task PlacementOnlyGrantSettlesOnlyTheActiveRunOfItsHostAndCustody()
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var project = Register(factory.Services, "settle");
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        var hostIds = new List<string>();
+        using var host = Coding("busy-host");
+        using var peer = Coding("other-host");
+        var route = $"/api/runner/post-merge/projects/{project.Id}";
+        var target = Assert.Single((await host.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects"))!);
+        var owner = Guid.NewGuid().ToString("N");
+        var request = new PostMergeClaimRequest(target.RepositoryUrl, target.Branch, new string('a', 40), 0, 0.1);
+        var running = new PostMergeRunRecord("interrupted", project.DisplayName, "nightly", request.ReadTip, null, null, null, 1,
+            ["test"], [], "running", _clock.GetUtcNow(), null);
+        await GrantAsync(host, request, placementOnly: false);
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, running, owner, 0));
+        await ReleaseAsync(host);
+
+        // Without the custody owner the claim keeps waiting for the active run.
+        var busy = request with { PlacementOnly = true };
+        using (var refused = await peer.PostAsJsonAsync(route + "/claim", busy with { RecoveryOwner = owner }))
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
+        using (var refused = await host.PostAsJsonAsync(route + "/claim", busy))
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
+        await GrantAsync(host, busy with { RecoveryOwner = owner }, placementOnly: true);
+
+        var terminal = running with { Status = "inconclusive", FinishedAtUtc = _clock.GetUtcNow(), Reason = "grant renewal failed" };
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal, Guid.NewGuid().ToString("N"), 1));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal, owner, 2));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal, owner, 0));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal with { Id = "another" }, owner, 1));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal with { Status = "skipped" }, owner, 1));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, running, owner, 1));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, running, owner, 1, "renew"));
+        Assert.Equal("interrupted", store.Read(project.Id).ActiveRun!.Id);
+        Assert.Empty(store.Read(project.Id).Runs);
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, terminal, owner, 1));
+        var state = store.Read(project.Id);
+        Assert.Null(state.ActiveRun);
+        Assert.Equal("inconclusive", Assert.Single(state.Runs).Status);
+        await ReleaseAsync(host);
+
+        // A run of another host is not this host's to settle, even with matching custody.
+        await GrantAsync(peer, request, placementOnly: false);
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(peer, running with { Id = "foreign" }, owner, 0));
+        await ReleaseAsync(peer);
+        _clock.Advance(TimeSpan.FromHours(15));
+        foreach (var id in hostIds) Advertise(factory, id, null);
+        await GrantAsync(host, busy, placementOnly: true);
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal with { Id = "foreign" }, owner, 1));
+        Assert.Equal("foreign", store.Read(project.Id).ActiveRun!.Id);
+
+        HttpClient Coding(string name)
+        {
+            var client = RunnerClient(factory, name, [project.Id],
+                [RunnerScopes.Claim, RunnerScopes.Lease, RunnerScopes.Completion], out var id);
+            hostIds.Add(id);
+            client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, "test-instance");
+            return client;
+        }
+
+        async Task GrantAsync(HttpClient client, PostMergeClaimRequest claim, bool placementOnly)
+        {
+            using var response = await client.PostAsJsonAsync(route + "/claim", claim);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var grant = (await response.Content.ReadFromJsonAsync<PostMergeGrant>())!;
+            Assert.Equal(placementOnly, grant.PlacementOnly);
+            client.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.GrantHeader);
+            client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, grant.Id);
+        }
+
+        async Task ReleaseAsync(HttpClient client)
+        {
+            using var released = await client.PostAsync(route + "/grant?release=true", null);
+            Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+        }
+
+        async Task<HttpStatusCode> PostAsync(HttpClient client, PostMergeRunRecord run, string custodyOwner, long fence,
+            string? operation = null)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, route + "/runs") { Content = JsonContent.Create(run) };
+            message.Headers.Add("X-Post-Merge-Owner", custodyOwner);
+            message.Headers.Add("X-Post-Merge-Fence", fence.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (operation is not null) message.Headers.Add("X-Post-Merge-Operation", operation);
+            using var response = await client.SendAsync(message);
+            return response.StatusCode;
+        }
+    }
+
+    /// <summary>AGT-5583: a dedicated host's request keeps the window from other hosts for five minutes.</summary>
+    [Fact]
+    public async Task DedicatedHostKeepsTheWindowFromOtherHostsForFiveMinutesAfterItsLastRequest()
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var project = Register(factory.Services, "dedicated");
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        using var heavy = Coding("heavy-host", out var heavyId);
+        using var normal = Coding("normal-host", out var normalId);
+        var route = $"/api/runner/post-merge/projects/{project.Id}";
+        var tip = new string('a', 40);
+        var request = new PostMergeClaimRequest("https://example.invalid/dedicated.git",
+            Assert.Single((await normal.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects"))!).Branch, tip, 0, 0.1);
+        var asking = request with { Dedicated = true, MaxLoadPerCore = 1.5, PlacementOnly = true };
+        var observation = new PostMergeWindowObservation(tip, _clock.GetUtcNow().AddHours(-1), _clock.GetUtcNow(), 30, null);
+        store.ObserveWindow(project.Id, observation with { AdmissionReason = "load/core 0.60, above the limit of 0.50" });
+        const string wait = "window waits for dedicated host heavy-host";
+
+        await GrantAsync(heavy, asking);
+        await ReleaseAsync(heavy);
+        await RefusedAsync();
+        Assert.Equal(wait, store.Read(project.Id).PendingWindow!.AdmissionReason);
+
+        // The dedicated host's own condition says more and stays; the state then names load, memory or slot.
+        foreach (var reason in new[] { "load/core 1.65, above the limit of 1.50", "memory available 10%",
+                     "coding slots 5/5 in use, no free coding slot",
+                     "container is busy: 2 coding cards running, the check needs an empty container" })
+        {
+            await GrantAsync(heavy, asking);
+            using (var observed = await heavy.PostAsJsonAsync(route + "/window", observation with { AdmissionReason = reason, HostId = "forged" }))
+                observed.EnsureSuccessStatusCode();
+            var state = (await heavy.GetFromJsonAsync<PostMergeProjectState>(route))!;
+            Assert.Equal((reason, "heavy-host"), (state.PendingWindow!.AdmissionReason, state.PendingWindow.HostId));
+            await ReleaseAsync(heavy);
+            await RefusedAsync();
+            Assert.Equal(reason, store.Read(project.Id).PendingWindow!.AdmissionReason);
+        }
+
+        // A held window counts as a request with each renewal.
+        await GrantAsync(heavy, asking);
+        Advance(TimeSpan.FromMinutes(2));
+        using (var renewed = await heavy.PostAsync(route + "/grant", null)) renewed.EnsureSuccessStatusCode();
+        await ReleaseAsync(heavy);
+        Advance(TimeSpan.FromMinutes(5));
+        await RefusedAsync();
+        Advance(TimeSpan.FromSeconds(1));
+        await GrantAsync(normal, request);
+        await ReleaseAsync(normal);
+
+        // A busy container yields with a placement-only claim on the same window.
+        await GrantAsync(heavy, asking);
+        await ReleaseAsync(heavy);
+        await RefusedAsync();
+        await GrantAsync(heavy, asking with { Dedicated = false, OccupiedSlots = 2 });
+        await ReleaseAsync(heavy);
+        await GrantAsync(normal, request);
+        await ReleaseAsync(normal);
+
+        // Without the option the same host no longer keeps the window.
+        await GrantAsync(heavy, asking);
+        await ReleaseAsync(heavy);
+        await RefusedAsync();
+        await GrantAsync(heavy, request);
+        await ReleaseAsync(heavy);
+        await GrantAsync(normal, request);
+
+        HttpClient Coding(string name, out string id)
+        {
+            var client = RunnerClient(factory, name, [project.Id],
+                [RunnerScopes.Claim, RunnerScopes.Lease, RunnerScopes.Completion], out id);
+            client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, "test-instance");
+            return client;
+        }
+
+        void Advance(TimeSpan time)
+        {
+            _clock.Advance(time);
+            foreach (var id in new[] { heavyId, normalId }) Advertise(factory, id, null);
+        }
+
+        async Task RefusedAsync()
+        {
+            using var refused = await normal.PostAsJsonAsync(route + "/claim", request);
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
+            Assert.Equal(wait, Assert.Single(refused.Headers.GetValues(PostMergeClaimProtocol.RefusalHeader)));
+        }
+
+        async Task GrantAsync(HttpClient client, PostMergeClaimRequest claim)
+        {
+            using var response = await client.PostAsJsonAsync(route + "/claim", claim);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var grant = (await response.Content.ReadFromJsonAsync<PostMergeGrant>())!;
+            client.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.GrantHeader);
+            client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, grant.Id);
+        }
+
+        async Task ReleaseAsync(HttpClient client)
+        {
+            using var released = await client.PostAsync(route + "/grant?release=true", null);
+            Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+        }
+    }
+
+    /// <summary>AGT-5701: a drained dedicated host gives a waiting window free, and a resumed one can claim again.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DrainedDedicatedHostLeavesTheWindowToAnotherHostUntilItIsResumed(bool drainedHostClaimsFirst)
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var fixture = await DrainFixture.CreateAsync(this, factory);
+        using var heavy = fixture.Heavy;
+        using var normal = fixture.Normal;
+        await fixture.GrantAsync(heavy, fixture.Asking);
+        using (var observed = await heavy.PostAsJsonAsync(fixture.Route + "/window",
+                   fixture.Observation with { AdmissionReason = "window waits for dedicated host heavy-host: run of PROJ-003 active" }))
+            observed.EnsureSuccessStatusCode();
+        await fixture.ReleaseAsync(heavy);
+        await fixture.RefusedAsync(normal, fixture.Request, "window waits for dedicated host heavy-host");
+
+        fixture.Drain();
+        if (drainedHostClaimsFirst)
+        {
+            // An invalid claim is refused before it changes anything.
+            await fixture.RefusedAsync(heavy, fixture.Asking with { ReadTip = "" },
+                "Claim does not match the discovered target or probe requirements.");
+            Assert.NotNull(fixture.Store.ReadDedicatedRequest(fixture.Project.Id));
+            await fixture.RefusedAsync(heavy, fixture.Asking, "runner is drained");
+            AssertLeft();
+        }
+        await fixture.GrantAsync(normal, fixture.Request);
+        AssertLeft();
+        await fixture.ReleaseAsync(normal);
+
+        Assert.NotNull(factory.Services.GetRequiredService<ClientIdentityStore>().ResumeDrain(fixture.HeavyId));
+        await fixture.GrantAsync(heavy, fixture.Asking);
+        Assert.Equal(fixture.HeavyId, fixture.Store.ReadDedicatedRequest(fixture.Project.Id)!.RunnerId);
+
+        void AssertLeft()
+        {
+            Assert.Null(fixture.Store.ReadDedicatedRequest(fixture.Project.Id));
+            var pending = fixture.Store.Read(fixture.Project.Id).PendingWindow!;
+            Assert.Equal(("window waits for an available host", (string?)null), (pending.AdmissionReason, pending.HostId));
+        }
+    }
+
+    /// <summary>AGT-5701: a drain lets the running check finish: renewal, recovery and result delivery.</summary>
+    [Fact]
+    public async Task DrainedHostFinishesItsRunningCheckAndTakesNoFurtherWindow()
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var fixture = await DrainFixture.CreateAsync(this, factory);
+        using var heavy = fixture.Heavy;
+        using var normal = fixture.Normal;
+        var asking = fixture.Asking with { PlacementOnly = false };
+        var owner = Guid.NewGuid().ToString("N");
+        var running = new PostMergeRunRecord("running-check", fixture.Project.DisplayName, "window", asking.ReadTip, null, null, null, 1,
+            ["test"], [], "running", _clock.GetUtcNow(), null);
+        await fixture.GrantAsync(heavy, asking);
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(running, 0));
+
+        fixture.Drain();
+        using (var renewed = await heavy.PostAsync(fixture.Route + "/grant", null)) renewed.EnsureSuccessStatusCode();
+        Assert.Null(fixture.Store.ReadDedicatedRequest(fixture.Project.Id));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(running, 1, "renew"));
+
+        // A restarted daemon has lost its grant and recovers the run as custody owner.
+        await fixture.ReleaseAsync(heavy);
+        await fixture.RefusedAsync(heavy, asking, "runner is drained");
+        await fixture.GrantAsync(heavy, asking with { RecoveryOwner = owner });
+        Assert.Null(fixture.Store.ReadDedicatedRequest(fixture.Project.Id));
+        var terminal = running with { Status = "green", FinishedAtUtc = _clock.GetUtcNow(), Verdicts = [new("test", 0, false)] };
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(terminal, 1));
+        Assert.Equal("green", Assert.Single(fixture.Store.Read(fixture.Project.Id).Runs).Status);
+
+        // The grant is still live, but without a running check it opens no further window.
+        await fixture.RefusedAsync(heavy, asking with { RecoveryOwner = owner }, "runner is drained");
+        await fixture.ReleaseAsync(heavy);
+        await fixture.GrantAsync(normal, fixture.Request);
+
+        async Task<HttpStatusCode> PostAsync(PostMergeRunRecord run, long fence, string? operation = null)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, fixture.Route + "/runs") { Content = JsonContent.Create(run) };
+            message.Headers.Add("X-Post-Merge-Owner", owner);
+            message.Headers.Add("X-Post-Merge-Fence", fence.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (operation is not null) message.Headers.Add("X-Post-Merge-Operation", operation);
+            using var response = await heavy.SendAsync(message);
+            return response.StatusCode;
+        }
+    }
+
+    /// <summary>AGT-5701: a drain that comes after the claim still stops the gate placement and the start.</summary>
+    [Fact]
+    public async Task DrainedHostCannotPlaceAWindowOnAGate()
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var fixture = await DrainFixture.CreateAsync(this, factory);
+        using var heavy = fixture.Heavy;
+        using var normal = fixture.Normal;
+        await fixture.GrantAsync(heavy, fixture.Asking);
+        using (var placed = await heavy.PostAsJsonAsync(fixture.Route + "/placement", fixture.Observation))
+            placed.EnsureSuccessStatusCode();
+
+        fixture.Drain();
+        using (var refused = await heavy.PostAsJsonAsync(fixture.Route + "/placement", fixture.Observation))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            Assert.Equal("runner is drained", Assert.Single(refused.Headers.GetValues(PostMergeClaimProtocol.RefusalHeader)));
+        }
+        Assert.Null(fixture.Store.ReadDedicatedRequest(fixture.Project.Id));
+        await fixture.ReleaseAsync(heavy);
+        await fixture.GrantAsync(normal, fixture.Request);
+        using var peer = await normal.PostAsJsonAsync(fixture.Route + "/placement", fixture.Observation);
+        peer.EnsureSuccessStatusCode();
+    }
+
+    private sealed record DrainFixture(WebApplicationFactory<Program> Factory, ProjectRecord Project, PostMergeRunStore Store,
+        HttpClient Heavy, string HeavyId, HttpClient Normal, PostMergeClaimRequest Request, PostMergeWindowObservation Observation)
+    {
+        public string Route => $"/api/runner/post-merge/projects/{Project.Id}";
+        public PostMergeClaimRequest Asking => Request with { Dedicated = true, PlacementOnly = true };
+
+        public static async Task<DrainFixture> CreateAsync(PostMergeHostEndpointsTests test, WebApplicationFactory<Program> factory)
+        {
+            var project = test.Register(factory.Services, "drained");
+            string[] scopes = [RunnerScopes.Claim, RunnerScopes.Lease, RunnerScopes.Completion];
+            var heavy = RunnerClient(factory, "heavy-host", [project.Id], scopes, out var heavyId);
+            var normal = RunnerClient(factory, "normal-host", [project.Id], scopes, out _);
+            foreach (var client in new[] { heavy, normal })
+                client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, "test-instance");
+            factory.Services.GetRequiredService<ClientIdentityStore>().EnsureEnrolledRunner(heavyId, "heavy-host");
+            var target = Assert.Single((await normal.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects"))!);
+            var tip = new string('a', 40);
+            var now = test._clock.GetUtcNow();
+            return new(factory, project, factory.Services.GetRequiredService<PostMergeRunStore>(), heavy, heavyId, normal,
+                new(target.RepositoryUrl, target.Branch, tip, 0, 0.1), new(tip, now.AddHours(-1), now, 30, null));
+        }
+
+        public void Drain()
+            => Assert.NotNull(Factory.Services.GetRequiredService<ClientIdentityStore>().RequestDrain(HeavyId, retireAfterDrain: false));
+
+        public async Task RefusedAsync(HttpClient client, PostMergeClaimRequest claim, string reason)
+        {
+            using var refused = await client.PostAsJsonAsync(Route + "/claim", claim);
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
+            Assert.Equal(reason, Assert.Single(refused.Headers.GetValues(PostMergeClaimProtocol.RefusalHeader)));
+        }
+
+        public async Task GrantAsync(HttpClient client, PostMergeClaimRequest claim)
+        {
+            using var response = await client.PostAsJsonAsync(Route + "/claim", claim);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var grant = (await response.Content.ReadFromJsonAsync<PostMergeGrant>())!;
+            client.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.GrantHeader);
+            client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, grant.Id);
+        }
+
+        public async Task ReleaseAsync(HttpClient client)
+        {
+            using var released = await client.PostAsync(Route + "/grant?release=true", null);
+            Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+        }
+    }
+
+    /// <summary>AGT-5583: Studio admits execution against the claiming host's own limit, also above the coding claim gate.</summary>
+    [Theory]
+    [InlineData(1.2, null, null, false)]
+    [InlineData(1.2, 1.5, null, true)]
+    [InlineData(1.6, 1.5, null, false)]
+    [InlineData(1.2, 4.1, null, false)]
+    [InlineData(1.8, 2.0, ClaimGateReasons.Load, true)]
+    [InlineData(1.2, 1.4, ClaimGateReasons.Load, false)]
+    [InlineData(1.8, 2.0, ClaimGateReasons.MemoryAvailable, false)]
+    public async Task ExecutionGrantUsesTheLoadLimitOfTheClaimingHost(double load, double? limit, string? closedGate, bool granted)
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var project = Register(factory.Services, "limit");
+        using var runner = RunnerClient(factory, "heavy-host", [project.Id], [RunnerScopes.Claim], out var runnerId);
+        runner.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, "test-instance");
+        if (closedGate is not null)
+            Advertise(factory, runnerId, new ClaimLoadGateDto("closed", load, 1.5, 300, null, 0, Reason: closedGate));
+        var target = Assert.Single((await runner.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects"))!);
+        using var claimed = await runner.PostAsJsonAsync($"/api/runner/post-merge/projects/{project.Id}/claim",
+            new PostMergeClaimRequest(target.RepositoryUrl, target.Branch, new string('a', 40), 0, load) { MaxLoadPerCore = limit });
+        Assert.Equal(granted ? HttpStatusCode.OK : HttpStatusCode.NoContent, claimed.StatusCode);
+    }
+
+    private static void Advertise(WebApplicationFactory<Program> factory, string runnerId, ClaimLoadGateDto? gate)
+    {
+        var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        factory.Services.GetRequiredService<V1ReviewExecutorRegistry>().AdvertiseCapabilities(runnerId,
+            new CapabilityAdvertisementRequest(runnerId, "test-instance", CapabilityProtocol.CurrentSchemaVersion, now, 180, now.Ticks,
+                [new(CapabilityProtocol.CodingExecutor, "executor", Identity: "coding"),
+                 new(CapabilityProtocol.CodingPostMerge, "executor", "ready")],
+                Telemetry: gate is null ? null : new HostTelemetrySnapshotDto(now, null, null, null, null, null, null, null,
+                    null, null, null, 4, 0, ClaimLoadGate: gate)));
     }
 
     [Theory]
@@ -788,7 +1403,6 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         builder.ConfigureServices(services =>
         {
             TestHostFactory.RemoveBackgroundHostedServices(services);
-            services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
         });
     });

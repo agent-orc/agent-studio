@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -39,7 +40,12 @@ internal sealed record DetachedJobSpec(
     CodexCaptureRegistration? ModelCallCapture = null,
     FederatedProviderLaunch? ProviderFederation = null,
     bool RequireSessionResume = false,
-    string? CompilationId = null);
+    string? CompilationId = null,
+    // AGT-5481: set on the first worker of a run only. A later worker of the
+    // same run holds work in its worktree and waits without a limit.
+    int? SignInWaitLimitSeconds = null,
+    // AGT-5655: one of RunWebAccess. Null in a spec written before the field existed.
+    string? WebAccess = null);
 
 internal sealed record DetachedMechanicalResume(string Prompt, int TimeoutSeconds);
 
@@ -87,7 +93,11 @@ internal sealed class DetachedWorkerLostException(string message) : Exception(me
 internal sealed class DurableAgentProcess
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private const int OutputBufferBytes = 64 * 1024;
     private readonly string _directory;
+    // The byte behind the last complete output line, and the file length at that read.
+    private long _outputPosition;
+    private long _outputLengthSeen;
 
     private DurableAgentProcess(string directory, int processId, DateTime processStartedAtUtc)
     {
@@ -98,6 +108,8 @@ internal sealed class DurableAgentProcess
 
     public int ProcessId { get; }
     public DateTime ProcessStartedAtUtc { get; }
+    /// <summary>Bytes this instance has read from the output file.</summary>
+    internal long OutputBytesRead { get; private set; }
     public string LogPath => Path.Combine(_directory, "output.jsonl");
     public string ResultPath => Path.Combine(_directory, "result.json");
     public string IdentityPath => Path.Combine(_directory, "worker.json");
@@ -139,7 +151,8 @@ internal sealed class DurableAgentProcess
         string? statusGuardDirectory = null,
         CodexCaptureRegistration? modelCallCapture = null,
         AgentStudio.TaskServer.Contracts.PhysicalHostGrant? physicalGrant = null, WorkerCgroup? preparedCgroup = null,
-        FederatedProviderLaunch? providerFederation = null, bool requireSessionResume = false)
+        FederatedProviderLaunch? providerFederation = null, bool requireSessionResume = false,
+        TimeSpan? signInWaitLimit = null)
     {
         Directory.CreateDirectory(workerDirectory);
         var specPath = Path.Combine(workerDirectory, "spec.json");
@@ -162,6 +175,7 @@ internal sealed class DurableAgentProcess
             ModelCallCapture = modelCallCapture,
             ProviderFederation = providerFederation,
             RequireSessionResume = requireSessionResume,
+            SignInWaitLimitSeconds = (int?)signInWaitLimit?.TotalSeconds,
             CompilationId = OperatingSystem.IsLinux() ? Guid.NewGuid().ToString("N") : null,
         };
         File.WriteAllText(specPath, JsonSerializer.Serialize(spec, Json));
@@ -229,7 +243,11 @@ internal sealed class DurableAgentProcess
         string? cliType,
         string? tempPath = null, bool federated = false, string? compilationId = null)
     {
+        // The detached worker takes the lease. Its CLI child gets a second, narrower environment.
+        environment.TryGetValue(ProviderProcessAdmission.CodexLimitSetting, out var codexLimit);
         WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, cliType, unattendedCoding: true, federated, compilationId);
+        if (codexLimit is not null && CliSelection.NormalizeCliType(cliType) == CliSelection.CodexCli)
+            environment[ProviderProcessAdmission.CodexLimitSetting] = codexLimit;
         if (tempPath is not null) environment["TMPDIR"] = tempPath;
     }
 
@@ -255,6 +273,7 @@ internal sealed class DurableAgentProcess
         DetachedMechanicalResume? mechanicalResume = null)
     {
         var invocation = CliSelection.Resolve(options, runSpec);
+        var webAccess = WebAccessLevel(options, runSpec, invocation.CliType, cleanContextKey);
         return new DetachedJobSpec(
             invocation.FileName,
             [],
@@ -276,10 +295,22 @@ internal sealed class DurableAgentProcess
             TokenBaseline: tokenBaseline,
             MechanicalResume: mechanicalResume,
             CodexImageEnabled: IncludesTask(options.CodexImageTasks, cleanContextKey),
-            CodexWebEnabled: runSpec?.AllowWebAccess == true || IncludesTask(options.CodexWebTasks, cleanContextKey),
+            CodexWebEnabled: webAccess != RunWebAccess.NoWeb,
             StatusCommandIntervalSeconds: runSpec?.StatusCommandIntervalSeconds
-                ?? AgentStudio.TaskServer.Contracts.StatusCommandInterval.DefaultSeconds);
+                ?? AgentStudio.TaskServer.Contracts.StatusCommandInterval.DefaultSeconds,
+            WebAccess: webAccess);
     }
+
+    /// <summary>
+    /// The web access level of a run (AGT-5655). The card's decision travels with
+    /// the claim and wins, also when an older server sends only
+    /// <see cref="RunSpecDto.AllowWebAccess"/>. Only a claim that carries neither
+    /// falls back to the host's Codex task list.
+    /// </summary>
+    internal static string WebAccessLevel(RunnerOptions options, RunSpecDto? runSpec, string? cliType, string? taskKey)
+        => runSpec?.WebAccess ?? RunWebAccess.Decide(cliType, runSpec?.CardMode,
+            runSpec?.AllowWebAccess
+            ?? (cliType == CliSelection.CodexCli && IncludesTask(options.CodexWebTasks, taskKey)));
 
     private static bool IncludesTask(IReadOnlySet<string> taskKeys, string? taskKey)
         => taskKeys.Contains("*") || (taskKey is not null && taskKeys.Contains(taskKey));
@@ -457,26 +488,57 @@ internal sealed class DurableAgentProcess
         }
     }
 
+    /// <summary>
+    /// Reads the output that is new since the last call on this instance. The
+    /// first read, and a read after the file was replaced by a shorter one,
+    /// returns the lines above <paramref name="sequence"/>. Every later read
+    /// returns each complete line behind the last one exactly once, whatever its
+    /// sequence: the worker numbers a line before it takes the write lock, so a
+    /// smaller number can stand behind a larger one. Not safe for concurrent calls.
+    /// </summary>
     public IReadOnlyList<DetachedJobLogLine> ReadAfter(long sequence)
     {
-        if (!File.Exists(LogPath)) return [];
+        var file = new FileInfo(LogPath);
+        if (!file.Exists || file.Length == _outputLengthSeen) return [];
+
+        // Bypass the FileStream buffer so the counter equals the bytes read.
+        using var stream = new FileStream(LogPath, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
+        var position = stream.Length < _outputPosition ? 0 : _outputPosition;
+        var filterBySequence = position == 0;
+        stream.Position = position;
+
         var lines = new List<DetachedJobLogLine>();
-        using var stream = new FileStream(LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var reader = new StreamReader(stream);
-        while (reader.ReadLine() is { } raw)
+        var buffer = new byte[(int)Math.Clamp(stream.Length - position, 1, OutputBufferBytes)];
+        var filled = 0;
+        while (stream.Read(buffer, filled, buffer.Length - filled) is > 0 and var read)
         {
-            try
+            OutputBytesRead += read;
+            filled += read;
+            var consumed = 0;
+            while (buffer.AsSpan(consumed, filled - consumed).IndexOf((byte)'\n') is >= 0 and var length)
             {
-                var line = JsonSerializer.Deserialize<DetachedJobLogLine>(raw, Json);
-                if (line is not null && line.Sequence > sequence) lines.Add(line);
+                if (ParseOutputLine(buffer.AsSpan(consumed, length)) is { } line
+                    && (!filterBySequence || line.Sequence > sequence))
+                    lines.Add(line);
+                consumed += length + 1;
             }
-            catch (JsonException)
-            {
-                // The worker may currently be appending this final line. It will
-                // be complete and parseable on the next poll.
-            }
+            position += consumed;
+            filled -= consumed;
+            buffer.AsSpan(consumed, filled).CopyTo(buffer);
+            if (filled == buffer.Length) Array.Resize(ref buffer, buffer.Length * 2);
         }
+
+        // Advance only after the whole read succeeded; a failed read is repeated.
+        _outputPosition = position;
+        _outputLengthSeen = position + filled;
         return lines.OrderBy(x => x.Sequence).ToList();
+    }
+
+    private static DetachedJobLogLine? ParseOutputLine(ReadOnlySpan<byte> raw)
+    {
+        try { return JsonSerializer.Deserialize<DetachedJobLogLine>(raw, Json); }
+        catch (JsonException) { return null; }
     }
 
     public DetachedJobResult? ReadResult()
@@ -519,6 +581,7 @@ internal sealed class DurableAgentProcess
         var spec = JsonSerializer.Deserialize<DetachedJobSpec>(await File.ReadAllTextAsync(specPath), Json)
             ?? throw new InvalidDataException($"Detached job spec is empty: {specPath}");
         var directory = Path.GetDirectoryName(specPath)!;
+        await using var accounting = WorkerProcessAccounting.Start(directory);
         using (var current = Process.GetCurrentProcess())
         {
             var identity = new DetachedWorkerIdentity(
@@ -594,6 +657,7 @@ internal sealed class DurableAgentProcess
             guard?.ReadSummary(Append),
             memoryLimit,
             processResult.RunnerFailureReason);
+        if (accounting is not null) await accounting.DisposeAsync();
         await WriteAtomicAsync(resultPath, JsonSerializer.Serialize(result, Json));
         return processResult.ExitCode;
     }

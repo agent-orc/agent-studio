@@ -1,0 +1,6 @@
+<label class="comment">
+  <span class="comment__label">{{ label() }}</span>
+  <textarea #area class="comment__text" rows="4" [attr.maxlength]="maxLength()" [attr.data-testid]="testId()"
+            [attr.aria-describedby]="helpId" [value]="value()" [disabled]="disabled()" (input)="write(area.value)"></textarea>
+</label>
+<p class="comment__help" [id]="helpId" [attr.data-testid]="testId() + '-help'">{{ help() }}</p>

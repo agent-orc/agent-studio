@@ -39,6 +39,10 @@ public static partial class ChatArtifactRules
 
     public static bool IsName(string? name) => name is { Length: > 0 and <= MaxNameLength } && NamePattern().IsMatch(name);
 
+    /// <summary>What a Claude or Codex turn sent without the Artifact switch is told (AGT-5437).</summary>
+    public const string SwitchHint =
+        "A prototype, app or report can only be stored when the message is sent with the Artifact switch on.";
+
     /// <summary>The chat instructions for a turn that may write artifacts into <paramref name="scratch"/>.</summary>
     public static string Instructions(string scratch, string? checkout) =>
         $"""
@@ -256,7 +260,12 @@ public static class ChatArtifactSandbox
     /// <summary>The Codex sandbox arguments; they replace <c>--sandbox read-only</c>. The working directory must be the scratch folder.</summary>
     public static IReadOnlyList<string> CodexArguments() =>
     [
-        "--sandbox", "workspace-write",
+        "--sandbox", CodexWriteMode, .. CodexWriteSettings,
+    ];
+
+    public const string CodexWriteMode = "workspace-write";
+    public static IReadOnlyList<string> CodexWriteSettings { get; } =
+    [
         "-c", "sandbox_workspace_write.network_access=false",
         "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
         "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",

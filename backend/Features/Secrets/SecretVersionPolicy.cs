@@ -68,7 +68,10 @@ public static class SecretVersionPolicy
     }
 
     public static SecretRecord MarkUsed(SecretRecord current, int version, SecretWorkload workload, string purpose, DateTime now)
-        => current with
+    {
+        // A replacement may have revoked the selected version while the value was in flight.
+        Select(current, version);
+        return current with
         {
             LastUsedAt = now,
             LastUsedBy = workload.Actor.ToString(),
@@ -77,6 +80,7 @@ public static class SecretVersionPolicy
                 .Select(item => item.Version == version ? item with { LastUsedAt = now } : item)
                 .ToList()
         };
+    }
 
     /// <summary>The current version a human sees in metadata, or null when every version is revoked.</summary>
     public static int? CurrentVersion(SecretRecord record)

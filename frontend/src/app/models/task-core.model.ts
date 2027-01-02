@@ -20,6 +20,8 @@ export interface TaskCore {
   key?: string | null;
   title: string;
   summary?: string | null;
+  shortVersion?: string | null;
+  shortVersionGenerated?: boolean;
   /** AGT-5274: the card's direct goal link; absent when the card has none. */
   goal?: TaskGoalLink | null;
   kind: string;
@@ -177,4 +179,4 @@ export type TaskOverviewData = Pick<TaskInfo,
   'decision' | 'planningSpawn' | 'conceptDossier' | 'olderBriefDelivery'
   | 'relatedWikiPages' | 'creationSource' | 'completionClaim' | 'parkedBlocker' | 'needsInput'
   | 'references' | 'waitsOn' | 'acceptanceAttemptGap' | 'executionLocation' | 'pendingIntent'
-  | 'waitingReason' | 'transitiveWaiters' | 'briefCheck' | 'exclusive'>;
+  | 'waitingReason' | 'plainReason' | 'transitiveWaiters' | 'briefCheck' | 'exclusive' | 'quick'>;

@@ -334,10 +334,14 @@ public sealed class TaskServerModelAdmissionStoreTests(InitializedStoreFixture f
                 EffectiveThinkingLevel: "medium",
                 ModelCapacityRetryAttempts: ExecutionOutcomeAdapter.MaxModelCapacityRetryAttempts));
             Assert.Equal(ExecutionOutcomeKind.TransientModelCapacity, decision.Outcome);
+            var captured = new SessionContinuationLedgerEntry(
+                claim.Run.RunId, task.TaskKey, "codex", "repo", "tree", "branch",
+                null, null, null, null, $"thread-{round}", "fresh-run", null, false, 0,
+                null, null, null, null, null, clock.GetUtcNow().UtcDateTime, Model: model, ThinkingLevel: "medium");
             await store.CompleteRunAsync(claim.Run.RunId, new CompleteRunRequest(
                 "runner-a", "instance-a", claim.Lease!.LeaseId, claim.Lease.Fence,
                 decision.Outcome.ToString(),
-                IdempotencyKey: $"capacity-{round}", Sequence: 1, OutcomeDecision: decision,
+                IdempotencyKey: $"capacity-{round}", Sequence: 1, OutcomeDecision: decision, SessionContinuation: captured,
                 SalvageBranch: $"refs/heads/agent-studio/salvage/capacity-{round}",
                 SalvageCommitSha: new string((char)('a' + round), 40)), "test", default);
         }
@@ -353,6 +357,7 @@ public sealed class TaskServerModelAdmissionStoreTests(InitializedStoreFixture f
         Assert.Equal("claimed", equivalent.Status);
         Assert.Equal("claude", equivalent.ModelFallback?.CliType);
         Assert.Equal(expectedEquivalent, equivalent.ModelFallback?.To);
+        Assert.Null(equivalent.PreviousSession);
     }
 
     [Theory]
@@ -1202,6 +1207,8 @@ public sealed class TaskServerContinuationStoreTests(InitializedStoreFixture fix
         var next = await restarted.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default, principal);
         Assert.Equal("session-1", next.PreviousSession?.CapturedSessionId);
         Assert.Equal(120, next.PreviousSession?.TotalTokens);
+        Assert.False(next.PreviousSession?.RouteOrigin?.IsFallback);
+        Assert.Equal("claude", next.PreviousSession?.RouteOrigin?.CardRoute.CliType);
         Assert.Equal(delta.DeliverySha, next.MechanicalDelta?.DeliverySha);
         Assert.Equal(delta.ConflictPaths, next.MechanicalDelta?.ConflictPaths);
         Assert.Equal("pending-mechanical-continuation", next.MechanicalFreshRoute?.Reason);
@@ -1383,6 +1390,8 @@ public sealed class TaskServerPreparationStoreTests(InitializedStoreFixture fixt
                     Detail: "fatal: not a git repository"), "runner-a", default);
             var current = await store.GetTaskAsync(project.ProjectId, task.TaskId, default);
             Assert.Equal(attempt == 3 ? "5e-escalated" : "2-ready", current!.State);
+            Assert.Equal(attempt, current.RemoteClaimFailure?.Attempts);
+            Assert.Equal("fatal: not a git repository", current.RemoteClaimFailure?.Reason);
         }
 
         var next = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
@@ -1398,6 +1407,7 @@ public sealed class TaskServerPreparationStoreTests(InitializedStoreFixture fixt
         await store.UpdateTaskAsync(project.ProjectId, task.TaskId,
             new UpdateTaskRequest(null, null, "2-ready", escalated.Version), "operator", default);
         Assert.Empty(await store.ListRunnerInfrastructureFailuresAsync(default));
+        Assert.Null((await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.RemoteClaimFailure);
         var retried = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("claimed", retried.Status);
         await store.ReleaseLeaseAsync(retried.Run!.RunId,
@@ -1405,6 +1415,54 @@ public sealed class TaskServerPreparationStoreTests(InitializedStoreFixture fixt
                 retried.Lease.Fence, failureCode,
                 Detail: "fatal: not a git repository"), "runner-a", default);
         Assert.Equal("2-ready", (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+    }
+
+    /// <summary>AGT-5478: the run id and the checkout path differ on every attempt; the defect is the same.</summary>
+    [Fact]
+    public async Task Failures_that_differ_only_in_card_run_and_path_spend_one_budget()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var detail = "";
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+            detail = $"fatal: Unable to create '/srv/worktrees/AGT-{attempt}/index.lock' for run_{attempt}a2b3c4d5e6f7081";
+            await store.ReleaseLeaseAsync(claim.Run!.RunId, new LeaseReleaseRequest("runner-a", "instance-a",
+                claim.Lease!.LeaseId, claim.Lease.Fence, "runner-environment-preparation-failed", Detail: detail), "runner-a", default);
+        }
+
+        Assert.Equal("5e-escalated", (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+        var failure = Assert.Single(await store.ListRunnerInfrastructureFailuresAsync(default));
+        Assert.Equal((3, detail), (failure.Attempts, failure.LastError));
+    }
+
+    [Fact]
+    public async Task An_expired_sign_in_wait_returns_the_task_and_leaves_its_failure_budget_unchanged()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+
+        const string failed = "runner-environment-preparation-failed";
+        string[] outcomes = [failed, AgentStudio.TaskServer.Contracts.RunnerWire.RunCapacityWaitReasons.Expired, failed, failed];
+        for (var run = 0; run < outcomes.Length; run++)
+        {
+            var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+            Assert.Equal("claimed", claim.Status);
+            await store.ReleaseLeaseAsync(claim.Run!.RunId,
+                new LeaseReleaseRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
+                    claim.Lease.Fence, outcomes[run], Detail: "fatal: not a git repository"), "runner-a", default);
+            // The wait neither counts as a failure nor resets the count: the third failure escalates.
+            Assert.Equal(run == 3 ? "5e-escalated" : "2-ready",
+                (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+        }
+        Assert.Equal(3, Assert.Single(await store.ListRunnerInfrastructureFailuresAsync(default)).Attempts);
     }
 
     [Fact]
@@ -3398,7 +3456,7 @@ public sealed class TaskServerModelCapabilityStoreTests(InitializedStoreFixture 
         Assert.Contains("verifying model-acceptance:codex:gpt-6-sol", pending.Message);
         Assert.DoesNotContain("reset", pending.Message, StringComparison.OrdinalIgnoreCase);
 
-        clock.Advance(TimeSpan.FromMinutes(3));
+        clock.Advance(TimeSpan.FromMinutes(10));
         var refused = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("empty", refused.Status);
         Assert.Contains("Host capability missing on", refused.Message);

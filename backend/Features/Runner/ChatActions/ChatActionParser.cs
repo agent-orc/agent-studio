@@ -29,7 +29,7 @@ public static class ChatActionParser
     private const int MaxRationaleLength = 1000;
 
     private static readonly Regex Block = new(
-        @"^[ \t]*```[ \t]*studio-action[ \t]*\r?\n(?<body>.*?)^[ \t]*```[ \t]*$\r?\n?",
+        @"^[ \t]*```[ \t]*studio-action[ \t]*\r?\n(?<body>.*?)^[ \t]*```[ \t]*(?:\r?\n|\z)",
         RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
 
@@ -59,9 +59,13 @@ public static class ChatActionParser
         return text == reply ? new(reply, []) : new(Tidy(text), actions);
     }
 
-    /// <summary>The displayed text of a reply, for streamed text events. A valid CH-9 question block is hidden too.</summary>
+    /// <summary>
+    /// The displayed text of a reply, for streamed text events. A valid CH-9 question block is hidden too,
+    /// and on a member turn the mark, verdict, notes and handover blocks.
+    /// </summary>
     public static string StripForDisplay(string? reply, bool memberTurn = false)
-        => ChatQuestionParser.Parse(Parse(ChatMemberNotes.StripForDisplay(reply, memberTurn), memberTurn).Text).Text;
+        => ChatQuestionParser.Parse(Parse(ChatMemberNotes.StripForDisplay(
+            ChatHandoverParser.StripForDisplay(ChatVerdictParser.Parse(ChatMarkParser.Parse(reply, memberTurn).Text, memberTurn).Text, memberTurn), memberTurn), memberTurn).Text).Text;
 
     private static ParsedChatAction ParseBody(string body)
     {

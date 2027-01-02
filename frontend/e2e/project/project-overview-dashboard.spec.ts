@@ -84,6 +84,7 @@ const deployment = {
       durationSeconds: 12, jobsSinceLastRestart: 2, reviewCountAfter: 4, commits: [],
     },
   ],
+  stableBaseline: true,
   pendingCount: commits.length,
   pendingCommits: commits,
   targets: [{
@@ -98,43 +99,6 @@ const deployment = {
     targetHostId: 'agent-orchestrator-web',
     parameters: [{ name: 'branch', type: 'branch', required: true, default: 'develop', options: [] }],
   }],
-};
-
-const testRuns = {
-  project: PROJECT_NAME,
-  headCommit: '8c21d4f000000000000000000000000000000000',
-  runs: [
-    {
-      run: {
-        id: 'TR-202607111230-next', projectId: PROJECT_ID, trigger: 'pipeline',
-        commit: '8c21d4f000000000000000000000000000000000', branch: 'develop',
-        scope: { level: 'project', testSet: 'full-regression' }, state: 'planned', result: null,
-        durationSeconds: null, host: null, plannedOrder: 1, createdAt: '2026-07-11T12:30:00Z',
-        startedAt: null, completedAt: null,
-      },
-      attachedTasks: [{ taskKey: 'OPD-221', title: 'Plan deployment history detail' }],
-    },
-    {
-      run: {
-        id: 'TR-202607111200-active', projectId: PROJECT_ID, trigger: 'merge',
-        commit: '0a71c22000000000000000000000000000000000', branch: 'develop',
-        scope: { level: 'integration', testSet: 'smoke-and-contracts' }, state: 'running', result: null,
-        durationSeconds: 82, host: 'runner-02', plannedOrder: 0, createdAt: '2026-07-11T12:00:00Z',
-        startedAt: '2026-07-11T12:01:00Z', completedAt: null,
-      },
-      attachedTasks: [],
-    },
-    {
-      run: {
-        id: 'TR-202607110930-green', projectId: PROJECT_ID, trigger: 'scheduled',
-        commit: '4f928ab000000000000000000000000000000000', branch: 'develop',
-        scope: { level: 'project', testSet: 'regression' }, state: 'completed', result: 'passed',
-        durationSeconds: 194.2, host: 'runner-01', plannedOrder: 0, createdAt: '2026-07-11T09:25:00Z',
-        startedAt: '2026-07-11T09:26:00Z', completedAt: '2026-07-11T09:30:00Z',
-      },
-      attachedTasks: [{ taskKey: 'OPD-220', title: 'Visual overview delivery' }],
-    },
-  ],
 };
 
 const wikiPulse = {
@@ -291,7 +255,6 @@ async function mockDashboard(page: Page): Promise<{
       productionId: 'production', stageHealthyAt: '2026-07-11T10:00:00Z', status: promotionStatus, actor: null }],
     failureCards: [],
   }));
-  await page.route('**/api/projects/*/test-runs', route => fulfillJson(route, testRuns));
   await page.route('**/api/projects/*/deployment/compile', async route => {
     const request = route.request().postDataJSON() as { prompt?: string };
     if (request.prompt?.includes('Command: npm run deploy')) {
@@ -408,7 +371,6 @@ test.describe('Project Overview · operator dashboard', () => {
     fs.mkdirSync(results, { recursive: true });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      if (width === 390) await page.getByTestId('project-shell-splitter').click();
       const placeholder = page.getByTestId('project-overview-review-placeholder');
       if (await placeholder.isVisible()) await placeholder.scrollIntoViewIfNeeded();
       const stats = page.getByTestId('review-statistics');
@@ -444,33 +406,6 @@ test.describe('Project Overview · operator dashboard', () => {
       await page.screenshot({
         path: testInfo.outputPath(`project-overview-compact--${theme}.png`),
         fullPage: true,
-      });
-    }
-  });
-
-  test('shows the commit-bound run pipeline in Test Quality', async ({ page, devBackend }) => {
-    await proxyBackend(page, devBackend.baseUrl);
-    await mockDashboard(page);
-    await page.setViewportSize({ width: 1536, height: 1200 });
-    await page.goto(`/#/projects/${slugFor(PROJECT_NAME)}/overview`);
-    await expect(page.getByTestId('project-shell')).toBeVisible({ timeout: 15_000 });
-    await dismissDevErrorDialog(page);
-
-    await page.getByTestId('project-shell-rail-test-quality').click();
-    const panel = page.getByTestId('project-test-runs-panel');
-    await expect(panel).toBeVisible();
-    await expect(page.getByTestId('test-run-pipeline-summary')).toContainText('1 planned');
-    await expect(page.getByTestId('test-run-pipeline-summary')).toContainText('1 running');
-    await expect(page.getByTestId('test-run-pipeline-summary')).toContainText('1 completed');
-    await expect(page.getByTestId('test-run-lane-planned')).toContainText('OPD-221');
-    await expect(page.getByTestId('test-run-lane-planned')).toContainText('Queue#1');
-    await expect(page.getByTestId('test-run-lane-running')).toContainText('runner-02');
-    await expect(page.getByTestId('test-run-lane-completed')).toContainText('passed');
-
-    for (const theme of ['light', 'dark'] as const) {
-      await setTheme(page, theme);
-      await panel.screenshot({
-        path: path.join(RESULTS_DIR, `test-run-pipeline--${theme}--mocked.png`),
       });
     }
   });

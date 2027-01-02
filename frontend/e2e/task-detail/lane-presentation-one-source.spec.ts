@@ -136,7 +136,7 @@ async function installMocks(page: Page): Promise<void> {
       body: JSON.stringify({ devTools: { updateStableEnabled: false, deleteE2EJobsEnabled: false } }),
     });
   });
-  await page.route('**/api/projects/settings', async (route) => {
+  await page.route('**/api/projects/settings*', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) });
   });
 }

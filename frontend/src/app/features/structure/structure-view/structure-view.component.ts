@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { WorkPlacementComponent } from '../work-placement/work-placement.component';
 import { PLACEMENT_COPY, placementLanguage } from '../work-placement/work-placement.copy';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, HostListener, OnDestroy, Type, afterNextRender, computed, effect, inject, input, signal, untracked } from '@angular/core';
@@ -37,7 +38,7 @@ let instances = 0;
 @Component({
   selector: 'app-structure-view',
   standalone: true,
-  imports: [DatePipe, DisclosureMarkerComponent, NgComponentOutlet, SegmentedControlComponent, StatusIndicatorComponent, WorkPlacementComponent],
+  imports: [AppTooltipDirective, DatePipe, DisclosureMarkerComponent, NgComponentOutlet, SegmentedControlComponent, StatusIndicatorComponent, WorkPlacementComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './structure-view.component.html',
   styleUrl: './structure-view.component.scss',

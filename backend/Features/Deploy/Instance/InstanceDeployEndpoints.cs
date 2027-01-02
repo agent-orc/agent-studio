@@ -2,13 +2,14 @@ using AgentStudio.Security;
 
 namespace AgentStudio.Deploy;
 
-public sealed record DeployReporterTokenRequest(string? Name, DateTime? ExpiresAt);
+/// <param name="Scopes">Absent for a token that reports deploys, or <c>["quick"]</c> (AGT-5570).</param>
+public sealed record DeployReporterTokenRequest(string? Name, DateTime? ExpiresAt, IReadOnlyList<string>? Scopes = null);
 
 public sealed record DeployReporterTokenResponse(string Id, string Name, IReadOnlyList<string> Scopes, DateTime CreatedAt,
     string? CreatedBy, DateTime? ExpiresAt, DateTime? LastUsedAt, DateTime? RevokedAt)
 {
     public static DeployReporterTokenResponse From(DeployReporterToken token)
-        => new(token.Id, token.Name, [DeployReporterScopes.Report], token.CreatedAt, token.CreatedBy, token.ExpiresAt,
+        => new(token.Id, token.Name, [DeployReporterScopes.Of(token)], token.CreatedAt, token.CreatedBy, token.ExpiresAt,
             token.LastUsedAt, token.RevokedAt);
 }
 
@@ -60,7 +61,7 @@ public static class InstanceDeployEndpoints
             try
             {
                 var actor = (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id;
-                var (token, secret) = security.CreateDeployReporterToken(request?.Name, request?.ExpiresAt, actor);
+                var (token, secret) = security.CreateDeployReporterToken(request?.Name, request?.ExpiresAt, actor, request?.Scopes);
                 return Results.Ok(new DeployReporterTokenCreatedResponse(DeployReporterTokenResponse.From(token), secret));
             }
             catch (SecurityOperationException ex)
@@ -98,12 +99,15 @@ public static class InstanceDeployEndpoints
         };
     }
 
-    internal static DeployReporterPrincipal? Reporter(HttpContext context, AccessSecurityStore security)
+    /// <summary>The token of the request, or null when it is missing, invalid or made for another use.</summary>
+    internal static DeployReporterPrincipal? Reporter(HttpContext context, AccessSecurityStore security,
+        string scope = DeployReporterScopes.Report)
     {
         var header = context.Request.Headers.Authorization.FirstOrDefault();
         const string scheme = "Bearer ";
         return header is not null && header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase)
-            ? security.AuthenticateDeployReporter(header[scheme.Length..].Trim()) : null;
+            && security.AuthenticateDeployReporter(header[scheme.Length..].Trim()) is { } reporter
+            && reporter.Scope == scope ? reporter : null;
     }
 
     private static IResult Unauthorized()

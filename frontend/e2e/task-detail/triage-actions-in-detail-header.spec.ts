@@ -39,6 +39,7 @@ async function plantHumanReviewJobs(wp: WatchPath, count: number): Promise<{ id:
     const title = `triage fixture ${i} ${requestedId}`;
     const created = await createJob({
       id: requestedId,
+      fixture: false,
       title,
       watchPath: wp.path,
       targetState: '2-ready',
@@ -96,7 +97,7 @@ for (const theme of ['light', 'dark'] as const) {
     const id = uid('first-queue');
     const title = `first queue fixture ${id}`;
     const job = await createJob({ id, title, watchPath: wp.path,
-      targetState: '1-preparation', mode: 'coding', requiresIntegration: false });
+      targetState: '1-preparation', mode: 'coding', requiresIntegration: false, fixture: false });
     try {
       await page.setViewportSize({ width: 1280, height: 820 });
       await openJobInDetail(page, job.id, wp.path);
@@ -176,10 +177,7 @@ async function openReviewJobReadyToAccept(page: Page, id: string, watchPath: str
 
 async function clickAcceptAndWaitForMove(page: Page, moveCount: () => number): Promise<void> {
   for (let attempt = 0; attempt < 3 && moveCount() === 0; attempt++) {
-    // Below 600 px the phone primary owns Accept; the toolbar copy can still
-    // match `:visible` for a frame before the phone layout hides it.
-    const phone = (page.viewportSize()?.width ?? 1280) < 600;
-    const accept = page.getByTestId(phone ? 'studio-mobile-triage-action-mark-done' : 'studio-triage-action-mark-done');
+    const accept = page.getByTestId('studio-triage-action-mark-done');
     await expect(accept).toBeEnabled({ timeout: 10_000 });
     await accept.click();
     const confirm = page.getByRole('button', { name: 'Accept anyway' });
@@ -309,32 +307,46 @@ test.describe('Triage actions in detail header', () => {
       await expect(menu).toBeVisible({ timeout: 3_000 });
 
       // 5-human-review secondaries: send-back-to-ready, send-to-backlog,
-      // need-clarification + the always-on edit-prompt + delete fallbacks.
+      await expect(page.getByTestId('studio-triage-overflow-item-copy-link')).toBeVisible();
+      await expect(page.getByTestId('studio-triage-overflow-item-change-model')).toBeVisible();
       await expect(page.getByTestId('studio-triage-overflow-item-send-back-to-ready')).toBeVisible();
       await expect(page.getByTestId('studio-triage-overflow-item-send-to-backlog')).toBeVisible();
-      await expect(page.getByTestId('studio-triage-overflow-item-need-clarification')).toBeVisible();
-      await expect(page.getByTestId('studio-triage-overflow-item-edit-prompt')).toBeVisible();
-      await expect(page.getByTestId('studio-triage-overflow-item-delete')).toBeVisible();
+      await expect(page.getByTestId('studio-triage-overflow-item-full-log')).toBeVisible();
 
-      // Close via Escape — the shared <app-menu> registers on ModalStack.
       await page.keyboard.press('Escape');
       await expect(menu).toBeHidden({ timeout: 3_000 });
+      await trigger.click();
+      await page.getByTestId('studio-triage-overflow-item-send-back-to-ready').click();
+      await expect.poll(async () => (await getJob(jobs[0].id, wp.path)).state).toBe('2-ready');
     } finally {
       for (const j of jobs) await deleteJob(j.id, wp.path).catch(() => {});
     }
   });
 
-  test('Enter triggers the primary action; j navigates to a different peer', async ({ page }) => {
+  test('the card chooser and j navigate to a different peer and keep Brief', async ({ page }) => {
     const wp = await getFirstWatchPath();
     const jobs = await plantHumanReviewJobs(wp, 3);
     try {
-      // Open the second fixture so j has somewhere to advance to.
-      await openJobInDetail(page, jobs[1].id, wp.path);
+      // Move from the middle of the snapshot and retain Brief on the next card.
+      await page.goto('/');
+      for (const job of jobs) {
+        await expect(page.getByTestId('task-card').filter({ hasText: job.title }).first()).toBeVisible();
+      }
+      await page.getByTestId('task-card').filter({ hasText: jobs[1].title }).first().click();
+      await expect(page.getByTestId('studio-task-pager-position')).toBeVisible();
+      await page.getByTestId('task-pane-tab-brief').click();
+      await expect(page.getByTestId('task-pane-tab-brief')).toHaveAttribute('aria-selected', 'true');
 
-      // Click on the body so focus leaves any focused control; otherwise
-      // typed keystrokes get intercepted by editable elements first.
+      // Leave the tablist before exercising the card shortcuts.
       await page.locator('body').click({ position: { x: 5, y: 5 } });
 
+      const pager = page.getByTestId('studio-task-pager-position');
+      await expect(pager).toHaveText(/\d+ of [3-9]\d*|\d+ of \d{2,}/);
+      await pager.click();
+      const picker = page.getByRole('dialog', { name: 'Cards by lane' });
+      await picker.getByRole('button').nth(1).click();
+      await expect(pager).toHaveText(/^\s*1 of /);
+      await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
       const initialUrl = page.url();
       await page.keyboard.press('j');
       await expect.poll(() => page.url(), { timeout: 5_000 }).not.toBe(initialUrl);
@@ -345,6 +357,7 @@ test.describe('Triage actions in detail header', () => {
       // Re-anchor focus on body in case the navigate placed focus inside
       // an interactive control.
       await page.locator('body').click({ position: { x: 5, y: 5 } });
+      await expect(page.getByTestId('task-pane-tab-brief')).toHaveAttribute('aria-selected', 'true');
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('studio-triage-panel')).toBeHidden({ timeout: 5_000 });
     } finally {
@@ -379,19 +392,14 @@ test.describe('Triage actions in detail header', () => {
       // Move toward Completed / Archive sit next to Send to Backlog.
       await expect(page.getByTestId('studio-triage-overflow-item-move-to-completed')).toBeVisible();
       await expect(page.getByTestId('studio-triage-overflow-item-move-to-archive')).toBeVisible();
-      await expect(page.getByTestId('studio-triage-overflow-item-edit-prompt')).toBeVisible();
-      await expect(page.getByTestId('studio-triage-overflow-item-delete')).toBeVisible();
+      await expect(page.getByTestId('studio-triage-overflow-item-full-log')).toBeVisible();
       await page.keyboard.press('Escape');
     } finally {
       await deleteJob(job.id, wp.path).catch(() => {});
     }
   });
 
-  test('overflow "Move to Completed" moves a Ready job to 6-completed', async ({ page }) => {
-    // The new move entries route through the same TaskTransitionService
-    // move path as Send to Backlog. Plant a 2-ready job, pick "Move to
-    // Completed" from the overflow, and assert the card lands in
-    // 6-completed end-to-end (no 409 / zombie folder).
+  test('Ready overflow reports a refused completion and can still move to Backlog', async ({ page }) => {
     const wp = await getFirstWatchPath();
     const job = await plantReadyJob(wp);
     try {
@@ -402,11 +410,15 @@ test.describe('Triage actions in detail header', () => {
       await expect(menu).toBeVisible({ timeout: 3_000 });
 
       await page.getByTestId('studio-triage-overflow-item-move-to-completed').click();
-
+      // A fixture has no delivery report. The genuine guard requires a recorded reason.
+      await expect(page.getByTestId('task-move-refusal')).toContainText('Acceptance refused');
+      expect((await getJob(job.id, wp.path)).state).toBe('2-ready');
+      await page.getByTestId('studio-triage-overflow-btn').click();
+      await page.getByTestId('studio-triage-overflow-item-send-to-backlog').click();
       await expect.poll(
         async () => (await getJob(job.id, wp.path)).state,
         { timeout: 10_000 }
-      ).toBe('6-completed');
+      ).toBe('0-backlog');
     } finally {
       await deleteJob(job.id, wp.path).catch(() => {});
     }
@@ -449,8 +461,12 @@ test.describe('Triage actions in detail header', () => {
       // sweep. We re-open between decisions so the burst exercises a real
       // navigate → decide loop instead of relying on auto-advance order.
       for (const j of jobs) {
-        await openJobInDetail(page, j.id, wp.path);
+        await openReviewJobReadyToAccept(page, j.id, wp.path);
         await page.getByTestId('studio-triage-action-mark-done').click();
+        const override = page.getByRole('dialog', { name: 'Accept with owner override' });
+        await expect(override).toBeVisible();
+        await override.getByRole('textbox').fill('Review fixture checked by the owner.');
+        await override.getByRole('button', { name: 'Accept with override' }).click();
         await expect.poll(
           async () => (await getJob(j.id, wp.path)).state,
           { timeout: 10_000 }

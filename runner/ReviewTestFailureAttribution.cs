@@ -86,8 +86,10 @@ internal static partial class ReviewTestFailureAttribution
         else if (blockedByBuild || repeat is null || execution.Signal is not null
             || process.ExitCode is not (> 0 and < 124)
             || (required ? !ReviewRequiredTestPolicy.ObservedExactCase(repeat, test, "Failed")
-                : !RemoteReviewWorkspace.ParsedTestFailures(process).SequenceEqual([test], StringComparer.Ordinal)))
-            refusalReason = "candidate exact-test repeat did not complete with only the selected failure";
+                : !ReviewRepeatFilterPolicy.ObservedSelectedFailure(test, RemoteReviewWorkspace.ParsedTestFailures(process))))
+            refusalReason = "candidate exact-test repeat did not establish the selected failure under the method filter";
+        else if (repeatFingerprint is null)
+            refusalReason = "candidate exact-test repeat has no unambiguous assertion fingerprint";
         else if (fingerprint != repeatFingerprint)
             refusalReason = "candidate exact-test repeat has a different assertion fingerprint";
         else
@@ -98,6 +100,10 @@ internal static partial class ReviewTestFailureAttribution
 
         return false;
     }
+
+    internal static bool ObservedExactPass(string output, string test)
+        => UncapturedConsoleLines(output.Split('\n'), 0)
+            .Count(item => ReviewTargetedRerunPolicy.PassedTestName(item.Heading) == test) == 1;
 
     internal static string? AssertionFingerprint(
         string attemptRoot, string stepId, string test, ProcessResult process)
@@ -115,7 +121,11 @@ internal static partial class ReviewTestFailureAttribution
             var (raw, start) = matches[0];
             var leading = LeadingAnsi().Match(raw[start]).Value;
             var trailing = TrailingAnsi().Match(raw[start]).Value;
-            var xunit = XunitPrefix().IsMatch(AnsiEscape().Replace(raw[start], ""));
+            // VSTest can colour just the result heading. Use the framing
+            // label to distinguish this from colouring the whole block.
+            if (vstest && start + 1 < raw.Length && raw[start + 1].Trim() == "Error Message:")
+                leading = trailing = "";
+            var xunit = XunitPrefix().IsMatch(TestConsoleOutput.StripAnsi(raw[start]));
             var diagnostic = new List<string>();
             var stack = false;
             var source = false;
@@ -213,7 +223,7 @@ internal static partial class ReviewTestFailureAttribution
         var inSiblingOutput = false;
         for (var index = start; index < lines.Length; index++)
         {
-            var line = AnsiEscape().Replace(lines[index], "");
+            var line = TestConsoleOutput.StripAnsi(lines[index]);
             // VSTest prefixes each captured line, including blank lines. Its
             // payload can look exactly like another test result or a summary.
             if (inSiblingOutput && line.StartsWith(' ')) continue;
@@ -237,7 +247,7 @@ internal static partial class ReviewTestFailureAttribution
             || heading.StartsWith("Skipped ", StringComparison.Ordinal);
 
     private static string StripConsoleFraming(string line)
-        => XunitPrefix().Replace(AnsiEscape().Replace(line, ""), "");
+        => XunitPrefix().Replace(TestConsoleOutput.StripAnsi(line), "");
 
     private static string ConsoleHeading(string line)
         => StripConsoleFraming(line).Trim();
@@ -252,7 +262,7 @@ internal static partial class ReviewTestFailureAttribution
     {
         const string suffix = " [FAIL]";
         if (text is null) return false;
-        var line = AnsiEscape().Replace(text, "").Trim();
+        var line = TestConsoleOutput.StripAnsi(text).Trim();
         var prefix = XunitPrefix().Match(line);
         return prefix.Success && line.Length > prefix.Length + suffix.Length
             && line.EndsWith(suffix, StringComparison.Ordinal)
@@ -293,11 +303,11 @@ internal static partial class ReviewTestFailureAttribution
     }
 
     internal static bool TestHostAborted(string output)
-        => AbortedHost().IsMatch(output);
+        => AbortedHost().IsMatch(TestConsoleOutput.StripAnsi(output));
 
     /// <summary>The first exception line a crash handler wrote, for example <c>[UnobservedTaskException] System.X: message</c>.</summary>
     internal static string? CrashCause(string output)
-        => CrashLine().Match(output) is { Success: true } match ? match.Groups["cause"].Value.Trim() : null;
+        => CrashLine().Match(TestConsoleOutput.StripAnsi(output)) is { Success: true } match ? match.Groups["cause"].Value.Trim() : null;
 
     internal static bool IsHostCrash(DeliveryFailureDiagnosisResult? diagnosis)
         => diagnosis?.Evidence.Any(item => item.StartsWith(
@@ -305,9 +315,6 @@ internal static partial class ReviewTestFailureAttribution
 
     [GeneratedRegex(@"Test Run Aborted|active test run was aborted|test host (?:process )?(?:crashed|terminated)|host process exited unexpectedly", RegexOptions.IgnoreCase)]
     private static partial Regex AbortedHost();
-
-    [GeneratedRegex(@"\x1b\[[0-?]*[ -/]*[@-~]")]
-    private static partial Regex AnsiEscape();
 
     [GeneratedRegex(@"^[ \t]*\[xUnit\.net [^\]]+\][ \t]?")]
     private static partial Regex XunitPrefix();

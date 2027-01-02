@@ -2,7 +2,7 @@ import { EvidenceTargetDirective } from '../../../../directives/evidence-target.
 import { EvidenceRouteFocusService } from '../../../../services/evidence-route-focus.service';
 import { browserTimeZone, formatZonedWithUtc } from '../../../../services/usage-time.util';
 import { UsageCockpitService } from '../../../usage-cockpit/services/usage-cockpit.service';
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, input, signal, viewChild } from '@angular/core';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { SegmentedControlComponent } from '@studio/ui';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
@@ -11,12 +11,14 @@ import type { CliType } from '../../../../models/task.model';
 import type { QuotaPace, QuotaReport, WindowPaceStatus } from '../../../../features/quota';
 import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
 import { QuotaApiService } from '../../../../features/quota';
-import { QuotaForecastPanelComponent } from '../../../../features/quota/lazy';
+import { ClaudeParallelLimitComponent, CodexGuideComponent, CodexRunsComponent, QuotaForecastPanelComponent } from '../../../../features/quota/lazy';
 import { CliModelsPanelComponent } from '../cli-models-panel/cli-models-panel';
 import { CliContractsPanelComponent } from '../cli-contracts-panel/cli-contracts-panel';
 import { WatcherContingentStripComponent } from '../../../../features/watcher';
 import { ModelSelectionViewComponent } from '../model-selection-view/model-selection-view.component';
 import { WorkspaceBillingComponent } from '../workspace-billing/workspace-billing.component';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 interface CapsResponse {
   defaultCapPct: number;
@@ -52,16 +54,19 @@ interface CapRow {
 @Component({
   selector: 'app-cli-admin-panel',
   standalone: true,
-  imports: [EvidenceTargetDirective, FormsModule, SegmentedControlComponent, DatePipe, NgTemplateOutlet, LoadingSurfaceComponent, PendingButtonDirective, CliModelsPanelComponent, CliContractsPanelComponent, WatcherContingentStripComponent, QuotaForecastPanelComponent, ModelSelectionViewComponent, WorkspaceBillingComponent],
+  imports: [IconComponent, EvidenceTargetDirective, FormsModule, SegmentedControlComponent, DatePipe, NgTemplateOutlet, LoadingSurfaceComponent, PendingButtonDirective, CliModelsPanelComponent, CliContractsPanelComponent, WatcherContingentStripComponent, ClaudeParallelLimitComponent, CodexGuideComponent, CodexRunsComponent, QuotaForecastPanelComponent, ModelSelectionViewComponent, WorkspaceBillingComponent],
   templateUrl: './cli-admin-panel.html',
   styleUrl: './cli-admin-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class CliAdminPanelComponent implements OnInit, OnDestroy {
-  readonly mode = input<'all' | 'models' | 'quota'>('all');
+  readonly mode = input<'all' | 'models' | 'quota' | 'codex-guide'>('all');
   private readonly cockpit = inject(UsageCockpitService);
   protected readonly meteredCost = computed(() => this.cockpit.snapshot()?.cost ?? null);
   private readonly quotaApi = inject(QuotaApiService);
+
+  private readonly codexRuns = viewChild(CodexRunsComponent);
+  private readonly claudeLimit = viewChild(ClaudeParallelLimitComponent);
 
   readonly loading = signal(false);
   readonly errorMsg = signal<string | null>(null);
@@ -144,6 +149,7 @@ export class CliAdminPanelComponent implements OnInit, OnDestroy {
   private debounceHandles = new Map<string, ReturnType<typeof setTimeout>>();
 
   ngOnInit(): void {
+    if (this.mode() === 'codex-guide') return;
     this.reload();
     // Refresh quota every 60s so the visible "used %" stays current. Caps
     // themselves rarely change so we only re-fetch caps on explicit reload.
@@ -159,6 +165,8 @@ export class CliAdminPanelComponent implements OnInit, OnDestroy {
     if (this.mode() === 'models') this.cockpit.refresh();
     this.loading.set(true);
     this.errorMsg.set(null);
+    this.claudeLimit()?.refresh();
+    this.codexRuns()?.refresh();
     this.refreshPaces();
     let pending = 3;
     const finish = () => {
@@ -274,6 +282,8 @@ export class CliAdminPanelComponent implements OnInit, OnDestroy {
   }
 
   private refreshQuotaOnly() {
+    this.claudeLimit()?.refresh();
+    this.codexRuns()?.refresh();
     this.refreshPaces();
     this.quotaApi.getQuotaReport().subscribe({
       next: r => {
@@ -375,7 +385,7 @@ export class CliAdminPanelComponent implements OnInit, OnDestroy {
     return Math.max(0, Math.min(100, pct));
   }
 
-  icon(t: CliType): string { return cliTypeIcon(t); }
+  icon(t: CliType): IconName { return cliTypeIcon(t); }
   label(t: CliType): string { return cliTypeLabel(t); }
 
   slugify(label: string): string {

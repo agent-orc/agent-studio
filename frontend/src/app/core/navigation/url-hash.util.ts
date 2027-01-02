@@ -56,13 +56,19 @@ function isRouteSegment(segment: string): boolean {
 
 const ROUTE_QUERY_KEYS = new Set(['view', 'level', 'overlay', 'env', 'focus', 'page', 'folder', 'host', 'link', 'node', 'workspace', 'issue', 'report', 'section', 'dossier', 'board']);
 
+const QUALITY_QUERY_KEYS = new Set(['view', 'question', 'file', 'colour', 'height', 'flat', 'metric', 'part', 'group', 'topic', 'state', 'page']);
+
+const CHECK_QUERY_KEYS = new Set(['view', 'run', 'test', 'name', 'card']);
+
 function routeParts(segments: readonly string[]): { route: string; start: number; end: number } | null {
   const start = segments.findIndex(isRouteSegment);
   if (start < 0) return null;
   let end = start + 1;
   let route = segments[start];
   if (route.includes('?')) {
-    const keys = route.split('?', 1)[0].endsWith('/graph')
+    const path = route.split('?', 1)[0];
+    const keys = /\/(?:builds-tests|test-quality|test-runs)$/.test(path) ? CHECK_QUERY_KEYS
+      : path.endsWith('/code-quality') ? QUALITY_QUERY_KEYS : path.endsWith('/graph')
       ? new Set<string>(GRAPH_QUERY_KEYS) : ROUTE_QUERY_KEYS;
     while (end < segments.length && !isRouteSegment(segments[end]) &&
       keys.has(segments[end].split('=', 1)[0]) && segments[end].includes('=')) {
@@ -76,6 +82,17 @@ function routeParts(segments: readonly string[]): { route: string; start: number
 /** The hash's single route segment, including its query, or null. */
 export function routeSegmentOf(hash: string): string | null {
   return routeParts(hashSegments(hash))?.route ?? null;
+}
+
+/** Path of the hash route without its query, or null when the hash names no route. */
+export function routePathOf(hash: string): string | null {
+  const route = routeSegmentOf(hash);
+  return route === null ? null : route.split('?', 1)[0];
+}
+
+/** One path segment decoded; a malformed escape stays as it is. */
+export function decodeRoutePart(part: string): string {
+  try { return decodeURIComponent(part); } catch { return part; }
 }
 
 /** The (still encoded) value of a sibling key-value segment, or null. */

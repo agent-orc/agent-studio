@@ -39,6 +39,35 @@ public sealed record RunLeaseAcquireRequest(
     /// <summary>SHA-256 version of the authored brief captured when this attempt was claimed.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? BriefVersion { get; init; }
+    /// <summary>
+    /// AGT-5481: the sign-in pool of the run's host that this run occupies, for
+    /// example <c>codex</c>, or <see cref="FederatedSignInPool"/> for a run that
+    /// uses no sign-in of the host. The claim count of free sign-ins reads it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SignInPool { get; init; }
+
+    public const string FederatedSignInPool = "federated";
+}
+
+/// <summary>
+/// AGT-5481: a started run whose agent process has no provider sign-in yet.
+/// <paramref name="Reason"/> is one of <see cref="RunCapacityWaitReasons"/>.
+/// </summary>
+public sealed record RunCapacityWaitDto(string Reason, DateTime SinceUtc);
+
+/// <summary>Reasons and the ending of a wait for a provider sign-in on the runner host.</summary>
+public static class RunCapacityWaitReasons
+{
+    public const string CodexSignInBusy = "codex-sign-in-busy";
+    public const string CodexSignInRequired = "codex-sign-in-required";
+    public const string ClaudeParallelCap = "claude-parallel-cap";
+
+    /// <summary>Release outcome of a run that waited the full limit before its first agent process.</summary>
+    public const string Expired = "provider-capacity-wait-expired";
+
+    /// <summary>Longest time a run may hold its slot before its first agent process starts.</summary>
+    public static readonly TimeSpan MaximumWait = TimeSpan.FromMinutes(10);
 }
 
 /// <summary>Heartbeat: extends the lease only when lease id + fencing token + runner still match the current holder.</summary>
@@ -55,7 +84,11 @@ public sealed record RunLeaseHeartbeatRequest(
     bool Finalizing = false,
     RunnerProcessInventory? Inventory = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? CodingBaseCommit = null);
+    string? CodingBaseCommit = null,
+    // AGT-5481: set while the worker waits for a provider sign-in. A heartbeat
+    // without it ends the wait on the card.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    RunCapacityWaitDto? CapacityWait = null);
 
 /// <summary>
 /// Release: drops the lease only for the matching current holder; the fencing
@@ -67,6 +100,13 @@ public sealed record RunLeaseHeartbeatRequest(
 /// and the worker's last diagnostic line. That pair is what lets the server open
 /// the automatic continuation round instead of returning the card to Ready with
 /// no context.
+/// </para>
+///
+/// <para>
+/// A release after an exhausted lease deadline (the host was down) names the
+/// salvage as well. The server then only records it for the next run's prompt.
+/// <see cref="SalvageChangedFiles"/> counts the files that differ from the
+/// integration branch; null from an older runner or when it could not be read.
 /// </para>
 /// </summary>
 public sealed record RunLeaseReleaseRequest(
@@ -80,7 +120,8 @@ public sealed record RunLeaseReleaseRequest(
     string? Outcome = null,
     string? SalvageBranch = null,
     string? SalvageCommitSha = null,
-    string? Detail = null);
+    string? Detail = null,
+    int? SalvageChangedFiles = null);
 
 /// <summary>
 /// Server -> Runner: an operator asked this attempt to stop. It travels on the
@@ -162,7 +203,14 @@ public sealed record RunnerClaimRequest(
     // Changes whenever the host's repository credential files change. A failed
     // delivery preflight from another generation no longer refuses the claim.
     string? RepositoryCredentialGeneration = null,
-    RunnerProcessInventory? Inventory = null);
+    RunnerProcessInventory? Inventory = null,
+    // AGT-5655: this runner enforces RunSpecDto.WebAccess. The server records
+    // a run's web access level, and offers a research card with web access,
+    // only when the runner says so.
+    bool EnforcesWebAccess = false,
+    CodexResultsWriteProbe? CodexResultsWrite = null);
+
+public sealed record CodexResultsWriteProbe(bool Ready, string Detail);
 
 /// <summary>Host result for the unleased project offered by the previous claim poll.</summary>
 public sealed record RunnerProjectPreflightReport(
@@ -218,7 +266,9 @@ public sealed record RunSpecDto(
     int? RunTimeoutSeconds = null,
     string? RunTimeoutSource = null,
     string? TaskTitle = null,
-    bool AllowWebAccess = false,
+    // Null when the claim carries no decision of the card (Task Server route).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? AllowWebAccess = null,
     int? StatusCommandIntervalSeconds = null,
     string? TaskSummary = null,
     CommitCoAuthor? CommitCoAuthor = null,
@@ -231,7 +281,11 @@ public sealed record RunSpecDto(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     RunSkillSelection? SkillSelection = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? SkillPlatformRules = null);
+    string? SkillPlatformRules = null,
+    // AGT-5655: one of RunWebAccess, decided from the card. A claim without it
+    // comes from the Task Server route or from an older server.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? WebAccess = null);
 
 /// <summary>Result of one daemon pickup poll.</summary>
 public sealed record RunnerClaimResponse(
@@ -274,6 +328,11 @@ public sealed record RunnerClaimResponse(
     // AGT-4781: the runner record's claim load threshold, echoed on every poll
     // so the daemon adopts a change without a restart.
     CentralClaimLoadThresholdDto? ClaimLoadThreshold = null,
+    // AGT-5789: how many heavy Codex runs may share one sign-in, echoed on every poll (granted or
+    // not) so the daemon adopts a change without a restart. Null means "no choice": the daemon
+    // keeps its own RUNNER_CODEX_RUNS_PER_SIGN_IN or the recommendation. An older daemon ignores it.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? CodexRunsPerSignIn = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? RunId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

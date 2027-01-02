@@ -2,15 +2,55 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ConsumerModelPolicyComponent } from './consumer-model-policy.component';
 
 describe('ConsumerModelPolicyComponent', () => {
-  it('renders one stable row per consumer and saves a changed primary', async () => {
+  beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [ConsumerModelPolicyComponent],
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
+  });
+
+  it('keeps the one-shot row while switching from ordered fallbacks back to the dial', async () => {
+    const fixture = TestBed.createComponent(ConsumerModelPolicyComponent);
+    const http = TestBed.inject(HttpTestingController);
+    const endpoint = '/api/model-selection/policy/consumers/one-shot';
+    const inherited = { primary: null, route: 'token-economy', fallbacks: 'catalogue' };
+    const policy = { consumers: { 'one-shot': inherited }, migration: { inheritedSteps: 1, explicitSteps: 0 } };
+    fixture.detectChanges();
+    http.expectOne('/api/model-selection/policy').flush(policy);
+    http.expectOne('/api/model-selection/effective').flush({ routes: [] });
+    http.expectOne('/api/token-pricing/route-models').flush({ models: [] });
+    await fixture.whenStable();
+
+    const editor: HTMLElement = fixture.nativeElement;
+    const oneShotRow = () => editor.querySelector<HTMLElement>('[data-testid="consumer-policy-one-shot"]')!;
+    const row = oneShotRow();
+    const strategy = row.querySelector<HTMLSelectElement>('[aria-label="Fallback strategy for one-shot"]')!;
+    async function saveStrategy(mode: 'ordered' | 'catalogue') {
+      strategy.value = mode;
+      strategy.dispatchEvent(new Event('change'));
+      await fixture.whenStable();
+      const save = Array.from(row.querySelectorAll('button')).find(button => button.textContent.trim() === 'Save route');
+      expect(save).toBeDefined();
+      save!.click();
+      const write = http.expectOne({ method: 'PUT', url: endpoint });
+      write.flush({ ...policy, consumers: { 'one-shot': write.request.body } });
+      http.expectOne('/api/model-selection/effective').flush({ routes: [] });
+      await fixture.whenStable();
+      expect(oneShotRow()).toBe(row);
+      expect(strategy.value).toBe(mode);
+      return write.request.body;
+    }
+
+    expect(await saveStrategy('ordered')).toEqual({ primary: null, route: null, fallbacks: [] });
+    expect(await saveStrategy('catalogue')).toEqual(inherited);
+    http.verify();
+  });
+
+  it('renders one stable row per consumer and saves a changed primary', async () => {
     const fixture = TestBed.createComponent(ConsumerModelPolicyComponent);
     fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController);

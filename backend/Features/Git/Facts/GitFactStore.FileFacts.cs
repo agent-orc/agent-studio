@@ -1,7 +1,6 @@
 using Microsoft.Data.Sqlite;
 using AgentStudio.Tasks;
 using System.Text.Json;
-using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Git;
 
@@ -19,8 +18,8 @@ public sealed partial class GitFactStore
                 "SELECT COALESCE(config_generation, 0) FROM git_repositories WHERE repo_id=$repo",
                 ("$repo", fact.RepoId));
             var refGeneration = Scalar(connection, transaction,
-                "SELECT COALESCE(MAX(generation), 0) FROM git_ref_generations WHERE repo_id=$repo AND state=$state",
-                ("$repo", fact.RepoId), ("$state", GitFactStoreSchema.CurrentGeneration));
+                $"SELECT COALESCE(MAX(generation), 0) FROM git_ref_generations WHERE repo_id=$repo AND {IsLiveGeneration}",
+                ("$repo", fact.RepoId));
             Execute(connection, transaction, """
                 INSERT INTO git_path_histories (repo_id, source, repository_root, config_generation,
                   generation, path, entries, indexed_at) VALUES ($repo, $source, $root, $generation,
@@ -58,16 +57,15 @@ public sealed partial class GitFactStore
         {
             if (!_opened || _unavailable) return null;
             using var connection = Connect(_path!);
-            using var command = Command(connection, null, """
+            using var command = Command(connection, null, $"""
                 SELECT h.entries FROM git_path_histories h
                 JOIN git_repositories r ON r.repo_id=h.repo_id
-                JOIN git_ref_generations g ON g.repo_id=h.repo_id AND g.state=$current
                 WHERE h.repo_id=$repo AND h.source=$source AND h.path=$path
                   AND h.repository_root=$root AND h.config_generation=r.config_generation
-                  AND h.generation=g.generation
+                  AND h.generation=(SELECT MAX(generation) FROM git_ref_generations
+                    WHERE repo_id=$repo AND {IsLiveGeneration})
                 """, ("$repo", repoId), ("$source", source),
-                ("$path", path), ("$root", identityPath),
-                ("$current", GitFactStoreSchema.CurrentGeneration));
+                ("$path", path), ("$root", identityPath));
             var raw = command.ExecuteScalar() as string;
             return raw is null ? null : new GitPathHistoryFact(repoId, source, identityPath, path,
                 JsonSerializer.Deserialize<TaskFileHistoryEntry[]>(raw) ?? [], []);

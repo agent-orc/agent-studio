@@ -249,6 +249,44 @@ test.describe('Execution Hosts credential view', () => {
     await shoot(page, section, 'viewer-health-only');
   });
 
+  test('owner sees and can renew an idle Codex sign-in entry', async ({ page }) => {
+    const now = new Date().toISOString();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    const capabilities = [
+      { identity: '1', credentialHealth: 'valid', signal: 'ok', placesInUse: 2, placeLimit: 3 },
+      { identity: '2', credentialHealth: 'invalid', signal: 'signed-out', placesInUse: 0, placeLimit: 3 },
+    ].map(entry => ({ ...entry, key: `codex-sign-in:${entry.identity}`, category: 'codex-sign-in',
+      advertisedStatus: 'ready', healthState: 'healthy', isFresh: true, advertisedAt: now,
+      freshUntil: now, consecutiveFailures: 0, affectedClaims: [], recoveryHistory: [] }));
+    await page.route('**/api/v1/management/remote-hosts', json([{ runnerId: HOST, name: HOST, hostId: HOST,
+      instanceId: 'runner-instance', runnerVersion: '0.9.5', protocolVersion: 1, status: 'online',
+      registeredAt: now, lastSeenAt: now, hostAdmission: { hostId: HOST, admissionState: 'open' }, capabilities }]));
+    const section = await openCredentials(page, 'owner');
+    const pool = section.getByTestId('host-codex-sign-ins');
+    await expect(pool.getByText('Codex: 1 of 2 signed in', { exact: true })).toBeVisible();
+    await expect(pool).toContainText('2 of 3 in use');
+    await expect(pool.getByTestId('codex-pool-renew-1')).toBeDisabled();
+    await expect(pool.getByRole('button', { name: 'Add Codex sign-in' })).toBeVisible();
+    await expect(pool).toContainText('0 of 3 in use');
+    await expect(pool.getByTestId('codex-pool-renew-2')).toBeEnabled();
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await pool.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await pool.screenshot({ path: join(SHOT_DIR, `after-1600-${theme}.png`) });
+    }
+    await page.setViewportSize({ width: 390, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await pool.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await pool.screenshot({ path: join(SHOT_DIR, `after-390-${theme}.png`) });
+    }
+    expect(errors).toEqual([]);
+  });
+
   test('owner sees the administrator runbook for platform-controlled credentials', async ({ page }) => {
     const section = await openCredentials(page, 'owner');
     await expect(section.getByTestId('host-credential-runbook-deploy-key')).toContainText('Open rotation runbook');

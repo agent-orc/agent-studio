@@ -20,6 +20,18 @@ public static class PickupHoldMechanisms
     /// </summary>
     public const string QuotaWait = "quota-wait";
 
+    /// <summary>
+    /// AGT-5481: the last claim skipped the Codex card because its host has no
+    /// free, valid Codex sign-in. The card keeps its queue position.
+    /// </summary>
+    public const string SignInWait = "sign-in-wait";
+
+    /// <summary>
+    /// AGT-5225: the last claim skipped the card because its Claude sign-in
+    /// carries the limit of heavy attempts. The card keeps its queue position.
+    /// </summary>
+    public const string ClaudeParallelCap = "claude-parallel-cap";
+
     /// <summary>A named model lacks a required verdict from this host.</summary>
     public const string HostCapabilityMissing = "host-capability-missing";
 
@@ -46,6 +58,12 @@ public static class PickupHoldMechanisms
     /// the card stays held until the goal is active again.
     /// </summary>
     public const string GoalPaused = "goal-paused";
+
+    /// <summary>
+    /// AGT-5675: live runners are assigned to the project, but the credential of
+    /// none of them allows it; the card stays held until the Owner adds the project.
+    /// </summary>
+    public const string RunnerProjectBinding = "runner-project-binding";
 }
 
 /// <summary>
@@ -88,6 +106,9 @@ public static class PickupHoldResolutionKinds
 
     /// <summary>Route the human decision through the escalated lane.</summary>
     public const string DecideEscalation = "decide-escalation";
+
+    /// <summary>Add the project to the runner's allowed projects; only the Owner can.</summary>
+    public const string AllowRunnerProject = "allow-runner-project";
 }
 
 /// <summary>

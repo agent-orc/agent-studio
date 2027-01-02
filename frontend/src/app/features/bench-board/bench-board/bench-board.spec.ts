@@ -76,6 +76,19 @@ describe('BenchBoardComponent (AGT-5182)', () => {
     expect(all('bench-tile-no-shot', tile(FIXTURE_RUN_IDS.fable))).toHaveLength(1);
   });
 
+  it('keeps the latest desktop capture when the next phase only recorded a phone screenshot', async () => {
+    const run = fixtureBenchRuns().find(entry => entry.id === FIXTURE_RUN_IDS.opus)!;
+    const phases = run.phases!.map(phase => phase.id === 'P2'
+      ? { ...phase, screenshots: phase.screenshots!.filter(shot => shot.width === 390) }
+      : phase);
+    await mount([{ ...run, phases }]);
+    expect(text('bench-tile-latest')).toBe('Latest: P1 at 1400 px');
+    expect(all('bench-tile-shot')[0].querySelector('img')!.getAttribute('src')).toContain('/P1/round-0-1400.png');
+    all('bench-phase-P2')[0].click();
+    await settle();
+    expect(all('bench-tile-shot').map(shot => shot.dataset['width'])).toEqual(['390']);
+  });
+
   it('switches a tile to one phase at both widths with the phase chips', async () => {
     await mount(fixtureBenchRuns());
     const pilot = tile(FIXTURE_RUN_IDS.pilot);

@@ -34,6 +34,7 @@
 
   <ItemGroup>
     <Compile Include="../backend.Tests/Architecture/CliInvocationCentralizationGuardTests.cs" Link="CliInvocationCentralizationGuardTests.cs" />
+    <Compile Include="../backend.Tests/TestSupport/ConfirmedAccessChanges.cs" Link="ConfirmedAccessChanges.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -42,6 +43,8 @@
     <None Update="Fixtures\needs-input\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\visual-review\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\naming-baseline\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../backend.Tests/Fixtures/cli/sessions/fake-session-cli.py" Link="Fixtures/cli/sessions/fake-session-cli.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../backend.Tests/Fixtures/quota/claude/claude-usage-v2.1.354-slow-panel.json" Link="Fixtures/quota/claude/claude-usage-v2.1.354-slow-panel.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- The detached worker runs with its own deps.json, outside the test host's

@@ -43,6 +43,9 @@ internal static class TeamAuthority
             || ownHandles.Contains(entry.Holder) || entry.Holder == TeamDecisionRight.Owner;
         static string RightValue(TeamDecisionRight entry) => System.Text.Json.JsonSerializer.Serialize(entry, TeamDefinition.Json);
         var priorRights = current.Rights.Select(RightValue).ToHashSet(StringComparer.Ordinal);
+        // The Owner alone changes how a member looks and sounds (AGT-5549).
+        if (!TeamPresentationPolicy.Keeps(current, draft))
+            throw new SecurityOperationException(403, "team-presentation-owner-only", "Only the Owner changes the look and voice of the team.");
         if (current.WeeklyBudgetUsd != draft.WeeklyBudgetUsd || draft.Top() != actor.MemberId
             || !current.Rights.Where(Protected).Select(RightValue).ToHashSet().SetEquals(draft.Rights.Where(Protected).Select(RightValue))
             || draft.Rights.Where(entry => !priorRights.Contains(RightValue(entry))).Any(entry => entry.Right != TeamDecisionRight.OwnerOnly &&

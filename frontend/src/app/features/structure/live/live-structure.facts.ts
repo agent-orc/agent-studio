@@ -109,7 +109,7 @@ export function nodeFacts(node: LiveNode, scene: LiveScene): LiveFact[] {
   if (node.kind === 'external' && ['codex', 'claude'].includes(node.source?.role ?? '') && !readings?.weeklyWindows?.length)
     missing(3, 'perf', 'weekly-window', 'weekly window', 'Requires a subscription usage sample with its weekly reset.');
   const device = readings?.device;
-  if (device?.sizeBytes != null) add(2, 'storage', 'device', device.raidLevel ?? 'device size', [gib(device.sizeBytes)]);
+  if (device?.sizeBytes != null) add(2, 'storage', 'device', device.raidLevel ?? 'device size', [size(device.sizeBytes)]);
   if (device?.members.length) add(3, 'storage', 'members', 'members', [device.members.join(', ')]);
   for (const [index, window] of (readings?.weeklyWindows ?? []).entries()) {
     if (window.usedPercent != null) add(2, 'perf', `window:${index}`, window.label, [`${window.usedPercent}% used`], { meter: window.usedPercent / 100 });
@@ -160,10 +160,10 @@ export function nodeFacts(node: LiveNode, scene: LiveScene): LiveFact[] {
   if (storage?.disks.length) {
     const worst = [...storage.disks].sort((a, b) => diskUsed(b) - diskUsed(a))[0];
     const level = diskPressure(worst);
-    add(2, 'storage', 'disk', 'disk', [`${percent(diskUsed(worst))} of ${gib(worst.totalBytes)}`, percent(diskUsed(worst))],
+    add(2, 'storage', 'disk', 'disk', [`${percent(diskUsed(worst))} of ${size(worst.totalBytes)}`, percent(diskUsed(worst))],
       { meter: diskUsed(worst), ...(level ? { tone: level } : {}) });
     for (const disk of storage.disks) add(3, 'storage', `mount:${disk.mount}`, disk.mount,
-      [`${gib(disk.usedBytes)} of ${gib(disk.totalBytes)} · ${disk.purpose}`, `${gib(disk.freeBytes)} free`, percent(diskUsed(disk))]);
+      [`${size(disk.usedBytes)} of ${size(disk.totalBytes)} · ${disk.purpose}`, `${size(disk.freeBytes)} free`, percent(diskUsed(disk))]);
   } else if (runs) missing(2, 'storage', 'disk', 'disk');
   for (const location of storage?.locations ?? []) add(4, 'storage', `data:${location.id}`, location.label,
     [!location.exists ? 'not visible to the API' : location.sizeBytes != null ? `${location.sizeComplete ? '' : 'at least '}${size(location.sizeBytes)}` : 'size not measured yet'],

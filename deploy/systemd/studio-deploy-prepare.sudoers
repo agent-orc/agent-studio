@@ -1,0 +1,14 @@
+# Root rights of studio-deploy-prepare@.service, studio-deploy-hosts.service and studio-deploy --server-only. Needs sudo 1.9.10 or newer.
+# Install as /etc/sudoers.d/studio-deploy-prepare with owner root:root and mode 0440.
+# Set the preflight path to studio.preflight of /etc/agent-studio/studio-deploy.json.
+Cmnd_Alias STUDIO_DEPLOY_PREPARE = \
+    /usr/local/sbin/studio-deploy-approve ^[0-9a-f]{40}$, \
+    /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240$, \
+    /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240 --then-live$
+
+# Installs or activates only a release whose digest root has approved. Set the path to studio.runnerBuildRoot.
+Cmnd_Alias STUDIO_DEPLOY_HOSTS = \
+    /usr/local/sbin/agent-runner-deploy ^--closed-host /srv/agent-studio/runner-builds/[0-9a-f]{40}$, \
+    /usr/local/sbin/agent-runner-deploy ^activate [A-Za-z0-9][A-Za-z0-9._-]{0\,63}$
+
+studio-deploy ALL=(root) NOPASSWD: STUDIO_DEPLOY_PREPARE, STUDIO_DEPLOY_HOSTS

@@ -22,6 +22,7 @@ public sealed record CoverageRunOptions(
     bool Force)
 {
     public bool LegacyQualityStudioRepositoryId { get; init; }
+    public string? Project { get; init; }
     public string? RepositoryUrl { get; init; }
     public const string DefaultBranch = "develop";
     public const string DefaultHistoryPath = "/var/lib/agent-runner/coverage-runs.jsonl";
@@ -62,7 +63,7 @@ public sealed record CoverageRunOptions(
         string? Value(string flag, string key) => values.GetValueOrDefault(flag) ?? Env(key);
 
         var checkout = Value("--checkout", "COVERAGE_RUN_CHECKOUT")
-                       ?? throw new ArgumentException("Set --checkout or COVERAGE_RUN_CHECKOUT to the coverage checkout registered in Quality Studio.");
+                       ?? throw new ArgumentException("Set --checkout or COVERAGE_RUN_CHECKOUT to the dedicated coverage checkout.");
         if (stateDirectories.Count == 0)
         {
             var configured = Env("COVERAGE_RUN_STATE_DIRS") ?? Env("RUNNER_STATE_DIR");
@@ -71,8 +72,8 @@ public sealed record CoverageRunOptions(
         }
         var maxLoad = Value("--max-load-per-core", "COVERAGE_RUN_MAX_LOAD_PER_CORE");
         var maxSlots = Value("--max-active-slots", "COVERAGE_RUN_MAX_ACTIVE_SLOTS");
-        var mappedRepositoryId = ReadMappedRepositoryId(Env("QUALITY_STUDIO_SETTINGS_PATH"),
-            Env("QUALITY_STUDIO_PROJECT_NAME"));
+        var mappedRepositoryId = Env("QUALITY_STUDIO_BASE_URL") is null ? null
+            : ReadMappedRepositoryId(Env("QUALITY_STUDIO_SETTINGS_PATH"), Env("QUALITY_STUDIO_PROJECT_NAME"));
         return new(
             Path.GetFullPath(checkout),
             Value("--branch", "COVERAGE_RUN_BRANCH") ?? DefaultBranch,
@@ -89,6 +90,7 @@ public sealed record CoverageRunOptions(
             force)
         {
             LegacyQualityStudioRepositoryId = mappedRepositoryId is null && Env("QUALITY_STUDIO_REPO_ID") is not null,
+            Project = Env("COVERAGE_RUN_PROJECT"),
             RepositoryUrl = Env("COVERAGE_RUN_REPOSITORY_URL"),
         };
     }
@@ -135,6 +137,7 @@ public sealed record CoverageRunRecord(
     int Reports,
     string Scan)
 {
+    public IReadOnlyList<string>? IncompleteSuites { get; init; }
     public const string Complete = "complete";
 
     public int FailedSuites => Steps.Count(step => step.Kind == CoverageRunPlanner.SuiteKind && step.ExitCode != 0);
@@ -142,9 +145,10 @@ public sealed record CoverageRunRecord(
     public string SummaryLine()
     {
         var suites = Steps.Count(step => step.Kind == CoverageRunPlanner.SuiteKind);
+        var incomplete = IncompleteSuites is { Count: > 0 } ? " incomplete=" + string.Join(",", IncompleteSuites) : "";
         var reason = Reason is null ? string.Empty : $" reason=\"{Reason}\"";
         return string.Create(CultureInfo.InvariantCulture,
-            $"coverage-run status={Status} commit={Commit ?? "unknown"} branch={Branch} duration={DurationSeconds:0}s suites={suites} failedSuites={FailedSuites} reports={Reports} scan={Scan}{reason}");
+            $"coverage-run status={Status} commit={Commit ?? "unknown"} branch={Branch} duration={DurationSeconds:0}s suites={suites} failedSuites={FailedSuites} reports={Reports} scan={Scan}{reason}{incomplete}");
     }
 }
 
@@ -153,9 +157,8 @@ public sealed record CoverageRunRecord(
 /// <c>agent-coverage-run.timer</c> on a runner host: it yields to claimed work
 /// and host load, detaches the dedicated coverage checkout at the integration
 /// branch tip, runs prepare, build and the <c>release</c>-category suites one at
-/// a time under <c>nice</c>, and asks Quality Studio's coverage sensor to ingest
-/// the reports. The sensor tags the snapshot with the checkout's HEAD, which is
-/// the measured commit because nothing moves HEAD between the run and the scan.
+/// a time under <c>nice</c>, publishes the union to Studio and optionally
+/// asks Quality Studio to scan the reports in the same checkout.
 /// </summary>
 public sealed class CoverageRunCommand
 {
@@ -172,24 +175,28 @@ public sealed class CoverageRunCommand
     private readonly TimeProvider _clock;
     private readonly Func<CoverageHostLoad> _probeHost;
     private readonly HttpMessageHandler? _qualityStudioHandler;
+    private readonly HttpClient? _studio;
 
     public CoverageRunCommand(
         CoverageRunOptions options,
         TextWriter output,
         TimeProvider clock,
         Func<CoverageHostLoad>? probeHost = null,
-        HttpMessageHandler? qualityStudioHandler = null)
+        HttpMessageHandler? qualityStudioHandler = null,
+        HttpClient? studio = null)
     {
         _options = options;
         _output = output;
         _clock = clock;
         _probeHost = probeHost ?? (() => ProbeHost(options.StateDirectories));
         _qualityStudioHandler = qualityStudioHandler;
+        _studio = studio;
     }
 
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter output, TextWriter error, CancellationToken ct)
     {
         CoverageRunOptions options;
+        RunnerOptions? host = null;
         try
         {
             var environment = System.Environment.GetEnvironmentVariables()
@@ -197,10 +204,17 @@ public sealed class CoverageRunCommand
                 .ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value, StringComparer.Ordinal);
             options = CoverageRunOptions.Parse(args, environment);
             if (!options.DryRun)
+            {
                 RepositoryCredentialRouting.ConfigureScheduled(environment.GetValueOrDefault("RUNNER_STATE_DIR"),
                     environment.GetValueOrDefault("RUNNER_ROLE"));
+                if (options.Project is null || string.IsNullOrWhiteSpace(environment.GetValueOrDefault("RUNNER_SERVER_URL")))
+                    throw new ArgumentException("Set COVERAGE_RUN_PROJECT and RUNNER_SERVER_URL for Studio.");
+                host = RunnerOptions.Parse([]).Options;
+                if (host.AuthTokenFile is null && host.HostCertificateFile is null)
+                    throw new ArgumentException("Set RUNNER_AUTH_TOKEN_FILE or RUNNER_HOST_CERTIFICATE_FILE for the enrolled host.");
+            }
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is ArgumentException or UriFormatException or IOException or UnauthorizedAccessException)
         {
             error.WriteLine($"error: {ex.Message}");
             error.WriteLine("usage: agent-host coverage-run [--dry-run] [--force] [--checkout <path>] [--branch <name>] "
@@ -208,7 +222,14 @@ public sealed class CoverageRunCommand
                             + "[--max-load-per-core <n>] [--max-active-slots <n>]");
             return 2;
         }
-        return await new CoverageRunCommand(options, output, TimeProvider.System).ExecuteAsync(ct);
+        using var studio = host is null ? null : new HttpClient(TaskServerClient.CreateServiceHandler(host))
+        {
+            BaseAddress = new Uri(host.ServerUrl.TrimEnd('/') + "/"),
+            Timeout = TimeSpan.FromMinutes(2),
+        };
+        if (studio is not null && host is not null)
+            studio.DefaultRequestHeaders.TryAddWithoutValidation("X-Principal-Consumer-Id", host.RunnerId);
+        return await new CoverageRunCommand(options, output, TimeProvider.System, studio: studio).ExecuteAsync(ct);
     }
 
     public async Task<int> ExecuteAsync(CancellationToken ct)
@@ -270,22 +291,50 @@ public sealed class CoverageRunCommand
                 $"no testSuites with category '{CoverageRunPlanner.ReleaseCategory}' in {ProjectPreparationPaths.Definition}", [], 0, "not-run"), 1);
 
         _output.WriteLine($"coverage-run start commit={commit} branch={_options.Branch} host={host.Reason} change={change.Reason}");
-        if (_options.LegacyQualityStudioRepositoryId)
+        if (_options.QualityStudioConfigured && _options.LegacyQualityStudioRepositoryId)
             _output.WriteLine("coverage-run Quality Studio legacy repository id fallback is in use.");
         var steps = new List<CoverageRunStepRecord>();
+        var bySuite = new Dictionary<string, string[]>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var step in plan.Steps)
         {
+            // Only reports produced by this suite count towards its completeness.
+            if (step.Kind == CoverageRunPlanner.SuiteKind && bySuite.Count == 0)
+                seen.UnionWith(ReportFiles(_options.Checkout));
             var result = await RunStepAsync(step, plan.Environment, ct);
             steps.Add(result);
+            if (step.Kind == CoverageRunPlanner.SuiteKind)
+                bySuite[step.Id] = ReportFiles(_options.Checkout).Where(seen.Add).ToArray();
             // A red suite still writes coverage; a red prepare or build leaves nothing worth measuring.
             if (step.Kind != CoverageRunPlanner.SuiteKind && result.ExitCode != 0)
                 return Finish(Record("setup-failed", commit, startedAt, $"{step.Id} exited {result.ExitCode}", steps, 0, "not-run"), 1);
         }
 
-        var reports = CountReports(_options.Checkout);
-        var scan = reports == 0 ? "no-reports" : await ScanAsync(ct);
+        if (_studio is null || string.IsNullOrWhiteSpace(_options.Project))
+            return Finish(Record("upload-failed", commit, startedAt, "Missing Studio client or project.", steps, 0, "not-run"), 1);
+        var reports = bySuite.Values.Sum(paths => paths.Length);
+        string? failure = null;
+        IReadOnlyList<string> incomplete = [];
+        try
+        {
+            var publisher = new CoveragePublication(_studio, _options.Project, _options.Checkout, _output);
+            var uploaded = await publisher.PublishAsync(commit, _clock.GetUtcNow(), steps, bySuite, ct);
+            incomplete = uploaded.IncompleteSuites;
+            _output.WriteLine($"coverage-run Studio accepted {uploaded.Files.Count} files for {commit}");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or JsonException
+            or IOException or InvalidOperationException or TaskCanceledException or UnauthorizedAccessException)
+        {
+            failure = $"Studio delivery failed: {FirstLine(ex.Message)}";
+        }
+        var scan = "not-configured";
+        if (_options.QualityStudioConfigured)
+            scan = reports == 0 ? "no-reports" : await ScanAsync(ct);
         var status = scan is "ingested" or "not-configured" ? CoverageRunRecord.Complete : scan;
-        var record = Record(status, commit, startedAt, null, steps, reports, scan);
+        if (incomplete.Count > 0) status = "incomplete";
+        if (failure is not null) status = "upload-failed";
+        var record = Record(status, commit, startedAt, failure, steps, reports, scan) with { IncompleteSuites = incomplete };
+        Directory.CreateDirectory(coverageRoot);
         await File.WriteAllTextAsync(Path.Combine(_options.Checkout, SummaryRelativePath),
             JsonSerializer.Serialize(record, Json), ct);
         return Finish(record, status == CoverageRunRecord.Complete && record.FailedSuites == 0 ? 0 : 1);
@@ -316,8 +365,9 @@ public sealed class CoverageRunCommand
         _output.WriteLine($"# steps from {ProjectPreparationPaths.Definition} of the current checkout; the run reads them after checkout");
         foreach (var step in plan.Steps)
             _output.WriteLine($"[{step.Id}] {step.Display}  # timeout {step.Timeout.TotalMinutes:0} min");
-        if (_options.LegacyQualityStudioRepositoryId)
+        if (_options.QualityStudioConfigured && _options.LegacyQualityStudioRepositoryId)
             _output.WriteLine("# Quality Studio legacy repository id fallback is in use; configure QUALITY_STUDIO_SETTINGS_PATH and QUALITY_STUDIO_PROJECT_NAME.");
+        _output.WriteLine($"# Studio coverage project: {_options.Project ?? "set COVERAGE_RUN_PROJECT"}");
         _output.WriteLine(_options.QualityStudioConfigured
             ? $"POST {ScanUri()}  # coverage reports: {ReportPaths}"
             : "# Quality Studio scan not configured: set QUALITY_STUDIO_BASE_URL and a project mapping.");
@@ -336,7 +386,10 @@ public sealed class CoverageRunCommand
             && !environment.ContainsKey("PLAYWRIGHT_BROWSERS_PATH"))
             environment["PLAYWRIGHT_BROWSERS_PATH"] = Path.Combine(
                 System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile), ".cache", "ms-playwright");
-        // Test code from the measured commit never sees the Quality Studio credentials.
+        // Keep both destinations' credentials out of prepare, build and test environments.
+        environment["RUNNER_AUTH_TOKEN"] = null;
+        environment["RUNNER_AUTH_TOKEN_FILE"] = null;
+        environment["RUNNER_HOST_CERTIFICATE_FILE"] = null;
         environment["QUALITY_STUDIO_API_TOKEN"] = null;
         environment["QUALITY_STUDIO_CLIENT_ID"] = null;
         var started = _clock.GetTimestamp();
@@ -368,7 +421,6 @@ public sealed class CoverageRunCommand
 
     private async Task<string> ScanAsync(CancellationToken ct)
     {
-        if (!_options.QualityStudioConfigured) return "not-configured";
         try
         {
             using var http = _qualityStudioHandler is null
@@ -394,7 +446,7 @@ public sealed class CoverageRunCommand
             if (reason is not null) _output.WriteLine($"coverage-run scan: {reason}");
             return available && reason is null ? "ingested" : "scan-failed";
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or UriFormatException or TaskCanceledException && !ct.IsCancellationRequested)
         {
             _output.WriteLine($"coverage-run scan: {ex.GetType().Name}: {ex.Message}");
             return "scan-failed";
@@ -444,7 +496,7 @@ public sealed class CoverageRunCommand
             try
             {
                 var record = JsonSerializer.Deserialize<CoverageRunRecord>(line, Json);
-                if (record is { Status: CoverageRunRecord.Complete, Commit: { Length: > 0 } commit }) last = commit;
+                if (record is { Status: CoverageRunRecord.Complete, IncompleteSuites: [], Commit: { Length: > 0 } commit }) last = commit;
             }
             catch (JsonException)
             {
@@ -454,13 +506,16 @@ public sealed class CoverageRunCommand
         return last;
     }
 
-    public static int CountReports(string checkout)
+    public static int CountReports(string checkout) => ReportFiles(checkout).Count();
+
+    private static IEnumerable<string> ReportFiles(string checkout)
     {
         var dotnet = Path.Combine(checkout, "coverage", "dotnet");
-        var cobertura = Directory.Exists(dotnet)
-            ? Directory.EnumerateFiles(dotnet, "*.cobertura.xml", SearchOption.AllDirectories).Count()
-            : 0;
-        return cobertura + (File.Exists(Path.Combine(checkout, "coverage", "frontend", "lcov.info")) ? 1 : 0);
+        if (Directory.Exists(dotnet))
+            foreach (var path in Directory.EnumerateFiles(dotnet, "*.cobertura.xml", SearchOption.AllDirectories))
+                yield return path;
+        var frontend = Path.Combine(checkout, "coverage", "frontend", "lcov.info");
+        if (File.Exists(frontend)) yield return frontend;
     }
 
     /// <summary>

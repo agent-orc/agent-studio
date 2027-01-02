@@ -1,6 +1,6 @@
 import type { TaskInfo } from '../../../models/task.model';
 import { routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
-import { isTaskDetailPane, taskPanePath, type TaskDetailPane } from '../../../core/navigation/task-detail-pane';
+import { taskPaneFromPath, taskPanePath, type TaskDetailPane } from '../../../core/navigation/task-detail-pane';
 
 export type TaskUrlHistoryMode = 'push' | 'replace';
 
@@ -30,8 +30,8 @@ export function taskUrl(reference: string, current: URL): string {
 function paneOfTask(hash: string, reference: string): TaskDetailPane | null {
   const [path] = (routeSegmentOf(hash) ?? '').split('?', 1);
   const [, tasks, routeReference, pane, ...rest] = path.split('/');
-  if (tasks !== 'tasks' || rest.length || !isTaskDetailPane(pane)) return null;
-  return safeDecode(routeReference).toLowerCase() === reference.toLowerCase() ? pane : null;
+  if (tasks !== 'tasks' || rest.length) return null;
+  return safeDecode(routeReference).toLowerCase() === reference.toLowerCase() ? taskPaneFromPath(pane) : null;
 }
 
 function safeDecode(value: string): string {
@@ -61,7 +61,7 @@ export function taskReferenceFromUrl(current: URL): string | null {
   if (route?.startsWith('/tasks/')) {
     const path = route.split('?', 1)[0];
     const [raw, pane, ...rest] = path.slice('/tasks/'.length).split('/');
-    if (raw && !rest.length && (pane === undefined || isTaskDetailPane(pane))) return safeDecode(raw);
+    if (raw && !rest.length && (pane === undefined || taskPaneFromPath(pane))) return safeDecode(raw);
   }
   return current.searchParams.get('task')?.trim() || null;
 }

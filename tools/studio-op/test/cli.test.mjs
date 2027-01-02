@@ -99,6 +99,10 @@ before(async () => {
         attempts: [remoteAttempt({ buildTestsResult: 'not-proven' })],
         acceptanceEvidence: { evidenceClass: 'docs-only', satisfied: true, reviewId: 'review-1',
           integrationSha: 'b'.repeat(40), reason: 'Documentation-only delivery.' } }) },
+      // AGT-5490: green for the tool's own computation, but the server's hint refuses it.
+      'DEMO-13': { card: card('DEMO-13'), projection: reviewProjection({ acceptanceHint: { acceptable: false,
+        reasons: [{ code: 'decision-open', detail: 'The agent needs input: Which column?.', facts: [] }],
+        evidence: { attemptId: 'review-1', plane: 'Remote', outcome: 'Pass', buildTests: 'passed' } } }) },
     },
   });
 });
@@ -284,6 +288,14 @@ test('accept takes a documentation-only card on docs-only evidence', async () =>
   const logged = studio.requests.find(request => request.method === 'POST' && request.path === '/api/operator/log'
     && request.body.cardKeys?.includes('DEMO-12'));
   assert.match(logged.body.text, /evidence class docs-only/);
+});
+
+test('accept follows the hint of the server and keeps its codes and exit code', async () => {
+  const refused = await run(['accept', 'DEMO-13', '--json'], { home: makeHome() });
+  assert.equal(refused.code, 7);
+  assert.equal(refused.json.error, 'accept-refused');
+  assert.deepEqual(refused.json.reasons, [{ code: 'decision-open', detail: 'The agent needs input: Which column?.' }]);
+  assert.ok(!studio.requests.some(request => request.path === '/api/tasks/DEMO-13/move'), 'a refused accept moves nothing');
 });
 
 test('accept refuses red and missing evidence and accepts a green card', async () => {
@@ -515,6 +527,35 @@ test('usage errors and help', async () => {
   assert.match(help.stdout, /studio-op reoffer\s+reoffer KEY/);
   assert.match(help.stdout, /studio-op top\s+.*Refuses cards outside Backlog or Ready.*live run lease.*pending completion/);
 });
+
+// A reader that stops early (`studio-op ... | head`) closes stdout; the next write then answers
+// EPIPE. Before this fix an unhandled EPIPE crashed the process with a stack trace (exit 1).
+test('a closed stdout pipe exits cleanly instead of crashing with an EPIPE stack trace',
+  { skip: process.platform === 'win32' && 'POSIX pipe semantics only' }, async () => {
+    const home = makeHome();
+    const child = spawn(process.execPath, [bin, '--version'], { env: environment(home), windowsHide: true });
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    // Close the read end before studio-op writes anything, so its write answers EPIPE.
+    child.stdout.destroy();
+    const code = await new Promise(resolve => child.on('close', resolve));
+    assert.equal(code, 0, `a closed reader should not fail this process:\n${stderr}`);
+    assert.ok(!/EPIPE|Unhandled 'error' event/.test(stderr), `an EPIPE crashed studio-op instead of exiting cleanly:\n${stderr}`);
+  });
+
+// A closed stderr pipe must not turn a failing command into a false success: the EPIPE from
+// writing the refusal is the reader's failure, not studio-op's answer.
+test('a closed stderr pipe during a failing command keeps the failing exit code',
+  { skip: process.platform === 'win32' && 'POSIX pipe semantics only' }, async () => {
+    const home = makeHome();
+    const child = spawn(process.execPath, [bin, 'frobnicate'], { env: environment(home), windowsHide: true });
+    let stdout = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    // Close the read end before studio-op writes its refusal, so that write answers EPIPE.
+    child.stderr.destroy();
+    const code = await new Promise(resolve => child.on('close', resolve));
+    assert.equal(code, EXIT.USAGE, `a closed stderr pipe must not mask the unknown-command failure:\n${stdout}`);
+  });
 
 test('routing rejects an unknown subcommand before reading Studio', async () => {
   const requestsBefore = studio.requests.length;

@@ -1,4 +1,5 @@
 {
+  "journalDirectory": "/tmp/studio-deploy-rehearsal",
   "fixture": {
     "commit": "0123456789abcdef0123456789abcdef01234567",
     "fromCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -6,6 +7,22 @@
     "builds": {"images": "green", "runner": "green", "worker": "green"},
     "verification": "green",
     "gateState": {"pushWait": null, "pushWaits": [], "batches": []},
-    "laneLog": ""
+    "laneLog": "",
+    "artifacts": {
+      "images": {
+        "api": {"ref": "ghcr.io/agent-orc/agent-studio-api:v0.9.5-012345678", "id": "sha256:fixture-api"},
+        "web": {"ref": "ghcr.io/agent-orc/agent-studio-web:v0.9.5-012345678", "id": "sha256:fixture-web"},
+        "engine": {"ref": "ghcr.io/agent-orc/agent-studio-orchestrator-engine:012345678", "id": "sha256:fixture-engine"}
+      },
+      "agentHostReleaseId": "20261227T120000Z-v0.9.5-012345678",
+      "workerCommit": "0123456789abcdef0123456789abcdef01234567",
+      "reviewImage": {"ref": "agent-review-host:v0.9.5-012345678", "id": "sha256:fixture-review"},
+      "verification": {"result": "green", "repeatedTests": []},
+      "reverseStart": {"result": "healthy", "seconds": 41},
+      "ownerFacts": [
+        {"rule": "stored-data", "subject": "TaskServerStore", "old": 48, "new": 49}
+      ],
+      "serviceUpdate": false
+    }
   }
 }

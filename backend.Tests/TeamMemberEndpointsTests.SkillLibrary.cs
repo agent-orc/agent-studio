@@ -15,10 +15,8 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-5076: the Skill library lists the installed skill packages and the cards whose runs used them.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
-    private static readonly JsonSerializerOptions SkillJson = new(JsonSerializerDefaults.Web);
-
     [Fact]
     public async Task Skill_library_lists_every_installed_skill_package_with_its_sidecar_fields()
     {
@@ -32,7 +30,7 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal(["design/editorial", "design/playful", "studio/angular", "studio/design", "studio/dotnet",
             "studio/operator", "studio/operator-batch-gate", "studio/operator-cards", "studio/operator-deploy",
             "studio/operator-guardrails", "studio/operator-ready-queue", "studio/operator-routine",
-            "studio/task-api", "studio/work-app"], skills.Select(skill => skill.Id));
+            "studio/task-api", "studio/tool-use-inspection", "studio/work-app"], skills.Select(skill => skill.Id));
         Assert.All(skills, skill => Assert.Null(skill.Error));
         Assert.Equal("2.0.0", skills.Single(skill => skill.Id == "studio/operator").Version);
         Assert.Equal("1.0.0", skills.Single(skill => skill.Id == "studio/task-api").Version);
@@ -279,11 +277,16 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal("studio/design", Assert.Single(selection.Packages).SkillId);
 
         var broken = entries.Single(entry => entry.Package == "broken");
-        Assert.Equal("schemaVersion must be 1.", broken.Error);
+        Assert.Equal("schemaVersion must be 1 or 2.", broken.Error);
         Assert.Null(broken.Id);
         Assert.Empty(broken.Roles);
         Assert.False(string.IsNullOrWhiteSpace(entries.Single(entry => entry.Package == "unparsable").Error));
         Assert.Equal("Delivery file is missing: references/guide.md",
             entries.Single(entry => entry.Package == "missing-file").Error);
     }
+}
+
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static readonly JsonSerializerOptions SkillJson = new(JsonSerializerDefaults.Web);
 }

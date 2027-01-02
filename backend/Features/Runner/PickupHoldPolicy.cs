@@ -12,6 +12,7 @@ namespace AgentStudio.Runner;
 /// <param name="Rejection">Latest runner refusal for the current lane stay, when any.</param>
 /// <param name="NowUtc">Read-time clock, for the age.</param>
 /// <param name="GoalPickup">AGT-5281: the decision library's answer for the card's goal, when the host read one.</param>
+/// <param name="RunnerBinding">AGT-5675: set when no assigned live runner is allowed to work in the project.</param>
 public readonly record struct PickupHoldFacts(
     TaskInfo Task,
     WaitsOnStatus? WaitsOn,
@@ -23,7 +24,8 @@ public readonly record struct PickupHoldFacts(
     bool AllowsLocalCoding = false,
     string? SuggestedRemoteRunnerId = null,
     bool DenyAllLocalRuns = false,
-    AgentStudio.OrchestrationDecisions.GoalPickupDecision? GoalPickup = null);
+    AgentStudio.OrchestrationDecisions.GoalPickupDecision? GoalPickup = null,
+    RunnerBindingBlock? RunnerBinding = null);
 
 /// <summary>
 /// Pure policy: is this card held in its pickup lane, and by what.
@@ -156,6 +158,19 @@ public static class PickupHoldPolicy
                     Action: RemedyAction.Setting(ProjectSettingKeys.ExecutionRunner, task.ProjectName)));
         }
 
+        // AGT-5675: the claim filters the project before it can refuse a card, so an
+        // older refusal is not what holds this one. Only the Owner ends the hold.
+        if (facts.RunnerBinding is { } binding)
+            return Hold(
+                PickupHoldMechanisms.RunnerProjectBinding,
+                binding.Reason,
+                laneEntry, facts.NowUtc, unsatisfiable: true,
+                new PickupHoldResolution(
+                    PickupHoldResolutionKinds.AllowRunnerProject,
+                    $"Allow {binding.ProjectName} for {binding.Runners[0].Name}",
+                    "Add the project in the Projects section of the runner's access page. A runner takes the card after that.",
+                    Action: RemedyAction.RunnerAccess(binding.Runners[0].Id, binding.ProjectName)));
+
         // Dated from the refusal, not from the lane entry: that is the moment the
         // card stopped being pickable, and it is the number the operator needs.
         if (facts.Rejection is { IsQuotaWait: true } quota)
@@ -167,6 +182,22 @@ public static class PickupHoldPolicy
                     PickupHoldResolutionKinds.RetryDispatch,
                     "Re-offer the card",
                     "Clears the recorded quota wait so the next claim evaluates the card again; the wait is recorded again while quota admission still answers Wait.",
+                    Action: RemedyAction.Api(RemedyApiActions.ClearDispatchRejection, task.ProjectName)));
+
+        // AGT-5481: a busy sign-in becomes free when a run ends, so nothing is offered to repair.
+        if (facts.Rejection is { IsSignInWait: true } signIn)
+            return Hold(PickupHoldMechanisms.SignInWait, signIn.Reason, signIn.RejectedAtUtc, facts.NowUtc,
+                unsatisfiable: false);
+
+        if (facts.Rejection is { Code: ClaudeParallelCap.Code } capped)
+            return Hold(
+                PickupHoldMechanisms.ClaudeParallelCap,
+                $"Waiting for a free Claude slot: this card keeps its queue position ({capped.Reason})",
+                capped.RejectedAtUtc, facts.NowUtc, unsatisfiable: false,
+                new PickupHoldResolution(
+                    PickupHoldResolutionKinds.RetryDispatch,
+                    "Re-offer the card",
+                    "Clears the recorded wait so the next claim evaluates the card again; the wait is recorded again while no Claude slot is free.",
                     Action: RemedyAction.Api(RemedyApiActions.ClearDispatchRejection, task.ProjectName)));
 
         if (facts.Rejection is { } rejection)

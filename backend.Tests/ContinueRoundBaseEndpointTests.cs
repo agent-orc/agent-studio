@@ -158,6 +158,111 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
         Assert.Null(ContinuationBaseStore.Read(repair.FolderPath));
     }
 
+    [Theory]
+    [InlineData(TaskStates.AutoReview, true)]
+    [InlineData(TaskStates.AutoReview, false)]
+    [InlineData(TaskStates.HumanReview, false)]
+    [Trait("Category", "MachineBound")]
+    public async Task Second_gate_failure_fix_round_claims_the_first_repairs_delivery(string lane, bool gate)
+    {
+        const string id = "AGT-5784";
+        using var repo = new CheckoutFileFixture("gate-repair");
+        SeedReviewedCard(id, lane);
+        var review = Path.Combine(WatchPath, lane, id);
+        var ready = Path.Combine(WatchPath, TaskStates.Ready, id);
+        await using var factory = BuildFactory(repository: repo.Root);
+        var runner = factory.Services.GetRequiredService<TaskRunnerService>();
+
+        ReviewSubjectRecord Deliver(string attempt, int generation)
+        {
+            repo.Write("repair.txt", attempt);
+            repo.Commit();
+            var sha = CheckoutFileFixture.Git(repo.Root, "rev-parse", "HEAD").Trim();
+            var reference = AgentStudio.TaskServer.Contracts.FencedGitRefs.ImmutableResult(attempt, generation, sha);
+            CheckoutFileFixture.Git(repo.Root, "update-ref", reference, sha);
+            var subject = new ReviewSubjectRecord
+            {
+                TaskKey = id,
+                Project = Project,
+                AttemptChainId = "chain-" + id,
+                RunAttemptId = attempt,
+                ResultSha = sha,
+                ImmutableResultRef = reference,
+                CompletedAtUtc = Reviewed.AddMinutes(generation),
+            };
+            ReviewSubjectStore.Write(review, subject);
+            return subject;
+        }
+
+        Task<ContinueJobResponse> QueueRepair(string failure)
+            => gate
+                ? runner.ContinueJobAsync(id, failure, WatchPath, mode: ContinueModes.Extend,
+                    triggeredBy: GateFailureRouter.FixRoundSource)
+                : runner.ContinueJobAsync(id, failure, WatchPath);
+
+        var conflict = Deliver("conflict", 1);
+        var pin = new ContinuationBaseRecord(conflict.ImmutableResultRef!, conflict.ResultSha,
+            ContinueRoundBasePolicy.Reason, conflict.RunAttemptId, Reviewed.UtcDateTime, RetainUntilIntegrated: true);
+        Assert.True(ContinuationBaseStore.Save(review, pin));
+        var reviewingTask = File.ReadAllText(Path.Combine(review, "task.json"));
+        await QueueRepair("Repair the first failing test.");
+        Assert.Equal(pin, ContinuationBaseStore.ConsumeForClaim(ready));
+        ContinuationBaseStore.ClearAfterCompletion(ready);
+        Directory.Move(ready, review);
+        File.WriteAllText(Path.Combine(review, "task.json"), reviewingTask);
+        var repair = Deliver("first-repair", 2);
+
+        var queued = await QueueRepair("Repair the next failing test.");
+
+        var claimed = Assert.IsType<ContinuationBaseRecord>(ContinuationBaseStore.ConsumeForClaim(ready));
+        Assert.Equal(repair.ResultSha, claimed.CommitSha);
+        Assert.Equal(repair.ImmutableResultRef, claimed.Ref);
+        Assert.Equal(repair.RunAttemptId, claimed.AttemptId);
+        Assert.True(claimed.RetainUntilIntegrated);
+        Assert.Equal(repair.ResultSha, queued.Base?.Sha);
+        Assert.Equal(claimed, ContinuationBaseStore.Read(ready));
+    }
+
+    [Theory]
+    [InlineData(false, "not-ancestor")]
+    [InlineData(true, "ancestry-check-failed")]
+    [Trait("Category", "MachineBound")]
+    public async Task Continue_keeps_the_resolution_and_reports_both_commits_when_ancestry_is_unproven(
+        bool missingCommit, string reason)
+    {
+        const string id = "AGT-PROTECTED";
+        using var repo = new CheckoutFileFixture("protected-result");
+        repo.Commit();
+        var delivery = CheckoutFileFixture.Git(repo.Root, "rev-parse", "HEAD").Trim();
+        repo.Commit();
+        var resolution = CheckoutFileFixture.Git(repo.Root, "rev-parse", "HEAD").Trim();
+        SeedReviewedCard(id, TaskStates.HumanReview);
+        var folder = Path.Combine(WatchPath, TaskStates.HumanReview, id);
+        var subject = ReviewSubjectStore.Read(folder)!;
+        var candidate = missingCommit ? subject.ResultSha : delivery;
+        ReviewSubjectStore.Write(folder, subject with
+        {
+            ResultSha = candidate,
+            ImmutableResultRef = AgentStudio.TaskServer.Contracts.FencedGitRefs.ImmutableResult("other", 2, candidate),
+        });
+        var saved = new ContinuationBaseRecord("refs/heads/resolution", resolution, ContinueRoundBasePolicy.Reason,
+            "conflict", Reviewed.UtcDateTime, RetainUntilIntegrated: true);
+        Assert.True(ContinuationBaseStore.Save(folder, saved));
+        await using var factory = BuildFactory(repository: repo.Root);
+        using var client = Client(factory);
+
+        var response = await client.PostAsJsonAsync(Route(id, "continue"), new { prompt = "Fix the findings." });
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var ready = Path.Combine(WatchPath, TaskStates.Ready, id);
+        Assert.Equal(saved, ContinuationBaseStore.ConsumeForClaim(ready));
+        var row = Assert.Single(factory.Services.GetRequiredService<TimelineLog>().ReadAll(ready),
+            item => item.Kind == TimelineEventKinds.ContinuationBaseRecorded);
+        Assert.Equal(resolution, row.Details!["sha"]);
+        Assert.Equal(candidate, row.Details["candidateSha"]);
+        Assert.Equal(reason, row.Details["ancestry"]);
+    }
+
     [Fact]
     public async Task Continue_without_a_ref_starts_from_the_cards_latest_result_ref()
     {
@@ -277,6 +382,24 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
         var after = await client.PostAsJsonAsync(Route("AGT-ISO", "continue"),
             new { prompt = "Fix the failing test." });
         Assert.Equal(HttpStatusCode.Accepted, after.StatusCode);
+    }
+
+    [Fact]
+    public async Task Isolation_that_starts_after_the_first_check_refuses_the_continue_under_the_gate()
+    {
+        SeedReviewedCard("AGT-ISO-LATE", TaskStates.AutoReview);
+        var checks = 0;
+        await using var factory = BuildFactory(isolationFlightActive: true, _ => Interlocked.Increment(ref checks) > 1);
+        using var client = Client(factory);
+        var flight = SeedIsolatingFlight(factory, "AGT-ISO-LATE");
+
+        var round = await client.PostAsJsonAsync(Route("AGT-ISO-LATE", "continue"), new { prompt = "Fix the failing test." });
+
+        await AssertIsolationRefusalAsync(round, flight.BatchId);
+        Assert.Equal(2, checks);
+        var folder = Path.Combine(WatchPath, TaskStates.AutoReview, "AGT-ISO-LATE");
+        Assert.True(Directory.Exists(folder));
+        Assert.False(File.Exists(Path.Combine(folder, "pending-intent.json")));
     }
 
     [Fact]
@@ -475,7 +598,8 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
     private string Route(string id, string action)
         => $"/api/tasks/{id}/{action}?watchPath={Uri.EscapeDataString(WatchPath)}";
 
-    private WebApplicationFactory<Program> BuildFactory(bool isolationFlightActive = false)
+    private WebApplicationFactory<Program> BuildFactory(bool isolationFlightActive = false,
+        Func<string, bool>? activeFlight = null, string? repository = null)
     {
         foreach (var state in TaskStates.All)
             Directory.CreateDirectory(Path.Combine(WatchPath, state));
@@ -488,7 +612,7 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
                     ["TaskRepository"] = _root,
                     ["WatchPaths:0:Name"] = Project,
                     ["WatchPaths:0:Path"] = WatchPath,
-                    ["WatchPaths:0:RootPath"] = WatchPath,
+                    ["WatchPaths:0:RootPath"] = repository ?? WatchPath,
                 }));
             // No periodic worker may move the seeded cards between the requests,
             // and the batch store lives in this fixture's root, not in the
@@ -496,15 +620,13 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IHostedService>();
-                services.RemoveAll<BatchGateStore>();
-                services.AddSingleton(new BatchGateStore(Path.Combine(_root, "batch-gates")));
                 if (isolationFlightActive)
                 {
                     // The hosted pilot is disabled in this HTTP fixture; model
                     // its live flight while exercising the endpoint guard.
                     services.RemoveAll<BatchIsolationGuard>();
                     services.AddSingleton(sp => new BatchIsolationGuard(
-                        sp.GetRequiredService<BatchGateStore>(), activeFlight: _ => true));
+                        sp.GetRequiredService<BatchGateStore>(), activeFlight: activeFlight ?? (_ => true)));
                 }
             });
         });

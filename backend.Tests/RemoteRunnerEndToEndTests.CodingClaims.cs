@@ -51,10 +51,95 @@ namespace AgentStudio.Tests;
 
 public sealed partial class RemoteRunnerEndToEndTests
 {
+    [Theory]
+    [MemberData(nameof(ModelQualificationTests.FreshCards), MemberType = typeof(ModelQualificationTests))]
+    public async Task Remote_claim_qualifies_a_fresh_card_before_host_admission(string cli, string type,
+        string mode, string title, string workClass, string condition, bool large)
+    {
+        SeedTask(TaskStates.Ready, TaskKey, title, "Prompt.", cliType: cli,
+            model: cli == "codex" ? "gpt-6-sol" : "claude-sonnet-5", thinkingLevel: "max");
+        var path = Path.Combine(_watchPath, TaskStates.Ready, TaskKey, "task.json");
+        var card = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        card["modelExplicit"] = false;
+        card["thinkingLevelExplicit"] = false;
+        card["taskType"] = type;
+        card["mode"] = mode;
+        card["estimatedSize"] = large ? "large" : "small";
+        File.WriteAllText(path, card.ToJsonString());
+
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId, options: RunnerOptions(cli, hostMaxParallelism: 2));
+        await RegisterCodingRunnerAsync(client, http);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        var request = new RClaim(RunnerId, ProjectName, "coding-host", 4242, cli,
+            IdempotencyKey: "dial-claim", EnforcesWebAccess: true,
+            CapabilityInstanceId: $"{Environment.MachineName}:{Environment.ProcessId}");
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, request);
+        Assert.True(claim.Status == RClaimStatus.Claimed, $"{claim.Status}: {claim.Message}");
+        var spec = Assert.IsType<Contract.RunnerWire.RunSpecDto>(claim.RunSpec);
+        var provider = cli == "codex" ? TokenEconomy.DialCli.Codex : TokenEconomy.DialCli.Claude;
+        var dial = TokenEconomy.EffortDial.Default;
+        var pick = dial.Pick(50, workClass, provider, condition.Length == 0 ? [] : [condition]);
+        var rung = large ? dial.Escalate(workClass, provider, pick.Rung.Id)! : pick.Rung;
+        Assert.Equal((cli, rung.ModelId, rung.Effort.ToString().ToLowerInvariant()),
+            (spec.CliType, spec.Model, spec.ThinkingLevel));
+        var replay = await client.ClaimAsync(request, CancellationToken.None);
+        Assert.Equal((spec.CliType, spec.Model, spec.ThinkingLevel),
+            (replay.RunSpec?.CliType, replay.RunSpec?.Model, replay.RunSpec?.ThinkingLevel));
+        var log = Path.Combine(_watchPath, TaskStates.Progress, TaskKey, ModelQualificationService.LogFileName);
+        var receipt = JsonNode.Parse(Assert.Single(File.ReadAllLines(log)))!;
+        Assert.Equal(rung.Id, receipt["dial"]!["rungId"]!.GetValue<string>());
+        Assert.Equal(spec.Model, receipt["selectedModel"]!.GetValue<string>());
+        var ledger = factory.Services.GetRequiredService<AgentStudio.Cli.ModelSelectionLedger>();
+        var row = Assert.Single(ledger.Query().Events, row => row.Dial is not null);
+        Assert.Equal(workClass, row.Dial!.WorkClass);
+        Assert.Equal(50, row.Dial.Position);
+        Assert.Equal(typeof(TokenEconomy.EffortDial).Assembly.GetName().Version!.ToString(3), row.Dial.LibraryVersion);
+        Assert.Equal(rung.Id, row.Dial.RungId);
+        Assert.Equal(spec.Model, row.To?.Model);
+        Assert.Equal(receipt["reason"]!.GetValue<string>(), row.Reason);
+
+        // Simulate an interrupted claim with a durable lease but no session start event.
+        var events = AgentStudio.Shared.TaskPaths.SessionEventsLog(Path.GetDirectoryName(log)!);
+        Assert.True(File.Exists(events));
+        File.Delete(events);
+        var retry = await client.ClaimAsync(request, CancellationToken.None);
+        Assert.Equal(claim.Lease!.AttemptId, retry.Lease?.AttemptId);
+        Assert.Equal((spec.CliType, spec.Model, spec.ThinkingLevel),
+            (retry.RunSpec?.CliType, retry.RunSpec?.Model, retry.RunSpec?.ThinkingLevel));
+    }
+
+    [Fact]
+    public async Task Remote_catalogue_claim_admits_and_records_the_new_model()
+    {
+        SeedTask(TaskStates.Ready, TaskKey, "Catalogue", "Prompt.", cliType: CliTypes.Gemini);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId, options: RunnerOptions(CliTypes.Gemini));
+        await RegisterCodingRunnerAsync(client, http, cliStatuses: new Dictionary<string, string>
+        {
+            [CliTypes.Gemini] = "ready",
+        });
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        var request = new RClaim(RunnerId, ProjectName, "coding-host", 4242, CliTypes.Gemini,
+            IdempotencyKey: "catalogue-claim", EnforcesWebAccess: true,
+            CapabilityInstanceId: $"{Environment.MachineName}:{Environment.ProcessId}");
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, request);
+        Assert.True(claim.Status == RClaimStatus.Claimed, $"{claim.Status}: {claim.Message}");
+        Assert.Equal((CliTypes.Gemini, ModelIds.Gemini25Flash), (claim.RunSpec?.CliType, claim.RunSpec?.Model));
+        var log = Path.Combine(_watchPath, TaskStates.Progress, TaskKey, ModelQualificationService.LogFileName);
+        var receipt = JsonNode.Parse(Assert.Single(File.ReadAllLines(log)))!;
+        Assert.Equal("policy", receipt["selectionSource"]!.GetValue<string>());
+        Assert.Equal(claim.RunSpec!.Model, receipt["selectedModel"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task Server_advertises_artifact_limit_and_records_partial_board_fact()
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Artifact policy", "Deliver bounded evidence.");
+        SeedTask(TaskStates.Progress, TaskKey, "Artifact policy", "Deliver bounded evidence.", publicKey: TaskKey);
         // Keep the seeded Progress card stable while this endpoint acceptance
         // inspects the operator timeline, rather than allowing the unrelated
         // boot liveness sweep to move it during server startup.
@@ -652,8 +737,8 @@ public sealed partial class RemoteRunnerEndToEndTests
 
         public bool IsOperatorSwitchActive(string? cliType) => inner.IsOperatorSwitchActive(cliType);
 
-        public bool RecordExecution(string? selectionId, string? provider = null, bool providerFailure = false)
-            => inner.RecordExecution(selectionId, provider, providerFailure);
+        public bool RecordExecution(string? selectionId, string? provider, string cause)
+            => inner.RecordExecution(selectionId, provider, cause);
 
         public void RecordCodingStart(string? selectionId, DateTime startedAt)
             => inner.RecordCodingStart(selectionId, startedAt);
@@ -735,5 +820,33 @@ public sealed partial class RemoteRunnerEndToEndTests
             "codex") { BootstrapMaxParallelism = 1 }, CancellationToken.None);
         Assert.Equal(RClaimStatus.Empty, held.Status);
         Assert.Equal(HostAdmissionReasons.CeilingReached, held.AdmissionReason);
+    }
+
+    /// <summary>
+    /// AGT-5502: failed calls for short card versions must not take Claude away from coding.
+    /// </summary>
+    [Fact]
+    public async Task Failing_short_versions_do_not_block_a_coding_claim()
+    {
+        SeedTask(TaskStates.Ready, TaskKey, "Coding continues", "Prompt.");
+        var clock = new PauseClock();
+        var model = new StubSummaryOneShot(false);
+        using var factory = BuildFactory(summaryOneShot: model, shortVersionClock: clock);
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        // Six failures: one more than the provider circuit needs to open.
+        for (var failure = 0; failure < 6; failure++)
+            clock.Advance(await clock.NextPauseAsync());
+        await clock.NextPauseAsync();
+        Assert.Equal(7, model.Calls);
+
+        var claimed = await ClaimWithSuccessfulPreflightAsync(client, new RClaim(
+            RunnerId, ProjectName, "coding-host", 4242, "claude", IdempotencyKey: "short-version-failures"));
+
+        Assert.True(claimed.Status == RClaimStatus.Claimed, $"{claimed.Status}: {claimed.Message}");
+        Assert.Equal(TaskKey, claimed.JobId);
     }
 }

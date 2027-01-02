@@ -161,7 +161,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         var login = security.Login("desk.owner", Password, "desk-test", SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
         owner = security.AuthenticateSession(login.SessionToken)!;
         _clock.Advance(TimeSpan.FromSeconds(30));
-        security.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
+        owner = security.ConfirmStepUp(owner, StepUpActions.OperatorApprovalDecide, SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
         security.DecideOperatorApproval(approvalId, true, new DecideOperatorApprovalRequest(null), owner);
 
         var refused = await Receipt(Command(client, "accept-with-reason", detail, approval: approvalId), HttpStatusCode.Conflict);
@@ -380,7 +380,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         bool failAppliedReceipt = false, bool failPendingIntent = false, bool failEffectCheckpoint = false)
     {
         Directory.CreateDirectory(Repository);
-        var host = new TestHostFactory().WithWebHostBuilder(builder =>
+        var host = new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

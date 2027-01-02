@@ -159,7 +159,8 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     if (method === 'GET' && /^\/api\/clients\/[^/]+\/drain-status$/.test(path))
       return send(200, { clientId: decodeURIComponent(path.split('/')[3]), draining: true, drained: false,
         reportedActiveSlots: 1, running: [{ kind: 'review', attemptId: 'review-1', taskKey: 'DEMO-4',
-          acquiredAt: '2026-11-05T10:00:00Z' }] });
+          acquiredAt: '2026-11-05T10:00:00Z' }],
+        codingPause: hosts?.clients.find(item => item.id === decodeURIComponent(path.split('/')[3]))?.codingPause ?? null });
     if (method === 'GET' && path === '/api/operator/capacity')
       return send(200, { quota: [], activeFallbacks: [], waitingCards: [], modelRoutingPins: [] });
     // AGT-4780: the dispatch scenario behind queue, claims and why without a key.
@@ -302,7 +303,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       if (method === 'POST' && rest === '/move' && body?.targetState === '7-archive' && entry.archiveNeedsOwner)
         return send(409, { error: 'archive-needs-owner', requested: true,
           message: `${entry.card.key ?? 'The card'} has delivered work that is not in the integration branch (pending).` });
-      if (method === 'POST' && rest === '/move') { entry.card.state = body?.targetState; return send(200, { moved: true }); }
+      if (method === 'POST' && rest === '/move') { entry.card.state = body?.targetState; return send(200, entry.moveNotice ? { message: entry.moveNotice } : { moved: true }); }
       if (method === 'POST' && rest === '/continue')
         return send(202, { status: 'queued', base: { ref: 'refs/heads/agent-studio/results/run_demo/fence-1/abc', sha: 'b'.repeat(40), source: 'latest-result' } });
       if (method === 'PUT' && rest === '/title') { entry.card.title = body?.title; return send(200, { title: body?.title }); }
@@ -311,6 +312,10 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       if (method === 'PUT' && rest === '/files/prompt.md') {
         if (running()) return send(409, { message: 'Cannot edit while the CLI is running for this task - stop it first.' });
         entry.brief = body?.content; return send(200, {});
+      }
+      if (method === 'PUT' && rest === '/short-version') {
+        entry.card.shortVersion = body.shortVersion;
+        return send(200, { shortVersion: body.shortVersion });
       }
       if (method === 'PUT' && rest === '/summary') {
         if (running()) return send(409, { error: 'task-running', message: 'Stop the run before editing the summary.' });
@@ -330,6 +335,17 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         entry.card.exclusive = body.exclusive ? { reason: body.reason, at: '2026-12-13T10:00:00Z', by: 'service-account:demo' } : null;
         return send(200, { key: entry.card.key, state: entry.card.state, exclusive: entry.card.exclusive,
           changed: body.exclusive ? before?.reason !== body.reason : before !== null, revision: `"r${revision}"` });
+      }
+      // AGT-5422: the improvement of a card, as Studio answers it.
+      if (method === 'PUT' && rest === '/improvement') {
+        if (body?.lossKey !== 'coding.build')
+          return send(400, { error: `Unknown lossKey '${body?.lossKey}'. Known keys: coding.build.`, knownKeys: ['coding.build'] });
+        entry.card.improvement = { ...body, startMinutesPerCard: 29.4, startDay: '2026-12-27', effect: null };
+        return send(200, { improvement: entry.card.improvement });
+      }
+      if (method === 'DELETE' && rest === '/improvement') {
+        entry.card.improvement = null;
+        return send(200, { improvement: null });
       }
       if (method === 'POST' && rest === '/unpark') {
         const wasParked = Boolean(entry.card.operatorPark);

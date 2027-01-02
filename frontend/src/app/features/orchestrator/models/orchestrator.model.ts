@@ -51,6 +51,9 @@ export interface OrchestratorLogEntry {
   startedAt?: string | null;
   finishedAt?: string | null;
   userOverride?: { at: string; newDirection: string } | null;
+  /** AGT-5413: the list shortened `summary` or `reasoning`; `textId` names the full text. */
+  truncated?: boolean;
+  textId?: string;
   /** ED-11: present on a Magazine owner-attention row. */
   magazine?: MagazineOwnerAttention | null;
 }
@@ -235,8 +238,113 @@ export interface OrchestratorChatTurn {
   memberHandle?: string | null;
   memberName?: string | null;
   memberRole?: string | null;
+  /** The picture the member has now (AGT-5549); absent without one. */
+  memberPortraitUrl?: string | null;
   /** Why the member was selected, as a {@link ChatRecipientResponse} reason. */
   recipientReason?: string | null;
+  /** The position a member's answer takes (AGT-5103). */
+  verdict?: ChatVerdict | null;
+  /** How certain an answer in the morning round is (AGT-5546); absent when it states no valid mark. */
+  mark?: ChatAnswerMark | null;
+  /** The second-opinion exchange this turn answers for (AGT-5103). */
+  opinion?: ChatOpinionLink | null;
+  /**
+   * AGT-5102: on a member reply, the handover it offers; on a user turn, the
+   * handover the person confirmed with that message.
+   */
+  handover?: ChatHandover | null;
+}
+
+/** Verdict of a member's answer, from its fenced `studio-verdict` block (backend `ChatVerdict`). */
+export interface ChatVerdict {
+  position: string;
+  stance: 'yes' | 'no' | 'conditional';
+  optionId?: string | null;
+}
+
+/** Mark of an answer in the morning round, from its fenced `studio-mark` block (backend `ChatAnswerMark`). */
+interface ChatAnswerMark {
+  mark: 'proven' | 'derived' | 'unknown';
+  sources: { kind: 'card' | 'goal' | 'deploy' | 'report' | 'figure'; ref: string }[];
+}
+
+/** `turns` is the count of member turns the exchange reached with this one. */
+interface ChatOpinionLink {
+  /** A `notice` says why an exchange started no turn. */
+  role: 'second-opinion' | 'dispute' | 'notice';
+  questionTurnId: string;
+  decisionId?: string | null;
+  turns: number;
+}
+
+/** Answer of `POST .../orchestrator-chat/opinions/preview`: nothing has started yet. */
+export interface ChatOpinionPreview {
+  member: ChatRecipientMember | null;
+  giver: ChatRecipientMember | null;
+  disputeDecider: ChatRecipientMember | null;
+  minTurns: number;
+  maxTurns: number;
+  /** Null when a member's model has no known price. */
+  estimatedCost: { min: number; max: number; currency: string } | null;
+  /** Why no second opinion can start here. */
+  unavailable?: string | null;
+}
+
+/** `turnId` is the streamed first answer of an `ask`; `notice` says why no turn started. */
+export interface ChatOpinionAccepted {
+  contextKey: string;
+  decisionId: string | null;
+  turnId?: string | null;
+  notice?: string | null;
+}
+
+export interface ChatOpinionAnswer {
+  role: string;
+  turnId: string | null;
+  member: ChatRecipientMember | null;
+  text: string;
+  status: 'running' | 'done' | 'failed';
+  blind: boolean;
+  verdict: ChatVerdict | null;
+}
+
+/** One second-opinion exchange, projected from its decision record (backend `ChatOpinionGroup`). */
+export interface ChatOpinionGroup {
+  decisionId: string;
+  /** `proposal`: the coordinator asked for the second opinion on a proposed action. */
+  kind: 'answer' | 'proposal';
+  questionTurnId: string;
+  answerTurnId: string;
+  question: string;
+  at: string;
+  /** `interrupted` exchanges continue from their recorded steps when asked again. */
+  state: 'running' | 'interrupted' | 'done';
+  opinions: ChatOpinionAnswer[];
+  outcome: 'pending' | 'agree' | 'dissent';
+  decision: ChatOpinionAnswer | null;
+  choice: string | null;
+  options: { id: string; label: string }[];
+  expectedSteps: number;
+  minTurns: number;
+  maxTurns: number;
+  canOverride: boolean;
+  notice?: string | null;
+  /** `replaces` is null when the members had left the decision to the owner. */
+  overridden?: { choice: string; reason: string; at: string; lessonRecorded: boolean; replaces?: string | null } | null;
+}
+
+/** A handover between team members (backend `OrchestratorChatHandoverDto`). Handles keep their leading `@`. */
+export interface ChatHandover {
+  fromInstanceId: string;
+  toInstanceId: string;
+  reason: string;
+  summary: string;
+  fromHandle?: string | null;
+  fromName?: string | null;
+  toHandle?: string | null;
+  toName?: string | null;
+  /** The retired member the reply named when the offer went to its successor. */
+  retiredHandle?: string | null;
 }
 
 /** A team member in the recipient preview (backend `ChatRecipient`). `handle` keeps its leading `@`. */
@@ -247,6 +355,8 @@ export interface ChatRecipientMember {
   role: string;
   /** AGT-5166: the route a chat with this member runs on unless the conversation is switched. */
   chatModel?: ChatModelRoute | null;
+  /** The member's picture from the team file (AGT-5549); absent without one. */
+  portraitUrl?: string | null;
 }
 
 /**
@@ -358,6 +468,14 @@ export interface OrchestratorChatTurnAccepted {
 }
 
 /**
+ * Server delivery state of a follow-up (TM-12): `queued` waits for the next
+ * turn, `in-turn` was handed to the running turn's CLI session, and
+ * `not-delivered` could not reach it. A delivered message leaves the list
+ * and appears in the transcript.
+ */
+type OrchestratorChatFollowUpDelivery = 'queued' | 'in-turn' | 'not-delivered';
+
+/**
  * One message queued while a turn of its context runs (CH-6). `request` is
  * the send body as the composer posted it.
  */
@@ -365,6 +483,9 @@ export interface OrchestratorChatFollowUp {
   id: string;
   queuedAt: string;
   request: { text: string };
+  /** Absent in records written before steering; counts as `queued`. */
+  delivery?: OrchestratorChatFollowUpDelivery | null;
+  deliveryReason?: string | null;
 }
 
 /** Answer of `GET /api/runner/{contextKey}/orchestrator-chat/follow-ups`. */
@@ -373,6 +494,8 @@ export interface OrchestratorChatFollowUpList {
   items: OrchestratorChatFollowUp[];
   /** The context's running turn, so a reloaded browser can follow it. */
   runningTurnId?: string | null;
+  /** True while that turn runs in a CLI session that takes steered messages (TM-12). */
+  steer?: boolean;
 }
 
 /** Answer of `POST .../follow-ups`; `startedTurnId` is set when no turn ran and the queue went out at once. */
@@ -399,8 +522,14 @@ export interface OrchestratorChatSendNowAccepted {
 export interface OrchestratorChatTurnStreamEvent {
   type: 'step.started' | 'step.completed' | 'text.delta' | 'text.completed'
     | 'turn.finished' | 'turn.stopped' | 'turn.failed'
+    /** The turn runs in a CLI session; `status` is `steer` or `queue` (TM-12). */
+    | 'turn.session'
+    /** A follow-up handed to the turn changed state; `stepId` is its id, `status` the state. */
+    | 'follow-up.updated'
     /** AGT-5165: the turn stored an artifact version; the label reads "wrote <name>/v<N>". */
-    | 'artifact.version' | 'steering.message';
+    | 'artifact.version' | 'steering.message'
+    /** AGT-5103: a second-opinion exchange changed; `turnId` is its decision id and `seq` is 0. */
+    | 'opinion.updated';
   contextKey: string;
   turnId: string;
   seq: number;
@@ -457,6 +586,8 @@ export interface OrchestratorChatModelOverride {
 }
 
 export interface StudioChatTurnMetadata {
+  /** How the turn ended, for example `stopped`; absent on older turns. */
+  status?: string | null;
   model?: string | null;
   effort?: string | null;
   providerThreadId?: string | null;
@@ -464,6 +595,10 @@ export interface StudioChatTurnMetadata {
   queuedAt?: string | null;
   startedAt?: string | null;
   finishedAt?: string | null;
+  /** First output of any kind of the run (backend `ChatTurnMetadata.FirstEventAt`). */
+  firstEventAt?: string | null;
+  /** First visible answer text of the run (backend `ChatTurnMetadata.FirstTextAt`). */
+  firstTextAt?: string | null;
   inputTokens?: number | null;
   cachedInputTokens?: number | null;
   outputTokens?: number | null;
@@ -563,6 +698,8 @@ export interface OrchestratorChatAttachment {
 export interface OrchestratorChatResponse {
   project: string;
   turns: OrchestratorChatTurn[];
+  /** Second-opinion exchanges of the context (AGT-5103). */
+  opinionGroups?: ChatOpinionGroup[] | null;
   executionContext?: ChatExecutionContext | null;
   executionReadiness?: ChatExecutionReadiness | null;
 }

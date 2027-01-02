@@ -21,7 +21,7 @@
     @if (hasObservation && data.releases.length > 0) { <p>Delivery history starts at the first recorded deployment.</p> }
     @for (release of hasObservation ? data.releases : []; track release.occurrenceId; let first = $first) {
       <article data-testid="studio-release-entry" [attr.data-occurrence-id]="release.occurrenceId">
-        <h3><code [title]="release.revision">{{ release.revision.slice(0, 12) }}</code>
+        <h3><code tabindex="0" [appTooltip]="release.revision">{{ release.revision.slice(0, 12) }}</code>
           @if (release.running) { <app-status-indicator tone="neutral" label="Running" [compact]="true" /> }
           <time [attr.datetime]="release.atUtc">{{ release.timeBasis === 'build-baseline' ? 'Baseline build time' : release.observed ? 'Observed running' : 'Deployed' }} {{ release.atUtc | date:'medium' }}</time>
         </h3>

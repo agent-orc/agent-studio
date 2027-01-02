@@ -50,6 +50,18 @@ transfer. The per-attempt and repository fences remain in place. New owners
 replay pending work from the existing attempt journal, integration phase and
 push markers.
 
+## Outgoing connections for push messages
+
+The API container needs outgoing HTTPS (port 443) to the push services only when
+a person has registered a phone for
+[push messages](../security/overview.md#push-messages-to-registered-phones-agt-5446):
+`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`
+and the subdomains of `push.apple.com` and `notify.windows.com`. Without a
+registered phone the server opens none of these connections. If a firewall
+blocks them, the phone shows `timeout` or `unreachable` as its last error and
+everything else works. `Push__Enabled=false` in the API environment switches the
+messages off.
+
 ## Traffic switch behind the stable edge
 
 The stable edge routes API, hub, federation and health requests directly to
@@ -295,7 +307,10 @@ Install `preflight-start.sh` and `studio-copy.py` from the release's
 `deploy/compose/monolith-networked/` directory. The tool starts the pinned API on
 a copy-on-write view of the production workspace, projects and home data, with
 disposable writes and no network beyond loopback. It prints the image reference,
-then the final health result and elapsed seconds after cleanup. Keep the exit
+then the final health result and elapsed seconds after cleanup. The line before
+it, `reverse-start`, says whether the live version can read the data the
+candidate wrote to the copy. Do not prepare the plan without the Owner if it is
+not `healthy`. Keep the exit
 status and digest of the private tool log. See the [preflight configuration and
 exit statuses](../studio-host-tools.md#release-preflight).
 

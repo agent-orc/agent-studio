@@ -32,7 +32,7 @@ public sealed class WatcherCaseEngine
         DateTime nowUtc)
     {
         var updated = new List<WatcherCase>();
-        var readyForProposal = new List<WatcherCase>();
+        var readyForProposal = new Dictionary<string, WatcherCase>(StringComparer.Ordinal);
         var reopened = new List<WatcherCase>();
 
         foreach (var obs in observations)
@@ -46,8 +46,15 @@ public sealed class WatcherCaseEngine
             // whenever its stall returns, any other case once the Watcher saw
             // its fingerprint go quiet (ClearedReason). A case an operator
             // resolved while the signal still shows stays resolved until then.
-            var reopens = !suppressed && existing?.State == WatcherCaseStates.Resolved
-                && (obs.Subject is not null || existing.ClearedReason is not null);
+            // A case an operator rejected (Suppressed) reopens as soon as the
+            // suppression window has lapsed and the fingerprint is still being
+            // observed here, with no further precondition: the rejection itself
+            // was the clearing event, and a fresh observation after expiry is
+            // by definition a recurrence.
+            var reopens = !suppressed && existing is not null
+                && (existing.State == WatcherCaseStates.Suppressed
+                    || (existing.State == WatcherCaseStates.Resolved
+                        && (obs.Subject is not null || existing.ClearedReason is not null)));
             var sweepCount = existing == null || reopens ? 1 : (isNewSweep ? existing.SweepCount + 1 : existing.SweepCount);
             var state = existing?.State ?? WatcherCaseStates.Open;
             if (suppressed) state = WatcherCaseStates.Suppressed;
@@ -61,11 +68,11 @@ public sealed class WatcherCaseEngine
                 && (obs.SinceUtc is not { } reported || episodeStart < reported)
                     ? episodeStart : obs.SinceUtc;
 
-            var mergedCards = obs.Subject is not null
-                ? obs.AffectedCards.Distinct(StringComparer.OrdinalIgnoreCase).ToList()
-                : (existing?.AffectedCards ?? [])
-                    .Union(obs.AffectedCards, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
+            // Merge observations within this sweep only. Earlier sweeps can name
+            // cards that have since left the affected group.
+            var mergedCards = existing is not null && !isNewSweep && obs.Subject is null
+                ? existing.AffectedCards.Union(obs.AffectedCards, StringComparer.OrdinalIgnoreCase).ToList()
+                : obs.AffectedCards.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
             var updatedCase = new WatcherCase
             {
@@ -104,10 +111,12 @@ public sealed class WatcherCaseEngine
             var alreadyHasProposal = updatedCase.ProposalId != null;
             if (!obs.RepairOwned && !obs.WaitingForHumanDecision && !suppressed && !alreadyHasProposal
                 && updatedCase.SweepCount >= options.PersistenceSweepsBeforeProposal)
-                readyForProposal.Add(updatedCase);
+                readyForProposal[fingerprint] = updatedCase;
+            else
+                readyForProposal.Remove(fingerprint);
         }
 
-        return new WatcherIngestResult(updated, readyForProposal, reopened);
+        return new WatcherIngestResult(updated, readyForProposal.Values.ToList(), reopened);
     }
 
     public IReadOnlyList<WatcherCase> ResolveClearedOperationalCases(

@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
@@ -418,7 +419,7 @@ test('board badge, batch panel and project settings save use batch contract', as
   await page.getByRole('button', { name: 'Close batch panel' }).click();
   await expect(page.getByTestId('batch-panel')).toHaveCount(0);
   await expect(page.getByTestId('batch-lane-indicator').first()).toBeFocused();
-  await page.goto('/#/projects/batch-fixture/settings');
+  await page.goto('/#/projects/batch-fixture/settings/review');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
   await expect(page.getByTestId('batch-settings')).toBeVisible();
@@ -464,7 +465,7 @@ test('batch settings keep newer edits through a delayed confirmation and refusal
     }
     puts.push(route);
   });
-  await page.goto('/#/projects/batch-fixture/settings');
+  await page.goto('/#/projects/batch-fixture/settings/review');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
   const form = page.getByTestId('batch-settings');
   const maximum = form.getByRole('spinbutton', { name: 'Maximum size' });
@@ -542,7 +543,7 @@ test('batch settings explain the missing gate host before a save can succeed', a
     }, 400);
     return json(route, { settings: { ...settings, enabled: false }, limits: { hardMaximumSize: 8 } });
   });
-  await page.goto('/#/projects/batch-fixture/settings');
+  await page.goto('/#/projects/batch-fixture/settings/review');
   await page.getByTestId('batch-settings-enabled').check({ timeout: 60_000 });
   await page.getByTestId('batch-settings-save').click();
   await expect(page.getByTestId('batch-settings-error')).toContainText('RemoteGate:SshHost');
@@ -616,7 +617,7 @@ test('ejected batch member badge names why it went to the per-task gate', async 
   const badge = card.getByTestId('batch-member-badge');
   await expect(badge).toHaveText('Per-task fallback · unattributable history');
   await expect(badge).toHaveAttribute('data-reason', 'unattributable');
-  await expect(badge).toHaveAttribute('title', detail);
+  expect(await readStudioHint(badge)).toBe(detail);
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
   if (!evidence) return;
   for (const theme of ['light', 'dark'] as const) {
@@ -877,7 +878,7 @@ test('refused per-card suite and a suite held for the batch lane are visible on 
   await openSidebarItem(page, 'taskboard');
   const card = page.getByTestId('task-card').filter({ hasText: 'Batch fixture task' });
   await expect(card.getByTestId('batch-member-badge')).toContainText('Batch pending · per-card suite not started');
-  await expect(card.getByTestId('batch-member-badge')).toHaveAttribute('title', reason);
+  expect(await readStudioHint(card.getByTestId('batch-member-badge'))).toBe(reason);
   if (evidence) {
     for (const theme of ['light', 'dark'] as const) {
       await page.evaluate(value => { document.documentElement.dataset['studioTheme'] = value; }, theme);

@@ -13,7 +13,8 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class TaskEndpointProjectResolutionTests : IDisposable
+public sealed class TaskEndpointProjectResolutionTests(TaskEndpointProjectResolutionTests.UnknownProjectHost missing)
+    : IClassFixture<TaskEndpointProjectResolutionTests.UnknownProjectHost>, IDisposable
 {
     private const string Duplicate = "/api/tasks/duplicate";
     private readonly string _workspace = Path.Combine(Path.GetTempPath(),
@@ -21,12 +22,26 @@ public sealed class TaskEndpointProjectResolutionTests : IDisposable
     private string Alpha => Path.Combine(_workspace, "alpha");
     private string Beta => Path.Combine(_workspace, "beta");
 
-    public TaskEndpointProjectResolutionTests()
+    // The rejection matrix never writes a card. Renaming, registry edits,
+    // pending-integration and token admission use their own seeded repositories.
+    public sealed class UnknownProjectHost() : SharedTestHost("unknown-project-")
     {
-        Seed(Alpha, TaskStates.Ready, "duplicate", "Alpha task");
-        Seed(Beta, TaskStates.Preparation, "duplicate", "Beta task");
-        Seed(Alpha, TaskStates.Completed, "alpha-pending", "Alpha accepted", [IntegrationStatuses.PendingTag]);
-        Seed(Beta, TaskStates.Completed, "beta-pending", "Beta accepted", [IntegrationStatuses.PendingTag]);
+        internal string Alpha => Path.Combine(Root, "alpha");
+        internal string Beta => Path.Combine(Root, "beta");
+
+        protected override void ConfigureHost(IWebHostBuilder builder)
+        {
+            SeedProjects(Alpha, Beta);
+            Configure(builder, Root, SecurityProfiles.Local);
+        }
+    }
+
+    private static void SeedProjects(string alpha, string beta)
+    {
+        Seed(alpha, TaskStates.Ready, "duplicate", "Alpha task");
+        Seed(beta, TaskStates.Preparation, "duplicate", "Beta task");
+        Seed(alpha, TaskStates.Completed, "alpha-pending", "Alpha accepted", [IntegrationStatuses.PendingTag]);
+        Seed(beta, TaskStates.Completed, "beta-pending", "Beta accepted", [IntegrationStatuses.PendingTag]);
     }
 
     [Theory]
@@ -42,13 +57,13 @@ public sealed class TaskEndpointProjectResolutionTests : IDisposable
     public async Task Unknown_project_refuses_reads_and_mutations_even_with_a_valid_legacy_path(
         string method, string route, bool includeLegacyPath)
     {
-        await using var factory = BuildFactory();
+        var factory = missing.Factory;
         using var client = CreateClient(factory);
-        var alphaFile = TaskFile(Alpha, TaskStates.Ready, "duplicate");
-        var betaFile = TaskFile(Beta, TaskStates.Preparation, "duplicate");
+        var alphaFile = TaskFile(missing.Alpha, TaskStates.Ready, "duplicate");
+        var betaFile = TaskFile(missing.Beta, TaskStates.Preparation, "duplicate");
         var beforeAlpha = File.ReadAllText(alphaFile);
         var beforeBeta = File.ReadAllText(betaFile);
-        var query = "?project=PROJ-999" + (includeLegacyPath ? "&watchPath=" + Escape(Beta) : "");
+        var query = "?project=PROJ-999" + (includeLegacyPath ? "&watchPath=" + Escape(missing.Beta) : "");
         using var request = new HttpRequestMessage(new HttpMethod(method), Duplicate + route + query);
         request.Content = route switch
         {
@@ -157,6 +172,7 @@ public sealed class TaskEndpointProjectResolutionTests : IDisposable
     [Fact]
     public void Recognized_project_without_storage_fails_instead_of_falling_back_to_a_legacy_alias()
     {
+        SeedProjects(Alpha, Beta);
         var metadata = Path.Combine(_workspace, ".metadata");
         Directory.CreateDirectory(metadata);
         File.WriteAllText(Path.Combine(metadata, "projects.json"), JsonSerializer.Serialize(new ProjectsFile
@@ -192,25 +208,30 @@ public sealed class TaskEndpointProjectResolutionTests : IDisposable
         }
     }
 
-    private WebApplicationFactory<Program> BuildFactory(string profile = "local") =>
-        new TestHostFactory().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Test");
-            builder.ConfigureAppConfiguration((_, config) =>
-                config.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["Security:Profile"] = profile,
-                    ["AllowedHosts"] = "studio.test;localhost",
-                    ["TaskRepository"] = _workspace,
-                    ["WatchPaths:0:Name"] = "Alpha Project",
-                    ["WatchPaths:0:Path"] = Alpha,
-                    ["WatchPaths:0:RootPath"] = Alpha,
-                    ["WatchPaths:1:Name"] = "Beta Project",
-                    ["WatchPaths:1:Path"] = Beta,
-                    ["WatchPaths:1:RootPath"] = Beta,
-                }));
-            builder.ConfigureTestServices(TestHostFactory.RemoveBackgroundHostedServices);
-        });
+    private WebApplicationFactory<Program> BuildFactory(string profile = SecurityProfiles.Local)
+    {
+        SeedProjects(Alpha, Beta);
+        return new TestHostFactory().WithWebHostBuilder(builder => Configure(builder, _workspace, profile));
+    }
+
+    private static void Configure(IWebHostBuilder builder, string root, string profile)
+    {
+        builder.UseEnvironment("Test");
+        builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:Profile"] = profile,
+                ["AllowedHosts"] = "studio.test;localhost",
+                ["TaskRepository"] = root,
+                ["WatchPaths:0:Name"] = "Alpha Project",
+                ["WatchPaths:0:Path"] = Path.Combine(root, "alpha"),
+                ["WatchPaths:0:RootPath"] = Path.Combine(root, "alpha"),
+                ["WatchPaths:1:Name"] = "Beta Project",
+                ["WatchPaths:1:Path"] = Path.Combine(root, "beta"),
+                ["WatchPaths:1:RootPath"] = Path.Combine(root, "beta"),
+            }));
+        builder.ConfigureTestServices(TestHostFactory.RemoveBackgroundHostedServices);
+    }
 
     private static HttpClient CreateClient(WebApplicationFactory<Program> factory)
     {
@@ -238,5 +259,5 @@ public sealed class TaskEndpointProjectResolutionTests : IDisposable
         File.WriteAllText(file, JsonSerializer.Serialize(new { id, title, state, tags = tags ?? [], order = 1, agent = "codex" }));
     }
 
-    public void Dispose() => Directory.Delete(_workspace, recursive: true);
+    public void Dispose() => AgentStudio.TestSupport.TestTempRoot.TryDelete(_workspace);
 }

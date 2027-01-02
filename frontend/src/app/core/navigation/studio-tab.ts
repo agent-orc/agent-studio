@@ -154,6 +154,8 @@ interface StructureTab { kind: 'structure'; projectName?: string; }
 export interface TeamTab {
   kind: 'team';
   teamMemberId: string | null;
+  /** The tab of the Team page itself (`?tab=people`); absent means Work. */
+  tab?: 'people' | 'manage';
   workspaceId?: string;
   issueId?: string;
   goalKey?: string;
@@ -177,7 +179,8 @@ export interface GoalTab { kind: 'goal'; projectName: string; goalKey: string; }
  */
 /** `insights` and `wiki` are the workspace-wide Insights and Wiki, opened with All projects (AGT-5116). */
 /** `benchmark` is the Benchmark board of all benchmark runs (AGT-5182). */
-export type WorkspacePage = 'projects' | 'chats' | 'chat' | 'style-system' | 'insights' | 'wiki' | 'benchmark';
+/** `workspaces` is the overview of every workspace, whatever the header scope (AGT-5561). */
+export type WorkspacePage = 'projects' | 'workspaces' | 'chats' | 'chat' | 'style-system' | 'insights' | 'wiki' | 'benchmark';
 
 /**
  * Progress & Story (AGT-5026): the milestone digest of one project, a page of
@@ -187,6 +190,9 @@ export type WorkspacePage = 'projects' | 'chats' | 'chat' | 'style-system' | 'in
  */
 interface ProgressPageTab { kind: 'welcome'; page: 'progress'; projectName?: string; }
 
+/** The journal (AGT-5599): one view (key `welcome:journal`) whose project follows the header picker; without one it covers the header workspace. */
+interface JournalPageTab { kind: 'welcome'; page: 'journal'; projectName?: string; }
+
 /**
  * Increment 3 Run pages (AGT-5023): Development, Delivery and Operations
  * across the installation. One view per area (key `welcome:<area>`) whose
@@ -194,7 +200,7 @@ interface ProgressPageTab { kind: 'welcome'; page: 'progress'; projectName?: str
  */
 export const RUN_AREA_VIEWS = {
   development: ['overview', 'completed', 'hosts', 'usage', 'security'],
-  delivery: ['environments', 'flow', 'history', 'runbooks'],
+  delivery: ['environments', 'flow', 'history', 'runbooks', 'studio-version'],
   operations: ['overview', 'infrastructure', 'monitoring', 'security', 'incidents', 'recovery', 'distribution', 'backups'],
 } as const;
 export type RunArea = keyof typeof RUN_AREA_VIEWS;
@@ -210,7 +216,7 @@ export function isRunAreaView<A extends RunArea>(area: A, value: string): value 
 }
 
 /** Workspace overview (welcome), or one of the workspace pages. */
-type WelcomeTab = { kind: 'welcome'; page?: WorkspacePage } | ProgressPageTab | RunPageTab;
+type WelcomeTab = { kind: 'welcome'; page?: WorkspacePage } | ProgressPageTab | JournalPageTab | RunPageTab;
 
 export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | DecisionRecordTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | GoalTab | WelcomeTab;
 

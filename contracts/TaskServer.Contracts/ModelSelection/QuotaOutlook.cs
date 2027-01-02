@@ -30,19 +30,22 @@ public static class QuotaOutlook
         IReadOnlyDictionary<(string CliType, string WindowLabel), double>? medians)
     {
         var cap = caps.GetCap(snapshot.CliType, window.Label, snapshot.SubscriptionKey, window.ResetAt);
-        var warning = window.ProjectionSuspiciousReason
-            ?? SelectionQuotaMath.FindWarning(snapshot with { Windows = [window] }, snapshot.FetchedAt)?.Reason;
-        var evidence = snapshot.Suspicious || warning is not null ? "suspicious"
+        // Evidence rates the reading only. A confirmed reading of a young window stays usable without a projection.
+        var conflict = SelectionQuotaMath.FindReadingConflict(window, snapshot.FetchedAt);
+        var evidence = snapshot.Suspicious || conflict is not null ? "suspicious"
             : window.UsedPct is null ? "missing"
-            : !HostQuotaCoordinator.IsFreshForAdmission(snapshot.FetchedAt, snapshot.Error, nowUtc, ttl)
+            : !HostQuotaCoordinator.IsFreshForAdmission(snapshot.FetchedAt, snapshot.Error, nowUtc,
+                    HostQuotaCoordinator.AdmissionTtl(snapshot.Windows.Select(item => item.UsedPct), ttl, snapshot.Suspicious))
                 || window.ResetAt <= nowUtc ? "stale" : "fresh";
         var projected = evidence == "fresh"
             ? SelectionQuotaMath.Project(window, snapshot.FetchedAt, cap)?.ProjectedUsedPct : null;
-        warning = evidence switch
+        var warning = evidence switch
         {
-            "suspicious" => warning ?? snapshot.SuspiciousReason ?? "Unconfirmed quota reading.",
+            "suspicious" => conflict ?? snapshot.SuspiciousReason ?? "Unconfirmed quota reading.",
             "stale" => "Quota reading is no longer current.",
             "missing" => "Usage is unavailable.",
+            _ when projected is null && window.ResetAt is not null
+                && SelectionQuotaMath.InferWindowLength(window.Label) is not null => "Too early in the window for a projection.",
             _ when projected is null => "Insufficient evidence for a projection.",
             _ => null
         };

@@ -705,6 +705,58 @@ public sealed class SummaryGenerationService
         return SummaryAssessmentParser.Merge(policy, parsed, model, parseError);
     }
 
+    internal async Task<ShortVersionAnswer> GenerateShortVersionAsync(TaskInfo info, string input, CancellationToken ct)
+    {
+        var (outcome, reply, error) = await RunReaderTextAsync(info, RuntimePromptService.CardShortVersion, () =>
+            new Dictionary<string, string?>
+            {
+                ["input"] = input,
+                ["evidence"] = SummaryEvidenceAssembler.ToPromptJson(
+                    SummaryEvidenceAssembler.ReadFromFolder(info, _pipelineLog, _timeline, null), 4096),
+            }, ct);
+        return outcome == ShortVersionOutcome.Generated ? CardShortVersion.ReadReply(reply) : new(outcome, Error: error);
+    }
+
+    /// <summary>AGT-5865: the short form of a brief, on the model route of the short version.</summary>
+    internal async Task<ShortBriefAnswer> GenerateShortBriefAsync(TaskInfo info, string brief, string language,
+        IReadOnlySet<string> knownKeys, string? lastRefusal, CancellationToken ct)
+    {
+        var conditions = ShortBriefReader.Conditions(brief);
+        var (outcome, reply, error) = await RunReaderTextAsync(info, RuntimePromptService.CardShortBrief, () =>
+            new Dictionary<string, string?>
+            {
+                ["input"] = System.Text.Json.JsonSerializer.Serialize(new { language, info.Title, conditions, knownCards = knownKeys, lastRefusal, brief }),
+            }, ct);
+        return outcome == ShortVersionOutcome.Generated
+            ? ShortBrief.ReadReply(reply, brief, conditions.Count, knownKeys) : new(outcome, Error: error);
+    }
+
+    /// <summary>One low-thinking call for a text that people read on a card.</summary>
+    private async Task<(ShortVersionOutcome Outcome, string? Reply, string? Error)> RunReaderTextAsync(TaskInfo info,
+        string template, Func<Dictionary<string, string?>> values, CancellationToken ct)
+    {
+        var selection = ResolveStepSelection(info) with { ThinkingLevel = "low" };
+        if (PreviewDeferral(SummaryRequest(info, selection, "", template)) is { } preview)
+            return (ShortVersionOutcome.Deferred, null, preview.Error);
+        var prompt = _prompts.Render(template, values(),
+            new PromptCallContext(info.ProjectName, PipelineCatalogue.SummaryAssessmentStepId, selection.Model));
+        SummaryModelResult result;
+        try
+        {
+            result = await RunModelAsync(prompt, info, selection, ct, template);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "{Template} call threw for {JobId}", template, info.Id);
+            return (ShortVersionOutcome.Failed, null, ex.Message);
+        }
+        AdHocClaudeInvoker.Record(_usage, AdHocUsageSources.SummaryGeneration, result.Model, result.Usage,
+            result.DurationMs, ok: result.Ok, cliType: result.EffectiveCliType ?? selection.Cli,
+            project: info.ProjectName, jobId: info.Id, thinkingLevel: selection.ThinkingLevel);
+        if (result.Ok) return (ShortVersionOutcome.Generated, result.Summary, null);
+        return (result.Deferral is null ? ShortVersionOutcome.Failed : ShortVersionOutcome.Deferred, null, result.Error);
+    }
+
     private async Task<SummaryModelResult> RunValidatedSummaryAsync(
         string prompt, TaskInfo info, SummaryStepSelection selection, bool recordPipeline, CancellationToken ct)
     {
@@ -712,8 +764,6 @@ public sealed class SummaryGenerationService
         ct.ThrowIfCancellationRequested();
         var result = await RunModelAsync(prompt, info, selection, ct);
         ct.ThrowIfCancellationRequested();
-        if (result.Deferral is null && ResultFinalizationPolicy.IsWaitingForHost(result.Error))
-            result = result with { Deferral = new(ResultSummaryDeferralKind.HostAvailability) };
         if (result.Deferral is not null) return result;
         if (result.Ok)
         {
@@ -755,9 +805,12 @@ public sealed class SummaryGenerationService
                 ? ResultSummaryDeferralKind.HostAvailability : ResultSummaryDeferralKind.Quota,
             admission?.NextResetAt);
 
-    private static CliOneShotRequest SummaryRequest(TaskInfo info, SummaryStepSelection selection, string prompt)
+    private static CliOneShotRequest SummaryRequest(TaskInfo info, SummaryStepSelection selection, string prompt,
+        string template = RuntimePromptService.SummaryProtocol)
         => new(selection.Cli, selection.Model, prompt)
         {
+            IsExplicitPin = selection.ModelSource is PipelineStepConfigResolver.ModelSourceStep
+                or PipelineStepConfigResolver.ModelSourceProject or PipelineStepConfigResolver.ModelSourceGlobal,
             ThinkingLevel = selection.ThinkingLevel,
             WorkingDirectory = Directory.Exists(info.FolderPath) ? info.FolderPath : null,
             Timeout = TimeSpan.FromSeconds(ModelTimeoutSeconds),
@@ -766,13 +819,14 @@ public sealed class SummaryGenerationService
             JobId = info.Id,
             CardClass = info.TaskType,
             CardMode = info.Mode,
-            TemplateRef = RuntimePromptService.SummaryProtocol,
+            TemplateRef = template,
             StepId = PipelineCatalogue.SummaryAssessmentStepId,
             RecordUsage = false,
         };
 
     private async Task<SummaryModelResult> RunModelAsync(
-        string prompt, TaskInfo info, SummaryStepSelection selection, CancellationToken ct)
+        string prompt, TaskInfo info, SummaryStepSelection selection, CancellationToken ct,
+        string template = RuntimePromptService.SummaryProtocol)
     {
         var model = selection.Model;
         var workingDirectory = info.FolderPath;
@@ -782,7 +836,7 @@ public sealed class SummaryGenerationService
         var oneShot = _oneShotRegistry?.Get(selection.Cli);
         if (oneShot != null)
         {
-            var r = await oneShot.RunAsync(SummaryRequest(info, selection, prompt), ct).ConfigureAwait(false);
+            var r = await oneShot.RunAsync(SummaryRequest(info, selection, prompt, template), ct).ConfigureAwait(false);
 
             sw.Stop();
             var endedAt = DateTime.UtcNow;
@@ -798,7 +852,8 @@ public sealed class SummaryGenerationService
                 {
                     Usage = effectiveUsage,
                     EffectiveCliType = effectiveCli,
-                    Deferral = r.HostWaiting ? new(ResultSummaryDeferralKind.HostAvailability)
+                    Deferral = r.HostWaiting || ResultFinalizationPolicy.IsWaitingForHost(r.Error)
+                        ? new(ResultSummaryDeferralKind.HostAvailability)
                         : r.QuotaDeferred ? AdmissionDeferral(r.QuotaAdmission) : null,
                 };
             return SummaryModelResult.Success(effectiveModel, effectiveUsage, r.ParsedText.Trim(), startedAt, endedAt,

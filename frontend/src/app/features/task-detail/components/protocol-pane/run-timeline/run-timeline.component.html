@@ -30,8 +30,8 @@
                     (click)="toggle(item.run.index)">
               <span class="prompt-entry__top">
                 <span class="prompt-entry__label">{{ item.entry.label || ('Prompt #' + item.entry.index) }}</span>
-                <span class="run-card__cli" [cacTooltip]="cliLabel(item.run.cli)" [attr.aria-label]="cliLabel(item.run.cli)">
-                  {{ cliIcon(item.run.cli) }}
+                <span class="run-card__cli" [cacTooltip]="cliLabel(item.run.cli)" role="img" [attr.aria-label]="cliLabel(item.run.cli)">
+                  @if (cliIcon(item.run.cli); as icon) { <app-icon [name]="icon" /> } @else { CLI }
                 </span>
                 <span class="run-card__chip run-card__chip--intent" [attr.data-intent]="item.run.intent">
                   {{ intentLabel(item.run.intent) }}
@@ -123,6 +123,23 @@
                   <span>{{ triggerLabel(r) }}</span>
                 }
               </div>
+
+              @if (r.routeChange) {
+                <div class="run-card__row" data-testid="run-route-change">
+                  <span class="run-card__row-label">Run route</span>
+                  <span class="run-card__route">{{ r.routeChange }}</span>
+                </div>
+              }
+
+              @if (r.webAccess) {
+                <div class="run-card__row" data-testid="run-web-access">
+                  <span class="run-card__row-label">Web access</span>
+                  <div class="run-card__context">
+                    <span>{{ r.webAccess }}</span>
+                    @if (webAccessSentence(r.webAccess); as sentence) { <span>{{ sentence }}</span> }
+                  </div>
+                </div>
+              }
 
               <div class="run-card__row run-card__row--context">
                 <span class="run-card__row-label">Prompt text</span>

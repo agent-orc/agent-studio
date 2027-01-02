@@ -1,26 +1,68 @@
-<section aria-labelledby="deploy-class-heading" data-testid="deploy-class-settings">
-  <h3 id="deploy-class-heading">Deploy approval</h3>
+<sui-setting-group heading="Deploy approval" data-testid="deploy-class-settings">
   @if (settings(); as current) {
-    <label class="deploy-class__field">
-      Deploy class
-      <select #selected [value]="current.deployClass" [disabled]="!current.canEdit || saving()">
+    <sui-setting-row label="Deploy class" controlId="deploy-class-select"
+                     hint="K1 deploys automatically after a green check. K2 requires Stage, a verified backup and Owner approval. K3 requires Owner approval.">
+      <select #selected id="deploy-class-select" [value]="current.deployClass" [disabled]="!current.canEdit || saving()"
+              (change)="pickedClass.set($any(selected.value))">
         <option value="K1">K1 · Site without data</option>
         <option value="K2">K2 · Application with user data</option>
         <option value="K3">K3 · Platform</option>
       </select>
-    </label>
-    <p>K1 deploys automatically after a green check. K2 requires Stage, a verified backup and Owner approval. K3 requires Owner approval.</p>
-    <label class="deploy-class__hold">
-      <input #hold type="checkbox" [checked]="current.holdAutomatic" [disabled]="!current.canEdit || saving()" />
-      Hold automatic K1 deployment
-    </label>
-    @if (current.canEdit) {
-      <button type="button" class="btn btn--primary" [disabled]="saving()"
-              (click)="save($any(selected.value), hold.checked)">{{ saving() ? 'Saving…' : 'Save deploy settings' }}</button>
+    </sui-setting-row>
+    <sui-setting-row label="Hold releases" hint="Nothing goes live by itself: no K1 deployment, no quick change and no release from Beta to Master." controlId="deploy-class-hold">
+      <input #hold id="deploy-class-hold" type="checkbox" [checked]="current.holdAutomatic" [disabled]="!current.canEdit || saving()" />
+    </sui-setting-row>
+    <sui-setting-row label="Beta release by" controlId="beta-release-by-select"
+                     hint="Who releases the version in Beta to Master when all its tests are green.">
+      <select #release id="beta-release-by-select" [value]="releaseBy()" [disabled]="!current.canEdit || saving() || ownerOnly()"
+              (change)="pickedReleaseBy.set($any(release.value))">
+        <option value="owner">Owner</option>
+        <option value="release-manager">Release manager</option>
+      </select>
+      @if (ownerOnly()) { <p settingHint data-testid="beta-release-by-note">Class K3 stays with the Owner.</p> }
+    </sui-setting-row>
+    <sui-setting-row label="Quick changes" controlId="quick-changes-select"
+                     hint="Small changes go live after a short check. All tests run afterwards.">
+      <select #quick id="quick-changes-select" [value]="current.quickChanges" [disabled]="!current.canEdit || saving()">
+        <option value="off">Off</option>
+        <option value="beta">Beta only</option>
+        <option value="beta-and-master">Beta and Master</option>
+      </select>
+      @if (current.quickChangesNote) { <p settingHint data-testid="quick-changes-note">{{ current.quickChangesNote }}</p> }
+    </sui-setting-row>
+    @if (current.isStudio) {
+      <sui-setting-row label="What may go quickly" controlId="quick-scope"
+                       hint="Server changes go to Master only. Studio tries each on a copy of the data, then restarts for about one minute.">
+        <select #scopeSelect id="quick-scope" [value]="scope()" [disabled]="!current.canEdit || saving()"
+                (change)="scope.set($any(scopeSelect.value))">
+          <option value="interface">Interface and texts</option>
+          <option value="interface-and-server">Also small server changes</option>
+        </select>
+      </sui-setting-row>
     }
-    @if (message()) { <p role="status">{{ message() }}</p> }
-  } @else if (!error()) {
-    <p role="status">Loading deploy settings…</p>
+    @if (current.quickChangeGoal !== undefined) {
+      <sui-setting-row label="Goal for quick changes (percent)" controlId="quick-change-goal"
+                       hint="How sure the live version should be. Below this value the full check gets the next free place.">
+        <input #goal id="quick-change-goal" type="number" min="50" max="99" step="1" [value]="current.quickChangeGoal"
+               [disabled]="!current.canEdit || saving()" />
+      </sui-setting-row>
+      <sui-setting-row label="Hold line for quick changes (percent)" controlId="quick-change-hold-line"
+                       hint="A quick change waits when the live version would be less sure than this. Lower than the goal.">
+        <input #holdLine id="quick-change-hold-line" type="number" min="50" max="99" step="1" [value]="current.quickChangeHoldLine"
+               [disabled]="!current.canEdit || saving()" />
+      </sui-setting-row>
+    }
+    <sui-setting-row [hint]="current.canEdit ? '' : 'You need permission to change deploy approval.'">
+      @if (message()) { <p settingHint role="status">{{ message() }}</p> }
+      @if (error()) { <p settingHint class="setting-row__error" role="alert">{{ error() }}</p> }
+      @if (current.canEdit) {
+        <button type="button" class="studio-button studio-button--primary" [disabled]="saving()"
+                (click)="save($any(selected.value), hold.checked, $any(quick.value))">{{ saving() ? 'Saving…' : 'Save deploy settings' }}</button>
+      }
+    </sui-setting-row>
+  } @else if (error()) {
+    <sui-setting-row><p settingHint class="setting-row__error" role="alert">{{ error() }}</p></sui-setting-row>
+  } @else {
+    <sui-setting-row><p settingHint role="status">Loading deploy settings…</p></sui-setting-row>
   }
-  @if (error()) { <p role="alert">{{ error() }}</p> }
-</section>
+</sui-setting-group>

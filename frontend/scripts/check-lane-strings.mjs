@@ -168,9 +168,9 @@ if (violations.length > 0) {
     console.error(`  - ${v.file}:${v.line}`);
     console.error(`    ${v.reason}`);
   }
-  console.error(`\nRule: a lane's name, role sentence, glyph, and tone live only in`);
+  console.error(`\nRule: a lane's name, role sentence, icon, and tone live only in`);
   console.error(`${PRESENTATION_MODULE}. Import laneName() / laneSentence() /`);
-  console.error('laneGlyph() / laneTone() rather than repeating the string.');
+  console.error('laneIcon() / laneTone() rather than repeating the string.');
   console.error(`If this really is not a lane, add it to ${ALLOWLIST} with a reason.`);
   console.error('See docs/system/domains/frontend.md (Lane presentation).\n');
   process.exit(1);

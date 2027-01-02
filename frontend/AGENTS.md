@@ -81,12 +81,12 @@ Never select by CSS class names; they belong to styling and change often.
 - Standalone components only. No NgModules.
 - State via Angular signals; service singletons go in `app/services/`.
 - Keep the dark Catppuccin-inspired direction.
-- The task detail uses the single Increment 3 layout (AGT-5021, owner decision of 13 December 2026): task header, notices, deck, four summary tiles and one pane at a time under the pane tabs Brief, Runs, Review, Changes, Relations and Result (Concept for concept cards), each on `#/tasks/<key>/<pane>`. Put new task content into the pane that owns its fact (`docs/design/README.md`, "Task detail"); do not add another tab row or metrics grid.
+- Task detail uses the same fixed header and pane tabs on desktop and phone. Mount new content in the owning tab under `features/task-detail/tabs/`. See the Task detail section in `docs/design/README.md`.
 - **Menus are text-only.** `<app-menu>` rows never carry decorative icons. The `MenuRow` type has no `icon` field and the template renders no icon span. The single allowed leading affordance is `leadingGlyph` (the coloured-initial chip used by the project picker). Icons elsewhere (toolbars, chips, lane glyphs, the chat model badge pill) are fine. Full rationale in the root AGENTS.md under "Menu surfaces are text-only".
 
 ## Run-Switcher UI contract
 
-The task detail view treats every re-open, transition back to Ready, and Post Processing reissue as a new run. The Runs pane's Timeline tab renders chronological run cards with the transition between adjacent runs. The Runs pane's Pipeline block renders the current run first, then older archived attempts through the Run-Switcher (`Run #1`, `Run #2`, etc.).
+The task detail view treats every re-open, transition back to Ready, and Post Processing reissue as a new run. The Activity tab's Timeline tab renders chronological run cards with the transition between adjacent runs. The Activity tab's Pipeline block renders the current run first, then older archived attempts through the Run-Switcher (`Run #1`, `Run #2`, etc.).
 
 When changing run history or pipeline display code, keep the Run-Switcher backed by archived pipeline execution records, not by the current in-memory record alone. Tests must cover that older runs stay selectable and that the current run remains the active/default pipeline view.
 
@@ -205,9 +205,13 @@ entry and must not be an edge inside a feature cycle. An `import()` target must 
 a string literal. Existing violations are listed exactly, with the owning slice of
 [docs/frontend-layering](../docs/frontend-layering/index.html), in
 [`scripts/import-graph-baseline.json`](scripts/import-graph-baseline.json),
-together with the recorded feature counts and SCCs. A stale entry or a count
-drift fails; after removing edges run `npm run lint:import-graph:update` and
-check that the diff only removes entries. `--report` prints the counts for any
+together with the members of each import cycle (`cycles`), one member per line,
+for the direct feature graph and for the projected graph with the shared layers.
+A stale exception fails, and so does a feature that joins or leaves a cycle; the
+message names it. A new edge that keeps the members of the cycles needs no change
+of `cycles`. After removing edges run `npm run lint:import-graph:update` and check
+that the diff only removes entries. Feature and edge counts are not recorded; the
+console report shows them, and `--report` prints the counts for any
 checkout, such as an older revision extracted with `git archive`.
 
 ## Side-sheet layout contract (`<app-orchestrator-side-sheet>`, `<app-kanban-filter-sidesheet>`)
@@ -237,7 +241,7 @@ When you add a new right-edge side sheet, follow the same three-piece contract a
 
 ## Detail-view lane control: dropdown navigates, context menu moves
 
-The task header (`app-task-header`, AGT-5021) carries a lane `<select>` (`data-testid="studio-lane-select"`). It is **navigation-only**: picking a lane re-points the Prev/Next pager at that lane and pages to a task already living there, it never changes the current task's lane. The single source of this behaviour is `TaskSelectionService.navigateToLane` (`features/task-detail/state/task-selection.service.ts`); the studio shell wires it through `App.onStudioLaneChange`.
+The task header (`app-task-header`, AGT-5021) carries a lane `<select>` inside the card picker (`data-testid="studio-lane-select"`). It is **navigation-only**: picking a lane re-points the Prev/Next pager at that lane and pages to a task already living there, it never changes the current task's lane. The single source of this behaviour is `TaskSelectionService.navigateToLane` (`features/task-detail/state/task-selection.service.ts`); the studio shell wires it through `App.onStudioLaneChange`.
 
 **Moving a task to another lane** lives in the task header's `⋯` overflow context menu (`data-testid="studio-triage-overflow-btn"` → `studio-triage-overflow-item-*`), built by `overflowActionsFor` in `features/task-detail/state/triage-actions.model.ts`. Per the menu-text-only rule above, these rows carry no icons.
 
@@ -257,12 +261,32 @@ Regression coverage (run with `PW_TARGET=stable`):
 - `e2e/task-detail/detail-lane-dropdown.spec.ts` — dropdown pages without moving; orchestrator lanes absent from the nav options.
 - `e2e/task-detail/detail-view-lane-pager.spec.ts` — context-menu moves keep the pager anchored on the original lane with the count shrinking by one.
 
+## Icons: `app-icon`, no emoji (AGT-5426)
+
+Every template draws its icons with `<app-icon name="...">`
+([`src/app/components/icon/`](src/app/components/icon/)). The names are the
+fixed set in `icon-paths.ts`; the Style system page shows them all. The icon
+takes its size from the font size and its colour from the text. Leave `label`
+out when text beside the icon says the same; the icon is then `aria-hidden`.
+
+**Enforced by `npm run lint:structure`** →
+[`scripts/check-emoji.mjs`](scripts/check-emoji.mjs). It fails on an emoji in a
+template or TypeScript file, also when written as an escape. The allow list
+[`scripts/emoji-allowlist.json`](scripts/emoji-allowlist.json) is empty
+(AGT-5427); do not add a file to it.
+
+A function that picks an icon returns its `IconName` apart from the text
+(`IconText` in `src/app/models/icon-name.ts`), and the template renders both.
+Copy buttons take icon and words from `copyFeedback` in
+`src/app/services/copy-feedback.util.ts`. An icon-only button has an
+`aria-label` and a tooltip with the same words.
+
 ## Lane presentation: one name, one tone, one source (AGT-2715)
 
 A lane is named and tinted in exactly one place:
 [`src/app/models/lane-presentation.ts`](src/app/models/lane-presentation.ts).
 It carries, per lane state, the display `name`, the prose `sentence`, the
-`tone` key, the `glyph`, and the lane-guide `docTopic` — including the virtual
+`tone` key, the `icon` name, and the lane-guide `docTopic` — including the virtual
 `2-ready-intake` sub-lane and the legacy `4-review` / `1b-needs-human-review`
 keys, which borrow their parent lane's word and tone.
 
@@ -504,6 +528,14 @@ level and last create path preferences at test and file boundaries. Use
 owns. The helper restores prior values even when setup, assertions or teardown
 fail.
 
-**Smoke tests** (Cycle 11c). Every standalone component has a generated `<name>.spec.ts` that mounts the component with the standard provider stack (`provideZonelessChangeDetection`, `provideHttpClient` + `provideHttpClientTesting`, `provideRouter([])`) and checks the constructor + `inject()` wiring + decorator metadata don't throw. They DO NOT exercise the full render path — `detectChanges()` is wrapped in try/catch so a missing required input or per-component service stub surfaces as a console note instead of a red test. Re-generate after adding components: `node scripts/generate-smoke-specs.mjs` (skips files that already have a `.spec.ts`).
+`src/test-browser-address-guard.ts` starts every test on the path of the test page
+without search and hash. It restores silently and dispatches no `hashchange`. Set
+an address a test needs in the test or in its `beforeEach`, not in `beforeAll`.
+Board filters in `localStorage` (`activeProjects`, `sharedTagFilters`) are not
+part of this reset; a spec that changes them restores them with `withStorageValues`.
 
-When you need a real render-path test, hand-tune the spec: seed the required `input.required<...>()` defaults via `fixture.componentRef.setInput(name, value)` and add any per-component service stubs to `providers`. Two specs are currently `it.skip` for that reason (`git-pane`, `protocol-pane`) — they need stubs for `GitPaneService` / `ClaudeSessionPollService`.
+**Start tests** (`(smoke)` in the name). `node scripts/generate-smoke-specs.mjs` writes a `<name>.spec.ts` for every standalone component without one. The test creates the component with the standard provider stack (`provideZonelessChangeDetection`, `provideHttpClient` + `provideHttpClientTesting`, `provideRouter([])`) and renders it once. A failed creation or a failed first render fails the test; do not catch the error. When a generated test fails, stub the missing provider in `providers` and seed the required input with `fixture.componentRef.setInput(name, value)` in that spec.
+
+Two exceptions are visible by name. A component that stubs of at most 40 lines cannot render keeps only the creation in a test named `is created, not rendered`. A broken component whose creation fails with correct stubs keeps its test as `it.skip` with the error text.
+
+**Enforced by `npm run lint:structure`** → [`scripts/check-start-tests.mjs`](scripts/check-start-tests.mjs). It rejects the two log texts of the former catch-all in every `*.spec.ts` under `src` and `projects`.

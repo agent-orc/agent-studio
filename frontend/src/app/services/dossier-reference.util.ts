@@ -33,6 +33,25 @@ export interface DossierReference {
   entryPath: string;
 }
 
+/** One Dossier of `GET /api/workbenches?view=index` (AGT-5641): the reference, and what the counts read. */
+export interface DossierListItem extends DossierReference {
+  updatedAtUtc: string;
+  openDecisionCount?: number;
+}
+
+export interface DossierList {
+  items: DossierListItem[];
+}
+
+/** The small list also from a server that does not know `view=index` yet and answers the full overview. */
+export function dossierList(answer: { items: readonly (DossierListItem | WorkbenchOverviewItem)[] }): DossierList {
+  if (!Array.isArray(answer?.items)) return answer as unknown as DossierList;
+  return { items: answer.items.map((item: DossierListItem | WorkbenchOverviewItem) => 'workbench' in item ? {
+    ...dossierReferenceFromItem(item.projectName, item.workbench),
+    updatedAtUtc: item.workbench.updatedAtUtc, openDecisionCount: item.workbench.openDecisionCount,
+  } : item) };
+}
+
 export interface DossierIndex {
   readonly byKey: ReadonlyMap<string, readonly DossierReference[]>;
   readonly byEntryPath: ReadonlyMap<string, readonly DossierReference[]>;

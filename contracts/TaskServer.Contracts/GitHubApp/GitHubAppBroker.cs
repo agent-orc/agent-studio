@@ -59,8 +59,9 @@ public sealed class GitHubAppBroker
     private readonly Dictionary<string, (long? InstallationId, DateTime CheckedAtUtc)> _coverage = new(StringComparer.Ordinal);
     private (GitHubAppSecrets Secrets, DateTime ReadAtUtc)? _secrets;
     // What GitHub reports for each repository an adopted installation lists, and which installation listed it.
-    private readonly Dictionary<string, (bool Private, long InstallationId)> _visibility = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (GitHubInstallationRepository Repository, long InstallationId)> _visibility = new(StringComparer.Ordinal);
     private DateTime _visibilityCheckedAtUtc = DateTime.MinValue;
+    private bool _visibilityIncomplete;
     private readonly SemaphoreSlim _visibilityRefresh = new(1, 1);
     private long _generation;
     private DateTime _lastRefreshUtc = DateTime.MinValue;
@@ -80,6 +81,9 @@ public sealed class GitHubAppBroker
 
     /// <summary>Raised after the connection or its installations changed, so a host-side store can refresh at once.</summary>
     public event Action? ConnectionChanged;
+
+    /// <summary>Raised after a project registered another repository, so a host-side store need not wait for its interval.</summary>
+    public event Action? RepositoriesChanged;
 
     /// <summary>How long one host's request may wait for GitHub before it takes what is ready.</summary>
     internal TimeSpan IssueBudget { get; set; } = TimeSpan.FromSeconds(30);
@@ -295,14 +299,43 @@ public sealed class GitHubAppBroker
     }
 
     private GitHubRepositoryCoverageEntry[] AdoptedRepositoryCoverage(GitHubAppConnection connection)
+        => AdoptedRepositories(connection).Select(item => new GitHubRepositoryCoverageEntry(
+            item.Repository.Canonical, GitHubAppCoverageStates.Covered, item.InstallationId)).ToArray();
+
+    private (GitHubInstallationRepository Repository, long InstallationId)[] AdoptedRepositories(GitHubAppConnection connection)
     {
         lock (_cache)
         {
-            return _visibility.Where(item => connection.Installations.Any(installation => installation.Id == item.Value.InstallationId))
-                .Select(item => new GitHubRepositoryCoverageEntry(item.Key, GitHubAppCoverageStates.Covered,
-                    item.Value.InstallationId))
-                .OrderBy(item => item.Repository, StringComparer.Ordinal).ToArray();
+            return _visibility.Values
+                .Where(item => connection.Installations.Any(installation => installation.Id == item.InstallationId))
+                .OrderBy(item => item.Repository.Canonical, StringComparer.Ordinal).ToArray();
         }
+    }
+
+    /// <summary>
+    /// The repositories a new project can choose from. It reads the listing only, not
+    /// the coverage of every registered project, so the dialog need not wait for that.
+    /// </summary>
+    public async Task<GitHubAppReachableRepositories> ListReachableRepositoriesAsync(CancellationToken ct)
+    {
+        if (await _vault.LoadConnectionAsync(ct) is not { } connection) return new(false, [], null);
+        string? problem = null;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(StatusBudget);
+        try
+        {
+            await RefreshRepositoryVisibilityAsync(budget.Token);
+            lock (_cache)
+                if (_visibilityIncomplete) problem = "GitHub did not list every repository. Enter the URL of a missing one.";
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            problem = "The repositories of the GitHub App could not be read. Enter the repository URL.";
+        }
+        return new(true, AdoptedRepositories(connection).Select(item => new GitHubAppReachableRepository(
+            $"{item.Repository.Owner}/{item.Repository.Name}",
+            new GitHubRepositoryName(item.Repository.Owner, item.Repository.Name).CloneUrl,
+            item.Repository.Private, item.Repository.DefaultBranch)).ToArray(), problem);
     }
 
     /// <summary>
@@ -314,7 +347,7 @@ public sealed class GitHubAppBroker
     {
         if (_hosted?.Owns(repositoryUrl) == true) return true;
         if (GitHubRepositoryName.TryParse(repositoryUrl) is not { } repository) return null;
-        lock (_cache) return _visibility.TryGetValue(repository.Canonical, out var known) ? known.Private : null;
+        lock (_cache) return _visibility.TryGetValue(repository.Canonical, out var known) ? known.Repository.Private : null;
     }
 
     /// <summary>
@@ -338,7 +371,7 @@ public sealed class GitHubAppBroker
             if (connection is null) return;
             var secrets = await ReadSecretsAsync(ct);
             if (secrets is null) return;
-            var listed = new Dictionary<string, (bool Private, long InstallationId)>(StringComparer.Ordinal);
+            var listed = new Dictionary<string, (GitHubInstallationRepository Repository, long InstallationId)>(StringComparer.Ordinal);
             var unanswered = new HashSet<long>();
             foreach (var installation in connection.Installations)
             {
@@ -347,8 +380,8 @@ public sealed class GitHubAppBroker
                     foreach (var repository in await _github.ListInstallationRepositoriesAsync(
                                  connection.AppId, secrets.PrivateKeyPem, installation.Id, ct))
                         // Two installations listing one repository: private wins.
-                        if (!listed.TryGetValue(repository.Canonical, out var seen) || !seen.Private)
-                            listed[repository.Canonical] = (repository.Private, installation.Id);
+                        if (!listed.TryGetValue(repository.Canonical, out var seen) || !seen.Repository.Private)
+                            listed[repository.Canonical] = (repository, installation.Id);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
@@ -361,11 +394,12 @@ public sealed class GitHubAppBroker
                 if (generation != _generation) return;
                 foreach (var (key, known) in _visibility)
                     if (unanswered.Contains(known.InstallationId)
-                        && (!listed.TryGetValue(key, out var fresh) || (known.Private && !fresh.Private)))
+                        && (!listed.TryGetValue(key, out var fresh) || (known.Repository.Private && !fresh.Repository.Private)))
                         listed[key] = known;
                 _visibility.Clear();
                 foreach (var (key, value) in listed) _visibility[key] = value;
                 _visibilityCheckedAtUtc = Now;
+                _visibilityIncomplete = unanswered.Count > 0;
             }
         }
         finally { _visibilityRefresh.Release(); }
@@ -479,6 +513,50 @@ public sealed class GitHubAppBroker
         if (installationId is not { } id || connection.Installations.All(item => item.Id != id)) return null;
         return await _github.CreateInstallationTokenAsync(connection.AppId, secrets.PrivateKeyPem, id, repository,
             Permissions(level), ct);
+    }
+
+    /// <summary>Best effort: a token of <see cref="IssueDedicatedAsync"/> that did its job should not live out its hour.</summary>
+    public async Task RevokeDedicatedAsync(GitHubInstallationToken token)
+    {
+        using var budget = new CancellationTokenSource(RevokeBudget);
+        try { await _github.RevokeInstallationTokenAsync(token.Value, budget.Token); }
+        catch (HttpRequestException) { }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>
+    /// A project registered this repository or replaced its URL. What GitHub said
+    /// about it before may predate a changed installation, so it is asked again.
+    /// </summary>
+    public void NotifyRepositoriesChanged(string? repositoryUrl)
+    {
+        lock (_cache)
+        {
+            if (GitHubRepositoryName.TryParse(repositoryUrl) is { } repository) _coverage.Remove(repository.Canonical);
+            _visibilityCheckedAtUtc = DateTime.MinValue;
+        }
+        RepositoriesChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Why this host has no token for a repository, for the person who has to fix it.
+    /// GitHub answers the same for a missing repository and one the App may not see;
+    /// only an installation that covers the whole account tells them apart.
+    /// </summary>
+    public async Task<GitHubAppRepositoryReach> DescribeReachAsync(GitHubRepositoryName repository, CancellationToken ct)
+    {
+        if (await _vault.LoadConnectionAsync(ct) is not { } connection) return new(false, false, null);
+        var installation = connection.Installations.FirstOrDefault(item =>
+            string.Equals(item.Account, repository.Owner, StringComparison.OrdinalIgnoreCase));
+        if (installation is null) return new(true, false, InstallUrl(connection, null));
+        var secrets = await ReadSecretsAsync(ct)
+            ?? throw new GitHubAppException("app-key-missing", "The App's private key is missing from the secret store.", 503);
+        var missing = await InstallationAsync(connection, secrets, repository, ct) is null
+            && await _github.InstallationCoversAccountAsync(connection.AppId, secrets.PrivateKeyPem, installation.Id, ct);
+        var settings = string.Equals(installation.AccountType, "Organization", StringComparison.OrdinalIgnoreCase)
+            ? $"https://github.com/organizations/{Uri.EscapeDataString(installation.Account)}/settings/installations/"
+            : "https://github.com/settings/installations/";
+        return new(true, missing, settings + installation.Id.ToString(CultureInfo.InvariantCulture));
     }
 
     private async Task<GitHubAppFlowStep> FinishRegistrationAsync(Flow flow, string? code, string actor, CancellationToken ct)
@@ -856,6 +934,10 @@ public sealed class GitHubAppBroker
 
     private sealed record Flow(FlowKind Kind, string Origin, long? InstallationId, string? CodeVerifier, DateTime ExpiresAtUtc);
 }
+
+/// <param name="RepositoryMissing">True only when GitHub's answers prove it; false when it may also be missing access.</param>
+/// <param name="InstallationSettingsUrl">Where a person adds the repository to the App's installation.</param>
+public sealed record GitHubAppRepositoryReach(bool Connected, bool RepositoryMissing, string? InstallationSettingsUrl);
 
 /// <summary>One issuing round: the credentials, and the repositories GitHub left without one.</summary>
 public sealed record GitHubAppIssueRound(

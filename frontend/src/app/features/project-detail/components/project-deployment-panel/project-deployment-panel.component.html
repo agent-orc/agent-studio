@@ -22,14 +22,14 @@
             @if (environmentStates().get(environment.declaration.id); as state) {
               <app-environment-state [environment]="state" [now]="now()" />
             }
-            @if (environment.pendingArtifact) { <p>Queued: <code [title]="environment.pendingArtifact">{{ shortArtifact(environment.pendingArtifact) }}</code></p> }
+            @if (environment.pendingArtifact) { <p>Queued: <code tabindex="0" [appTooltip]="environment.pendingArtifact">{{ shortArtifact(environment.pendingArtifact) }}</code></p> }
             @if (offers().get(environment.declaration.id); as offer) {
               <app-rollback-offer [offer]="offer" [now]="now()" [busy]="rollbackBusy() === offer.environmentId"
                 (rollback)="rollback.emit($event)" />
             }
             <details><summary>History ({{ environment.history.length }})</summary>
               <ol>@for (entry of environment.history; track entry.at + entry.artifact) {
-                <li>{{ entry.at | date:'medium' }} · <app-status-indicator [tone]="historyTone(entry.status)" [label]="entry.status" [compact]="true" testId="environment-history-status" /> · <code [title]="entry.artifact">{{ shortArtifact(entry.artifact) }}</code> · {{ entry.evidence }}</li>
+                <li>{{ entry.at | date:'medium' }} · <app-status-indicator [tone]="historyTone(entry.status)" [label]="entry.status" [compact]="true" testId="environment-history-status" /> · <code tabindex="0" [appTooltip]="entry.artifact">{{ shortArtifact(entry.artifact) }}</code> · {{ entry.evidence }}</li>
               }</ol>
             </details>
           </article>
@@ -38,7 +38,7 @@
       @for (promotion of state.promotions; track promotion.artifact) {
         @if (promotion.status === 'pending') {
           <div class="deployment__notice" data-testid="pending-promotion">
-            <strong>Promotion pending</strong> · <code [title]="promotion.artifact">{{ shortArtifact(promotion.artifact) }}</code>
+            <strong>Promotion pending</strong> · <code tabindex="0" [appTooltip]="promotion.artifact">{{ shortArtifact(promotion.artifact) }}</code>
             <button type="button" [disabled]="environmentBusy()" [appPendingButton]="pendingEnvironmentAction() === 'approve:' + promotion.artifact"
               pendingLabel="Approving..." (click)="decidePromotion(promotion.artifact, true)">Approve production</button>
             <button type="button" [disabled]="environmentBusy()" [appPendingButton]="pendingEnvironmentAction() === 'reject:' + promotion.artifact"
@@ -49,8 +49,8 @@
       @for (failure of state.failureCards; track failure.at + failure.artifact) {
         <article class="deployment__notice" data-testid="deployment-failure-card">
           <strong>Deployment failed in {{ failure.environmentId }}</strong>
-          <p><code [title]="failure.artifact">{{ shortArtifact(failure.artifact) }}</code> · {{ failure.evidence }} · {{ failure.at | date:'medium' }}</p>
-          @if (failure.rollbackArtifact) { <p>Rollback queued: <code [title]="failure.rollbackArtifact">{{ shortArtifact(failure.rollbackArtifact) }}</code></p> }
+          <p><code tabindex="0" [appTooltip]="failure.artifact">{{ shortArtifact(failure.artifact) }}</code> · {{ failure.evidence }} · {{ failure.at | date:'medium' }}</p>
+          @if (failure.rollbackArtifact) { <p>Rollback queued: <code tabindex="0" [appTooltip]="failure.rollbackArtifact">{{ shortArtifact(failure.rollbackArtifact) }}</code></p> }
         </article>
       }
     }

@@ -1,7 +1,7 @@
 import { submitBatch } from './batches.mjs';
 import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { evaluateAcceptance } from './accept-policy.mjs';
+import { acceptanceVerdict } from './accept-policy.mjs';
 import { positiveInteger, required, usage } from './args.mjs';
 import { credentialStatus, describeToken, inspectCredential, isTokenShaped } from './credential.mjs';
 import { ARTICLE_KINDS, MAX_BODY_BYTES, articlePath, parseArticle, parseSource, scopeOf, slugOf } from './magazine.mjs';
@@ -357,7 +357,8 @@ export const COMMANDS = {
       const link = cardLink(ctx.configuredOrigin, subject.key || subject.id);
       const answer = await cardWrite(ctx, card, options.project, 'POST', '/move',
         { targetState: lane, runIntent: options.runIntent, reason });
-      return { data: { card, lane, answer, link } };
+      // The Studio may say what the move could not do, for example stop a merge that has started.
+      return { data: { card, lane, answer, link, ...(answer?.message ? { notice: answer.message } : {}) } };
     },
   },
 
@@ -408,7 +409,7 @@ export const COMMANDS = {
       // The dedicated route reads the review artifacts fresh, not the board's cached projection.
       const projection = await ctx.client.request('GET', cardPath(card, '/review-projection'),
         { query: { project: options.project ?? subject.projectName } });
-      const verdict = evaluateAcceptance(subject, projection);
+      const verdict = acceptanceVerdict(subject, projection);
       if (!verdict.acceptable)
         throw new OperationError('accept-refused',
           `${card} stays with the Owner: ${verdict.reasons.map(reason => reason.code).join(', ')}.`,
@@ -670,7 +671,7 @@ export const COMMANDS = {
   // AGT-3647 drain and resume; AGT-4781 hosts, host set, host reprobe and runner names.
   ...hostCommands,
 
-  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card; AGT-5029: exclusive.
+  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card; AGT-5029: exclusive; AGT-5422: improvement.
   ...cardCommands,
 
   log: {

@@ -36,7 +36,9 @@ const files = [
   'tools/studio-op/test/studio.test.mjs',
   'tools/studio-op/test/profiles.test.mjs',
 ];
-const options = ['--test', '--test-concurrency=1', '--test-timeout=60000'];
+// Node applies this limit to each file as well as its individual tests.
+// Allow the sequential CLI cases and the 120-second JSON contract to finish.
+const options = ['--test', '--test-concurrency=1', '--test-timeout=120000'];
 const testPaths = files.map(file => '../' + file);
 const command = ['node', ...options, ...testPaths];
 const cache = process.env.STUDIO_OP_RECEIPT_DIR && path.resolve(process.env.STUDIO_OP_RECEIPT_DIR);

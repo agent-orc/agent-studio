@@ -24,7 +24,7 @@ function coverage(strategy: string) {
   };
 }
 
-async function mockStudio(page: Page, state: { strategy: string; writes: string[] }, section: 'settings' | 'operations') {
+async function mockStudio(page: Page, state: { strategy: string; writes: string[] }, section: 'settings/review' | 'operations') {
   const settings = () => ({
     autoCommit: true, crashRecoveryEnabled: true, autoPushStrategy: 'never',
     pickupMode: 'manual', executionLocation: 'agent-runner-01', integrationBranch: 'develop',
@@ -90,7 +90,7 @@ async function mockStudio(page: Page, state: { strategy: string; writes: string[
     reasoning: 'Fixture build profile.', reviewCommands: { build: [], test: [], lint: [] },
   } }));
   await page.route(`**/api/projects/${project}/execution`, route => route.fulfill({ json: { valid: true, issues: [], source: 'subject-commit' } }));
-  await page.route('**/api/projects/settings', route => route.fulfill({ json: { [project]: settings() } }));
+  await page.route('**/api/projects/settings*', route => route.fulfill({ json: { [project]: settings() } }));
   await page.route(`**/api/projects/${project}/snapshot`, route => route.fulfill({ json: { settings: settings() } }));
   await page.route(`**/api/projects/${project}/deploy/operations`, route => route.fulfill({ json: {
     project, since: '2026-10-23T00:00:00Z', until: '2026-11-22T00:00:00Z', environments: [],
@@ -130,7 +130,7 @@ function resultsDir(): string {
 
 test('a project Admin chooses the testing strategy and fast warns while post-merge runs are missing', async ({ page }) => {
   const state = { strategy: 'fast', writes: [] as string[] };
-  await mockStudio(page, state, 'settings');
+  await mockStudio(page, state, 'settings/review');
   await openStudio(page);
   const section = page.getByTestId('project-detail-testing-strategy');
   await expect(section).toBeVisible();
@@ -168,7 +168,7 @@ test('the Operations view names missing post-merge runs and links to the strateg
   const warning = page.getByTestId('operations-post-merge-warning');
   await expect(warning).toContainText('No post-merge run was ever reported for strategy-demo');
   await expect(warning.getByRole('link', { name: 'Testing strategy in project settings' })).toHaveAttribute(
-    'href', `#/projects/${project}/settings`);
+    'href', `#/projects/${project}/settings/review`);
   const results = resultsDir();
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);

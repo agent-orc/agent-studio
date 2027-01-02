@@ -8,6 +8,8 @@ public static class CapabilityProtocol
     public const int LegacySchemaVersion = 1;
 
     public const string CodingExecutor = "executor:coding";
+    public const string CodexRunsPerSignIn = "codex-runs-per-sign-in";
+    public const string CodexResultsWrite = "coding:codex-results-write";
     public const string CodingPostMerge = "coding:post-merge";
     public const string ReviewExecutor = "executor:review";
     public const string GitFetch = "git:fetch";
@@ -66,6 +68,13 @@ public static class CapabilityProtocol
 
     public static string ModelAcceptance(string provider, string model)
         => $"model-acceptance:{provider.Trim().ToLowerInvariant()}:{model.Trim().ToLowerInvariant()}";
+
+    /// <summary>
+    /// The capability a refused launch route is missing: acceptance of its
+    /// model, or the CLI itself when the route names no model (AGT-5503).
+    /// </summary>
+    public static string RouteCapability(string cliType, string? model)
+        => string.IsNullOrWhiteSpace(model) ? CliExecution(cliType) : ModelAcceptance(cliType, model);
 }
 
 public static class CapabilityHealthStates
@@ -111,8 +120,24 @@ public sealed record AdvertisedCapabilityDto(
     // AGT-3948: provider-auth only. True while the CLI's own status command
     // confirms an active session; Since then names when the outcome became
     // indeterminate behind that session.
-    bool? StatusSessionActive = null)
+    bool? StatusSessionActive = null,
+    int? PlacesInUse = null,
+    int? PlaceLimit = null)
 {
+    public void ValidateSignInPlaces()
+    {
+        if (PlacesInUse is null && PlaceLimit is null) return;
+        if (Key?.Trim().StartsWith("codex-sign-in:", StringComparison.OrdinalIgnoreCase) != true
+            || !string.Equals(Category?.Trim(), "codex-sign-in", StringComparison.OrdinalIgnoreCase)
+            || PlaceLimit is not (>= 1 and <= 6) || PlacesInUse is null or < 0
+            // AGT-5789: a limit lowered on the host can leave more places in use than
+            // the new limit allows for a while. Such a report is full, not invalid.
+            || (Signal == "busy") != (PlacesInUse >= PlaceLimit))
+            throw new ArgumentException(
+                "Codex sign-ins require a placeLimit from 1 to 6 and placesInUse of zero or more. " +
+                "Report busy exactly when at least as many places are in use as the limit allows.");
+    }
+
     // Keep the previous in-process constructor available during rolling
     // upgrades. Rich fields are negotiated on the HTTP wire separately.
     [JsonConstructor]
@@ -248,6 +273,10 @@ public sealed record OneShotClaimRouteConditionDto(
 /// fields carry the facts and named thresholds of a memory closure, and
 /// <c>MemoryFactsMissing</c> lists memory facts the host could not read, which
 /// never close claims on their own.</para>
+/// <para>AGT-5623: <c>ThrottledWorker</c> names the one worker,
+/// <c>&lt;unit&gt;/&lt;cgroup&gt;</c>, whose own memory limit explains a host
+/// pressure above the limit. The gate then stays open for memory, and an open
+/// gate carries the reason <see cref="ClaimGateReasons.WorkerThrottled"/>.</para>
 /// </summary>
 public sealed record ClaimLoadGateDto(
     string State,
@@ -262,14 +291,16 @@ public sealed record ClaimLoadGateDto(
     long? MinimumMemoryAvailableBytes = null,
     double? MemoryPressureAvg10 = null,
     double? MaximumMemoryPressureAvg10 = null,
-    IReadOnlyList<string>? MemoryFactsMissing = null);
+    IReadOnlyList<string>? MemoryFactsMissing = null,
+    string? ThrottledWorker = null);
 
-/// <summary>Typed reasons of a closed <see cref="ClaimLoadGateDto"/> (AGT-4234).</summary>
+/// <summary>Typed reasons of a <see cref="ClaimLoadGateDto"/> (AGT-4234); all but the last close it.</summary>
 public static class ClaimGateReasons
 {
     public const string Load = "load";
     public const string MemoryAvailable = "memory-available";
     public const string MemoryPressure = "memory-pressure";
+    public const string WorkerThrottled = "worker-throttled";
 }
 
 /// <summary>
@@ -439,7 +470,9 @@ public sealed record CapabilityHealthDto(
     DateTime? Since = null,
     int? HttpStatus = null,
     string? Request = null,
-    bool? StatusSessionActive = null)
+    bool? StatusSessionActive = null,
+    int? PlacesInUse = null,
+    int? PlaceLimit = null)
 {
     [JsonConstructor]
     public CapabilityHealthDto(
@@ -534,7 +567,15 @@ public sealed record RunnerCapabilitySnapshotDto(
     IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null,
     IReadOnlyList<string>? ProviderAuthorizationVetoes = null,
     IReadOnlyList<PinnedCodingProviderReadinessDto>? PinnedCodingProviders = null,
-    CentralClaimLoadThresholdDto? ClaimLoadThreshold = null);
+    CentralClaimLoadThresholdDto? ClaimLoadThreshold = null,
+    // AGT-5789: how many heavy Codex runs may share one sign-in, echoed here too (not only on the
+    // coding claim planes) so a review- or gate-only host - which never sends a coding claim -
+    // still adopts a changed value from its regular capability advertisement. Null means "no
+    // choice". An older runner ignores it.
+    int? CodexRunsPerSignIn = null,
+    // Until the first policy sync, preserve the runner's last adopted value.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool CodexRunsPerSignInPending = false);
 
 /// <summary>Admission evidence for an explicitly pinned CLI using its default model.</summary>
 public sealed record PinnedCodingProviderReadinessDto(string Provider, DateTime? ReadyUntil, string? Refusal);

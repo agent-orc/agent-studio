@@ -28,6 +28,8 @@ import {
   type HighlightedLine,
 } from './diff-utils';
 import { isLargeDiff, describeDiffSize } from '../../../../../utils/large-diff-gate';
+import { copyFeedback, type CopyState } from '../../../../../services/copy-feedback.util';
+import { IconComponent } from '../../../../../components/icon/icon.component';
 
 interface RunLoadContext {
   jobId: string;
@@ -39,7 +41,7 @@ interface RunLoadContext {
   selector: 'app-run-git-viewer',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgTemplateOutlet, OverlayPortalDirective],
+  imports: [IconComponent, NgTemplateOutlet, OverlayPortalDirective],
   templateUrl: './run-git-viewer.component.html',
   styleUrl: './run-git-viewer.component.scss',
 })
@@ -61,7 +63,7 @@ export class RunGitViewerComponent implements DoCheck, OnDestroy {
   readonly diffState = signal<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   readonly diffError = signal<string | null>(null);
   readonly expanded = signal<Set<string>>(new Set(['']));
-  readonly copyState = signal<'idle' | 'copied' | 'failed'>('idle');
+  readonly copyState = signal<CopyState>('idle');
 
   readonly totalAdded = computed(() => this.files().reduce((s, f) => s + f.added, 0));
   readonly totalRemoved = computed(() => this.files().reduce((s, f) => s + f.removed, 0));
@@ -165,10 +167,7 @@ export class RunGitViewerComponent implements DoCheck, OnDestroy {
     return this.activeContext === context && this.loadContext() === context;
   }
 
-  copyLabel(): string {
-    const s = this.copyState();
-    return s === 'copied' ? '✓ Copied' : s === 'failed' ? '⚠ Copy failed' : '📋 Copy diff';
-  }
+  readonly copyLabel = computed(() => copyFeedback(this.copyState(), { icon: 'clipboard-list', text: 'Copy diff' }));
 
   copyDiff(): void {
     const text = this.diffText();

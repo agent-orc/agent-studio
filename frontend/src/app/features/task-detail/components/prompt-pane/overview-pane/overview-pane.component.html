@@ -51,11 +51,11 @@
 
   }
 
-  @if (section() === 'runs') {
+  @if (section() !== 'brief') {
   <!-- Pipeline steps, costs, and completion loop. -->
   <div class="ov-consumption studio-measure studio-measure--tabular-compact"
        data-testid="overview-consumption">
-  @if (hasPipelineSection()) {
+  @if (section() === 'runs' && hasPipelineSection()) {
     <section class="ov-section" data-testid="overview-pipeline">
       <div class="ov-section__heading-row">
         <h3 class="ov-section__title"
@@ -259,7 +259,9 @@
             <span class="ov-pl-step__status" data-testid="overview-pipeline-step-status"
                   [cacTooltip]="row.statusTooltip ?? stepStatusLabel(row.status)"
                   role="img"
-                  [attr.aria-label]="stepStatusLabel(row.status)">{{ row.historical ? historicalStepStatusIcon(row.status) : stepStatusIcon(row.status) }}</span>
+                  [attr.aria-label]="stepStatusLabel(row.status)">
+              @if (!row.historical && stepStatusIcon(row.status); as icon) { <app-icon [name]="icon" /> } @else { {{ historicalStepStatusIcon(row.status) }} }
+            </span>
             <span class="ov-pl-step__kind"
                   [cacTooltip]="stepKindLabel(row.kind)"
                   role="img"
@@ -443,9 +445,10 @@
       }
     </section>
   }
+  @if (section() === 'cost') {
   <app-pipeline-token-usage [summary]="pipelinePoll.pipeline()?.tokensByModel ?? null"
     [showTaskTotal]="showAllRunsTaskTotal()" [analysisProject]="job().projectName" [analysisJobId]="job().id" [ledgerCard]="job().key ?? null" />
-
+  }
   @if (selectedTokenRow(); as tokenRow) {
     <app-overview-step-token-modal
       [row]="tokenRow"
@@ -455,11 +458,12 @@
       (closeRequest)="closeStepTokenModal()" />
   }
 
-  @if (hasAgentWork()) {
+  @if (section() === 'cost' && hasAgentWork()) {
     <app-overview-agent-work [job]="job()" />
   }
   </div>
 
+  @if (section() === 'runs') {
   <!-- Card-scoped CLI history. Pipeline "Attempt N/M" is a separate
        completion-loop counter and remains in the Pipeline section. -->
   <app-overview-runs [job]="job()" [runs]="runs()" [fallbackDurationSeconds]="totalDuration()" />
@@ -469,5 +473,6 @@
     @defer (on viewport) { <app-regression-radar variant="inline" [jobId]="job().id" [watchPath]="job().watchPath" /> }
     @placeholder { <div aria-hidden="true"></div> }
   </section>
+  }
   }
 </div>

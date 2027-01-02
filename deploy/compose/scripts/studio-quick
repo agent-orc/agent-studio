@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""Put a checked quick change of the interface live in the running Studio, and take it back.
+
+Asks Studio for work, sets the link web-live/current and compares the result through the
+public address. Needs no Docker and no root. Every step can run twice, so after a stop
+Studio hands out the same job again. Runbook: docs/operations/setup/studio-deploy.md.
+"""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import hashlib
+from http.client import HTTPException
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import signal
+import sys
+import tarfile
+import time
+from urllib.error import HTTPError
+from urllib.parse import quote, urljoin, urlsplit
+from urllib.request import Request, build_opener
+
+sys.dont_write_bytecode = True
+_loader = SourceFileLoader("studio_deploy", str(Path(__file__).resolve().with_name("studio-deploy")))
+_spec = spec_from_loader(_loader.name, _loader)
+deploy = module_from_spec(_spec)
+_loader.exec_module(deploy)
+
+POLL_SECONDS = 5
+REQUEST_SECONDS = 10
+# How long the last report is repeated while Studio does not answer. The deploy lock is held until then.
+REPORT_SECONDS = 60
+VERIFY_TRIES = 3
+ARCHIVE_BYTES = 256 * 1024 * 1024
+SITE_BYTES = 1024 * 1024 * 1024
+SITE_FILES = 20_000
+STAGED = ".quick-staged"
+DEPLOY_RUNNING = "A deploy is running."
+DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+class Refusal(RuntimeError):
+    """The job cannot be done. The text is the reason that Studio shows."""
+
+
+class Busy(RuntimeError):
+    """A deploy or a preparation holds the lock. Studio offers the job again later."""
+
+
+class JobClosed(RuntimeError):
+    """Studio does not want this job any more."""
+
+
+class Unavailable(RuntimeError):
+    """Studio did not answer or does not accept the token. The job stays open in Studio."""
+
+
+def studio_origin(value):
+    url = urlsplit(value)
+    local = url.scheme == "http" and url.hostname in ("127.0.0.1", "::1", "localhost")
+    if ((url.scheme != "https" and not local) or not url.hostname or url.username or url.password
+            or url.path not in ("", "/") or url.query or url.fragment):
+        raise ValueError("studioUrl must be an https address without a path")
+    return value.rstrip("/")
+
+
+def main_script(page):
+    """The path of the main script that a start page of Angular names, or None."""
+    found = re.search(rb"<script\b[^>]*\bsrc=\"/?(main[-A-Za-z0-9_.]*\.js)\"", page)
+    return found and found.group(1).decode()
+
+
+def unpack(archive, folder):
+    """Write the files of the archive below the folder. A link or a path outside refuses the whole archive."""
+    size = files = 0
+    try:
+        with tarfile.open(archive, "r:gz") as source:
+            for member in source:
+                path = PurePosixPath(member.name)
+                if path.is_absolute() or ".." in path.parts or "\\" in member.name:
+                    raise Refusal("The built files name a path outside their folder.")
+                if not (member.isfile() or member.isdir()):
+                    raise Refusal("The built files contain a link or a special file.")
+                target = folder.joinpath(*path.parts)
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                size, files = size + member.size, files + 1
+                if size > SITE_BYTES or files > SITE_FILES:
+                    raise Refusal("The built files are too large.")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with source.extractfile(member) as content, target.open("xb") as output:
+                    shutil.copyfileobj(content, output)
+    except (tarfile.TarError, EOFError, FileExistsError, NotADirectoryError, IsADirectoryError) as error:
+        raise Refusal("The built files are not a readable archive.") from error
+
+
+def carry_open_tabs(old, new):
+    """Give the new version the hashed files of the old one, which tabs opened on it still load."""
+    for path in old.rglob("*"):
+        target = new / path.relative_to(old)
+        if path.is_file() and deploy.hashed_asset(path.name) and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.link(path, target)
+
+
+class Quick:
+    def __init__(self, origin, token, journal, web_live, state):
+        self.origin, self.token = studio_origin(origin), token
+        self.journal, self.web_live, self.state = journal, web_live, state
+        self.http = build_opener(deploy.NoRedirect)
+
+    # Studio
+
+    def call(self, method, path, body=None):
+        """The open answer of Studio. The exceptions never carry the request with its token."""
+        data = json.dumps(body).encode() if body is not None else b"" if method == "POST" else None
+        request = Request(self.origin + path, data,
+                          {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}, method=method)
+        try:
+            return self.http.open(request, timeout=REQUEST_SECONDS)
+        except HTTPError as error:
+            error.close()
+            if error.code == 410:
+                raise Refusal("Studio no longer has the built files.") from None
+            if error.code in (404, 409):
+                raise JobClosed(f"Studio closed the job ({error.code})") from None
+            raise Unavailable(f"Studio answers with {error.code}") from None
+        except (OSError, HTTPException):
+            raise Unavailable("Studio does not answer") from None
+
+    def claim(self):
+        with self.call("POST", "/api/instance/quick/claim") as response:
+            if response.status == 204:
+                return None
+            job = json.load(response)
+        digests = (job["siteSha256"], job["previousSiteSha256"])
+        if job["kind"] not in ("switch", "take-back") or not isinstance(job["id"], str) or any(
+                digest is not None and not DIGEST.fullmatch(digest) for digest in digests):
+            raise ValueError("unknown job")
+        return job
+
+    def report(self, job, state, reason=None):
+        body = {
+            "state": state, "currentSiteSha256": deploy.live_target(self.web_live), "reason": reason,
+        }
+        if job.get("serverCommit") and state == "succeeded":
+            body["serverCommit"] = job["serverCommit"]
+        self.call("POST", f"/api/instance/quick/{quote(job['id'], safe='')}/report", body).close()
+
+    def server(self, job):
+        """Persist the handoff before letting the path unit see it. Resume the same ID after a stop."""
+        if not re.fullmatch(r"[a-f0-9]{32}", job["id"]):
+            raise Refusal("Invalid server job ID.")
+        commit = deploy.revision(job["serverCommit"])
+        deploy.revision(job["previousServerCommit"])
+        if job["kind"] == "switch" and job["previousServerCommit"] != job["baseCommit"]:
+            raise Refusal("The trial belongs to a different live version.")
+        folder = self.state / job["id"]
+        step = folder / "result.json"
+        if (folder / "started").exists() and not (folder / "ended").exists() and not (self.state / "pending").exists():
+            raise Unavailable("The server job has no final receipt.")
+        if not step.exists():
+            if deploy.live_target(self.web_live) != job["previousSiteSha256"]:
+                raise Refusal("The web link changed before the server handoff.")
+            if job["siteSha256"] and job["siteSha256"] != job["previousSiteSha256"]:
+                self.provide(job, job["siteSha256"])
+                previous = job["previousSiteSha256"]
+                if previous and (self.web_live / previous).is_dir():
+                    carry_open_tabs(self.web_live / previous, self.web_live / job["siteSha256"])
+            try:
+                with (self.journal / "lock").open("rb") as lock:
+                    self.take(lock)
+                    self.report(job, "switching")
+            except Busy as busy:
+                self.report(job, "busy", str(busy))
+                return False
+            folder.mkdir(mode=0o700, exist_ok=True)
+            check = job.get("shortCheck")
+            if job["kind"] == "switch":
+                if not check or not check["runId"] or not check["steps"] or any(
+                        item["result"] != "passed" for item in check["steps"]):
+                    raise Refusal("The short check is not green.")
+                url = f"/api/instance/quick/{job['id']}/bundle"
+                with self.call("GET", url) as response, (folder / "commit.bundle").open("wb") as stream:
+                    shutil.copyfileobj(response, stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            deploy.write_catalog_file(step, {
+                "commit": commit, "result": "green" if check else "restore",
+                "steps": check["steps"] if check else [], "runId": check["runId"] if check else None,
+                "previous": job["previousServerCommit"], "kind": job["kind"],
+            })
+        # The path unit consumes this file. The step files and final receipt survive an API outage.
+        request = self.state / "pending"
+        if not request.exists() and not (folder / "ended").exists():
+            deploy.write_catalog_file(request, {"id": job["id"], **json.loads(step.read_text())})
+        for name in ("trial", "waiting", "restart"):
+            if (folder / "cancelled").exists():
+                break
+            if not (folder / name).exists():
+                break
+            ack = folder / (name + ".sent")
+            if not ack.exists():
+                try:
+                    self.report(job, name)
+                except JobClosed:
+                    if name != "restart":
+                        raise
+                    deploy.write_catalog_file(folder / "cancelled", {"reason": "The check changed before the restart."})
+                    break
+                deploy.write_catalog_file(ack, {"sent": True})
+        if not (folder / "ended").exists() or request.exists():
+            return False
+        # Re-read health after a stop. A successful unit exit alone is insufficient.
+        with self.call("GET", "/healthz") as health:
+            if health.status != 200:
+                return False
+            live = health.headers.get("X-Agent-Studio-Commit")
+        if live == commit:
+            receipt = json.loads((folder / "ended").read_text())
+            if receipt["result"] != "success":
+                raise Unavailable("The new image is visible but the server job needs recovery.")
+            if not (folder / "restart.sent").exists():
+                raise Unavailable("The switch needs recovery before confirmation.")
+            with (self.journal / "lock").open("rb") as lock:
+                try:
+                    self.take(lock)
+                except Busy:
+                    return False
+                if job["siteSha256"] != job["previousSiteSha256"]:
+                    deploy.set_live_link(self.web_live, job["siteSha256"])
+                    try:
+                        self.verify(job["siteSha256"])
+                    except Refusal as error:
+                        # Keep the durable receipt until both parts are confirmed.
+                        raise Unavailable(str(error)) from error
+                self.report(job, "succeeded")
+        elif live == job["previousServerCommit"]:
+            self.report(job, "failed", "The server switch did not finish. The previous version is healthy.")
+        else:
+            raise Unavailable("Waiting for the healthy server and its commit.")
+        shutil.rmtree(folder)
+        return True
+
+    def finish(self, job, state, reason=None):
+        """The last report. Without it Studio hands the job out again, which is safe."""
+        deadline = time.monotonic() + REPORT_SECONDS
+        while True:
+            try:
+                self.report(job, state, reason)
+                break
+            except Unavailable:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(2)
+        print(f"{job['cardKey']}: {job['kind']} {state}" + (f": {reason}" if reason else ""), flush=True)
+
+    # The host
+
+    def round(self):
+        """Ask once and do the job. False when there was nothing to do now."""
+        job = self.claim()
+        if job is None:
+            return False
+        if job.get("serverCommit"):
+            try:
+                return self.server(job)
+            except Refusal as error:
+                self.finish(job, "failed", str(error))
+                return True
+        try:
+            try:
+                # Read-only: the lock belongs to studio-deploy, whose folder this program cannot write.
+                lock = (self.journal / "lock").open("rb")
+            except OSError as error:
+                self.finish(job, "failed", f"The deploy lock cannot be read: {error.strerror}.")
+                return True
+            # The lock stays until Studio knows the result.
+            with lock:
+                try:
+                    self.take(lock)
+                    self.perform(job)
+                except Busy as busy:
+                    self.finish(job, "busy", str(busy))
+                    # A job that had begun stays open, so the next question waits like without a job.
+                    return False
+                except Refusal as refused:
+                    self.finish(job, "failed", str(refused))
+        except JobClosed as closed:
+            print(f"{job['cardKey']}: {closed}", flush=True)
+        return True
+
+    def take(self, lock):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Busy(DEPLOY_RUNNING) from None
+        # An interrupted switch, which studio-deploy --resume still has to end.
+        if (self.journal / "switch-pending").exists():
+            raise Busy(DEPLOY_RUNNING)
+
+    def perform(self, job):
+        target, previous = job["siteSha256"], job["previousSiteSha256"]
+        try:
+            if target:
+                self.provide(job, target)
+                if (old := deploy.live_target(self.web_live)) and old != target and (self.web_live / old).is_dir():
+                    carry_open_tabs(self.web_live / old, self.web_live / target)
+            # Studio looks at its conditions and at the link once more. From here on a deploy waits for the lock.
+            self.report(job, "switching")
+            deploy.set_live_link(self.web_live, target)
+        except OSError as error:
+            raise Refusal(f"The host could not store the interface: {error.strerror or 'unknown error'}.") from error
+        try:
+            self.verify(target)
+        except Refusal:
+            # A change that has to go is not put back, only because its successor could not be read.
+            if job["kind"] == "switch":
+                deploy.set_live_link(self.web_live, previous)
+            raise
+        self.finish(job, "succeeded")
+
+    def provide(self, job, digest):
+        """The version folder of the digest. It appears in one step, so an existing one is complete."""
+        folder, staged = self.web_live / digest, self.web_live / STAGED
+        if folder.is_dir():
+            return
+        archive = self.state / "site.tar.gz"
+        found, size = hashlib.sha256(), 0
+        shutil.rmtree(staged, ignore_errors=True)
+        try:
+            with self.call("GET", f"/api/instance/quick/{quote(job['id'], safe='')}/site") as response, \
+                    archive.open("wb") as output:
+                try:
+                    while part := response.read(1024 * 1024):
+                        found.update(part)
+                        output.write(part)
+                        if (size := size + len(part)) > ARCHIVE_BYTES:
+                            raise Refusal("The built files are too large.")
+                except (HTTPException, TimeoutError, ConnectionError) as error:
+                    raise Refusal("The download of the built files ended too early.") from error
+            if found.hexdigest() != digest:
+                raise Refusal("The built files do not have the checked digest.")
+            staged.mkdir()
+            unpack(archive, staged)
+            index = staged / "index.html"
+            script = index.is_file() and main_script(index.read_bytes())
+            if not script or not (staged / script).is_file():
+                raise Refusal("The built files have no start page with a main script.")
+            for path in (staged, *staged.rglob("*")):
+                path.chmod(0o755 if path.is_dir() else 0o644)
+            with ThreadPoolExecutor(16) as pool:
+                list(pool.map(deploy.sync, (staged, *staged.rglob("*"))))
+            staged.rename(folder)
+            deploy.sync(self.web_live)
+        finally:
+            shutil.rmtree(staged, ignore_errors=True)
+            archive.unlink(missing_ok=True)
+
+    def fetch(self, url):
+        # Without the token, as a visitor who is not signed in.
+        with self.http.open(Request(url, headers={"Cache-Control": "no-cache"}), timeout=REQUEST_SECONDS) as response:
+            return response.headers.get_content_type(), response.read()
+
+    def verify(self, target):
+        """The public address must serve the start page and the main script of the version."""
+        for tries_left in reversed(range(VERIFY_TRIES)):
+            try:
+                kind, page = self.fetch(self.origin + "/")
+                script = main_script(page)
+                if kind != "text/html" or not script:
+                    raise Refusal("The public address does not show the start page of Studio.")
+                if target and page != (self.web_live / target / "index.html").read_bytes():
+                    raise Refusal("The public address does not show the new start page.")
+                kind, content = self.fetch(urljoin(self.origin + "/", script))
+                # The web server answers an unknown path with the start page.
+                if kind == "text/html" or not content:
+                    raise Refusal("The public address does not serve the main script.")
+                if target and content != (self.web_live / target / script).read_bytes():
+                    raise Refusal("The public address does not serve the new main script.")
+                return
+            except Refusal:
+                if not tries_left:
+                    raise
+            except (OSError, HTTPException) as error:
+                if not tries_left:
+                    raise Refusal("The public address did not answer after the switch.") from error
+            time.sleep(1)
+
+
+def dispatch(state):
+    """Only the fixed template can be started. No strings from a job become shell input."""
+    import subprocess
+    request = state / "pending"
+    job = json.loads(request.read_text())
+    commit = deploy.revision(job["commit"])
+    if not re.fullmatch("[0-9a-f]{32}", job["id"]):
+        raise ValueError("invalid server job")
+    folder = state / job["id"]
+    if folder.parent != state or folder.is_symlink():
+        raise ValueError("invalid job directory")
+    # Keep pending until the service has ended. A repeated start after a host restart is safe.
+    if not (folder / "ended").exists():
+        code = subprocess.run(["systemctl", "start", f"studio-quick-server@{commit}.service"],
+                              timeout=5400, check=False).returncode
+        if not (folder / "ended").exists():
+            raise RuntimeError(f"server unit ended without a receipt ({code})")
+    request.unlink(missing_ok=True)
+    return 0
+
+
+def main():
+    if sys.argv[1:] == ["--receipt"]:
+        folder = deploy.short_job(os.environ["STUDIO_QUICK_COMMIT"])
+        deploy.write_catalog_file(folder / "ended", {"result": os.environ["SERVICE_RESULT"]})
+        return 0
+    if sys.argv[1:] == ["--dispatch"]:
+        return dispatch(Path("/var/lib/agent-studio-quick"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True, help="configuration of studio-deploy")
+    parser.add_argument("--web-live", type=Path, required=True, help="folder with the versions and the link")
+    parser.add_argument("--state", type=Path, default=os.environ.get("STATE_DIRECTORY"), help="own state folder")
+    parser.add_argument("--once", action="store_true", help="ask once and end")
+    args = parser.parse_args()
+    token = os.environ.get("STUDIO_QUICK_TOKEN", "").strip()
+    # A token with other characters would appear in the error of the HTTP client.
+    if not re.fullmatch(r"[!-~]+", token) or args.state is None:
+        parser.error("STUDIO_QUICK_TOKEN and a state folder are required")
+    config = json.loads(args.config.read_text())
+    quick = Quick(config["studioUrl"], token, Path(config["journalDirectory"]), args.web_live, args.state)
+
+    # A stop signal is read only between two questions, so a started job ends first.
+    stops = (signal.SIGTERM, signal.SIGINT)
+    signal.pthread_sigmask(signal.SIG_BLOCK, stops)
+    trouble, worked = None, True
+    while not signal.sigtimedwait(stops, 0 if worked else POLL_SECONDS):
+        try:
+            worked, found = quick.round(), None
+        except (Unavailable, JobClosed) as error:
+            worked, found = False, str(error)
+        except (OSError, ValueError, KeyError, TypeError, HTTPException) as error:
+            worked, found = False, f"{type(error).__name__}: {error}"
+        if found != trouble:
+            print(found or "Studio answers again", file=sys.stderr, flush=True)
+            trouble = found
+        if args.once:
+            return 1 if found else 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

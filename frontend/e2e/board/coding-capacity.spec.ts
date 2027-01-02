@@ -15,7 +15,7 @@ test('capacity header and Needs you explain blocked chains in both themes at thr
     cardKey: 'AGT-4011', cards: ['AGT-4011', 'AGT-4015'], reason, observedAt: '2026-11-26T12:00:00Z',
     suggestedOperations: ['capacity.read', 'card.inspect'], evidence: [],
   }] } }));
-  await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/workbenches*', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/api/v1/management/credential-inventory', route => route.fulfill({ json: {
     generatedAt: '2026-11-26T12:00:00Z', items: [],
   } }));
@@ -24,7 +24,7 @@ test('capacity header and Needs you explain blocked chains in both themes at thr
   } }));
   await page.goto('/');
   await expect(page.getByTestId('board-capacity-line')).toHaveText('5 of 12 slots, 3 claimable, limited by 3 chains', { timeout: 60_000 });
-  await expect(page.getByTestId('studio-attention-notice-count')).toHaveText('1');
+  await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Notices 1\b/);
   mkdirSync(shots, { recursive: true });
   for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 });

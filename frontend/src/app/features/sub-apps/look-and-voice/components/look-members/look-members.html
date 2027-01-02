@@ -1,0 +1,9 @@
+<div class="members" role="radiogroup" aria-label="Team member" data-testid="look-members">
+  @for (member of members(); track member.id) {
+    <label class="member" [attr.data-testid]="'look-member-' + member.id">
+      <input type="radio" name="look-member" [value]="member.id" [checked]="member.id === chosen()" (change)="memberChosen.emit(member.id)" />
+      <img [src]="member.image" alt="" width="72" height="72" />
+      <span class="who"><b>{{ member.name }}</b><small>{{ member.role }}</small></span>
+    </label>
+  }
+</div>

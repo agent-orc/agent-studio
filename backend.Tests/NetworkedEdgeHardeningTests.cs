@@ -292,13 +292,16 @@ public sealed class NetworkedEdgeHardeningOwnHostTests : NetworkedEdgeHardeningT
         }
 
         // An unreadable security state throws inside the endpoint, so the
-        // exception handler writes the 500.
+        // exception handler writes the 500. A state damaged before the start
+        // without a good copy stops the start (AGT-5348), so the damage happens
+        // after it, before the store's first read.
         var broken = Path.Combine(_workspace, "broken");
-        Directory.CreateDirectory(Path.Combine(broken, ".security"));
-        File.WriteAllText(Path.Combine(broken, ".security", "access-state.json"), "{ not json");
         using (var factory = BuildFactory(repository: broken))
         {
             using var client = NewClient(factory);
+            var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+            store.ResetForTests();
+            File.WriteAllText(Path.Combine(store.SecurityFolder, "access-state.json"), "{ not json");
             using var failed = await client.GetAsync("/api/auth/status");
             Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
             Assert.Contains("An unexpected server error occurred.", await failed.Content.ReadAsStringAsync());
@@ -468,6 +471,9 @@ public sealed class NetworkedEdgeHardeningOwnHostTests : NetworkedEdgeHardeningT
         using var read = await SendAsync(client, HttpMethod.Get, "/api/auth/session", login.SessionToken, "https://other.studio.test", fetchSite: "cross-site");
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
 
+        using (var confirmed = new HttpRequestMessage(HttpMethod.Post, "/api/auth/runner-enrollments") { Content = JsonContent.Create(enrollment) })
+            factory.Services.GetRequiredService<AccessSecurityStore>().Admit(
+                await StepUpPurposeRequest.ResolveAsync(await StepUpTestSupport.PurposeOf(confirmed), default));
         using var created = await SendAsync(client, HttpMethod.Post, "/api/auth/runner-enrollments", login.SessionToken, Studio, csrf: login.CsrfToken, body: enrollment);
         created.EnsureSuccessStatusCode();
         var code = (await created.Content.ReadFromJsonAsync<OneTimeEnrollmentResponse>())!.EnrollmentCode;

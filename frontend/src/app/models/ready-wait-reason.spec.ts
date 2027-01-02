@@ -116,6 +116,22 @@ describe('quota-wait hold (AGT-4692)', () => {
   });
 });
 
+describe('claude-parallel-cap hold (AGT-5225)', () => {
+  it('names a capacity wait instead of a runner refusal', () => {
+    expect(readyWaitReason({ ...ready('a'), pickupHold: hold('claude-parallel-cap') }))
+      .toEqual({ kind: 'hold', code: 'claude-parallel-cap', label: 'claude slots' });
+    expect(holdHeadline('claude-parallel-cap')).toBe('Waiting for a free Claude slot');
+  });
+});
+
+describe('sign-in-wait hold (AGT-5481)', () => {
+  it('names the sign-in wait instead of a runner refusal', () => {
+    expect(readyWaitReason({ ...ready('a'), pickupHold: hold('sign-in-wait') }))
+      .toEqual({ kind: 'hold', code: 'sign-in-wait', label: 'codex sign-in' });
+    expect(holdHeadline('sign-in-wait')).toBe('Waiting for a free place on a Codex sign-in');
+  });
+});
+
 describe('operator-park hold (AGT-4782)', () => {
   it('names the park in the lane split and on the card', () => {
     expect(readyWaitReason({ ...ready('a'), pickupHold: hold('operator-park') }))
@@ -129,5 +145,13 @@ describe('goal-paused hold (AGT-5281)', () => {
     expect(readyWaitReason({ ...ready('a'), pickupHold: hold('goal-paused') }))
       .toEqual({ kind: 'hold', code: 'goal-paused', label: 'goal paused' });
     expect(holdHeadline('goal-paused')).toBe('Held while its goal is paused');
+  });
+});
+
+describe('runner-project-binding hold (AGT-5675)', () => {
+  it('names the runner access in the lane split and on the card', () => {
+    expect(readyWaitReason({ ...ready('a'), pickupHold: hold('runner-project-binding') }))
+      .toEqual({ kind: 'hold', code: 'runner-project-binding', label: 'runner access' });
+    expect(holdHeadline('runner-project-binding')).toBe('Not picked · runner not allowed in the project');
   });
 });

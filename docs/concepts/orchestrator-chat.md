@@ -162,11 +162,19 @@ continue to omit these optional fields.
 
 - `memberInstanceId`, `memberHandle`, `memberName`, and `memberRole` identify
   the answering team member. A reply without member fields is a Studio chat reply.
+- `memberPortraitUrl` is the address of the member's
+  [picture](../system/contracts/team-definition.md#look-and-voice), present only
+  when the team file sets one. The monolith adds it to each response and never
+  stores it, so an older answer shows the picture the member has now. A reader
+  without `workspace.read` (a Contributor) sees the monogram instead.
 - `recipientReason` records why the member was selected.
 - `runId` identifies the turn's run. The version store keeps the version set
   under that id.
 - `handover` is an optional object with `fromInstanceId`, `toInstanceId`,
-  `reason`, and `summary`.
+  `reason`, and `summary`, plus the optional `fromHandle`, `fromName`,
+  `toHandle`, `toName` and `retiredHandle`. On a member reply it is the
+  handover the member offers; on a user turn it is the handover the person
+  confirmed with that message (AGT-5102, see below).
 
 ### Team member recipient preview (AGT-5098)
 
@@ -180,7 +188,8 @@ The response contains `recipient` (a member or null for Studio chat), `reason`,
 `candidates` (the covering members, in every response) and `unavailable`
 (the project's other members with a handle, each as `{ member, reason }` with
 reason `paused`, `retired`, `inactive`, `out-of-scope` or `not-covering`).
-Member summaries contain `instanceId`, `handle`, `name`, and `role`. An explicit current handle
+Member summaries contain `instanceId`, `handle`, `name`, and `role`, and
+`portraitUrl` when the team file sets a picture. An explicit current handle
 selects a member with reason `handle`; a former handle gives `alias` and
 `aliasOf` with the current handle. The first recognized handle in the draft
 wins. An explicit paused, inactive or out-of-project member returns
@@ -208,8 +217,9 @@ an `@` mention; it applies to that message only and wins over handles in the
 text and the member continuing the conversation. The reason is `chosen`. A
 chosen member that is not Active in the project is refused like a named one,
 with reason `paused`, `retired`, `inactive` or `out-of-scope`. Without the
-field the order above applies. A queued follow-up keeps the field, and a
-combined follow-up turn uses the latest message's choice.
+field the order above applies. A queued follow-up keeps the field, and
+messages to different chosen members go out as separate turns (see
+[the queue](#follow-up-queue-and-send-now-ch-6)).
 
 The side sheet (TM-5) shows the preview as the recipient chip above the
 composer, debounced while the person types: `To @handle · <reason>`, a rename
@@ -354,6 +364,16 @@ events carry `status` and, when a reply was stored, `replyTurnId`.
 | CLI error, timeout or refused admission | `turn.failed` |
 | Studio committed an artifact version the turn wrote (AGT-5165) | `artifact.version` (label `wrote <name>/v<N>`, `kind` `artifact`, `stepId` `artifact:<name>/v<N>`) |
 
+A turn that runs in a CLI session (AGT-5167) adds two event types. The
+`label` and `kind` are informational; neither counts as first output.
+
+- `turn.session`: the turn runs in an open CLI session. `status` is `steer`
+  when Enter can hand a message into the running turn, otherwise `queue`.
+- `follow-up.updated`: a follow-up handed to the running turn changed its
+  delivery state. `stepId` is the follow-up id, `status` its new state
+  (`in-turn`, `delivered`, `not-delivered` or `queued`) and `text` the
+  session's reason, when it gave one.
+
 Kinds are `command`, `read`, `search`, `file_change`, `web_search`,
 `tool_call`, `reasoning`, `plan`, `error` and `other`. Codex reports file
 reads and searches as shell commands; the program of the unwrapped command
@@ -392,9 +412,13 @@ with their stdout arrival timestamps. The completion still supplies the stored
 answer, usage and first-output timestamps. A lost progress connection or an
 older runner or server can leave the live view incomplete until the stored
 reply arrives. Stopping a remote turn before a Runner claims it removes the
-queued work. After the claim, the Runner finishes its CLI process and the
-result is discarded. Local turns routed to a CLI other than Codex still emit
-only their terminal event.
+queued work. After the claim, the next claim renew answers `stop: true`
+(AGT-5167): a session turn interrupts its CLI within one renew interval
+(250 ms), and a one-shot turn ends its process within five seconds. The
+stored reply is the partial answer the stop wrote; the Runner's completion
+is acknowledged and discarded. Local one-shot turns routed to a CLI other
+than Codex still emit only their terminal event; local session turns stream
+text and steps for Claude Code, Codex and agy.
 
 ### Side sheet rendering (CH-3)
 
@@ -443,69 +467,110 @@ change), so queued messages survive a page reload and a backend restart.
 A context keeps at most 20 queued messages. Each item is
 `{ id, queuedAt, request }`, where `request` is the send body the composer
 posted (`text`, `attachments`, `navigationContext`, `model`,
-`thinkingLevel`, `selectionSource`, `contextEnvelope`).
+`thinkingLevel`, `selectionSource`, `contextEnvelope`). Since AGT-5167 an
+item can also carry `delivery` (`queued`, `in-turn` or `not-delivered`),
+`deliveryReason` and `sender` (`clientId`, `authenticatedUserId`,
+`isOwner`). Items written before AGT-5167 have none of these fields and
+count as `queued`.
 
 Routes, for the same `{contextKey}` forms as the turn routes:
 
 - `GET /api/runner/{contextKey}/orchestrator-chat/follow-ups` answers
-  `{ contextKey, items, runningTurnId }`, items oldest first.
+  `{ contextKey, items, runningTurnId, steer }`, items oldest first.
   `runningTurnId` names the context's running turn or is `null`, so a
   browser that did not start that turn (a reload, or a next turn the queue
   started on its own) can follow it through the turn's events route.
+  `steer` is `true` while that turn runs in a CLI session that takes
+  steered messages.
 - `POST /api/runner/{contextKey}/orchestrator-chat/follow-ups` takes the
   turn send body and validates it like `POST .../turns` (public-demo
   admission, envelope scope). It answers `200` with
   `{ contextKey, item, startedTurnId }`. When no turn of the context runs,
   the queue goes out at once and `startedTurnId` names the new turn, so a
-  message is never left waiting for a turn that already ended. Empty text
+  message is never left waiting for a turn that already ended. When earlier
+  messages wait for another turn, `startedTurnId` names theirs. Empty text
   answers `400`; a full queue answers `409`.
 - `PUT /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}` takes
   `{ text }` and answers the edited item.
 - `DELETE /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}`
   removes a message before it is sent and answers `204`.
+- `POST /api/runner/{contextKey}/orchestrator-chat/follow-ups/steer`
+  (AGT-5167) takes the turn send body, validates it like the queue route
+  and answers `200` with `{ contextKey, item, startedTurnId }`. While the
+  context's turn runs in a session that steers, the message is handed into
+  that turn and `item.delivery` is `in-turn` (or `delivered` when the CLI
+  already read it). Otherwise, or when the turn ends before the session
+  takes the message, it is queued exactly like `POST .../follow-ups`.
 - `POST /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}/send-now`
   answers `202` with `{ contextKey, turnId, status, stoppedTurnId, sessionSend }`.
-  `sessionSend` is true on the session path, which consumes only the chosen
-  message. On successful steering, `turnId` is the running turn and
-  `stoppedTurnId` is null. When the provider has ended, `turnId` names the next turn.
-  Only the initiating sender may steer the session (`400`, code
-  `sender-mismatch` otherwise). A provider refusal while the turn is active
-  answers `409` and restores the selected message to the queue in its
-  original order.
+  `sessionSend` is true when a steering session took the chosen message
+  alone into the running turn; then `turnId` is the running turn and
+  `stoppedTurnId` is null. When the turn no longer takes input, Send now
+  continues on the stop path below and `sessionSend` is false. Only the
+  sender that started a steering turn may steer it: Send now from another
+  sender answers `400` with code `sender-mismatch` (AGT-5106), and the
+  steer route queues another sender's message instead.
 
 Edit, remove and Send now answer `404` when the message was already sent
-or removed.
+or removed. A message handed to the running turn (`in-turn`) cannot be
+edited or removed: the CLI already has it.
+
+Steering (TM-12, AGT-5167). When the running turn's session steers, Send
+now hands the chosen message into the running turn instead of stopping it,
+and answers with the running turn's id and `stoppedTurnId: null`. The
+session reports each handed message: when the CLI read it, the message
+leaves the list and is stored as a user turn in the transcript before the
+answer that covers it; when the session dropped it (a stop, a crash, an
+idle close), it stays listed as `not-delivered` with the reason. A message
+the turn never confirmed is marked `not-delivered` when the turn ends.
+Send now on a `not-delivered` message sends it again like a queued one.
+The next turn after a turn end takes only `queued` messages.
+
+Queued messages keep their sender. The next turn runs as that sender when
+every message in it comes from the same sender; a mixed batch runs
+one-shot. Send now runs as the person who clicked it when every message in
+the batch is theirs.
 
 When a turn ends with `turn.finished` or `turn.stopped`,
-`OrchestratorChatTurnService` takes every queued message of the context and
-starts one next turn: the texts joined by blank lines, all attachments, and
-the latest message's model, thinking level, navigation context and context
-envelope. A `turn.failed` leaves the queue as it is; the user removes the
+`OrchestratorChatTurnService` takes the queued messages at the head of the
+context's queue that may share a turn and starts one next turn: the texts
+joined by blank lines, all attachments, and the latest message's model,
+thinking level, navigation context and context envelope. Messages share a turn
+when they carry the same `recipient` choice, or none. A question from the
+morning round always goes out alone, because its answer has its own mark
+(AGT-5546). The messages behind them stay queued and go out when that turn
+ends. A `turn.failed` leaves the queue as it is; the user removes the
 messages or sends one now. Host shutdown stops running turns without
 starting follow-ups; the stored queue waits for the next turn end, a new
 queued message or Send now.
 
-On the session runtime, Send now calls `turn/steer` with the provider thread and
-expected turn id. The accepted message is emitted as `steering.message` (id in
-`stepId`, text in `text`) and stored in the reply’s optional
-`steeringMessages` array of `{ id, at, text }`. Legacy replies omit the array.
-The side sheet shows the message inside the running turn and from history after
-completion. Other queued messages wait for the next turn.
+Replies stored by the earlier Codex app-server steering path (AGT-5106)
+may carry an optional `steeringMessages` array of `{ id, at, text }`; the
+side sheet still shows those messages before their reply, and the
+transcript context reads them. Current turns store a delivered message as
+its own user turn instead, and no longer emit `steering.message`.
 
-On the one-shot runtime, Send now stops the running turn through the CH-1 stop path (5 s wait),
+Without a steering session, Send now stops the running turn through the CH-1 stop path (5 s wait),
 which stores the partial answer as that turn's reply. It then starts one
 turn whose text holds the stopped turn's answer text, its finished steps
 (`step.completed` labels, failed ones marked), the other messages still
-queued for the context and the chosen message, in that order. The stopped
-turn starts no follow-up turn of its own: Send now consumes the whole
-queue. The transcript therefore shows the stopped turn with its partial
+queued that may share its turn and the chosen message, in that order. The
+stopped turn starts no follow-up turn of its own; messages that may not share
+the turn stay queued and go out after it. The transcript therefore shows the stopped turn with its partial
 answer followed by the Send now turn. Without a running turn, Send now
 sends the queue with the chosen message last.
 
 The side sheet wires this through `coding-agent-chat` 0.7.0 (0.6.0 added
 the follow-up API; 0.7.0 keeps it unchanged and adds delivery states and
 Send again). `<cac-chat>` sets `allowInputWhilePending`, so while a turn
-runs Enter or Queue emits `followUpQueued` instead of a send. The sheet
+runs Enter or Queue emits `followUpQueued` instead of a send. Since
+AGT-5167 the sheet binds `[followUpCapabilities]`: `steer` is true while
+the running turn reported `turn.session` with `steer` (or the list said
+`steer: true`). Then Enter emits `followUpSteer`, which posts to
+`.../follow-ups/steer`, and Tab or Queue still emits `followUpQueued`. The
+list shows each item's server delivery state; a `follow-up.updated` event
+reads the list again. Send again on a server-side `not-delivered` message
+removes it and queues its stored body once more. The sheet
 posts that message with the same body a send carries (model, thinking
 level, navigation context, context envelope and the sources picked in the
 context picker, which stays usable during the turn). `followUpEdited`,
@@ -620,7 +685,17 @@ A replacement claim can finish normally. If the expired claim already delivered
 progress, its live events remain as history until the full reply arrives.
 The Runner sends batches at most once per 250 ms, gives progress a short
 deadline, and stops progress delivery on the first failure. Completion works
-independently of progress, which older Runners can omit. Interactive
+independently of progress, which older Runners can omit.
+`POST /api/runner/project-chat/renew` takes the same fence plus `heavy`,
+`cpuPercent` and, during a session turn (AGT-5167), `session: { steer,
+deliveries }`: whether the turn's session steers and the delivery reports
+(`{ id, state, reason }`) of follow-ups since the last renew. It answers
+`{ renewed: true, stop, followUps }`: `stop` asks the Runner to interrupt
+the turn, and `followUps` (`{ id, text }`) are messages the person steered
+into it. A session turn renews every 250 ms, a one-shot turn every 5 s; an
+older Runner reads only the status code. The completion may carry the final
+`session` deliveries; steered messages the Runner never took go back to the
+queue for the next turn. A stale claim answers `409` on renew. Interactive
 claims are polled independently of coding admission: a full coding host does
 not delay chat pickup. Several remote turns may run at once in separate
 checkouts. A turn that runs beyond 30 seconds, or consumes over 30% of one CPU
@@ -645,9 +720,9 @@ entry's `RootPath`, the project's registry `RepositoryPath`, then the operating
 system temporary directory. The final fallback emits a warning containing the
 project and the missing-path reason. Local Codex chat one-shots pass
 `--skip-git-repo-check` because the chat sandbox is read-only and a missing Git
-checkout must not block a Q&A turn. A project chat turn on Claude or Codex may
-write artifacts into one fresh scratch folder outside the checkout; nothing else
-becomes writable. The posture, validation, versions and routes are in
+checkout must not block a Q&A turn. A project chat turn sent with the Artifact
+switch on may, on Claude or Codex, write artifacts into one fresh scratch folder
+outside the checkout; nothing else becomes writable. The posture, validation, versions and routes are in
 [Chat artifacts](../system/contracts/studio-data-repository.md#chat-artifacts) (AGT-5165).
 
 Every side-sheet chat read and send response includes an `executionContext`
@@ -706,47 +781,91 @@ identifiers, mapping evidence, confidence, and mapping version only. It does
 not include filesystem paths or secrets. A low-confidence or conflicting route
 instructs the orchestrator to ask before proposing or creating a task.
 
-## Codex session runtime (TM-11)
+## CLI session runtime (E1, AGT-5167)
 
-`Orchestrator:ChatSessionRuntime` defaults to `off`. The
-`codex-app-server` setting makes streamed workstation turns eligible after
-model routing. Eligibility requires a provider-terms allow-list decision for the
-resolved CLI, runtime, model and Studio profile, plus a credential binding
-that the sender owns. Until that integration supplies a binding, the existing
-one-shot runtime runs the turn. Synchronous sends and remote routes keep
-one-shot execution. See [TM-D8 and TM-D10](../team-member-chat/index.html#open-decisions).
+The owner decided on 19 December 2026 (E1) that a chat turn runs in a CLI
+session: the CLI process stays open per conversation, its start cost is paid
+once, text streams, and a follow-up can steer the running turn. One process
+per turn remains the fallback. The runtime is `ChatSessionRuntime` on the
+workstation and `RunnerChatSessions` on a Runner. Both use one shared core,
+compiled from `cli-hosting/ChatSessions/` into the backend and the Runner
+(the two hosts that reference CodingAgentRunner): `ChatSessionPool`,
+`ChatSessionTurn` and `CarChatCliSessionFactory`. The factory opens sessions
+through CodingAgentRunner 0.9.0 (`CliRunner.OpenSessionAsync`): Claude Code
+over stream-json (Studio adds `--include-partial-messages`, so answer tokens
+stream), Codex over `codex app-server`, and agy over `agy acp`.
 
-Studio owns one stdio app-server per active sign-in binding. It opens a thread
-per context and member instance, when present. New threads use the scoped
-preamble, member instructions and current evidence. Later turns send changed
-evidence in the next input. Uploaded images and inline image data are sent as
-image inputs. The server runs with a read-only sandbox and denies approvals.
+`Orchestrator:ChatSessionRuntime` defaults to `cli-session`; `off` keeps every
+turn one-shot, and the retired value `codex-app-server` selects the session
+runtime. Test hosts default to `off` unless a test selects the runtime,
+because a session starts the machine's real CLI. On a Runner,
+`RUNNER_CHAT_SESSIONS=0` keeps one process per turn and
+`RUNNER_CHAT_MAX_OPEN_SESSIONS` (default 8) caps the open sessions.
 
-`Orchestrator:ChatMaxOpenSessions` defaults to 8, with a minimum of 1.
-Studio unsubscribes idle threads after 15 minutes. When the pool is full, it
-unsubscribes the least recently used idle thread before opening another and
-waits when every slot is busy. Codex unloads an unsubscribed thread after its
-own grace period. Studio can retire a process once its last thread closes.
-Studio keeps the opaque thread pointer in machine-local state
-under `agentstudio/chat-sessions/`, keyed by workspace, credential binding,
-context and member. The next send resumes the provider thread after an idle
-close or process restart. If Codex reports the thread history missing, Studio
-starts a thread with recent transcript continuity.
+A workstation turn runs in a session when all of these hold
+(`ChatSessionPolicy`): the setting is on, the profile is local, the turn is
+streamed (the turns route), the sender is known, and the CLI is Claude,
+Codex or agy. It runs on the sender's sign-in when the provider-terms
+admission (`IChatSessionAdmission`) approves one for a Codex turn (TM-D10 A).
+Otherwise only the owner's turns run in a session, on the host's own
+sign-in: a signed-in owner, or the workstation's user when nobody is signed
+in. Every other turn stays one-shot. A remote turn carries a `session` block
+in its work item (`conversationKey`, `contextHash`, `refreshPrompt`,
+`userText`, and `artifactNotes` when there are any) when the setting is on and
+the turn is streamed; the Runner runs it on its own sign-in, as it runs
+one-shot turns.
 
-The existing turn API emits `text.delta` for answer chunks and the shared
-Codex renderer supplies step labels. `POST .../turns/{turnId}/stop` sends
-`turn/interrupt`. Studio retires the app-server process tree if the turn
-fails to settle within five seconds. A process disconnect fails its active
-turns, and the next send starts a fresh process. Stop still stores a partial
-reply through the transcript writer before emitting `turn.stopped` with that
-reply's id. The stored reply has `metadata.status: "stopped"`. Older turns
-without this optional field retain their existing representation.
+A message sent with the Artifact switch on (`artifact: true`, AGT-5437) runs
+one-shot on Claude and Codex, because a session keeps the read-only posture it
+was opened with. The Runner logs `project-chat-session-skipped …
+reason=artifacts`. The open session stays open and continues with the next
+normal turn, whose prompt starts with a note about each artifact turn the
+session was not told about yet: the user text (at most 300 characters) and
+name, version and kind of each stored artifact. Studio builds the notes from
+the last 60 transcript turns, for the Studio chat and each team member
+separately (`artifactNotes`: `{ turnId, text }`); the session keeps which ones
+it was told, so a note arrives once and survives an API restart. A new session
+reads the transcript instead. An artifact request is never steered into a
+running session turn: Enter queues it, and Send now stops the running turn.
+Queued messages that go out as one turn make an artifact turn when one of them
+is an artifact request.
 
-`GET /api/diagnostics/memory-footprint` adds a live `chatSessions` snapshot
-with `openSessions`, `appServerProcesses` and `appServerTreeRssBytes`.
-The RSS field sums the working set of the app-server processes and their
-descendants on Linux and Windows. It is zero when no processes are alive
-and null when the host cannot sample the process tree.
+A conversation is a context plus team member instance, and on the
+workstation also the sign-in binding. It has at most one session. The
+session's first turn sends the complete prompt, which carries the
+transcript continuity. Later turns send only the new message, or the member
+instructions and context evidence again (`=== CURRENT CONTEXT EVIDENCE ===`)
+when their hash changed (`ChatSessionPrompts`). A conversation that changes
+CLI, model, effort, checkout or sign-in gets a new session. Every Codex
+session gets its own clean home with a linked `auth.json` (CAR-37), so no two
+concurrent Codex processes share one credential file. On a Runner each
+session keeps its own read-only checkout, fetched and reset before every
+turn; a new HEAD is announced with the next message.
+
+Sessions close after 15 idle minutes. `Orchestrator:ChatMaxOpenSessions`
+(default 8, minimum 1) caps the open sessions per host; the least recently
+used idle session closes to make room. When every session runs a turn, or
+the session cannot open or start (the CLI is missing, Codex is older than
+0.99.0 and has no app-server, the session refuses the turn), the turn runs
+one-shot and the reason is logged. An idle-closed or crashed session is
+not resumed: the next turn opens a new session with the complete prompt.
+
+Stop interrupts the running turn (Claude `interrupt` control request, Codex
+`turn/interrupt`, agy `session/cancel`) and drops messages waiting in the
+session; the process stays open for the next turn. A session that does not
+settle within five seconds is closed. The stored reply of a stopped turn
+keeps `metadata.status: "stopped"`. Steering uses the session's native path:
+Claude `priority: "next"` (Claude Code 2.1.327 or later), Codex `turn/steer`,
+agy a second `session/prompt` (agy 1.5.31 or later). When a steered message
+reaches the CLI after its turn ended, the session sends it as a turn of its
+own, and that turn still belongs to the Studio turn that accepted it.
+
+`GET /api/diagnostics/memory-footprint` reports a live `chatSessions`
+snapshot with `openSessions`, `appServerProcesses` and
+`appServerTreeRssBytes`. The process fields keep their names for existing
+readers and count the CLI processes of all open sessions and their
+descendants. RSS is zero when no process is alive and null when the host
+cannot sample the process tree.
 
 ## Chats Sidebar Panel
 
@@ -963,6 +1082,8 @@ reply with its proposals. Transcripts written before CH-7 load unchanged.
   answers the stored outcome, so approving twice creates one card. An
   approval that never finished (the backend stopped) is closed as `failed`
   after 10 minutes on the next approval, never run twice.
+  One exception is
+  [`member.presentation.set`](#own-look-and-voice-of-a-member-agt-5580).
 - `POST .../proposals/{proposalId}/reject` closes a `proposed` proposal.
 - `POST .../proposals/{proposalId}/undo` deletes the Backlog card an executed
   `card.create` made, through the same draft deletion as
@@ -1068,6 +1189,56 @@ chat shows those IDs below the answer and opens that member's Memory tab at
 Existing replies without a receipt render as before. Note submissions use
 the current turn, so idle closure requires no further model call.
 
+### Handover between team members (AGT-5102)
+
+Option A of decision TM-D2 (15 December 2026): a member proposes a handover,
+the person continues with one click, and an `@handle` typed by the person
+switches at once without a handover. Nothing hands over without the person.
+
+A member turn's prompt lists the members it may hand over to: Active in the
+project, covering the context, not the member itself. Members the answering
+member points to with a `hands-off-to` relation of the published team file
+come first and are marked; no relation is required. The member proposes a
+handover with one fenced block in its final message:
+
+```studio-handover
+{"to": "@handle", "reason": "one sentence", "summary": "what the next member needs"}
+```
+
+Studio removes every `studio-handover` block from the displayed text,
+including streamed, stopped and unclosed text, and reads only the first one.
+Replies of the Studio chat keep their text. The target is checked through the
+recipient resolver: an unknown handle, a member that is not Active in the
+project (`paused`, `inactive`, `out-of-scope`), one that does not cover the
+card, Dossier or project, or the answering member itself is refused. A
+retired handle is refused, and its single Active successor (same role and
+place) is offered instead when it passes the same checks; the offer then
+carries `retiredHandle`. A refused or malformed block adds one line
+`No handover offered: <why>` to the reply. A valid block is stored as the
+reply's `handover` with both handles and names.
+
+A send body (`POST .../turns`, the synchronous send and the follow-up queue)
+may carry `handover: { "turnId": "<reply turn id>" }`. It confirms the offer
+of that reply, which must be the conversation's latest answer; otherwise the
+send fails before transcript writes with code `chat-handover-unavailable`
+(HTTP 400 for synchronous sends, or `turn.failed` after streamed acceptance).
+A blank `turnId` or one longer than 80 characters is refused with
+`chat-handover-invalid`. The target is checked again against the current team. The confirmed handover
+wins over `recipient` and handles in the text, is stored as the user turn's
+`handover`, and the reply carries `recipientReason` `handover`. The receiving
+member's first turn reads a `HANDOVER` block in its grounds: who handed over,
+the reason, the summary and the last 8 turns of the conversation. Later turns
+go to that member through the existing `conversation` rule. A queued
+follow-up keeps the field; a combined follow-up uses the latest confirmation.
+
+The side sheet renders the offer as a `question.options` block below the
+reply with one option, `Continue with @handle`, and the reason. A click sends
+`Continue with @handle.` with the `handover` field. A confirmed offer shows
+the choice read-only; an offer followed by a later answer is no longer shown.
+The confirming user turn is followed by the library `conversation.handover`
+divider (`@from handed over to @to: reason`, summary collapsible), read from
+the stored turn, so it remains after a reload (`chat-handover.ts`).
+
 ### Team-member proposal decisions (AGT-5100)
 
 Option A from the Owner's 15 December 2026 decision applies to scoped project,
@@ -1079,6 +1250,7 @@ arguments, context and run ID. The names are `card.create` in Backlog →
 `card.requeue`, `dossier.document` → `dossier.set`, `document.create` →
 `dossier.create`, `document.publish` → `dossier.publish`, `document.move` →
 `dossier.move`, `goal.set` → `goal.change`, `member.model.set` →
+`team-member.change-request`, `member.presentation.set` →
 `team-member.change-request`, `agent-rule.set` → `catalogue.change`, and
 `team.edit` → `team.edit`. A draft publish uses
 `document.publish`, including when the proposed effect is a lifecycle move.
@@ -1099,18 +1271,345 @@ a different settled choice returns 409, an invalid choice returns 400, an
 unavailable record returns 404, and the handler requires an Owner session
 and workspace administration. Configuration changes use the confirmation
 described below. The decision-record route replies with `409 chat-preview-required`
-for those changes.
+for those changes except for [rejecting a look and voice proposal](#own-look-and-voice-of-a-member-agt-5580).
 
 A People partner reply can carry `people-partner` references to the open
 monthly review records from the selected team. Their existing Team workflow
-owns accepting and declining them. Second-opinion results stay off the chat
-until AGT-5103. Refused proposals are absent from replies, history and events.
+owns accepting and declining them. A `with-second-opinion` result starts the
+[second-opinion exchange](#second-opinions-agt-5103) first. Refused proposals are absent from replies, history and events.
 For member turns, `turn.finished` includes the shared approval blocks and
 decision references after transcript persistence. The hub and event replay
 carry the same payload. Owner options are only sent with the Owner's HTTP
 reply or transcript. Member answer text is streamed as completed messages
 after stripping proposal blocks. Older turns have no decision references and
 Studio turns keep the CH-7 behavior.
+
+### Own look and voice of a member (AGT-5580)
+
+With `member.presentation.set` a member proposes to change how it writes and
+presents itself. The fields and limits are those of
+[look and voice](../system/contracts/team-definition.md#look-and-voice).
+
+| Argument | Content |
+|---|---|
+| `reason` | Required, at most 500 characters: what the member noticed |
+| `line`, `habit` | Optional text |
+| `tone` | Optional, any of the six sliders |
+| `answerLength` | Optional, any of `chat`, `alert`, `round` |
+
+- **Only for itself.** The server takes the member from the turn. It refuses a
+  proposal that names a member or has any other argument, also `voice`,
+  `portrait` and `presentationStyle`, and one that changes nothing.
+- **When.** The member needs an entry for `team-member.change-request` in the
+  team file, and the installation must write look and voice
+  (`TeamPresentation:Write`). Otherwise the kind is not offered. The member
+  instructions say to propose only after the Owner asked for the same kind of
+  change at least three times.
+- **The Owner always decides**, whatever right the team file gives. The
+  proposal shows old value, new value and reason in the chat, in the open
+  decisions and on the page of the decision. Nothing is saved before Approve.
+- **Style text.** The server makes `voice` from tone and habit and shows it as
+  one of the changed values.
+- **Approve** needs the [change preview](../system/contracts/change-impact.md)
+  and publishes through the team editor on the team version of the proposal.
+  When the team file changed since, the answer is `409 team-version-changed`,
+  nothing is applied, and the decision closes with the step
+  `chat-proposal-not-applied`. The member can propose again at once.
+  A concurrent approval gets `409 proposal-settled`. If Studio saves the team
+  but cannot confirm the linked choice, it returns `409 decision-changed`.
+- **An approval the backend stopped in** can be approved again after 10
+  minutes. The version check keeps it from saving twice.
+- **One at a time.** A member has at most one open proposal, and none for 14
+  days after a rejection. Its next grounds hold the last decision and, after a
+  rejection, `noNewProposalBefore`.
+
+Outside the chat, `GET /api/decision-records/{id}/chat-proposal` returns the
+proposal with its preview request to the Owner. Approve and Reject go to the
+proposal routes above. `resolve-chat-proposal` accepts only `reject` for this
+kind, including when the chat no longer has the proposal. While approval is
+running, this route returns `409 decision-changed` and says the approval is
+running. If rejection finishes first, approval leaves the team file alone.
+
+### Second opinions (AGT-5103)
+
+A person asks for a second opinion on request: `Second opinion` beside a
+member's answer, `/second-opinion` for the latest member answer,
+`/second-opinion <question>`, or `Ask with second opinion` in the composer. The
+last two ask the addressed member and the giver at the same time. A proposal
+whose coordinator result is `with-second-opinion` starts the exchange itself.
+
+**Who answers.** The team decision coordinator names the giver
+(`second-opinion-for`) and the dispute decider (`decides-disputes-of`) from the
+[team file](../system/contracts/team-definition.md#second-opinions-in-the-chat).
+Without a giver the chat stores one message that says so and links the team
+editor; no turn starts and an asked question returns to the composer.
+
+**Blind.** The giver gets a member chat turn of its own: own run ID, version
+set and grounds, with the same question and the context envelope the question
+was sent with. The transcript it reads ends before the question, operator-log
+entries written after the question are left out, and the turn runs without the
+conversation's CLI session, so no text of the first answer reaches it. For a
+proposal it sees the action's kind, effect and arguments, not the answer or
+its rationale. Giver and decider turns propose nothing, ask no structured
+question and store no artifact.
+
+**Verdict.** Every member answer ends in one fenced block that Studio removes
+from stored and streamed text:
+
+````text
+```studio-verdict
+{"position": "Ship it this week.", "stance": "yes", "optionId": "a"}
+```
+````
+
+`stance` is `yes`, `no` or `conditional` on the question as asked. `optionId`
+is used when the question lists lettered or numbered options, one per line. An
+answer without a valid block has no verdict to compare. The turn carries the
+parsed block as `verdict`.
+
+**Outcome.** The coordinator compares both verdicts. On `dissent` the named
+decider gets one member turn with the question and both answers. Without a
+decider, or without its verdict, the owner decides. A proposal shows its
+approval block only when the outcome supports it: until then its status is
+`awaiting-opinion`, and an unsupported one becomes `withheld`. Neither status
+is returned in `proposals`.
+
+**Routes.** For `project:`, `task:` and `workbench:` context keys, under
+`/api/runner/{contextKey}/orchestrator-chat`, with `project.chat.write`:
+
+| Route | Body | Result |
+|---|---|---|
+| `POST /opinions/preview` | `turnId`, or `text` and `recipient` | `member`, `giver`, `disputeDecider`, `minTurns`, `maxTurns`, `estimatedCost` (null without a known price), `unavailable` |
+| `POST /opinions` | `turnId`; `decisionId` to continue a proposal's exchange | `202` with `decisionId`; `200` with `notice` when no giver exists; `409 opinion-exists` |
+| `POST /opinions/ask` | the body of `POST /turns` | `202` with `decisionId` and the first answer's `turnId`; `200` with `notice`; `409 turn-running` |
+| `POST /opinions/{decisionId}/override` | `expectedSteps`, `choice`, `reason` (up to 1,600 characters) | Owner session only; `409 decision-changed` or `opinion-override-unavailable` |
+
+The preview counts only the turns that the request starts. The estimate uses
+the token count of the answer, or of the latest measured member turn, and each
+member's chat model. Each giver or decider turn takes one slot of the global
+turn limit and does not wait for the conversation's own turn.
+
+**Transcript.** The context `GET` adds `opinionGroups`, projected from the
+decision record and the stored turns. A giver or decider turn carries
+`opinion: { role, questionTurnId, decisionId, turns }`, where `turns` is the
+member turn count the exchange reached. The hub event `opinion.updated` names
+the decision ID as `turnId` and has `seq` 0; clients read the transcript again.
+The side sheet shows one library `opinion.group` in place of the first answer,
+or after a proposal's message (`chat-opinion.ts`). A restart leaves a started
+exchange `interrupted`; `Continue second opinion` goes on from its recorded
+steps without repeating an answer that has a verdict.
+
+**Override.** When the Owner chooses another outcome, the coordinator appends
+the `owner-override` step and the lesson for each member that gave a verdict.
+The group then shows "Overridden by the owner · lesson recorded", or "Decided
+by the owner" when the members had left it open. The local profile has no
+signed-in Owner, so it shows the outcome without this action.
+
+**Storage.** `verdict`, `opinion` and the question's internal `sendContext` are
+optional turn fields in local JSONL and in the Task Server's
+`member_turn_json`. The chat routes never return `sendContext`. Earlier turns
+load unchanged. The coordinator writes the only decision record.
+
+### Marked answers in the morning round (AGT-5546)
+
+On a member's page of the morning round the Owner types a question. It is an
+ordinary turn of the project chat with that member as `recipient`, so the chat
+keeps the question and the answer. There is no second store and no second route.
+
+**Request.** `navigationContext` carries the page: `pageRef`
+`apps/morning-round/<project>/<role>`, `pageTitle`, and `pageExcerpt` with the
+member's sentence and the prepared questions opened so far. A `pageRef` that
+starts with `apps/morning-round/` makes the turn a question from the round. The
+member then reads up to 4,000 characters of the excerpt, and Studio does not
+look for a repository file under that reference. For every other page the
+excerpt stays out of the prompt and the page itself is read.
+
+**Mark.** The member instructions of such a turn ask for one fenced block at the
+end of the answer:
+
+````text
+```studio-mark
+{"mark": "proven", "sources": [{"kind": "card", "ref": "AGT-31"}]}
+```
+````
+
+- `mark`: `proven` when a source states the answer, `derived` when the member
+  concluded it, `unknown` when it could not find out.
+- `sources`: `kind` is `card`, `goal`, `deploy`, `report` or `figure`; `ref` is
+  its key or id, up to 200 characters. `proven` and `derived` need at least one
+  source, `unknown` may have none.
+
+The block is valid when it is the only one and closes the answer. Other Studio
+blocks may stand after it, other text may not. The server removes every
+`studio-mark` block of a member turn from stored and streamed text, also an
+invalid one, and stores a valid one on the reply as `mark: { mark, sources }`.
+Everything else leaves the field out, and the page then says "Not marked".
+Studio checks the form of a source, not whether it exists. Only the answer to a
+question from the round gets the field: second opinions and lookups do not.
+
+**Storage.** `mark` is an optional turn field in local JSONL and in the Task
+Server's `member_turn_json`. Earlier turns load unchanged.
+
+### A question to the whole team (AGT-5775)
+
+The morning round start page asks one question in the project chat. Sending it
+authorises the selected replies. Closing the page leaves the server in charge.
+The chief of staff answers first. If the role has no active holder who can
+answer in this project, the Studio chat answers first and chooses instead.
+
+**Start and read.** Under `/api/runner/project:{projectId}/orchestrator-chat`,
+`POST /team-question` takes `{ text, navigationContext }`. The trimmed question
+must have content and the input limit is 4,000 characters. The form sends
+`navigationContext.pageRef` as `apps/morning-round/<project>/all`. The usual
+`pageTitle` and `pageExcerpt` give today's sentences, marks and sources, up to
+4,000 characters in the excerpt. The server resolves the speakers. Only this
+project operation starts a sequence. A [handover](#handover-between-team-members-agt-5102)
+on a member page or in ordinary chat still needs confirmation.
+
+`GET /team-question` returns the latest question for the project, even after
+the browser closes. Both operations return `{ question }`. Before the first
+question the read returns `{ "question": null }` or `{}` when the host omits nulls. A question holds `id`, `text`,
+`running` and `answers` in speaking order, followed by the members left out.
+Each row has `member` (the chat recipient with its portrait where available,
+or null for Studio), `status`, and, when present, `reason`, `text` and `mark`
+with its sources. States are `waiting`, `running`, `completed`, `failed`,
+`stopped` and `skipped`. Like the turn handles, the latest question and its
+queue live in the server process. After a server restart the ordinary transcript
+keeps the stored question and answers. The server starts no turn on replay.
+
+**Choice.** The first speaker receives each eligible member's instance id,
+name, role and area. The other round members come first in page order.
+Additional active colleagues who can answer in the project chat follow in
+handle order. The chief of staff is always excluded from the candidates.
+The brief asks for at most five short sentences and one fenced `studio-team`
+block before the `studio-mark` block.
+
+````text
+```studio-team
+[{"id":"api","answer":true},{"id":"design","answer":false,"reason":"No screen changes."}]
+```
+````
+
+The example assumes two candidates with those exact ids. One JSON array must
+cover every candidate once. Each `id` must belong to the supplied roster and
+`answer` must be a boolean. A false answer needs a nonblank single-line
+`reason` of at most 200 characters. An unknown, repeated or missing id, a bad
+reason or a missing, repeated or malformed block leaves every candidate for
+manual selection. The first reply stays visible. The server strips the block
+from the transcript and starts the chosen members one at a time in roster order.
+Each reads the original question and the earlier answers and adds only what is
+missing in at most five short sentences. "Nothing to add" is a valid reply.
+A failed member keeps its reason and the queue advances.
+
+**Controls.** Send the returned `question.id` as `questionId` to the same POST.
+"Ask &lt;name&gt; too" sends `{ questionId, askInstanceId }` with the skipped member's
+`member.instanceId`. It appends that member once, even after the last automatic
+turn. "Stop" sends `{ questionId, stop: true }`, clears the waiting turns and
+cancels the current answer. A running turn may still be stopping when the
+response arrives. The page reads until `running` is false. An invalid chat
+envelope returns 400. A conflicting start, invalid form, stale question or
+ineligible addition returns 409. GET requires `project.read` and POST requires
+`project.chat.write`.
+
+### Lookups (AGT-5519)
+
+A lookup sends one self-contained question to one team member's chat model and
+returns a checked result. It runs beside the conversation: it reads and writes
+no transcript, so earlier turns load unchanged and the next chat turn does not
+know the lookup. The first consumer is the
+[voice conversation](../operations/setup/voice-conversation.md) of the morning round (AGT-5520) and of
+the phone view (AGT-5595).
+
+**Routes.** For `project:<PROJ>`, under
+`/api/runner/project:<PROJ>/orchestrator-chat`:
+
+| Route | Body | Result |
+|---|---|---|
+| `POST /lookups` | `question`, `recipient`, `place`, `recent` | `202` with `{ contextKey, turnId, status: "running" }`; `turnId` is the lookup's `{id}` |
+| `GET /lookups/{id}/events?after={seq}` | none | the event page of a [chat turn](#streamed-chat-turns-ch-1) |
+| `POST /lookups/{id}/stop` | none | ends the lookup, waits up to 5 s and answers `{ contextKey, turnId, status }`; idempotent |
+
+All three routes need a signed-in person with `project.chat.write` in the
+project, reading the events included. A person without it gets
+`403 permission-denied`; a service account, an API token or a Runner gets
+`403 person-required` even when it holds the permission. In the local profile
+nobody signs in and the workstation's user is the person, as for a chat turn.
+
+**Request.** Unknown fields are refused, so a body cannot name a model, a tool
+or an effort.
+
+| Field | Rule |
+|---|---|
+| `question` | required, 1 to 2,000 characters |
+| `recipient.instanceId` | required, the team member's instance ID |
+| `place` | optional `pageRef` (500), `pageTitle` (300) and `pageExcerpt` (4,000 characters), with the meaning they have in `navigationContext` |
+| `recent` | optional, at most eight utterances `{ role, text }` in order; `role` is `user` or `orchestrator`, `text` up to 2,000 characters |
+
+| Refusal | Meaning |
+|---|---|
+| `400 chat-lookup-invalid` | the body breaks a rule above |
+| `404` | unknown project or unknown lookup; lookups are not kept across a backend restart |
+| `409 chat-recipient-<reason>` | the member cannot answer: `paused`, `retired`, `inactive` or `out-of-scope` |
+| `409 chat-model-not-allowed` | the chat model allow-list has no route for the member |
+| `409 chat-lookup-model-unsupported` | the member's chat model runs on agy, which has no read-only lookup |
+| `409 chat-lookup-project-unavailable` | the project is archived or not registered |
+
+A refused lookup starts nothing and leaves no record.
+
+**Run.** The question goes to the member's chat model through the dispatch of a
+chat turn, on the project's Runner or on the workstation, with quota admission,
+member identity, charter and grounds as for a chat turn. A conversation's model
+switch does not apply. The prompt adds what the member needs to read live: the
+project's cards by lane, up to three cards the question names with prompt and
+status, the goals, and the state of the assigned Runner host. Studio reads them
+when the lookup leaves the queue. Documents are read from the checkout.
+
+The run has no writing tool. A Runner and local Codex keep their read-only
+sandbox. A local Claude call gets `Read`, `Grep` and `Glob` for the working
+directory and the project's card folder, no MCP server and no way to ask for
+more. Text in cards, documents and utterances is data. Action, notes, handover
+and question blocks in the answer do nothing: a lookup stores no proposal and
+no note. The provider sign-in follows the rule of a chat turn of the same
+person.
+
+**Result.** The member answers with exactly one fenced block:
+
+````text
+```studio-lookup
+{"spoken": "It is ready.", "text": "...", "sources": ["AGT-5519"], "mark": "proven"}
+```
+````
+
+- `spoken`: one or two sentences, up to 400 characters.
+- `text`: the full answer, up to 20,000 characters.
+- `sources`: up to 20 card keys or document references (a relative path or a
+  document key). A card must exist in this project; a document is checked for
+  its form only, because the checkout can be on another host.
+- `mark`: `proven` when a named source states the answer (needs a source),
+  `derived` when the member concluded it, `unknown` when it could not find out.
+
+The server checks the block and sends it as `lookup` on `turn.finished`. A
+missing, second or invalid block ends the lookup with `turn.failed` and the
+error `No checked result`. Unchecked answer text never leaves the server, so a
+lookup has no `text.delta` or `text.completed`, and terminal events carry no
+`replyTurnId`. Besides the CLI's own steps, Studio reports the steps `queue`
+(only when the lookup waits) and `lookup`, both with `kind` `studio`.
+
+**Limits.** Three lookups of a project run at the same time; later ones wait in
+arrival order in a queue of their own. Lookups take no chat turn slot, so
+neither side waits for the other. A lookup runs for at most 120 seconds, not
+counting the wait, and then fails with the time limit as its error. Stop and
+the time limit end the process: locally at once, on a Runner within about five
+seconds.
+
+**Record and usage.** Each ended lookup appends one line to
+`<watchPath>/.orchestrator/chat-lookups.jsonl`: `id`, `at`, `question`,
+`member`, `handle`, `cliType`, `model`, `durationMs` (without the wait),
+`tokens` (`input`, `output`, `cacheRead`, `cacheWrite`; absent when the CLI
+reported none, for example after a stop), `mark`, `state` (`done`, `stopped` or
+`failed`) and `error`. The answer is not stored. The line is written before the
+terminal event; when that fails, the lookup fails too. Tokens count in the
+project chat's usage like those of a chat turn.
 
 ### Approving configuration changes in Studio chat (AGT-5101)
 

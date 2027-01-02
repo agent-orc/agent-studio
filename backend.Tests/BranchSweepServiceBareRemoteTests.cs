@@ -375,6 +375,26 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
     }
 
     [Fact]
+    public void DeletionRejectedByOnePushDestinationStaysRejectedAfterAnotherAccepts()
+    {
+        var fixture = Seed();
+        const string branch = "task/DEM-1";
+        var tip = TipSha(fixture.Repo, "origin/" + branch);
+        var mirror = Path.Combine(_tempDir, "mirror.git");
+        RunGit(_tempDir, "clone", "-q", "--bare", fixture.Bare, mirror);
+        RunGit(fixture.Bare, "config", "receive.denyDeletes", "true");
+        RunGit(fixture.Repo, "remote", "set-url", "--add", "--push", "origin", fixture.Bare);
+        RunGit(fixture.Repo, "remote", "set-url", "--add", "--push", "origin", mirror);
+
+        var outcome = Assert.Single(fixture.Git.DeleteRemoteBranchesAtTip(fixture.Repo, [(branch, tip)]));
+
+        Assert.Contains(branch, RemoteBranches(fixture.Bare));
+        Assert.DoesNotContain(branch, RemoteBranches(mirror));
+        Assert.False(outcome.Deleted);
+        Assert.Contains("rejected", outcome.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void BulkDeletionsGoOutInBatchesOfAtMostOneHundredRefsPerPush()
     {
         var fixture = Seed();

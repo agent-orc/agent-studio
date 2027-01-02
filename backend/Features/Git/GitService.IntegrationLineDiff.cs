@@ -18,25 +18,33 @@ public partial class GitService
         string repoRoot,
         string branch,
         string sourceSha,
+        out string? mergeBaseSha,
         IReadOnlyList<string>? extraBases = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? publishedTip = null)
     {
+        mergeBaseSha = null;
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return null;
         if (!IsLikelyBranchName(branch) || !IsLikelyBranchName(sourceSha)) return null;
 
-        // Best effort: a failed fetch leaves the last known published tip,
-        // which is never newer than origin, so it can only over-report.
-        var fetched = FetchIntegrationBranch(repoRoot, branch, cancellationToken);
-        if (!fetched.Success)
-            _logger.LogWarning(
-                "integration-line diff uses the last known origin/{Branch} at {Path}: {Error}",
-                branch, repoRoot, fetched.Error);
+        // Review already fetched and pinned the published tip for its verification worktree.
+        if (publishedTip is not null && !AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(publishedTip))
+            return null;
+        if (publishedTip is null)
+        {
+            var fetched = FetchIntegrationBranch(repoRoot, branch, cancellationToken);
+            if (!fetched.Success)
+                _logger.LogWarning(
+                    "integration-line diff uses the last known origin/{Branch} at {Path}: {Error}",
+                    branch, repoRoot, fetched.Error);
+            publishedTip = GetBranchTip(repoRoot, PublishedIntegrationRef(repoRoot, branch));
+        }
 
         var lineTips = new List<string>();
         foreach (var candidate in new[]
                  {
                      GetBranchTip(repoRoot, IntegrationLaneRef(branch)),
-                     GetBranchTip(repoRoot, PublishedIntegrationRef(repoRoot, branch)),
+                     publishedTip,
                  })
         {
             if (candidate is not null && !lineTips.Contains(candidate, StringComparer.OrdinalIgnoreCase))
@@ -61,12 +69,7 @@ public partial class GitService
         var baseSha = mergeBase.Trim();
         if (mergeBaseCode != 0 || !AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(baseSha)) return null;
 
-        var (output, _, code) = RunGitArgs(
-            repoRoot, "diff", "--name-only", baseSha, sourceSha, RevisionsOnly);
-        if (code != 0) return null;
-        return output.Replace("\r\n", "\n")
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
+        mergeBaseSha = baseSha;
+        return ChangedPathsAgainstMergeBase(repoRoot, baseSha, sourceSha);
     }
 }

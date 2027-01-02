@@ -6,6 +6,7 @@
 
 // state
 export { BoardFiltersService, type ActiveFilterPill } from './state/board-filters.service';
+export { BoardFeedService } from './state/board-feed.service';
 export { LaneCollapseService } from './state/lane-collapse.service';
 export { CreateTaskFormService } from './state/create-task-form.service';
 export { BoardMutationsService } from './state/board-mutations.service';
@@ -22,6 +23,7 @@ export { TaskCardComponent } from './components/task-card/task-card.component';
 export { TaskColumnComponent } from './components/task-column/task-column';
 export { BoardGroupSwitcherComponent } from './components/board-group-switcher/board-group-switcher';
 export { BoardTaskListComponent } from './components/board-task-list/board-task-list';
+export { ServerCheckoutBoardNoticeComponent } from './components/server-checkout-board-notice/server-checkout-board-notice.component';
 export { BoardHeadlineComponent } from './components/board-headline/board-headline';
 export {
   buildGitStateBadge,

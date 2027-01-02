@@ -26,6 +26,35 @@ namespace AgentStudio.Integration;
 public static class IntegrationGateReceipts
 {
     /// <summary>
+    /// AGT-5603: the test counts of one gate log, summed over its sharded suites. Null when the log is not an
+    /// executed run of the full suite that got through every selected suite, or when it carries no counts.
+    /// </summary>
+    internal static GateTestCountReceipt? ReadFullRunTestCounts(string path)
+    {
+        try
+        {
+            var body = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var header = body.Split("\n--- ", 2)[0].Split('\n');
+            string? Value(string key) => header.FirstOrDefault(line => line.StartsWith(key, StringComparison.Ordinal)) is { } line
+                ? HeaderValue(line, key) : null;
+            if (Value("verdictSource=") != nameof(GateVerdictSource.Executed)
+                || !DateTimeOffset.TryParse(Value("recordedAtUtc="), System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal, out var recordedAt)
+                || ReadBlock<TestSelectionAudit>(body, "test-selection.json") is not { FullSuiteRan: true }
+                || ReadBlock<List<SuiteTestCounts>>(body, "test-shards.json") is not { Count: > 0 } suites)
+                return null;
+            return new(recordedAt.UtcDateTime, suites.Aggregate(GateTestCounts.None, (sum, suite) => sum.Add(suite.Tests)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            SilentCatch.Note(ex, "IntegrationGateReceipts: an unreadable gate log has no test counts");
+            return null;
+        }
+    }
+
+    private sealed record SuiteTestCounts(GateTestCounts Tests);
+
+    /// <summary>
     /// Reads the newest durable gate receipt for one exact subject. A receipt is
     /// applicable only when both the expected and tested SHAs match; malformed
     /// or partial crash debris is ignored and forces a fresh gate.
@@ -285,7 +314,7 @@ public static class IntegrationGateReceipts
     private sealed record ResourceEvidenceEntry(
         string? Command, string? Phase, GateStageEvidence? Stage, bool FailedTestsObserved = false);
 
-    private static T? ReadBlock<T>(string body, string name) where T : class
+    internal static T? ReadBlock<T>(string body, string name) where T : class
     {
         var marker = $"--- {name} ---\n";
         var start = body.IndexOf(marker, StringComparison.Ordinal);
@@ -297,7 +326,7 @@ public static class IntegrationGateReceipts
             end < 0 ? body[start..] : body[start..end]);
     }
 
-    private static int EvidenceIndex(string path)
+    internal static int EvidenceIndex(string path)
     {
         var name = Path.GetFileNameWithoutExtension(path);
         var separator = name.LastIndexOf('-');
@@ -306,7 +335,7 @@ public static class IntegrationGateReceipts
             : 0;
     }
 
-    private static string? HeaderValue(string line, string key)
+    internal static string? HeaderValue(string line, string key)
     {
         var start = line.IndexOf(key, StringComparison.Ordinal);
         if (start < 0) return null;
@@ -399,7 +428,8 @@ public static class IntegrationGateReceipts
         TimelineLog? timeline = null,
         IntegrationGateReuseDecision? reuse = null,
         long? mergeLockWaitMs = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null, string? deliverySha = null,
+        IReadOnlyList<string>? fallbackQuarantineUnproven = null)
     {
         DeliveryFailureEvidence.RecordGate(jobFolderPath, result);
         var dir = Path.Combine(jobFolderPath, "post-steps");
@@ -435,9 +465,10 @@ public static class IntegrationGateReceipts
         var reuseLine = reuse is null
             ? "reviewReuse=not-evaluated"
             : $"reviewReuse={reuse.Token} attempt={reuse.ReviewAttemptId ?? "none"} reason={reuse.Reason}";
+        deliverySha ??= IntegrationGateJournal.Read(jobFolderPath)?.DeliverySha;
         var body =
             $"verdict={result.Verdict} exit={result.ExitCode?.ToString() ?? "n/a"} durationMs={result.DurationMs} failureKind={result.FailureKind}\n" +
-            $"expectedSha={result.ExpectedSha ?? "n/a"} testedSha={result.TestedSha ?? "n/a"}\n" +
+            $"expectedSha={result.ExpectedSha ?? "n/a"} testedSha={result.TestedSha ?? "n/a"} deliverySha={deliverySha ?? "n/a"}\n" +
             $"reason={result.Reason}\n" +
             $"verdictSource={result.VerdictSource} originalRunId={result.GateRunId ?? "n/a"} originalCompletedAtUtc={result.GateCompletedAtUtc?.ToString("O") ?? "n/a"} originalEvidencePathB64={Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(result.OriginEvidencePath ?? ""))} profileDigest={result.GateProfileDigest ?? "n/a"} pipelineDefinitionVersion={result.PipelineDefinitionVersion?.ToString() ?? "n/a"} toolchainIdentity={result.ToolchainIdentity ?? "n/a"}" +
             (result.Executor is { } executor ? $" executor={executor}" : "") +
@@ -457,6 +488,10 @@ public static class IntegrationGateReceipts
                 ? "none"
                 : string.Join(", ", result.QuarantinedFailures.Select(hit => $"{hit.Test}@{hit.Card}<={hit.ExpiresOn:yyyy-MM-dd}"))) +
             "\n" +
+            // AGT-5392: quarantined tests without a clear area hold only their own
+            // folder, so a delivery elsewhere passes without their proof.
+            "fallbackQuarantineUnproven=" + (fallbackQuarantineUnproven is not { Count: > 0 }
+                ? "none" : string.Join(", ", fallbackQuarantineUnproven)) + "\n" +
             $"gateAttempts={result.GateAttempts} stageTimingsIncomplete={result.StageTimingsIncomplete.ToString().ToLowerInvariant()}\n" +
             "gateRetryReasons=" + System.Text.Json.JsonSerializer.Serialize(result.GateRetryReasons) + "\n" +
             "--- stage-durations-ms.json ---\n" +
@@ -532,3 +567,6 @@ public static class IntegrationGateReceipts
         }
     }
 }
+
+/// <summary>The tests of one full gate run and when it was recorded.</summary>
+internal sealed record GateTestCountReceipt(DateTime AtUtc, GateTestCounts Tests);

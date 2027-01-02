@@ -5,6 +5,8 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
+import { of } from 'rxjs';
+import { ChatArtifactsService } from '../../../../services/chat-artifacts.service';
 
 /**
  * MC-2 (Concept §4) unit coverage for the navigation-following context and
@@ -35,6 +37,8 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        // AGT-5168: the artifact panel's list read is not part of these flows.
+        { provide: ChatArtifactsService, useValue: { list: () => of({ project: '', folder: '', items: [] }) } },
       ],
     }).compileComponents();
     return TestBed.createComponent(OrchestratorSideSheetComponent);

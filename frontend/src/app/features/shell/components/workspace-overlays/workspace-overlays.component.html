@@ -6,45 +6,69 @@
   @if (page() === 'settings') {
     <label class="ws-settings__picker" data-testid="workspace-settings-picker">
       <span>Settings section</span>
-      <select (change)="overlays.select($any($event.target).value)" aria-label="Settings section">
+      <select #picker (change)="selectDestination(picker.value)" aria-label="Settings section">
+        @if (overlays.section() === 'codex-runs') { <option selected value="codex-runs">Codex runs per sign-in</option> }
         @for (group of groups; track group.id) {
           <optgroup [label]="group.label">
             @for (key of group.sections; track key) {
               <option [value]="key" [selected]="key === overlays.section()">{{ sectionLabels[key] }}</option>
             }
           </optgroup>
+          @if (group.id === 'projects') {
+            <optgroup label="One project">
+              @for (project of projects(); track project.id) { <option [value]="'project:' + project.name">{{ project.name }}</option> }
+            </optgroup>
+          }
         }
       </select>
     </label>
-    <div class="ws-settings__tabs" data-testid="workspace-settings-rail">
-      <app-pane-tabs [tabs]="tabs" [activeTabId]="activeGroup().id"
-                     ariaLabel="Workspace settings" panelId="workspace-settings-panel"
-                     (tabChange)="selectGroup($event)" />
-    </div>
-    @if (activeGroup().sections.length > 1) {
-      <nav class="ws-settings__sections" aria-label="Settings sections">
-        @for (key of activeGroup().sections; track key) {
+    <nav class="ws-settings__rail" tabindex="0" (keydown)="containScrollKeys($event)" aria-label="Settings sections" data-testid="workspace-settings-rail">
+      @for (group of groups; track group.id) {
+        <h3>{{ group.label }}</h3>
+        @for (key of group.sections; track key) {
           <button type="button" class="studio-button studio-button--ghost"
                   [attr.aria-current]="key === overlays.section() ? 'page' : null"
                   [attr.data-testid]="'workspace-settings-rail-' + key"
                   (click)="overlays.select(key)">{{ sectionLabels[key] }}</button>
         }
-      </nav>
-    }
+        @if (group.id === 'projects') {
+          <label>One project
+            <select #projectPicker (change)="openProjectSettings.emit(projectPicker.value)">
+              <option value="" disabled selected>Choose a project</option>
+              @for (project of projects(); track project.id) { <option [value]="project.name">{{ project.name }}</option> }
+            </select>
+          </label>
+        }
+      }
+    </nav>
   }
 
-  <main class="ws-settings__panel"
-        id="workspace-settings-panel"
-        [attr.role]="page() === 'settings' ? 'tabpanel' : null"
-        [attr.aria-labelledby]="page() === 'settings' ? 'workspace-settings-panel-tab-' + activeGroup().id : null"
-        [attr.data-testid]="panelTestid()"
-        [attr.data-section]="overlays.section()">
+  <main class="ws-settings__panel" id="workspace-settings-panel" tabindex="-1"
+        (keydown)="containScrollKeys($event)"
+        [attr.data-testid]="panelTestid()" [attr.data-section]="overlays.section()">
+    @if (allProjects()) {
+      @defer (on immediate) {
+        <app-all-projects [watchPaths]="watchPaths()" [locations]="locations()" (loadLocations)="loadLocations()" />
+      }
+    }
+    @if (overlays.section() === 'models') {
+      <section class="ws-settings__section">
+        <h3>Default coding agent</h3>
+        <p>Used for new tasks when a project has no default agent.</p>
+        <app-task-defaults-control triggerTestid="workspace-default-agent" (cliChange)="defaultCliChange.emit($event)" (modelChange)="defaultModelChange.emit($event)" />
+      </section>
+    }
     @if (cliMode(); as mode) {
       @defer (on immediate) {
         <app-cli-admin-panel [mode]="mode" />
       }
     }
     @switch (overlays.section()) {
+      @case ('codex-runs') {
+        @defer (on immediate) {
+          <app-cli-admin-panel mode="codex-guide" />
+        }
+      }
       @case ('installation') {
         @defer (on immediate) {
           <app-installation-overview />
@@ -90,6 +114,11 @@
       @case ('github') {
         @defer (on immediate) {
           <app-github-app-panel />
+        }
+      }
+      @case ('gemini') {
+        @defer (on immediate) {
+          <app-gemini-key-card />
         }
       }
       @case ('secrets') {

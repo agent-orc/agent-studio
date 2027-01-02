@@ -25,6 +25,8 @@ export interface RemoteDispatchRejection {
   runnerName: string;
   reason: string;
   rejectedAtUtc: string;
+  /** AGT-3840: capability key the runner lacked, e.g. `model-acceptance:codex:<model>`. */
+  capability?: string | null;
   /** AGT-4692: provider a quota-admission wait waits for, e.g. `codex`. */
   quotaCliType?: string | null;
   /** AGT-4692: quota window that holds the card, e.g. `Weekly`. */
@@ -54,6 +56,8 @@ export interface TaskExecutionLocation {
   lastRejection?: RemoteDispatchRejection | null;
   /** Last runner event the server can name, shown for a disconnected or stale remote run. */
   lastRunnerEvent?: string | null;
+  /** Result files a live remote run has sent so far; absent while it sends none. */
+  resultUpload?: { sent: number; total: number } | null;
 }
 
 export interface ContextUsageMetric {

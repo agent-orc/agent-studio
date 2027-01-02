@@ -1,45 +1,56 @@
-import { DatePipe, NgTemplateOutlet } from '@angular/common';
+import { DatePipe, formatDate } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, TemplateRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, LOCALE_ID, output, signal, TemplateRef } from '@angular/core';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { catchError, from, mergeMap, of, toArray } from 'rxjs';
+import { TeamStandstillComponent } from '../../../components/team-standstill/team-standstill';
+import { lookHref, lookSummary } from '../../../domain/team/team-presentation';
+import type { TeamStandstill } from '../../../models/team-standstill.model';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { versionHistoryUrl, type VersionHistory } from '../../../models/version-history';
 import { DepartmentsViewComponent, type WorkspaceRows } from '../departments-view/departments-view';
 import { TeamEditorAddComponent } from '../team-editor-add/team-editor-add';
 import { editorPath, type TeamEditorState } from '../team-editor.model';
 import type { TeamMemberCard } from '../team-member-team-view/team-member-team.model';
+import { memberNames, NO_TEAM_RIGHTS, type TeamRights } from '../team-rights.model';
 import { TeamRosterComponent } from '../team-roster/team-roster';
 
-type OverviewTab = 'chart' | 'members' | 'departments' | 'roles' | 'catalog' | 'skills';
+type OverviewTab = 'chart' | 'members' | 'departments';
+export type TeamPageTab = 'work' | 'people' | 'manage';
 interface TeamChange { decisionId: string; question: string; atUtc: string; actor: string; reason: string }
 
 @Component({
   selector: 'app-team-overview',
-  imports: [DatePipe, NgTemplateOutlet, DisclosureMarkerComponent, SegmentedControlComponent,
-    DepartmentsViewComponent, TeamEditorAddComponent, TeamRosterComponent],
+  imports: [DatePipe, DisclosureMarkerComponent, SegmentedControlComponent,
+    DepartmentsViewComponent, TeamEditorAddComponent, TeamRosterComponent, TeamStandstillComponent],
   templateUrl: './team-overview.html',
   styleUrl: './team-overview.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TeamOverviewComponent {
   private readonly http = inject(HttpClient);
+  private readonly locale = inject(LOCALE_ID);
   readonly workspaces = input.required<readonly RegistryWorkspaceListItem[]>();
   readonly workspaceId = input.required<string>();
+  /** Work and Manage render the projected content; People renders the views of this component. */
+  readonly page = input<TeamPageTab>('people');
   readonly ready = input(false);
   readonly owner = input(false);
+  readonly rights = input<TeamRights>(NO_TEAM_RIGHTS);
+  /** Why the team stands still (AGT-5391). */
+  readonly standstill = input<TeamStandstill | null>(null);
   readonly cards = input.required<readonly TeamMemberCard[]>();
-  readonly roleCount = input.required<number>();
-  readonly roles = input.required<TemplateRef<unknown>>();
   readonly modelCategories = input<readonly string[]>([]);
   readonly verification = input<TemplateRef<unknown>>();
   readonly busy = input(false);
   readonly refresh = input(0);
   readonly workspaceChanged = output<string>();
+  readonly pageChanged = output<TeamPageTab>();
   readonly openView = output<string>();
   readonly saved = output<void>();
-  readonly failed = output<unknown>();
+  readonly continueRights = output<void>();
+  readonly failed = output<{ failure: unknown; member: string }>();
 
   readonly tab = signal<OverviewTab>('chart');
   protected readonly hiring = signal(false);
@@ -67,14 +78,32 @@ export class TeamOverviewComponent {
       rights: definitions.flatMap(definition => definition.rights),
     } };
   });
-  protected readonly tabs = computed(() => [
-    { value: 'chart', label: 'Team chart' },
-    { value: 'members', label: 'Members' + this.countLabel(this.ready() ? this.cards().length + Number(!!this.definition()) : 0) },
-    { value: 'departments', label: 'Departments' + this.countLabel(this.departmentIds().size) },
-    { value: 'roles', label: 'Agent roles' + this.countLabel(this.ready() ? this.roleCount() : 0), testid: 'team-activate' },
-    { value: 'catalog', label: 'Team catalog', disabled: !this.workspaceId() },
-    { value: 'skills', label: 'Skill library', disabled: !this.workspaceId() },
-  ] as const);
+  /** Per member the way to the page "Look and voice", in the team that lists the member: its project before the workspace. */
+  protected readonly looks = computed(() => {
+    const workspace = this.definition();
+    return new Map([...workspace ? [workspace] : [], ...this.projectTeams()].flatMap(({ scope, definition }) => definition.members
+      .map(id => [id, { href: lookHref(scope?.projectId ?? this.workspaceId(), id), summary: lookSummary(definition, id) }] as const)));
+  });
+  /** Until when the rights of the team last. Ended rights are named in Manage; the Work tab has its own notice. */
+  protected readonly rightsLine = computed(() => {
+    if (!this.ready() || this.page() === 'work') return '';
+    const { endsAt, untilEnded, paused } = this.rights();
+    if (paused.length) return `Rights paused for ${memberNames(paused)}: no completed run for 30 days`;
+    if (endsAt) return Date.parse(endsAt) > Date.now() ? `Rights last until ${formatDate(endsAt, 'd MMMM y, HH:mm', this.locale)}` : '';
+    return untilEnded ? 'Rights last until you end them' : '';
+  });
+  /** The standstill offers the renewal itself, so the header does not offer it a second time. */
+  protected readonly renewsBelow = computed(() => !!this.standstill()?.cases.some(entry => entry.kind !== 'sessions-failed'));
+  protected readonly pages = [
+    { value: 'work', label: 'Work' },
+    { value: 'people', label: 'People' },
+    { value: 'manage', label: 'Manage' },
+  ] as const;
+  protected readonly tabs = [
+    { value: 'chart', label: 'Chart' },
+    { value: 'members', label: 'List' },
+    { value: 'departments', label: 'Departments' },
+  ] as const;
   protected readonly publishedVersion = computed(() => {
     const history = this.history();
     const version = this.definition()?.version ?? history?.current;
@@ -103,7 +132,7 @@ export class TeamOverviewComponent {
   });
   protected readonly changesLabel = computed(() => {
     const baseline = this.history()?.entries[this.baseline()];
-    return baseline ? `Changes since v${baseline.number} (${this.changes().length})` : 'Team changes';
+    return baseline ? `Changes since v${baseline.number}` : 'All recorded changes';
   });
   private readonly projectIds = computed(() => [...new Set(this.cards().flatMap(({ entry }) => entry.activation?.place?.kind === 'project'
     ? [entry.activation.place.id] : []))].sort(), { equal: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]) });
@@ -123,7 +152,7 @@ export class TeamOverviewComponent {
       this.definition.set(null);
       this.history.set(null);
       this.historyError.set(false);
-      if (!workspace) return;
+      if (!workspace || this.page() !== 'people') return;
 
       const root = '/api/workspaces/' + encodeURIComponent(workspace);
       const departments = this.http.get<WorkspaceRows>(root + '/team-members/departments').subscribe({
@@ -145,7 +174,7 @@ export class TeamOverviewComponent {
       this.refresh();
       this.overviewRefresh();
       this.projectTeams.set([]);
-      if (!workspace || !this.ready() || !this.owner()) return;
+      if (!workspace || this.page() !== 'people' || !this.ready() || !this.owner()) return;
       const request = from(this.projectIds()).pipe(
         mergeMap(projectId => this.http.post<TeamEditorState>(
           editorPath({ workspaceId: workspace, projectId }) + '/load', null).pipe(catchError(() => of(null))), 3),
@@ -155,13 +184,7 @@ export class TeamOverviewComponent {
     });
   }
 
-  private countLabel(count: number): string { return count ? ' ' + count : ''; }
-
   selectTab(tab: OverviewTab): void {
-    if (tab === 'catalog' || tab === 'skills') {
-      this.openView.emit(tab);
-      return;
-    }
     this.hiring.set(false);
     this.showingHistory.set(false);
     this.tab.set(tab);

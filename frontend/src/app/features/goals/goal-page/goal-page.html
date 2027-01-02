@@ -15,13 +15,19 @@
     </div>
   } @else if (goal(); as goal) {
     <div class="goal-page__grid" [class.goal-page__grid--no-u2]="goal.type !== 'outcome'">
+      <div class="goal-page__top">
       <section class="goal-page__panel goal-page__header" aria-label="Goal header" data-testid="goal-page-header">
         <div class="goal-page__title">
           <h1 id="goal-page-title" data-testid="goal-page-title">{{ goal.title }}</h1>
           <span class="goal-page__key">{{ goal.key }}</span>
-          <app-status-indicator tone="neutral" [label]="lifecycle()" [compact]="true" detail="Lifecycle state" testId="goal-page-lifecycle" />
+          <app-status-indicator [tone]="goal.state === 'achieved' ? 'success' : 'neutral'" [label]="lifecycle()" [compact]="true" detail="Lifecycle state" testId="goal-page-lifecycle" />
           @if (computedState(); as state) {
             <app-status-indicator [tone]="state.tone" [label]="state.label" detail="Computed state" testId="goal-page-state" />
+          }
+          @if (archived() !== null) {
+            <p class="goal-page__archived" data-testid="goal-page-archived">
+              {{ lifecycle() }}@if (goal.archivedAt) { on {{ goal.archivedAt | date: 'd MMM y' }}}. {{ archived() }}
+            </p>
           }
         </div>
         @if (isOwner()) {
@@ -48,11 +54,11 @@
               <span class="goal-page__fine">{{ criteriaDone(milestone) }} of {{ milestone.criteria.length }} criteria done</span>
             </dd></div>
           }
-          <div><dt class="studio-label">Owner</dt><dd data-testid="goal-page-owner">{{ owner() }}</dd></div>
-          @if (goal.type === 'outcome') {
-            <div><dt class="studio-label">Team lead</dt><dd data-testid="goal-page-team-lead">{{ teamLead() }}
-              @if (goal.team) { <span class="goal-page__fine">{{ goal.team === 'workspace' ? 'Workspace team' : 'Project team' }}</span> }
-            </dd></div>
+          <div><dt class="studio-label">Responsible</dt><dd data-testid="goal-page-responsible">
+            <app-goal-responsible [responsible]="goal.responsible" [showRole]="true" [projectId]="projectId()" [goalKey]="goal.key" [goal]="goal" (chosen)="onMoved($event)" />
+          </dd></div>
+          @if (goal.humanOwner) {
+            <div><dt class="studio-label">Decides</dt><dd data-testid="goal-page-decides">{{ goal.humanOwner }}</dd></div>
           }
           @if (goal.state === 'paused') {
             <div><dt class="studio-label">Paused until</dt><dd data-testid="goal-page-paused-until">
@@ -61,6 +67,11 @@
           }
         </dl>
       </section>
+      @if (goal.page; as page) {
+        <app-goal-document [projectId]="projectId()" [documentId]="page.id" [documentTitle]="page.title"
+          [planner]="goal.responsible.filled ? goal.responsible.name ?? null : null" (answered)="onAnswered()" />
+      }
+      </div>
 
       @if (goal.type === 'outcome') {
         <app-goal-milestones class="goal-page__u2" [milestones]="goal.milestones ?? []" [forecast]="status()?.forecast ?? null" [goalKey]="goal.key" />

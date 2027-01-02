@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.Shared;
 
 using AgentStudio.TaskServer.RootKeys;
 
@@ -382,12 +383,26 @@ public sealed class BuiltInSecretStore : ISecretStore
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
         OwnerOnlyAccess.ApplyCreateMode(options);
-        using (var stream = new FileStream(temporary, options))
+        var stream = new FileStream(temporary, options);
+        try
         {
-            stream.Write(content);
-            stream.Flush(flushToDisk: true);
+            using (stream)
+            {
+                stream.Write(content);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, path, overwrite: true);
         }
-        File.Move(temporary, path, overwrite: true);
+        catch
+        {
+            // Preserve the original write failure even if the volume also refuses cleanup.
+            try { File.Delete(temporary); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                SilentCatch.Note(ex, "Temporary secret file cleanup failed");
+            }
+            throw;
+        }
     }
 
     private sealed record MetadataEnvelope(int Format, string KeyId, string Payload, string Mac);

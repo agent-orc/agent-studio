@@ -50,6 +50,21 @@ public static class ProviderPreferencePolicy
     }
 
     /// <summary>
+    /// The worst (most used) window across every account <see cref="QuotaRoutingEvidence"/>
+    /// actually observed. Two or more concurrently fresh sign-ins of one CLI leave
+    /// <see cref="QuotaRoutingEvidence.Snapshot"/> null because no single account can be
+    /// named, but a "stop once usage reaches X%" cap must still see the worst known
+    /// reading rather than silently never apply while more than one account is active.
+    /// </summary>
+    public static double? MostUsedPercent(QuotaRoutingEvidence evidence)
+    {
+        if (evidence.Accounts.Count == 0) return MostUsedPercent(evidence.Snapshot);
+        var used = evidence.Accounts.Select(MostUsedPercent).Where(pct => pct is not null)
+            .Select(pct => pct!.Value).ToArray();
+        return used.Length == 0 ? null : used.Max();
+    }
+
+    /// <summary>
     /// The per-selection operator switch for <paramref name="request"/>, or
     /// null when the preference does not move it.
     /// </summary>

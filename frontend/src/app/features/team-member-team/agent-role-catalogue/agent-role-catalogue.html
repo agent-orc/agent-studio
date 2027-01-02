@@ -1,4 +1,4 @@
-<section class="team-catalogue"><h2>Agent roles</h2><p>Activation requires Owner verification.</p><ng-container *ngTemplateOutlet="verification()" />
+<section class="team-catalogue" aria-label="Agent roles"><p>Activation requires Owner verification.</p><div class="team-verification"><ng-container *ngTemplateOutlet="verification()" /></div>
   @for (entry of roles(); track entry.id) {
     @let availableProjects = projectOptions(entry);
     @let selectedProject = selectedProjectId(entry, availableProjects);
@@ -56,5 +56,4 @@
         </app-steering-activation-preview>
       }
   }
-  <button type="button" (click)="closed.emit()">Close</button>
 </section>

@@ -43,14 +43,16 @@ public sealed partial class AccessSecurityStore
             runner.Credentials.Max(credential => credential.RenewalReplayAt));
     }
 
-    public RunnerServiceIdentity SetRunnerRenewal(string runnerId, bool enabled)
+    public RunnerServiceIdentity SetRunnerRenewal(string runnerId, bool enabled, HumanPrincipal owner)
     {
         lock (_gate)
         {
-            var state = StateLocked();
+            var state = Copy(StateLocked());
             var runner = state.Runners.Find(item => item.Id == runnerId && item.RevokedAt is null && item.RetiredAt is null
                 && item.Id.StartsWith("runner_", StringComparison.Ordinal))
                 ?? throw new SecurityOperationException(404, "runner-not-found", "Active runner not found.");
+            if (enabled && runner.RenewalDisabled)
+                ConsumeStepUpLocked(state, owner, StepUpActions.RunnerRenewalEnable, "Verify a second factor before turning on automatic renewal.");
             var updated = runner with { RenewalDisabled = !enabled };
             SaveRunnerLocked(state, updated);
             return updated;

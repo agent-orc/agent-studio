@@ -10,7 +10,7 @@
  * the detail panel, the blocked-by chip, and the claim explanation cannot
  * drift apart.
  */
-import type { DecisionContent, DecisionOption, TaskInfo } from './task.model';
+import { TaskState, type DecisionContent, type DecisionOption, type TaskInfo } from './task.model';
 
 /** Resolves a client identity id to a display name; returns null when unknown. */
 export type DeciderNameLookup = (clientId: string) => string | null | undefined;
@@ -103,6 +103,10 @@ export const DECISION_BLOCKED_TARGET_LANES: readonly string[] = ['2-ready', '3-p
  * In Progress.
  */
 export function decisionMoveRefusal(job: TaskInfo, targetState: string): string | null {
+  if (targetState === TaskState.Completed) {
+    const blocker = job.designDecisions?.find(item => item.blocksAcceptance);
+    if (blocker) return blocker.message;
+  }
   if (isDecisionCard(job)) {
     const open = isDecisionOpen(job.decision);
     if (targetState === '1-preparation') {

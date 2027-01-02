@@ -124,10 +124,9 @@ export function phaseScreenshot(run: BenchRun, phaseId: string, width: number): 
   return phases(run).find(phase => phase.id === phaseId)?.screenshots?.find(shot => shot.width === width) ?? null;
 }
 
-/** The last phase that has screenshots; its 1400 px capture is the tile picture. */
+/** The latest available 1400 px capture supplies the tile picture. */
 export function latestScreenshotPhase(run: BenchRun): string | null {
-  const shot = [...phases(run)].reverse().find(phase => (phase.screenshots?.length ?? 0) > 0);
-  return shot?.id ?? null;
+  return [...phases(run)].reverse().find(phase => phase.screenshots?.some(shot => shot.width === 1400))?.id ?? null;
 }
 
 export function screenshotUrl(run: BenchRun, shot: BenchScreenshot): string {

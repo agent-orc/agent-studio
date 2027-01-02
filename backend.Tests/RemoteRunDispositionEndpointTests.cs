@@ -19,10 +19,23 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class RemoteRunDispositionEndpointTests : IDisposable
+public sealed class RemoteRunDispositionEndpointTests(RemoteRunDispositionEndpointTests.Claims claims)
+    : IClassFixture<RemoteRunDispositionEndpointTests.Claims>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "run-disposition-" + Guid.NewGuid().ToString("N"));
-    private string WatchPath => Path.Combine(_root, "projects", "disposition");
+    private string WatchPath => _sharedWatchPath ?? Path.Combine(_root, "projects", "disposition");
+    private string? _sharedWatchPath;
+
+    // One-card requests with distinct ids can share the monolith. Sweeps and
+    // repeated identities need an empty lease journal. Engine tests also
+    // bind a different transition policy and inspect the whole decision list.
+    public sealed class Claims() : SharedTestHost("disposition-claims-")
+    {
+        internal string Watch => Path.Combine(Root, "projects", "disposition");
+
+        protected override void ConfigureHost(IWebHostBuilder builder)
+            => Configure(builder, Root, Watch, engineCoding: false);
+    }
 
     [Fact]
     public async Task Backlog_revoke_stops_a_claim_using_the_visible_card_key_on_the_next_heartbeat()
@@ -69,6 +82,131 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Move_to_ready_of_a_keyed_remote_run_revokes_it_and_refuses_the_next_renewal()
+    {
+        // AGT-5331: the claim files the run under the visible key, the board
+        // moved AGT-5310 to Ready and the host kept renewing.
+        var factory = SharedClaims();
+        using var http = Client(factory);
+        const string id = "keyed-ready-revoke";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331A");
+        Assert.NotEqual(taskKey, Current(factory, id).TaskKey);
+        var leases = factory.Services.GetRequiredService<RunLeaseService>();
+
+        var moved = await http.PostAsJsonAsync(MoveRoute(id),
+            new { targetState = TaskStates.Ready, runIntent = "revoke" });
+
+        Assert.True(moved.StatusCode == HttpStatusCode.OK, await moved.Content.ReadAsStringAsync());
+        Assert.Equal(TaskStates.Ready, Current(factory, id).State);
+        var run = factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Superseded, run.State);
+        Assert.Equal("operator-revoked", run.TerminalOutcome);
+        Assert.Equal("Free", leases.Peek(taskKey).Outcome);
+        var renewed = leases.Renew(new RunLeaseHeartbeatRequest(taskKey, attempt.Lease!.LeaseId, attempt.LastFence,
+            "runner-a", 120, attempt.AttemptId, attempt.AuthorityEpoch, "heartbeat-after-revoke"));
+        Assert.False(renewed.Granted);
+    }
+
+    [Fact]
+    public async Task Move_out_of_progress_of_a_keyed_remote_run_without_intent_is_refused()
+    {
+        var factory = SharedClaims();
+        using var http = Client(factory);
+        const string id = "keyed-ready-no-intent";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331B");
+
+        var moved = await http.PostAsJsonAsync(MoveRoute(id), new { targetState = TaskStates.Ready });
+
+        Assert.Equal(HttpStatusCode.BadRequest, moved.StatusCode);
+        Assert.Equal(TaskStates.Progress, Current(factory, id).State);
+        Assert.Equal(AttemptLifecycleState.Leased,
+            factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!.State);
+        Assert.Equal("Held", factory.Services.GetRequiredService<RunLeaseService>().Peek(taskKey).Outcome);
+    }
+
+    [Fact]
+    public async Task Stale_board_move_of_a_just_claimed_card_is_refused_and_keeps_the_run()
+    {
+        // AGT-5331: the board still shows the card in Ready; the claim moved it
+        // to Progress in between. The operator gets a refusal, not a silent revoke.
+        var factory = SharedClaims();
+        using var http = Client(factory);
+        const string id = "keyed-stale-board";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331C");
+
+        var moved = await http.PostAsJsonAsync(MoveRoute(id), new
+        {
+            targetState = TaskStates.Backlog, runIntent = "revoke", expectedSourceState = TaskStates.Ready,
+        });
+
+        Assert.Equal(HttpStatusCode.Conflict, moved.StatusCode);
+        Assert.Contains("lane-changed", await moved.Content.ReadAsStringAsync());
+        Assert.Equal(TaskStates.Progress, Current(factory, id).State);
+        Assert.Equal(AttemptLifecycleState.Leased,
+            factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!.State);
+        Assert.Equal("Held", factory.Services.GetRequiredService<RunLeaseService>().Peek(taskKey).Outcome);
+    }
+
+    [Fact]
+    public async Task Direct_start_under_another_name_of_a_claimed_card_is_refused()
+    {
+        // AGT-5331: the claim holds the run under the visible key; a one-shot
+        // host asks for the same card by its folder id.
+        var factory = SharedClaims();
+        using var http = Client(factory);
+        const string id = "keyed-second-acquire";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331D");
+        var card = Current(factory, id);
+
+        var acquired = await AcquireAsync(http, id, "runner-b");
+
+        var body = (await acquired.Content.ReadFromJsonAsync<RunLeaseResponse>())!;
+        Assert.False(body.Granted);
+        Assert.Equal("Held", body.Outcome);
+        Assert.Equal(attempt.AttemptId, body.Lease!.AttemptId);
+        var leases = factory.Services.GetRequiredService<RunLeaseService>();
+        Assert.Equal("Held", leases.Peek(taskKey).Outcome);
+        Assert.Equal("Free", leases.Peek(card.TaskKey).Outcome);
+        Assert.Equal("Free", leases.Peek(id).Outcome);
+    }
+
+    [Fact]
+    public async Task Direct_start_files_the_run_under_the_authority_key_of_a_card_in_progress()
+    {
+        var factory = SharedClaims();
+        using var http = Client(factory);
+        const string id = "keyed-direct-start";
+        Seed(factory, id, "AGT-5331E", TaskStates.Progress);
+
+        var acquired = await AcquireAsync(http, id, "runner-b");
+
+        var body = (await acquired.Content.ReadFromJsonAsync<RunLeaseResponse>())!;
+        Assert.True(body.Granted, body.Message);
+        Assert.Equal("AGT-5331E", body.Lease!.TaskKey);
+        Assert.Equal("Held", factory.Services.GetRequiredService<RunLeaseService>().Peek("AGT-5331E").Outcome);
+        Assert.Equal(TaskStates.Progress, Current(factory, id).State);
+    }
+
+    [Fact]
+    public async Task Direct_start_of_a_ready_card_is_refused_and_leaves_it_in_ready()
+    {
+        var factory = SharedClaims();
+        using var http = Client(factory);
+        const string id = "keyed-ready-direct-start";
+        Seed(factory, id, "AGT-5331F", TaskStates.Ready);
+
+        var acquired = await AcquireAsync(http, "AGT-5331F", "runner-b");
+
+        Assert.Equal(HttpStatusCode.Conflict, acquired.StatusCode);
+        var body = (await acquired.Content.ReadFromJsonAsync<RunLeaseResponse>())!;
+        Assert.False(body.Granted);
+        Assert.Equal("NotInProgress", body.Outcome);
+        Assert.Equal(TaskStates.Ready, Current(factory, id).State);
+        Assert.Null(factory.Services.GetRequiredService<AttemptAuthorityService>()
+            .GetTaskProjection("AGT-5331F").CurrentRunAttempt);
+    }
+
+    [Fact]
     public async Task Late_fenced_delivery_is_recorded_as_abandoned_and_keeps_its_ref()
     {
         await using var factory = BuildFactory(engineCoding: true);
@@ -106,6 +244,51 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
         var replay = await client.PostAsJsonAsync("/api/runner/completion", delivery);
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Equal(receipt, await replay.Content.ReadFromJsonAsync<RemoteRunCompletionResponse>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Batch_revoke_to_backlog_abandons_a_settled_delivery_before_a_late_reply(bool retryAfterLaneMove)
+    {
+        await using var factory = BuildFactory(engineCoding: true);
+        using var client = Client(factory);
+        const string id = "settled-before-batch-revoke";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5758");
+        var delivery = DeliveredCompletion(taskKey, attempt);
+        using var completion = await client.PostAsJsonAsync("/api/runner/completion", delivery);
+        Assert.Equal(HttpStatusCode.OK, completion.StatusCode);
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var settled = authority.GetRun(attempt.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Completed, settled.State);
+        Assert.False(settled.CompletionPending);
+        Assert.Equal(TaskStates.Progress, settled.CompletionReceipt!.TargetState);
+        Assert.Equal("pending", Assert.Single(factory.Services.GetRequiredService<MonolithOrchestrationStore>()
+            .List("disposition", null)).Status);
+
+        if (retryAfterLaneMove)
+        {
+            // Recreate the durable state after the lane write but before the executor revoked the attempt.
+            var moved = await factory.Services.GetRequiredService<TaskTransitionService>()
+                .MoveAsync(id, TaskStates.Backlog, WatchPath, cause: "human:owner");
+            Assert.Equal(MoveJobStatus.Success, moved.Status);
+            Assert.Equal(TaskStates.Backlog, Current(factory, id).State);
+            Assert.Equal(AttemptLifecycleState.Completed, authority.GetTaskProjection(taskKey).CurrentRunAttempt!.State);
+        }
+
+        var result = await factory.Services.GetRequiredService<IBatchMoveItemExecutor>().ExecuteAsync(
+            new BatchMoveItem { JobId = id, WatchPath = WatchPath, TargetState = TaskStates.Backlog, RunIntent = "revoke" },
+            default, "human:owner");
+
+        Assert.Equal("moved", result.Status);
+        var run = authority.GetRun(attempt.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Superseded, run.State);
+        Assert.False(run.CompletionPending);
+        Assert.Equal(delivery.ImmutableResultRef, run.ResultEnvelope!.ImmutableRemoteRef);
+        using var replay = await client.PostAsJsonAsync("/api/runner/completion", delivery);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal("completion-abandoned", (await replay.Content.ReadFromJsonAsync<RemoteRunCompletionResponse>())!.Outcome);
+        Assert.Equal(TaskStates.Backlog, Current(factory, id).State);
     }
 
     [Fact]
@@ -185,7 +368,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Operator_move_revokes_fenced_completion_at_http_boundary()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var client = Client(factory);
         var (taskKey, attempt) = Claim(factory, "AGT-REVOKE");
 
@@ -199,14 +382,16 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
         Assert.Equal(TaskStates.Backlog, Current(factory, "AGT-REVOKE").State);
     }
 
-    [Fact]
-    public async Task Move_to_ready_during_pending_completion_is_allowed_with_a_visible_warning()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("AGT-5439M")]
+    public async Task Move_to_ready_during_pending_completion_is_allowed_with_a_visible_warning(string? referenceKey)
     {
         // AGT-4774: the operator moved AGT-4745 between Ready and Backlog while
         // its earlier attempt still owned a pending completion.
         await using var factory = BuildFactory();
         using var client = Client(factory);
-        var (taskKey, attempt) = Claim(factory, "AGT-PENDING-MOVE");
+        var (taskKey, attempt) = Claim(factory, "AGT-PENDING-MOVE", referenceKey);
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         Assert.Equal(AttemptWriteStatus.Accepted, authority.SettleRun(new SettleRunAttemptRequest
         {
@@ -235,12 +420,14 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
         Assert.True(authority.GetTaskProjection(taskKey).CurrentRunAttempt!.CompletionPending);
     }
 
-    [Fact]
-    public async Task Batch_move_requires_intent_and_revokes_when_explicit()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("AGT-5439")]
+    public async Task Batch_move_requires_intent_and_revokes_when_explicit(string? referenceKey)
     {
         await using var factory = BuildFactory();
         using var client = Client(factory);
-        var (taskKey, attempt) = Claim(factory, "AGT-BATCH-REVOKE");
+        var (taskKey, attempt) = Claim(factory, "AGT-BATCH-REVOKE", referenceKey);
         var executor = factory.Services.GetRequiredService<IBatchMoveItemExecutor>();
         var item = new BatchMoveItem
         {
@@ -262,7 +449,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Steer_then_operator_move_revokes_the_still_live_attempt()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var client = Client(factory);
         var (taskKey, attempt) = Claim(factory, "AGT-STEER-REVOKE");
         var mutations = factory.Services.GetRequiredService<TaskMutationService>();
@@ -285,7 +472,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Explicit_steer_keeps_completion_authorized_at_http_boundary()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var client = Client(factory);
         var (taskKey, attempt) = Claim(factory, "AGT-STEER-DELIVER");
         var mutations = factory.Services.GetRequiredService<TaskMutationService>();
@@ -303,6 +490,34 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
         Assert.Equal(TaskStates.Ready, Current(factory, "AGT-STEER-DELIVER").State);
         Assert.Equal(AttemptLifecycleState.Failed,
             factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!.State);
+    }
+
+    [Fact]
+    public async Task Batch_move_to_ready_names_the_pending_completion_of_a_keyed_card()
+    {
+        var factory = SharedClaims();
+        using var client = Client(factory);
+        const string id = "keyed-batch-pending";
+        var (_, attempt) = Claim(factory, id, referenceKey: "AGT-5439P");
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        Assert.Equal(AttemptWriteStatus.Accepted, authority.SettleRun(new SettleRunAttemptRequest
+        {
+            Write = new AttemptWriteReference(attempt.AttemptId, attempt.LastFence, attempt.AuthorityEpoch,
+                "complete-" + attempt.AttemptId),
+            Outcome = "blocked",
+            ExecutorId = "runner-a",
+            LeaseId = attempt.Lease!.LeaseId,
+            RequiresCompletionReceipt = true,
+        }).Status);
+
+        var moved = await factory.Services.GetRequiredService<IBatchMoveItemExecutor>().ExecuteAsync(
+            new BatchMoveItem { JobId = id, WatchPath = WatchPath, TargetState = TaskStates.Ready },
+            default, "human:owner");
+
+        Assert.Equal("moved", moved.Status);
+        var warning = Assert.Single(factory.Services.GetRequiredService<TimelineLog>()
+            .ReadAll(Current(factory, id).FolderPath), item => item.Kind == TimelineEventKinds.ReadyWithPendingCompletion);
+        Assert.Equal(attempt.AttemptId, warning.RunId);
     }
 
     [Theory]
@@ -423,7 +638,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Saving_an_unrelated_file_does_not_change_the_claimed_brief_version()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var client = Client(factory);
         var (_, attempt) = Claim(factory, "AGT-UNCHANGED-BRIEF");
         var save = await client.PutAsJsonAsync(
@@ -438,7 +653,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Integration_blocker_completion_returns_ready_with_a_machine_dependency()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var client = Client(factory);
         var parentFolder = Path.Combine(WatchPath, TaskStates.AutoReview, "parent");
         Directory.CreateDirectory(parentFolder);
@@ -471,23 +686,34 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
 
     private (string TaskKey, RunAttemptDto Attempt) Claim(WebApplicationFactory<Program> factory, string id, string? referenceKey = null)
     {
-        var folder = Path.Combine(WatchPath, TaskStates.Progress, id);
-        Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
-        {
-            id, key = referenceKey, title = "Disposition fixture", state = TaskStates.Progress, order = 1, agent = "codex",
-        }));
-        File.WriteAllText(Path.Combine(folder, "prompt.md"), "Original brief");
-        File.WriteAllText(Path.Combine(folder, "status.md"), "Result: pending.");
-        factory.Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
+        var folder = Seed(factory, id, referenceKey, TaskStates.Progress);
         var card = Current(factory, id);
-        var taskKey = card.Key ?? card.TaskKey;
+        var taskKey = TaskIdentity.AuthorityKey(card);
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var claim = authority.AcquireRun(taskKey, "repo", null, "runner-a", "host-a", 120,
             "claim-" + id, briefVersion: BriefVersionStore.ReadOrCreate(folder));
         Assert.Equal(AttemptWriteStatus.Accepted, claim.Status);
         return (taskKey, claim.RunAttempt!);
     }
+
+    private string Seed(WebApplicationFactory<Program> factory, string id, string? referenceKey, string state)
+    {
+        var folder = Path.Combine(WatchPath, state, id);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id, key = referenceKey, title = "Disposition fixture", state, order = 1, agent = "codex",
+        }));
+        File.WriteAllText(Path.Combine(folder, "prompt.md"), "Original brief");
+        File.WriteAllText(Path.Combine(folder, "status.md"), "Result: pending.");
+        factory.Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
+        return folder;
+    }
+
+    private static Task<HttpResponseMessage> AcquireAsync(HttpClient http, string taskKey, string runnerId)
+        => http.PostAsJsonAsync("/api/runner/lease/acquire", new RunLeaseAcquireRequest(
+            taskKey, runnerId, "Runner " + runnerId, "host-" + runnerId, 1, "codex",
+            IdempotencyKey: $"acquire:{runnerId}:{taskKey}"));
 
     private static RemoteRunCompletionRequest Completion(string taskKey, RunAttemptDto attempt) => new(
         taskKey, attempt.Lease!.LeaseId, attempt.LastFence, "runner-a", "blocked",
@@ -518,26 +744,32 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     private string MoveRoute(string id)
         => $"/api/tasks/{id}/move?watchPath={Uri.EscapeDataString(WatchPath)}";
 
+    private WebApplicationFactory<Program> SharedClaims()
+    {
+        _sharedWatchPath = claims.Watch;
+        return claims.Factory;
+    }
+
     private WebApplicationFactory<Program> BuildFactory(bool engineCoding = false)
+        => new TestHostFactory().WithWebHostBuilder(builder => Configure(builder, _root, WatchPath, engineCoding));
+
+    private static void Configure(IWebHostBuilder builder, string root, string watch, bool engineCoding)
     {
         foreach (var state in TaskStates.All)
-            Directory.CreateDirectory(Path.Combine(WatchPath, state));
-        return new TestHostFactory().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Test");
-            builder.ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["TaskRepository"] = _root,
-                    ["WatchPaths:0:Name"] = "disposition",
-                    ["WatchPaths:0:Path"] = WatchPath,
-                    ["WatchPaths:0:RootPath"] = WatchPath,
-                    ["Orchestration:Transitions:CodingCompletion"] = engineCoding ? "Engine" : "Monolith",
-                }));
-            // This fixture drives the liveness sweep explicitly. No periodic
-            // worker may move its claimed card between that sweep and the read.
-            builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
-        });
+            Directory.CreateDirectory(Path.Combine(watch, state));
+        builder.UseEnvironment("Test");
+        builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = root,
+                ["WatchPaths:0:Name"] = "disposition",
+                ["WatchPaths:0:Path"] = watch,
+                ["WatchPaths:0:RootPath"] = watch,
+                ["Orchestration:Transitions:CodingCompletion"] = engineCoding ? "Engine" : "Monolith",
+            }));
+        // This fixture drives the liveness sweep explicitly. No periodic
+        // worker may move its claimed card between that sweep and the read.
+        builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
     }
 
     private static HttpClient Client(WebApplicationFactory<Program> factory)

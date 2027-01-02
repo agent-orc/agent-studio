@@ -2,6 +2,7 @@ using AgentStudio.OrchestrationDecisions;
 using ExecutionAttemptLease = AgentStudio.TaskServer.Contracts.ExecutionAttemptLease;
 using ExecutionLeaseObservation = AgentStudio.TaskServer.Contracts.ExecutionLeaseObservation;
 using RunnerProcessInventory = AgentStudio.TaskServer.Contracts.RunnerProcessInventory;
+using SelectionRoute = AgentStudio.TaskServer.Contracts.SelectionRoute;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
@@ -40,7 +41,8 @@ internal readonly record struct BoardReviewActivity(
     string? HostId = null,
     DateTime? TerminalAt = null,
     int? PendingInfrastructureRetryNumber = null,
-    ReviewLeaseExpiryRecovery? LeaseExpiryRecovery = null);
+    ReviewLeaseExpiryRecovery? LeaseExpiryRecovery = null,
+    int CodexPlaces = 0);
 
 internal readonly record struct BoardRunActivity(
     string TaskKey,
@@ -143,7 +145,7 @@ public sealed partial class AttemptAuthorityService
         TimeSpan.FromMinutes(3),
         TimeSpan.FromMinutes(9),
     ];
-    private const int CurrentSchemaVersion = 7;
+    internal const int CurrentSchemaVersion = 7;
     private const int ArchiveSchemaVersion = 2;
     private const string ArchiveFilePattern = "attempt-authority.archive-*.json";
     private static readonly TimeSpan MinTtl = TimeSpan.FromSeconds(30);
@@ -172,6 +174,8 @@ public sealed partial class AttemptAuthorityService
     private readonly Func<DateTime> _utcNow;
     private readonly IAtomicJsonFileWriter _writer;
     private readonly Func<string, string> _readArchiveText;
+    /// <summary>Holds the shared Claude limit; null for offline tools, which use the default.</summary>
+    private readonly ModelSelectionPolicyStore? _policy;
     private readonly int _terminalRetentionCount;
     private readonly bool _useJournal;
     private readonly Dictionary<string, string> _recordHashes = new(StringComparer.Ordinal);
@@ -277,9 +281,11 @@ public sealed partial class AttemptAuthorityService
         IConfiguration configuration,
         ILogger<AttemptAuthorityService> logger,
         Func<DateTime>? utcNow = null,
-        IAtomicJsonFileWriter? writer = null)
+        IAtomicJsonFileWriter? writer = null,
+        ModelSelectionPolicyStore? policy = null)
         : this(configuration, logger, utcNow, writer, File.ReadAllText, suppressStartupWrites: false)
     {
+        _policy = policy;
     }
 
     /// <summary>
@@ -547,11 +553,16 @@ public sealed partial class AttemptAuthorityService
         string? clientId = null,
         string? leaseInstanceId = null,
         string? briefVersion = null,
-        RunnerProcessInventory? inventory = null)
+        RunnerProcessInventory? inventory = null,
+        string? signInPool = null,
+        ProviderLeaseUse? providerUse = null,
+        SelectionRoute? admittedRoute = null,
+        AgentStudio.TaskServer.Contracts.SessionRouteOrigin? routeOrigin = null)
     {
         if (Blank(taskKey) || Blank(repositoryId) || Blank(executorId) || Blank(hostId) || Blank(idempotencyKey))
             return InvalidRun("TaskKey, RepositoryId, ExecutorId, HostId, and IdempotencyKey are required.");
 
+        var claudeLimit = ClaudeLimit(providerUse);
         // A new lease supersedes the reviewed delivery, so it is ordered against
         // a review-driven publication the same way successor review creation is
         // (AGT-3091): strictly before (the push is refused) or after.
@@ -577,6 +588,9 @@ public sealed partial class AttemptAuthorityService
                         : $"Task '{Normalize(taskKey)}' is leased by '{current.Lease!.ExecutorId}' until {current.Lease.ExpiresAt:o}.",
                     RunAttempt: ToDto(current));
             }
+            if (providerUse is not null && ClaudeRefusalLocked(providerUse, claudeLimit, now) is { } claudeRefusal)
+                return new AttemptWriteResult(
+                    AttemptWriteStatus.ClaudeParallelCap, string.Empty, claudeRefusal);
 
             if (current is not null && !Terminal(current.State))
             {
@@ -599,9 +613,12 @@ public sealed partial class AttemptAuthorityService
                 LastFence = fence,
                 AuthorityEpoch = _state.AuthorityEpoch,
                 BriefVersion = NormalizeNull(briefVersion),
+                AdmittedRoute = admittedRoute,
+                RouteOrigin = routeOrigin,
                 CreatedAt = now,
                 Lease = NewLease(executorId, hostId, fence, requestedTtlSeconds, now,
-                    executorDisplayName, backendName, processId, clientId, leaseInstanceId, inventory),
+                    executorDisplayName, backendName, processId, clientId, leaseInstanceId, inventory,
+                    signInPool, providerUse),
                 IdempotencyKeys = [deliveryKey],
             };
             _state.RunAttempts.Add(attempt);
@@ -624,7 +641,12 @@ public sealed partial class AttemptAuthorityService
     /// in Progress by then. This is read-only and can never mint authority.
     /// </summary>
     public AttemptWriteResult ReplayRunAcquire(string executorId, string idempotencyKey)
+        => ReplayRunAcquire(executorId, idempotencyKey, out _);
+
+    internal AttemptWriteResult ReplayRunAcquire(string executorId, string idempotencyKey,
+        out SelectionRoute? admittedRoute)
     {
+        admittedRoute = null;
         if (Blank(executorId) || Blank(idempotencyKey))
             return InvalidRun("ExecutorId and IdempotencyKey are required.");
 
@@ -641,7 +663,10 @@ public sealed partial class AttemptAuthorityService
             if (matches.Count > 1)
                 return InvalidRun("The acquire idempotency key is ambiguous for this executor.");
 
-            return ClassifyRunAcquireReplay(matches[0], executorId);
+            var replay = ClassifyRunAcquireReplay(matches[0], executorId);
+            if (replay.Status == AttemptWriteStatus.Duplicate)
+                admittedRoute = matches[0].AdmittedRoute;
+            return replay;
         }
     }
 
@@ -653,7 +678,8 @@ public sealed partial class AttemptAuthorityService
         Func<string?>? beforeRenew = null,
         string? expectedTaskKey = null,
         bool finalizing = false,
-        RunnerProcessInventory? inventory = null)
+        RunnerProcessInventory? inventory = null,
+        RunCapacityWaitDto? capacityWait = null)
     {
         lock (_gate)
         {
@@ -685,6 +711,7 @@ public sealed partial class AttemptAuthorityService
             run.Lease!.ExpiresAt = now.Add(NormalizeTtl(requestedTtlSeconds));
             run.Lease.LastHeartbeat = now;
             if (inventory is not null) run.Lease.Inventory = inventory;
+            run.Lease.CapacityWait = capacityWait;
             MarkCompletionPending(run, finalizing, now);
             run.IdempotencyKeys.Add(DeliveryKey("renew", write.IdempotencyKey));
             PersistLocked(branchRetentionFactsUnchanged: !finalizing);
@@ -1143,7 +1170,8 @@ public sealed partial class AttemptAuthorityService
         }
     }
 
-    public AttemptWriteResult RenewReview(AttemptWriteReference write, string executorId, int? requestedTtlSeconds)
+    public AttemptWriteResult RenewReview(AttemptWriteReference write, string executorId, int? requestedTtlSeconds,
+        int? codexSteps = null, int? codexWaitingSteps = null)
     {
         lock (_gate)
         {
@@ -1164,6 +1192,8 @@ public sealed partial class AttemptAuthorityService
                 review.Lease.ExpiresAt = requestedExpiry;
             review.Lease.LastHeartbeat = now;
             review.Lease.LastSuccessfulReviewHeartbeatAt = now;
+            review.Lease.CodexSteps = codexSteps;
+            review.Lease.CodexWaitingSteps = codexWaitingSteps;
             review.IdempotencyKeys.Add(deliveryKey);
             PersistLocked(branchRetentionFactsUnchanged: true);
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, review.AttemptId, ReviewAttempt: ToDto(review));
@@ -1215,6 +1245,9 @@ public sealed partial class AttemptAuthorityService
         if (review.IdempotencyKeys.Contains(deliveryKey))
         {
             var replay = ClassifyReviewLeaseReplay(review, executorId, claimDeliveryKey: deliveryKey);
+            if (replay.Status == AttemptWriteStatus.Duplicate && review.Lease is { } lease
+                && (!Same(lease.HostId, Normalize(hostId)) || !Same(lease.ClientId, NormalizeNull(instanceId))))
+                return replay with { Status = AttemptWriteStatus.StaleFence };
             // A crash-restarted executor re-claims with the same identity and
             // therefore the same delivery key. Once the recorded lease is dead
             // there is no surviving authority to replay - this is a takeover
@@ -1262,9 +1295,9 @@ public sealed partial class AttemptAuthorityService
         SetReviewLeaseIsolation(review, fence);
         review.CurrentClaimDeliveryKey = deliveryKey;
         review.IdempotencyKeys.Add(deliveryKey);
+        PersistLocked();
         SettleReviewClaimsLocked();
         _deferrableReviewClaims[(review.AttemptId, fence)] = now;
-        PersistLocked();
         return new AttemptWriteResult(AttemptWriteStatus.Accepted, review.AttemptId, ReviewAttempt: ToDto(review));
     }
 
@@ -1373,7 +1406,8 @@ public sealed partial class AttemptAuthorityService
                 fence,
                 requestedTtlSeconds,
                 now,
-                clientId: NormalizeNull(instanceId));
+                clientId: NormalizeNull(instanceId),
+                providerUse: previous.ProviderUse);
             review.ResourceNamespace = isolation.ResourceNamespace;
             review.PortBase = isolation.PortBase;
             review.CurrentClaimDeliveryKey = deliveryKey;
@@ -2316,9 +2350,8 @@ public sealed partial class AttemptAuthorityService
             var deliveryKey = DeliveryKey("settle", request.Write.IdempotencyKey);
             if (review.IdempotencyKeys.Contains(deliveryKey))
             {
-                var delivered = review.Reports.LastOrDefault(report => Same(
-                    report.IdempotencyKey,
-                    request.Write.IdempotencyKey));
+                var delivered = review.Reports.LastOrDefault(report =>
+                    DeliveryKey("settle", report.IdempotencyKey) == deliveryKey);
                 if (delivered is not null
                     && (!Same(delivered.MaterializedResultSha, request.MaterializedResultSha)
                         || delivered.Outcome != request.Outcome
@@ -2340,6 +2373,10 @@ public sealed partial class AttemptAuthorityService
                         : request.Write.Fence != review.LastFence
                             ? AttemptWriteStatus.StaleFence
                             : AttemptWriteStatus.Duplicate;
+                if (replayStatus == AttemptWriteStatus.Duplicate
+                    && delivered?.AuthorityStatus == AttemptWriteStatus.SubjectMismatch)
+                    return new AttemptWriteResult(AttemptWriteStatus.SubjectMismatch, review.AttemptId,
+                        review.TerminalReason, ReviewAttempt: ToDto(review));
                 return new AttemptWriteResult(replayStatus, review.AttemptId, ReviewAttempt: ToDto(review));
             }
             var validation = ValidateReviewWriteLocked(request.Write, "settle");
@@ -2653,6 +2690,38 @@ public sealed partial class AttemptAuthorityService
             return new(now, attempts.Take(ExecutionLeaseObservation.Limit).ToArray(),
                 attempts.Length > ExecutionLeaseObservation.Limit);
         }
+    }
+
+    /// <summary>
+    /// Coding leases reserve one place. Reviews report parallel Codex steps on renewal.
+    /// </summary>
+    internal IReadOnlyList<HostSignInLease> ListHostSignInLeases()
+    {
+        lock (_gate)
+        {
+            var now = _utcNow();
+            bool Active(AttemptLifecycleState state, AttemptLeaseRecord? lease)
+                => state == AttemptLifecycleState.Leased && lease is not null && lease.ExpiresAt > now;
+            return _state.RunAttempts.Where(run => Active(run.State, run.Lease))
+                .Select(run => new HostSignInLease(run.TaskKey, run.Lease!.ExecutorId, run.Lease.HostId,
+                    run.Lease.AcquiredAt, run.Lease.SignInPool, WaitingForCapacity: run.Lease.CapacityWait is not null))
+                .Concat(_state.ReviewAttempts.Where(review => Active(review.State, review.Lease))
+                    .Select(review => new HostSignInLease(review.TaskKey, review.Lease!.ExecutorId, review.Lease.HostId,
+                        review.Lease.AcquiredAt, CliTypes.Codex, ReviewPlaces: ReviewCodexPlaces(review),
+                        WaitingReviewPlaces: review.Lease.CodexWaitingSteps ?? 0))
+                    .Where(lease => lease.ReviewPlaces > 0))
+                .ToArray();
+        }
+    }
+
+    private static int ReviewCodexPlaces(ReviewAttemptRecord review)
+    {
+        if (review.Lease?.CodexSteps is { } count) return count;
+        // An older worker or a lost observation leaves the plan as the only evidence.
+        var planned = review.Subject.Plan?.Commands.Any(command =>
+            AgentStudio.TaskServer.Contracts.ReviewCommandKinds.IsAgent(command.ExecutionKind)
+            && CliTypes.Normalize(command.CliType) == CliTypes.Codex);
+        return planned == true ? 1 : 0;
     }
 
     private IEnumerable<(string Kind, string Id, string Key, AttemptLeaseRecord Lease)> ActiveExecutorLeases(DateTime now)
@@ -3082,7 +3151,9 @@ public sealed partial class AttemptAuthorityService
                 NormalizeNull(review.Lease?.HostId), review.TerminalAt,
                 review.PendingInfrastructureRetryNumber,
                 _state.CurrentRunByTask.TryGetValue(review.TaskKey, out var runId)
-                    && Same(runId, review.SourceRunAttemptId) ? review.LeaseExpiryRecovery : null);
+                    && Same(runId, review.SourceRunAttemptId) ? review.LeaseExpiryRecovery : null,
+                review.State == AttemptLifecycleState.Leased
+                    ? ReviewCodexPlaces(review) - (review.Lease?.CodexWaitingSteps ?? 0) : 0);
         return builder.ToImmutable();
     }
 
@@ -3427,7 +3498,9 @@ public sealed partial class AttemptAuthorityService
         int processId = 0,
         string? clientId = null,
         string? leaseInstanceId = null,
-        RunnerProcessInventory? inventory = null) => new()
+        RunnerProcessInventory? inventory = null,
+        string? signInPool = null,
+        ProviderLeaseUse? providerUse = null) => new()
     {
         LeaseId = Guid.NewGuid().ToString("N"),
         Fence = fence,
@@ -3443,6 +3516,8 @@ public sealed partial class AttemptAuthorityService
         ProcessId = processId,
         ClientId = NormalizeNull(clientId),
         LeaseInstanceId = NormalizeNull(leaseInstanceId),
+        SignInPool = NormalizeNull(signInPool),
+        ProviderUse = providerUse,
     };
 
     private long NextFenceLocked(string taskKey)
@@ -4883,7 +4958,9 @@ public sealed partial class AttemptAuthorityService
         ClientId: lease.ClientId,
         LeaseInstanceId: lease.LeaseInstanceId,
         AdoptedByInstanceId: lease.AdoptedByInstanceId,
-        WorkerRelease: lease.WorkerRelease);
+        WorkerRelease: lease.WorkerRelease,
+        SignInPool: lease.SignInPool,
+        CapacityWait: lease.CapacityWait);
     private static ReviewSubjectDto ToDto(ReviewSubjectRecord subject) => new(
         SubjectId: subject.SubjectId,
         RepositoryId: subject.RepositoryId,
@@ -4951,7 +5028,10 @@ public sealed partial class AttemptAuthorityService
         BriefVersion: run.BriefVersion,
         CompletionPending: run.CompletionPending,
         CompletionReceipt: run.CompletionReceipt,
-        CompletionPendingSince: run.CompletionPendingSince);
+        CompletionPendingSince: run.CompletionPendingSince)
+    {
+        RouteOrigin = run.RouteOrigin,
+    };
     private static ReviewAttemptDto ToDto(ReviewAttemptRecord review) => new(
         AttemptId: review.AttemptId,
         TaskKey: review.TaskKey,
@@ -5106,11 +5186,22 @@ public sealed partial class AttemptAuthorityService
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public RunnerProcessInventory? Inventory { get; set; }
         public DateTime? LastSuccessfulReviewHeartbeatAt { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? CodexSteps { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? CodexWaitingSteps { get; set; }
         public string? ExecutorDisplayName { get; set; }
         public string? BackendName { get; set; }
         public int ProcessId { get; set; }
         public string? ClientId { get; set; }
         public string? LeaseInstanceId { get; set; }
+
+        /// <summary>
+        /// AGT-5225: the CLI and sign-in this lease runs on. Null on a review
+        /// without a Claude step and on leases taken before the field existed.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ProviderLeaseUse? ProviderUse { get; set; }
 
         /// <summary>
         /// AGT-4805: the daemon instance that adopted this lease at registration
@@ -5120,6 +5211,14 @@ public sealed partial class AttemptAuthorityService
 
         /// <summary>AGT-4805: release of the adopted worker process, as the adopter reported it.</summary>
         public AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? WorkerRelease { get; set; }
+
+        /// <summary>AGT-5481: sign-in pool the run occupies on its host; null on leases written before it.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? SignInPool { get; set; }
+
+        /// <summary>AGT-5481: the wait for a provider sign-in that the last heartbeat reported.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public RunCapacityWaitDto? CapacityWait { get; set; }
     }
 
     private sealed class RunAttemptRecord
@@ -5130,6 +5229,11 @@ public sealed partial class AttemptAuthorityService
         public RemoteRunCompletionResponse? CompletionReceipt { get; set; }
         public ReviewPlanFailure? PlanFailure { get; set; }
         public string? BriefVersion { get; set; }
+        // Persist the final route with the fence, before the card moves or its start event is written.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public SelectionRoute? AdmittedRoute { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public AgentStudio.TaskServer.Contracts.SessionRouteOrigin? RouteOrigin { get; set; }
         public string AttemptId { get; set; } = string.Empty;
         public string TaskKey { get; set; } = string.Empty;
         public string RepositoryId { get; set; } = string.Empty;

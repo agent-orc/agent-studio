@@ -146,7 +146,7 @@ describe('TaskSelectionService · stable task URLs', () => {
     prefetch.invalidate(core.id);
   };
 
-  /** Land both documents after the core paint, then overview, usage and an expanded tab. */
+  /** Land the documents and overview, then the active tab's guarded section. */
   const paintRich = async (task: TaskInfo, opts: {
     history?: boolean; coreVersion?: string; flushReview?: boolean; overview?: Partial<TaskInfo>;
   } = {}) => {
@@ -155,9 +155,8 @@ describe('TaskSelectionService · stable task URLs', () => {
     expect(documents).toHaveLength(2);
     for (const request of documents)
       request.flush(documentReply(task, request.request.params.get('name')!, opts.coreVersion));
-    await loading('usage');
-    http.expectOne(req => req.url.endsWith(`/${task.id}/details/usage`))
-      .flush({ error: 'usage offline' }, { status: 503, statusText: 'Unavailable' });
+    await loading('overview');
+    http.expectNone(req => req.url.endsWith('/details/usage'));
     flushOverview(task, opts.coreVersion, opts.overview);
     flushUpfrontGit(task, opts.coreVersion);
     if (opts.flushReview !== false) flushUpfrontReview(task, opts.coreVersion);
@@ -891,9 +890,8 @@ describe('TaskSelectionService · stable task URLs', () => {
       request.flush(documentReply(info, request.request.params.get('name')!, generation));
     expect(selection.resourceStates().documents.phase).toBe('ready');
     expect(selection.selected()?.promptMarkdown).toBe('prompt markdown');
-    await loading('usage');
-    http.expectOne(req => req.url.endsWith('/details/usage'))
-      .flush({ error: 'usage offline' }, { status: 503, statusText: 'Unavailable' });
+    await loading('overview');
+    http.expectNone(req => req.url.endsWith('/details/usage'));
     flushOverview(info, generation);
     flushUpfrontReview(info, generation);
   });
@@ -934,9 +932,8 @@ describe('TaskSelectionService · stable task URLs', () => {
     for (const request of documents)
       request.flush(documentReply(info, request.request.params.get('name')!, '2'));
     stallHost(80);
-    await loading('usage');
-    http.expectOne(req => req.url.endsWith('/details/usage'))
-      .flush({ error: 'usage offline' }, { status: 503, statusText: 'Unavailable' });
+    await loading('overview');
+    http.expectNone(req => req.url.endsWith('/details/usage'));
     flushOverview(info, '2');
     flushUpfrontReview(info, '2');
   });
@@ -971,8 +968,8 @@ describe('TaskSelectionService · stable task URLs', () => {
       request.flush(documentReply(info, request.request.params.get('name')!));
     expect(selection.resourceStates().documents.phase).toBe('ready');
     expect(selection.selected()?.promptMarkdown).toBe('prompt markdown');
-    (await nextRequest(req => req.url.endsWith('/details/usage')))
-      .flush({ error: 'usage offline' }, { status: 503, statusText: 'Unavailable' });
+    await loading('overview');
+    http.expectNone(req => req.url.endsWith('/details/usage'));
     flushOverview(info);
     flushUpfrontReview(info);
   });
@@ -1002,8 +999,8 @@ describe('TaskSelectionService · stable task URLs', () => {
     expect(selection.resourceStates().documents.phase).toBe('ready');
     expect(selection.selected()?.promptMarkdown).toBe('prompt markdown');
     expect(selection.selected()?.statusMarkdown).toBe('status markdown');
-    (await nextRequest(req => req.url.endsWith('/details/usage')))
-      .flush({ error: 'usage offline' }, { status: 503, statusText: 'Unavailable' });
+    await loading('overview');
+    http.expectNone(req => req.url.endsWith('/details/usage'));
     flushOverview(info);
     flushUpfrontReview(info);
   });
@@ -1039,6 +1036,8 @@ describe('TaskSelectionService · stable task URLs', () => {
     await vi.waitFor(() => expect(selection.resourceStates().documents.phase).toBe('loading'), { timeout: 5000 });
     for (const request of http.match(req => req.url.endsWith('/details/documents')))
       request.flush(documentReply(info, request.request.params.get('name')!));
+    await loading('overview');
+    selection.loadResource('usage');
     await vi.waitFor(() => expect(selection.resourceStates().usage.phase).toBe('loading'), { timeout: 5000 });
     flushOverview(info);
     flushUpfrontReview(info);
@@ -1059,6 +1058,8 @@ describe('TaskSelectionService · stable task URLs', () => {
     expect(documents.map(request => request.request.params.get('generation'))).toEqual(['2', '2']);
     for (const request of documents)
       request.flush(documentReply(info, request.request.params.get('name')!, '2'));
+    await loading('overview');
+    selection.loadResource('usage');
     await vi.waitFor(() => expect(selection.resourceStates().usage.phase).toBe('loading'), { timeout: 5000 });
     http.expectOne(req => req.url.endsWith('/details/usage'))
       .flush({ error: 'usage offline' }, { status: 503, statusText: 'Unavailable' });
@@ -1073,6 +1074,8 @@ describe('TaskSelectionService · stable task URLs', () => {
     await vi.waitFor(() => expect(selection.resourceStates().documents.phase).toBe('loading'), { timeout: 5000 });
     for (const request of http.match(req => req.url.endsWith('/details/documents')))
       request.flush(documentReply(info, request.request.params.get('name')!));
+    await loading('overview');
+    selection.loadResource('usage');
     await vi.waitFor(() => expect(selection.resourceStates().usage.phase).toBe('loading'), { timeout: 5000 });
     flushOverview(info);
     flushUpfrontReview(info);
@@ -1088,6 +1091,8 @@ describe('TaskSelectionService · stable task URLs', () => {
     await vi.waitFor(() => expect(selection.resourceStates().documents.phase).toBe('loading'), { timeout: 5000 });
     for (const request of http.match(req => req.url.endsWith('/details/documents')))
       request.flush(documentReply(info, request.request.params.get('name')!, '2'));
+    await loading('overview');
+    selection.loadResource('usage');
     await vi.waitFor(() => expect(selection.resourceStates().usage.phase).toBe('loading'), { timeout: 5000 });
     http.expectOne(req => req.url.endsWith('/details/usage'))
       .flush({ error: 'usage offline' }, { status: 503, statusText: 'Unavailable' });
@@ -1106,6 +1111,8 @@ describe('TaskSelectionService · stable task URLs', () => {
       request.flush(documentReply(info, request.request.params.get('name')!));
     expect(selection.detailPreview()).toBeNull();
     expect(selection.selected()?.promptMarkdown).toBe('prompt markdown');
+    await loading('overview');
+    selection.loadResource('usage');
     const staleUsage = await vi.waitFor(
       () => http.expectOne(req => req.url.endsWith('/details/usage')),
       { timeout: 5000 },
@@ -1125,6 +1132,8 @@ describe('TaskSelectionService · stable task URLs', () => {
     for (const request of reload) request.flush(documentReply(info, request.request.params.get('name')!, '2'));
     expect(selection.detailPreview()).toBeNull();
     expect(selection.selected()?.promptMarkdown).toBe('prompt markdown');
+    await loading('overview');
+    selection.loadResource('usage');
     await vi.waitFor(() => expect(selection.resourceStates().usage.phase).toBe('loading'), { timeout: 5000 });
     http.expectOne(req => req.url.endsWith('/details/usage'))
       .flush({ error: 'usage offline' }, { status: 503, statusText: 'Unavailable' });

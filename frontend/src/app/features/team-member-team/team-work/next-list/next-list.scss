@@ -1,0 +1,13 @@
+@use '../work';
+
+:host { display: block; min-width: 0; }
+section { @include work.heading; display: grid; gap: var(--studio-spacing-3); }
+.card { @include work.list; @include work.card; }
+li { display: grid; grid-template-columns: 2.75rem auto minmax(0, 1fr); align-items: start; gap: var(--studio-spacing-3); padding: var(--studio-spacing-3) var(--studio-spacing-4); }
+li + li { border-top: 1px solid var(--studio-card-border); }
+time { @include work.muted; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.now { color: var(--studio-accent-strong); font-weight: 600; }
+.avatar { @include work.avatar; }
+.name { color: var(--studio-fg-strong); font-size: var(--studio-font-size-md); font-weight: 600; }
+p { @include work.muted; line-height: 1.45; overflow-wrap: anywhere; }
+.empty { @include work.card(var(--studio-spacing-4)); }

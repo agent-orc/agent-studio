@@ -46,6 +46,8 @@ export interface LiveChatTurn {
   error: string | null;
   endedAt: string | null;
   stopRequested: boolean;
+  /** True once the turn reports a CLI session that takes steered messages (TM-12). */
+  canSteer?: boolean;
 }
 
 /** Finished turns kept per context so their collapsed step row stays visible. */
@@ -74,6 +76,14 @@ export class OrchestratorChatTurnStreamStore implements OnDestroy {
   private readonly _ended = new Subject<LiveChatTurn>();
   /** Emits once per turn when it reaches `completed`, `stopped` or `failed`. */
   readonly ended = this._ended.asObservable();
+
+  private readonly _followUpUpdated = new Subject<string>();
+  /** Emits the context key when a follow-up handed to its running turn changed state (TM-12). */
+  readonly followUpUpdated = this._followUpUpdated.asObservable();
+
+  private readonly _opinionUpdated = new Subject<string>();
+  /** Emits the context key when one of its second-opinion exchanges changed (AGT-5103). */
+  readonly opinionUpdated = this._opinionUpdated.asObservable();
 
   private readonly replaying = new Map<string, boolean>();
   private readonly detachEvents = this.hub.onOrchestratorChatTurnEvent<OrchestratorChatTurnStreamEvent>(
@@ -166,6 +176,10 @@ export class OrchestratorChatTurnStreamStore implements OnDestroy {
   }
 
   private apply(event: OrchestratorChatTurnStreamEvent, fromReplay: boolean): void {
+    if (event.type === 'opinion.updated') {
+      this._opinionUpdated.next(event.contextKey);
+      return;
+    }
     const turn = this.find(event.contextKey, event.turnId);
     if (!turn || turn.status !== 'running' || event.seq <= turn.lastSeq) return;
     if (event.seq > turn.lastSeq + 1) {
@@ -180,6 +194,7 @@ export class OrchestratorChatTurnStreamStore implements OnDestroy {
   private applyInOrder(turn: LiveChatTurn, event: OrchestratorChatTurnStreamEvent): void {
     const next = reduceTurnEvent(turn, event);
     this.update(turn.contextKey, turn.turnId, () => next);
+    if (event.type === 'follow-up.updated') this._followUpUpdated.next(turn.contextKey);
     if (next.status !== 'running') this.end(next);
   }
 
@@ -256,6 +271,8 @@ export function reduceTurnEvent(turn: LiveChatTurn, event: OrchestratorChatTurnS
           : step),
       };
     }
+    case 'turn.session':
+      return { ...base, canSteer: event.status === 'steer' };
     case 'steering.message':
       return { ...base, steeringMessages: [...(turn.steeringMessages ?? []), {
         id: event.stepId ?? String(event.seq), at: event.at, text: event.text ?? '',

@@ -22,11 +22,14 @@ public static class DistributionMoveStatus
 /// <summary>
 /// A time-boxed review step route change (AGT-5244). <see cref="ChangeId"/> is the step-route
 /// writer's change id; it is null only between the durable record and a confirmed write.
+/// <see cref="From"/> and <see cref="StepName"/> hold the configured route and the display name of the
+/// step when the move was set; records written before AGT-5440 have neither.
 /// </summary>
 public sealed record StepMove(string Id, string Project, string PipelineType, string StepId, string TargetCli,
     string Model, string ThinkingLevel, DateTime Until, string RoundId, string DecisionRecordId, string Reason,
     string SetBy, DateTime SetAt, string Status, string? ChangeId = null, string? EndReason = null,
-    DateTime? EndedAt = null, string? EndedBy = null, bool ApplyRecorded = false, bool EndRecorded = false);
+    DateTime? EndedAt = null, string? EndedBy = null, bool ApplyRecorded = false, bool EndRecorded = false,
+    SelectionRoute? From = null, string? StepName = null);
 
 /// <summary>
 /// A time-boxed weekly cap allowance for the reset tail (AGT-5244). <see cref="ChangeId"/> is the
@@ -54,9 +57,10 @@ public sealed record TailAllowance(string Id, string Project, string Provider, s
 /// </summary>
 public sealed class CardMoveStore(IConfiguration configuration, IAtomicJsonFileWriter writer)
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private readonly object _gate = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private string Directory => Path.Combine(configuration["TaskRepository"] ?? LocalStateRoot.Combine("agent-taskboard"),
+    private string Directory => Path.Combine(configuration["TaskRepository"] ?? _localState.Combine("agent-taskboard"),
         ".runtime", "quota-distribution");
 
     public IReadOnlyList<CardMove> Read() => Transact<IReadOnlyList<CardMove>>(rows => (null, rows));

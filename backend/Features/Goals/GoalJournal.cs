@@ -15,8 +15,9 @@ public static class GoalJournalKinds
     public const string TeamLeadReport = "team-lead-report";
     public const string Operator = "operator";
 
-    /// <summary>The kinds <see cref="GoalJournalStore"/> keeps; every other kind is derived at read time.</summary>
-    public static readonly IReadOnlyList<string> Authored = [TeamLeadReport, Operator];
+    /// <summary>The kinds <see cref="GoalJournalStore"/> keeps; every other kind is derived at read time.
+    /// A decision is stored when a saved Dossier answer reports its cards (AGT-5556) and derived otherwise.</summary>
+    public static readonly IReadOnlyList<string> Authored = [TeamLeadReport, Operator, Decision];
 }
 
 /// <summary>
@@ -50,8 +51,12 @@ public sealed partial class GoalJournal(GoalService goals, StudioDecisionStore d
     /// </summary>
     public GoalJournalPage? Read(string project, string key, GoalJournalCursor? before, int limit,
         Func<StudioDecisionRecord, bool> canRead)
+        => goals.Get(project, key) is { } goal ? Read(project, goal, before, limit, canRead) : null;
+
+    /// <summary>One page of the journal of a goal the caller already read.</summary>
+    internal GoalJournalPage Read(string project, GoalView goal, GoalJournalCursor? before, int limit,
+        Func<StudioDecisionRecord, bool> canRead)
     {
-        if (goals.Get(project, key) is not { } goal) return null;
         var entries = Derive(goal,
             decisions.ListGoal(project, goal.Key).Where(canRead),
             milestones.List(project).Where(milestone => milestone.SourceKind == MilestoneSourceKinds.Goal
@@ -67,13 +72,22 @@ public sealed partial class GoalJournal(GoalService goals, StudioDecisionStore d
         var entries = new List<GoalJournalEntry>();
         for (var index = 0; index < goal.History.Length; index++)
             if (History(goal.History[index], index) is { } entry) entries.Add(entry);
-        foreach (var record in decisions)
+        // The stored entries of an answer replace the derived entry of the same
+        // record, and only a reader of the record sees them.
+        var records = decisions.ToArray();
+        var authored = stored.Where(entry => entry.Kind != GoalJournalKinds.Decision || entry.Refs
+            .Where(IsRecord).All(reference => records.Any(record => record.Id == reference))).ToArray();
+        var reported = authored.Where(entry => entry.Kind == GoalJournalKinds.Decision)
+            .SelectMany(entry => entry.Refs).ToHashSet(StringComparer.Ordinal);
+        foreach (var record in records.Where(record => !reported.Contains(record.Id)))
         {
             var step = record.EffectiveStep;
             var decider = step.Deciders.LastOrDefault();
             entries.Add(new GoalJournalEntry("decision:" + record.Id, Utc(step.AtUtc), decider?.Identity ?? "Studio",
                 decider?.Kind ?? "studio", GoalJournalKinds.Decision,
-                record.Choice is { } choice ? $"{record.Question}: {choice}" : $"{record.Question} ({record.Status})",
+                record.Choice is { } choice ? $"{record.Question}: {choice}"
+                    : decider?.Verdict == StudioDecisionDecider.OwnAnswer && step.Reasons is { } own ? $"{record.Question}: {own}"
+                    : $"{record.Question} ({record.Status})",
                 [record.Id]));
         }
         foreach (var milestone in chronicle)
@@ -87,9 +101,11 @@ public sealed partial class GoalJournal(GoalService goals, StudioDecisionStore d
                     $"{milestone.Id} {milestone.State}: {milestone.Name}",
                     milestone.DecisionRecordKey is { } record ? [milestone.Id, record] : [milestone.Id]));
         }
-        entries.AddRange(stored);
+        entries.AddRange(authored);
         return entries.OrderByDescending(entry => entry.At).ThenByDescending(entry => entry.Id, StringComparer.Ordinal).ToArray();
     }
+
+    private static bool IsRecord(string reference) => reference.StartsWith("DEC-", StringComparison.Ordinal);
 
     /// <summary>The entries strictly older than <paramref name="before"/>, at most <paramref name="limit"/>.</summary>
     internal static GoalJournalPage Page(IReadOnlyList<GoalJournalEntry> newestFirst, GoalJournalCursor? before, int limit)

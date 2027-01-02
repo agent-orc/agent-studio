@@ -6,7 +6,7 @@
       @if (loaded(); as state) {
         <div class="version-row">
           @if (state.version; as version) {
-            <span>Active version <code data-testid="active-team-version" [title]="version">{{ version.slice(0, 10) }}</code></span>
+            <span>Active version <code data-testid="active-team-version" tabindex="0" [appTooltip]="version">{{ version.slice(0, 10) }}</code></span>
           } @else {
             <span data-testid="active-team-version">No active version</span>
           }
@@ -34,6 +34,10 @@
     @if (namingChanged()) {
       <p class="editor-preview-note" role="note" data-testid="team-naming-preview">
         Naming strategy: applies to members added from now on, existing names stay.</p>
+    }
+    @for (change of authorityChanges(); track change) {
+      <p class="editor-preview-note authority-change" role="note" data-testid="team-authority-change">
+        <app-status-indicator tone="warning" label="Change of authority" /> {{ change }}</p>
     }
     <app-change-preview class="editor-preview" [request]="request" confirmLabel="Publish version"
       [busy]="busy() === 'publish'" (confirmed)="publish($event)" (cancelled)="publishPreview.set(null)" />
@@ -78,7 +82,7 @@
           </div>
         </form>
       }
-      @if (verification()) { <app-owner-step-up [disabled]="!!busy()" (verified)="verification.set(false)" /> }
+      @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="!!busy()" (verified)="verification.set(null); error.set('')" /> }
       @if (templateNotice()) { <p role="status">{{ templateNotice() }}</p> }
     </section>
   }
@@ -146,7 +150,8 @@
                 [members]="members()" [relations]="draft.relations" [rights]="draft.rights" [operations]="state.operations"
                 [issues]="selectedIssues()" [connection]="connection()" [disabled]="!!busy()"
                 (connectionChange)="connection.set($event)" (relationSave)="saveRelation($event)" (relationRemove)="removeRelation($event)"
-                (changeRight)="changeRight(member, $event.kind, $event.right)" (removeMember)="remove(member)" />
+                (changeRight)="changeRight(member, $event.kind, $event.right)"
+                (changeAcceptance)="changeAcceptance(member, $event)" (removeMember)="remove(member)" />
             }
         </div>
       </div>

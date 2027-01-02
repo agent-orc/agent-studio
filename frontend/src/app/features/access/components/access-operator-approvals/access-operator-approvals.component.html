@@ -30,46 +30,31 @@
               (click)="decideSelected('reject')">Deny {{ selectedIds().length || '' }} selected</button>
       <p class="access-hint approvals__bar-hint" data-testid="access-approvals-bar-hint" aria-live="polite">{{ barHint() }}</p>
     </div>
-    @if (awaiting()) {
+    @if (purpose(); as target) {
       <div class="approvals__awaiting" role="status" data-testid="access-approvals-awaiting">
-        <p>{{ awaitingText() }}</p>
-        <button type="button" class="access-secondary" data-testid="access-approvals-awaiting-cancel" (click)="awaiting.set(null)">Not now</button>
+        <app-owner-step-up [purpose]="target" [disabled]="!approvalsService.canDecide()" inputTestId="access-approval-code" (verified)="onVerified()">
+          <button type="button" class="access-secondary" data-testid="access-approvals-awaiting-cancel" (click)="awaiting.set(null)">Not now</button>
+        </app-owner-step-up>
       </div>
     }
     <div class="access-row">
-      <app-owner-step-up [disabled]="!approvalsService.canDecide()" inputTestId="access-approval-code" (verified)="onVerified()" />
-      <p class="access-hint approvals__code-hint">A Click request is decided with a click. A Second factor request asks for your second factor when you confirm or deny it; one verification covers every selected request. A confirmation runs this exact request once, within 15 minutes.</p>
+      <p class="access-hint approvals__code-hint">A Click request is decided with a click. A Second factor request asks for your second factor when you confirm or deny it; one verification covers exactly the selected requests. A confirmation runs this exact request once, within 15 minutes.</p>
     </div>
     <ul class="approvals__pending" aria-label="Waiting approval requests">
       @for (approval of pending(); track approval.id) {
         <li class="approvals__request" [attr.data-testid]="'access-approval-' + approval.id" [attr.data-approval-id]="approval.id" [attr.data-focused]="approval.id === focused() ? 'true' : null">
           <header class="approvals__head">
             <input type="checkbox" class="approvals__check" [attr.data-testid]="'access-approval-select-' + approval.id"
-                   [attr.aria-label]="'Select ' + approval.operationTitle + ' by ' + (approval.principalName ?? approval.principalId)"
+                   [attr.aria-label]="'Select ' + approval.explanation.sentence + ', asked by ' + (approval.principalName ?? approval.principalId)"
                    [checked]="selected().has(approval.id)" [disabled]="!!active" (change)="toggle(approval, $any($event.target).checked)" />
-            <span class="access-badge" data-tier="T2">{{ tierText(approval.tier) }}</span>
-            <span class="access-badge" [attr.data-level]="approval.level ?? 'second-factor'" [attr.data-testid]="'access-approval-level-' + approval.id">{{ levelText(approval.level) }}</span>
-            <strong>{{ approval.operationTitle }}</strong>
-            <span class="approvals__meta">{{ approval.principalName ?? approval.principalId }}</span>
-            <span class="approvals__meta access-numeric" [attr.data-testid]="'access-approval-expires-' + approval.id">Expires {{ time(approval.expiresAt) }}</span>
+            <strong [attr.data-testid]="'access-approval-sentence-' + approval.id">{{ approval.explanation.sentence }}</strong>
           </header>
-          <dl class="approvals__facts">
-            <dt>Request</dt><dd><code [attr.data-testid]="'access-approval-request-' + approval.id">{{ line(approval) }}</code></dd>
-            <dt>Parameters</dt>
-            <dd>
-              @if (approval.parameters; as parameters) { <pre class="approvals__parameters" [attr.data-testid]="'access-approval-parameters-' + approval.id">{{ parameters }}</pre> }
-              @else { <span class="access-hint">No body</span> }
-            </dd>
-            <dt>Parameter digest</dt><dd><code class="approvals__digest" [attr.data-testid]="'access-approval-digest-' + approval.id">{{ approval.parameterDigest }}</code></dd>
-            <dt>Target</dt><dd>{{ approval.target ?? 'Workspace' }}</dd>
-            <dt>Session</dt><dd><code>{{ approval.actor }}</code></dd>
-            <dt>Instruction source</dt>
-            <dd>
-              <span class="access-badge" [attr.data-tone]="untrusted(approval.instructionSource) ? 'untrusted' : null" [attr.data-testid]="'access-approval-source-' + approval.id">{{ sourceText(approval.instructionSource) }}</span>
-              @if (untrusted(approval.instructionSource)) { <span class="access-hint"> Content the agent read can propose an action, never authorize it.</span> }
-            </dd>
-            <dt>Agent's reason</dt><dd [attr.data-testid]="'access-approval-reason-' + approval.id">{{ approval.reason ?? 'Not stated' }}</dd>
-          </dl>
+          <app-approval-explanation [approval]="approval" />
+          <p class="approvals__meta">
+            Asked by {{ approval.principalName ?? approval.principalId }} · Level
+            <span class="access-badge" [attr.data-level]="approval.level ?? 'second-factor'" [attr.data-testid]="'access-approval-level-' + approval.id">{{ levelText(approval.level) }}</span>
+            · <span class="access-numeric" [attr.data-testid]="'access-approval-expires-' + approval.id">Expires {{ time(approval.expiresAt) }}</span>
+          </p>
           @if (errors[approval.id]; as reason) {
             <p class="access-error" role="alert">{{ reason }}</p>
             <p class="access-hint" aria-live="polite">
@@ -81,6 +66,9 @@
                 Refresh approval requests to check the current state before confirming again.
               }
             </p>
+          }
+          @if (approval.explanation.contentNotice; as notice) {
+            <p class="approvals__notice" [attr.data-testid]="'access-approval-notice-' + approval.id">{{ notice }}</p>
           }
           <div class="access-row">
             <label class="approvals__note">Note (optional)
@@ -121,10 +109,10 @@
               <td class="access-numeric">{{ time(approval.requestedAt) }}</td>
               <td>{{ approval.principalName ?? approval.principalId }}</td>
               <td>{{ approval.operationTitle }}</td>
-              <td><code [attr.title]="approval.parameterDigest">{{ line(approval) }}</code></td>
+              <td><code tabindex="0" [appTooltip]="approval.parameterDigest">{{ line(approval) }}</code></td>
               <td>{{ sourceText(approval.instructionSource) }}</td>
               <td><app-status-indicator [tone]="approval.state === 'used' || approval.state === 'approved' ? 'success' : 'neutral'" [label]="stateText(approval.state)" [compact]="true" /></td>
-              <td [attr.title]="approval.decidedAt ? time(approval.decidedAt) : null">{{ person(approval.decidedBy) }}</td>
+              <td [attr.tabindex]="approval.decidedAt ? 0 : null" [appTooltip]="approval.decidedAt ? time(approval.decidedAt) : null">{{ person(approval.decidedBy) }}</td>
               <td>
                 {{ resultText(approval) }}
                 @if (errors[approval.id]; as reason) {

@@ -1,5 +1,8 @@
+import { NotificationService } from '@studio/ui/services/notification.service';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { ChangeDetectionStrategy, Component, OnChanges, OnDestroy, OnInit, SimpleChanges, computed, inject, input, output, signal } from '@angular/core';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { FormsModule, type NgModel } from '@angular/forms';
 import { Subscription, type Observable } from 'rxjs';
 import { TaskService } from '../../../../services/task.service';
@@ -132,7 +135,7 @@ export type ProjectDetailView =
   selector: 'app-project-detail',
   standalone: true,
   providers: [TASK_REFERENCE_CHAT_PROVIDER],
-  imports: [SegmentedControlComponent,
+  imports: [SettingGroupComponent, SettingRowComponent, SegmentedControlComponent,
     FormsModule,
     TokenSummaryBlockComponent,
     GlobalOrchestratorCardComponent,
@@ -154,6 +157,8 @@ export type ProjectDetailView =
 })
 export class ProjectDetailComponent implements OnChanges, OnInit, OnDestroy {
   readonly projectName = input.required<string>();
+  private readonly notifications = inject(NotificationService);
+  readonly settingsTopic = input<'all' | 'general' | 'agents' | 'execution' | 'review'>('all');
   readonly view = input<ProjectDetailView>('overview');
   readonly openFeed = output<string>();
   readonly openReport = output<AnalysisReport>();
@@ -370,19 +375,6 @@ export class ProjectDetailComponent implements OnChanges, OnInit, OnDestroy {
     return `${health.issueCount} ${noun}${health.issueCount === 1 ? '' : 's'}`;
   }
 
-  readonly tokenTotalLabel = computed(() => {
-    const entries = this.recentEntries();
-    let input = 0, output = 0, count = 0;
-    for (const e of entries) {
-      if (!e.tokenUsage) continue;
-      input += e.tokenUsage.inputTokens;
-      output += e.tokenUsage.outputTokens;
-      count++;
-    }
-    if (count === 0) return `${entries.length} entries; no orchestrator LLM calls yet.`;
-    return `${entries.length} entries; ${count} orchestrator LLM call${count === 1 ? '' : 's'}: ↑${input.toLocaleString('en-US')} / ↓${output.toLocaleString('en-US')} tokens.`;
-  });
-
   private pollTimer: VisibleIntervalHandle | null = null;
   private projectScope = new Subscription();
   private snapshotRead?: Subscription;
@@ -573,6 +565,7 @@ export class ProjectDetailComponent implements OnChanges, OnInit, OnDestroy {
         // The write confirms only the fields it owns. The next read refreshes
         // derived and unrelated fields once all settings writes have settled.
         this.settings.update(saved => ({ ...DEFAULT_SETTINGS, ...saved, ...values, ...options?.confirm?.(response) }));
+        if (this.view() === 'settings') this.notifications.success(SETTINGS_LABELS[key] + ' saved.');
         finish();
       },
       error: err => {

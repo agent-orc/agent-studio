@@ -1,4 +1,5 @@
 using AgentStudio.DecisionRecords;
+using AgentStudio.Clients;
 using AgentStudio.Security;
 using AgentStudio.Quota;
 using AgentStudio.Magazine;
@@ -21,7 +22,8 @@ public sealed record SteeringReconcileRequest(string? Resolution, string? Head);
 /// activation and on adopting into a live activation, and for nothing more on
 /// pause, resume, deactivate and fork. Refusals answer
 /// <c>{ error, message }</c> with the store's status, for example
-/// <c>403 step-up-required</c>.
+/// <c>403 step-up-required</c>, and one given for another request with
+/// <c>403 step-up-other-action</c>.
 /// </summary>
 public static class TeamMemberEndpoints
 {
@@ -37,7 +39,9 @@ public static class TeamMemberEndpoints
         MapInstances(app.MapGroup("/api/team-members/installation/instances"), installation: true);
         TeamMemberManagerEndpoints.Map(teamMembers);
         OperatorBriefEndpoints.Map(teamMembers);
+        TeamBriefEndpoints.Map(teamMembers);
         TeamMemberOperatorEndpoints.Map(teamMembers);
+        PresentationSampleEndpoints.Map(teamMembers);
 
         teamMembers.MapGet("/items", (string id, TeamMemberItemStore items) => Results.Ok(items.List(id)))
             .RequirePermission(IamPermissions.WorkspaceRead);
@@ -117,6 +121,14 @@ public static class TeamMemberEndpoints
                         TeamMemberSchedulingService.WorkspaceZone(settings, id)),
                 });
             })).RequirePermission(IamPermissions.WorkspaceRead);
+
+        // AGT-5408: the text of an answer with a wrong format, under the rule of the member's reports.
+        teamMembers.MapGet("/{teamMemberId}/refused-answers/{answerId}", (string id, string teamMemberId, string answerId,
+            TeamMemberActivationStore activations, TeamMemberOccurrenceService occurrences) =>
+            AccessSecurityEndpoints.Execute(() => activations.FindInstance(id, teamMemberId) is { } activation
+                && occurrences.ReadRefusedAnswer(id, activation, answerId) is { } answer
+                    ? Results.Text(answer, "text/plain; charset=utf-8") : Results.NotFound()))
+            .RequirePermission(IamPermissions.WorkspaceRead);
 
         teamMembers.MapGet("/issues", (string id, WeeklyIssueService issues) =>
             Results.Ok(issues.List(id))).RequirePermission(IamPermissions.WorkspaceRead);
@@ -202,12 +214,33 @@ public static class TeamMemberEndpoints
             };
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
+        app.MapPost(TeamMemberToolUseOperation.RunnerPath, (HttpContext context, TeamMemberLeaseToolUseRequest request,
+            TeamMemberOccurrenceService occurrences, TimeProvider time) =>
+        {
+            if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is not RunnerPrincipal principal
+                || principal.RunnerId != request.RunnerId) return Results.Unauthorized();
+            var (page, error) = occurrences.ReadToolUse(request, time.GetUtcNow().UtcDateTime);
+            return error switch
+            {
+                null => Results.Ok(page),
+                "stale-team-member-lease" => Results.Conflict(new { error }),
+                "tool-use-not-granted" => Results.Json(new { error }, statusCode: StatusCodes.Status403Forbidden),
+                "tool-use-source-unavailable" => Results.NotFound(new { error }),
+                "team-member-tool-use-turn-limit" => Results.Conflict(new { error }),
+                _ => Results.BadRequest(new { error }),
+            };
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+
         app.MapPost("/api/runner/team-members/complete", async (HttpContext context,
-            TeamMemberLeaseCompletion completion, TeamMemberOccurrenceService occurrences, StudioDecisionStore decisions, CancellationToken ct) =>
+            TeamMemberLeaseCompletion completion, TeamMemberOccurrenceService occurrences, StudioDecisionStore decisions,
+            TimeProvider time, CancellationToken ct) =>
         {
             if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal
                 && principal.RunnerId != completion.RunnerId) return Results.Unauthorized();
-            var (accepted, error) = await occurrences.CompleteAsync(completion, DateTime.UtcNow, ct);
+            var (accepted, error) = await occurrences.CompleteAsync(completion, time.GetUtcNow().UtcDateTime, ct);
+            if (error == TeamMemberAnswerFormat.Refused && occurrences.RetryDetail(completion) is { } detail)
+                return Results.Json(new TeamMemberLeaseRefusal(false, error, true, detail),
+                    statusCode: StatusCodes.Status422UnprocessableEntity);
             if (accepted && decisions.FindId(StudioDecisionWriter.Source("team-member-run", completion.WorkspaceId,
                     completion.Key)) is { } decisionId)
             {
@@ -227,22 +260,35 @@ public static class TeamMemberEndpoints
                         StatusCodes.Status422UnprocessableEntity);
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
-        teamMembers.MapGet("", (string id, TeamMemberActivationStore store) =>
-            AccessSecurityEndpoints.Execute(() => Results.Ok(store.List(id))));
+        teamMembers.MapGet("", (string id, HttpContext context, AccessSecurityStore security, TeamMemberActivationStore store,
+            ITeamMemberPresentations presentations, TeamStandstillReader standstills) =>
+            AccessSecurityEndpoints.Execute(() =>
+            {
+                var team = store.List(id);
+                var grants = security.TeamGrants(team.WorkspaceId, TeamGrantReview.ServingMembers(team.Instances));
+                return Results.Ok(team with
+                {
+                    Instances = TeamMemberPresentations.Attach(presentations, team.WorkspaceId, team.Instances),
+                    PermissionEndsAtUtc = grants.EndsAtUtc, PermissionDuration = grants.Duration,
+                    PermissionUntilEnded = grants.UntilEnded, PausedPermissions = grants.Paused,
+                    Standstill = standstills.Read(context, team.WorkspaceId),
+                });
+            }));
 
         teamMembers.MapGet("/budget", (string id, TeamMemberActivationStore store,
-            TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota) =>
+            TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota, TimeProvider time) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var activations = store.Instances(id);
                 var snapshot = quota.Snapshot(id);
-                var budget = scheduling.Budget(id, DateTime.UtcNow, snapshot.Limits?.ModelTokensPerWeek, activations);
+                var budget = scheduling.Budget(id, time.GetUtcNow().UtcDateTime, snapshot.Limits?.ModelTokensPerWeek, activations);
                 return Results.Ok(new
                 {
                     budget.StartUtc, budget.EndUtc, budget.PoolTokens, budget.UsedTokens, budget.UsedSessions,
                     TeamMembers = activations.ToDictionary(instance => instance.TeamMemberId,
                         instance => budget.TeamMembers[instance.InstanceId ?? instance.TeamMemberId], StringComparer.Ordinal),
                     Instances = budget.TeamMembers,
+                    budget.Goals,
                 });
             })).RequirePermission(IamPermissions.WorkspaceRead);
 
@@ -255,7 +301,7 @@ public static class TeamMemberEndpoints
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
         teamMembers.MapPut("/budget", (string id, TeamMemberBudgetSettings request, HttpContext context,
             AccessSecurityStore security, TeamMemberActivationStore store,
-            TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota) =>
+            TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota, TimeProvider time) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var owner = AccessSecurityEndpoints.RequireHuman(context, security);
@@ -263,7 +309,7 @@ public static class TeamMemberEndpoints
                 var activations = store.Instances(id)
                     .Where(a => a.State is TeamMemberStates.Active or TeamMemberStates.Shadow).ToArray();
                 var snapshot = quota.Snapshot(id);
-                var defaultPool = snapshot.Limits?.ModelTokensPerWeek is { } limit ? limit / 10 : 1_200_000;
+                var defaultPool = TeamMemberSchedulingService.DefaultPool(snapshot.Limits?.ModelTokensPerWeek);
                 try
                 {
                     if (request.PoolTokensPerWeek is null && activations.Sum(a => (long)a.Allowance.TokensPerWeek) > defaultPool)
@@ -276,13 +322,14 @@ public static class TeamMemberEndpoints
                     throw new SecurityOperationException(400, "invalid-team-member-budget", ex.Message);
                 }
                 security.AppendTeamMemberAudit(owner.User.Id, "team-member.budget.set", id, "pool", request);
-                var budget = scheduling.Budget(id, DateTime.UtcNow, snapshot.Limits?.ModelTokensPerWeek, activations);
+                var budget = scheduling.Budget(id, time.GetUtcNow().UtcDateTime, snapshot.Limits?.ModelTokensPerWeek, activations);
                 return Results.Ok(new
                 {
                     budget.StartUtc, budget.EndUtc, budget.PoolTokens, budget.UsedTokens, budget.UsedSessions,
                     TeamMembers = activations.ToDictionary(instance => instance.TeamMemberId,
                         instance => budget.TeamMembers[instance.InstanceId ?? instance.TeamMemberId], StringComparer.Ordinal),
                     Instances = budget.TeamMembers,
+                    budget.Goals,
                 });
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
 
@@ -342,14 +389,22 @@ public static class TeamMemberEndpoints
             .RequirePermission(IamPermissions.WorkspaceAdminister);
 
         teamMembers.MapPost("/{teamMemberId}/run-now", (string id, string teamMemberId, HttpContext context,
-            AccessSecurityStore security, TeamMemberSweepCoordinator sweeps) =>
+            AccessSecurityStore security, TeamMemberSweepCoordinator sweeps, TimeProvider time) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var owner = AccessSecurityEndpoints.RequireHuman(context, security);
                 security.RequireTeamMemberOwner(owner);
-                return sweeps.RequestRun(id, teamMemberId, DateTime.UtcNow)
-                    ? Results.Accepted() : Results.Conflict(new { error = "team-member-not-running" });
+                var (refusal, request) = sweeps.RequestRun(id, teamMemberId, time.GetUtcNow().UtcDateTime);
+                return refusal is not null
+                    ? Results.Conflict(TeamMemberRunRefusalResponse.For(refusal))
+                    : Results.Accepted(value: new TeamMemberRunAcceptedResponse(TeamMemberLatestRun.Planned, request!.At));
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
+        teamMembers.MapGet("/{teamMemberId}/latest-run", (string id, string teamMemberId, TeamMemberActivationStore activations,
+            TeamMemberSchedulingService scheduling, TeamMemberSweepCoordinator sweeps, TeamMemberReportStore reports,
+            ClientIdentityStore clients, TimeProvider time) => AccessSecurityEndpoints.Execute(() =>
+                Results.Ok(TeamMemberLatestRun.Read(id, teamMemberId, time.GetUtcNow().UtcDateTime, activations,
+                    scheduling, sweeps, reports, clients))))
+            .RequirePermission(IamPermissions.WorkspaceRead);
 
         MapChange(teamMembers, "pause", (store, id, teamMemberId, request, owner) => store.Pause(id, teamMemberId, request, owner));
         MapChange(teamMembers, "resume", (store, id, teamMemberId, request, owner) => store.Resume(id, teamMemberId, request, owner));
@@ -400,12 +455,33 @@ public static class TeamMemberEndpoints
         {
             var owner = AccessSecurityEndpoints.RequireHuman(context, security);
             var workspace = store.List(id);
-            var active = workspace.Instances.Where(instance => instance.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired))
-                .Select(instance => instance.InstanceId!).ToList();
-            var grants = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId, active, owner);
-            return Results.Ok(new { grants = grants.Select(security.ToStandingGrantResponse).ToList() });
+            var (renewed, skippedIds) = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId,
+                TeamGrantReview.ServingMembers(workspace.Instances), owner);
+            return Results.Ok(new TeamMemberGrantRenewalResponse(
+                renewed.Select(security.ToStandingGrantResponse).ToList(), SkippedMembers(workspace, skippedIds)));
+        })).RequirePermission(IamPermissions.WorkspaceAdminister);
+
+        // AGT-5466: the Owner's duration of the team grants; a change renews every serving member at once.
+        teamMembers.MapPut("/grant-duration", (string id, TeamGrantDurationRequest request, HttpContext context,
+            AccessSecurityStore security, TeamMemberActivationStore store) => AccessSecurityEndpoints.Execute(() =>
+        {
+            var owner = AccessSecurityEndpoints.RequireHuman(context, security);
+            var workspace = store.List(id);
+            var (renewed, skippedIds) = security.SetTeamGrantDuration(workspace.WorkspaceId, request.Duration,
+                TeamGrantReview.ServingMembers(workspace.Instances), owner);
+            return Results.Ok(new { request.Duration, grants = renewed.Select(security.ToStandingGrantResponse).ToList(),
+                skipped = SkippedMembers(workspace, skippedIds) });
         })).RequirePermission(IamPermissions.WorkspaceAdminister);
     }
+
+    /// <summary>The members a renewal left out because they have no active access identity.</summary>
+    private static List<TeamMemberGrantSkipResponse> SkippedMembers(TeamMemberListResponse team, IReadOnlyList<string> skippedIds)
+        => skippedIds.Select(instanceId =>
+        {
+            var member = team.Instances.First(instance => instance.InstanceId == instanceId);
+            return new TeamMemberGrantSkipResponse(instanceId, member.DisplayName, member.Descriptor.Title,
+                AccessSecurityStore.TeamMemberPrincipalNotFoundCode);
+        }).ToList();
 
     private static void MapInstances(RouteGroupBuilder group, bool installation)
     {
@@ -419,13 +495,16 @@ public static class TeamMemberEndpoints
             return owner;
         }
 
-        group.MapGet("", (string? q, HttpContext context, AccessSecurityStore security, TeamMemberActivationStore store) =>
+        group.MapGet("", (string? q, string? projectId, HttpContext context, AccessSecurityStore security,
+            TeamMemberActivationStore store, ITeamMemberPresentations presentations) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 if (installation) Owner(context, security);
                 var instances = store.Instances(Team(context));
-                return Results.Ok(string.IsNullOrWhiteSpace(q) ? instances
-                    : instances.Where(member => TeamMemberActivationStore.MatchesName(member, q.Trim())).ToArray());
+                if (!string.IsNullOrWhiteSpace(q))
+                    instances = instances.Where(member => TeamMemberActivationStore.MatchesName(member, q.Trim())).ToArray();
+                return Results.Ok(installation ? instances : TeamMemberPresentations.Attach(presentations, Team(context), instances,
+                    string.IsNullOrWhiteSpace(projectId) ? null : projectId));
             })).RequirePermission(installation ? IamPermissions.WorkspaceAdminister : IamPermissions.WorkspaceRead);
 
         group.MapGet("/{instanceId}", (string instanceId, HttpContext context, AccessSecurityStore security,

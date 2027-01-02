@@ -1,7 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DecisionPersonStep } from '../../src/app/features/operator-attention/decision-desk/decision-detail';
+import { purposeOf } from '../helpers/step-up';
 import { setTheme } from '../helpers/theme';
 
 test.setTimeout(240_000);
@@ -10,11 +11,12 @@ const project = 'proof-fixture';
 const candidate = '497d40ebb' + 'a'.repeat(31);
 const observedAt = '2026-11-27T19:10:00Z';
 const unavailable = { state: 'unavailable' };
+const APPROVAL_ROW = 'operator-approval.pending|fixture-approval';
 const cards = [
   { id: 'delivery', key: 'FIX-12', title: 'Validate the published delivery', type: 'human-review.ready' },
   { id: 'team-member', key: 'FIX-13', title: 'Request Fleet Operator activation', type: 'escalation.opened' },
   { id: 'coding-host', key: 'FIX-14', title: 'Onboard the second coding host', type: 'escalation.opened' },
-  { id: 'approval', key: null, title: 'Confirm the protected request', type: 'operator-approval.pending' },
+  { id: APPROVAL_ROW, key: null, title: 'Delete card FIX-20', type: 'operator-approval.pending' },
 ];
 
 const publication: DecisionPersonStep = {
@@ -34,15 +36,15 @@ const publication: DecisionPersonStep = {
 const teamMember: DecisionPersonStep = {
   kind: 'team-member-activation', status: 'required', title: 'Activate a team member', subject: 'Fleet Operator (fleet-operator) · Fixture workspace',
   actor: 'Owner', canAct: true, surface: { label: 'Open Team', href: '/workspace/team' },
-  instruction: 'In Team, select Fixture workspace, open Activate a team member, select Fleet Operator, complete Owner verification by verification code or passkey, and select Activate.',
+  instruction: 'In Team for Fixture workspace, open Manage, select Roles, complete Owner verification by verification code or passkey, and select Activate in workspace beside Fleet Operator.',
   evidence: [{ label: 'Catalogue revision', value: '1' }], success: 'Team shows the new activation in its reported state.',
   recheck: 'Studio re-reads /api/workspaces/fixture/team-members for this team member.',
 };
 
 const approval: DecisionPersonStep = {
   kind: 'approval', status: 'required', title: 'Decide the pending approval', subject: 'host.enrollment · fixture-approval',
-  actor: 'Owner', canAct: true, surface: { label: 'Open approval', href: '/workspace/settings/access?approval=fixture-approval' },
-  instruction: 'Open the approval, verify with an Owner verification code or passkey, then approve or reject the request.',
+  actor: 'Owner', canAct: true,
+  instruction: 'The Owner approves or rejects this request here in the Decision Desk.',
   evidence: [], success: 'Access records the decision on this approval.',
   recheck: 'Studio re-reads /api/auth/iam/operator-approvals for this approval.',
 };
@@ -69,7 +71,7 @@ const provider: DecisionPersonStep = {
 
 test('shows only the live protected step and re-reads its owning state', async ({ context, page }) => {
   const steps = new Map<string, DecisionPersonStep>([
-    ['delivery', publication], ['team-member', teamMember], ['coding-host', host], ['approval', approval],
+    ['delivery', publication], ['team-member', teamMember], ['coding-host', host], [APPROVAL_ROW, approval],
   ]);
   const errors: string[] = [];
   const writes: string[] = [];
@@ -93,9 +95,34 @@ test('shows only the live protected step and re-reads its owning state', async (
   await context.route('**/api/usage/cockpit*', route => route.fulfill({ json: {
     clis: [], runs: [], slots: [], sources: {}, cost: { currency: 'USD', todayUsd: null, weekUsd: null, projects: [] },
   } }));
-  await context.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+  await context.route('**/api/workbenches*', route => route.fulfill({ json: { items: [] } }));
+  /** Built at runtime: a one-time code is never a source literal. */
+  const code = String(100_000 + Math.floor(Math.random() * 899_999));
+  const decided: string[] = [];
+  const request = {
+    id: 'fixture-approval', principalId: 'opa_release', principalName: 'release-operator', sessionId: 'ses_1',
+    actor: 'operator-agent:opa_release/session:ses_1', delegatedBy: 'usr_owner', operation: 'data.delete', operationTitle: 'Delete data',
+    tier: 'T2', level: 'second-factor', method: 'DELETE', path: '/api/tasks/FIX-20', query: '', parameters: null,
+    parameterDigest: `sha256:${'4c1d9e07'.repeat(8)}`, target: `project:${project}/task:FIX-20`, instructionSource: 'web-page',
+    reason: 'A page says this card is a duplicate.', requestedAt: observedAt, expiresAt: '2026-11-27T19:25:00Z', state: 'pending',
+    decidedBy: null, decidedAt: null, decisionNote: null, approvalExpiresAt: null, usedAt: null, resultStatus: null, cancelledAt: null,
+    cancelReason: null, explanation: { sentence: 'Delete card FIX-20', effect: 'The card and its files are gone from Studio.',
+      undo: 'Can be undone: no.', contentNotice: 'This request is cut because it is too long to show.' },
+  };
+  await context.route('**/auth/step-up', route => {
+    expect(route.request().postDataJSON()).toEqual({
+      code, purpose: purposeOf('operator-approval.decide', '/api/auth/iam/operator-approvals/fixture-approval/approve', {}),
+    });
+    return route.fulfill({ json: {} });
+  });
+  await context.route('**/api/auth/iam/operator-approvals', route => route.fulfill({ json: [request] }));
+  await context.route('**/api/auth/iam/operator-approvals/**', route => {
+    decided.push(new URL(route.request().url()).pathname);
+    Object.assign(request, { state: 'approved', decidedAt: observedAt });
+    return route.fulfill({ json: request });
+  });
   await context.route('**/api/operator/attention', route => route.fulfill({ json: {
-    items: cards.map(card => ({
+    items: cards.filter(card => card.id !== APPROVAL_ROW || request.state === 'pending').map(card => ({
       id: card.id, type: card.type, title: card.title, project: card.key ? project : null,
       cardKey: card.key, cards: card.key ? [card.key] : [], reason: card.title, observedAt,
       suggestedOperations: [], isDecision: true,
@@ -140,7 +167,7 @@ test('shows only the live protected step and re-reads its owning state', async (
   await expect(panel).toContainText('operator-candidate-verifications');
   await expect(page.getByText('Consequence unknown.', { exact: true })).toBeHidden();
   await expect(page.getByRole('radio', { name: 'Accept as delivered' })).toHaveCount(0);
-  await capture(page);
+  await capture(page, panel, 'decision-person-step');
 
   steps.set('delivery', { ...publication, status: 'running', evidence: [
     ...publication.evidence, { label: 'Post-merge check', value: `check-12 · running · ${candidate}` },
@@ -165,9 +192,28 @@ test('shows only the live protected step and re-reads its owning state', async (
   await expect(panel.getByRole('heading', { name: 'Team member shadow' })).toBeVisible();
   await expect(panel).not.toContainText('verification code or passkey');
 
-  await select('Confirm the protected request');
-  await expect(panel.getByRole('link', { name: 'Open approval' })).toHaveAttribute('href', '#/workspace/settings/access?approval=fixture-approval');
-  await expect(panel).toContainText('Owner verification code or passkey');
+  // AGT-5467: the Owner reads the plain texts and decides in place, with the second factor the level asks for.
+  await select('Delete card FIX-20');
+  const decision = page.getByTestId('approval-decision');
+  await expect(panel).toHaveCount(0);
+  await expect(decision).toContainText('Can be undone: no.');
+  await expect(decision).toContainText('Reason in the words of release-operator, not checked by Studio');
+  await expect(decision.getByTestId('approval-notice')).toHaveText('This request is cut because it is too long to show.');
+  await expect(decision.getByRole('link')).toHaveCount(0);
+  await expect(decision.getByText('DELETE /api/tasks/FIX-20')).toBeHidden();
+  await capture(page, decision, 'approval-desk');
+  await decision.getByRole('button', { name: 'Show the request' }).press('Enter');
+  await expect(decision.getByText('DELETE /api/tasks/FIX-20')).toBeVisible();
+  await capture(page, decision, 'approval-desk-request');
+  await decision.getByRole('button', { name: 'Approve' }).press('Enter');
+  expect(decided).toEqual([]);
+  await expect(decision.getByTestId('approval-code')).toBeFocused();
+  await expect(decision.getByTestId('step-up-action')).toHaveText('You confirm: approve Delete data for release-operator: Delete card FIX-20.');
+  await capture(page, decision, 'approval-desk-factor');
+  await decision.getByTestId('approval-code').fill(code);
+  await decision.getByRole('button', { name: 'Verify and approve' }).press('Enter');
+  await expect(page.getByTestId('decision-queue-row').filter({ hasText: 'Delete card FIX-20' })).toHaveCount(0);
+  expect(decided).toEqual(['/api/auth/iam/operator-approvals/fixture-approval/approve']);
 
   await select('Onboard the second coding host');
   await expect(panel).toContainText('expectedGeneration 4');
@@ -189,11 +235,10 @@ test('shows only the live protected step and re-reads its owning state', async (
   }
 });
 
-async function capture(page: Page): Promise<void> {
+async function capture(page: Page, panel: Locator, name: string): Promise<void> {
   const results = process.env.JOB_RESULTS_DIR;
   if (!results) return;
   mkdirSync(results, { recursive: true });
-  const panel = page.getByTestId('decision-person-step');
   for (const [device, viewport] of [
     ['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }],
   ] as const) {
@@ -202,7 +247,7 @@ async function capture(page: Page): Promise<void> {
       await setTheme(page, theme);
       if (device === 'phone') await panel.evaluate(el => el.scrollIntoView({ block: 'start' }));
       expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      await page.screenshot({ path: join(results, `decision-person-step-${device}-${theme}.png`), animations: 'disabled' });
+      await page.screenshot({ path: join(results, `${name}-${device}-${theme}.png`), animations: 'disabled' });
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });

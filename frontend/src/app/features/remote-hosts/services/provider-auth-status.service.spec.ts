@@ -2,7 +2,8 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { beforeEach, describe, expect, it } from 'vitest';
+import type { Observable } from 'rxjs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import type { TaskServerRunnerCapabilitySnapshot } from '../models/remote-host.model';
 import { ProviderAuthStatusService } from './provider-auth-status.service';
@@ -45,6 +46,35 @@ describe('ProviderAuthStatusService', () => {
     expect(submit.request.headers.get('X-Device-Login-Session')).toBe('key-a');
     submit.flush(null);
     http.verify();
+  });
+
+  function expectSlowPoll(poll: Observable<unknown>, url: string, response: object, result: unknown): void {
+    vi.useFakeTimers();
+    const http = TestBed.inject(HttpTestingController);
+    const verified = vi.fn();
+    const subscription = poll.subscribe(verified);
+    try {
+      vi.advanceTimersByTime(0);
+      const request = http.expectOne(url);
+      vi.advanceTimersByTime(2_500);
+      request.flush(response);
+      expect(verified).toHaveBeenCalledWith(result);
+      http.verify();
+    } finally {
+      subscription.unsubscribe();
+      vi.useRealTimers();
+    }
+  }
+
+  it('accepts a renewal receipt that takes longer than the polling interval', () => {
+    expectSlowPoll(service.waitForRenewalCompletion('renewal-1'),
+      '/api/v1/management/remote-hosts/provider-auth-renewals/renewal-1', { step: 'complete' }, 'complete');
+  });
+
+  it('accepts a fresh sign-in probe that takes longer than the polling interval', () => {
+    expectSlowPoll(service.waitForFreshProbe('claude', ['host-berlin'], null),
+      '/api/v1/management/remote-hosts', [snapshot('ready')],
+      expect.objectContaining({ state: 'ok', runnerId: 'agent-runner-01' }));
   });
 
   it('notifies only when a previously OK provider becomes unavailable', () => {

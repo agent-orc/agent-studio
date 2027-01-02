@@ -17,6 +17,7 @@ public sealed class RemoteChatWorkBroker
     private readonly ModelInvocationPublisher? _modelCalls;
     private static readonly TimeSpan ClaimTtl = TimeSpan.FromMinutes(2);
     private readonly TimeSpan _unreachableBudget;
+    private readonly TimeProvider _clock;
     private readonly object _gate = new();
     private readonly List<PendingRemoteChatWork> _work = [];
     private readonly Dictionary<string, DateTime> _lastPollByRunner = new(StringComparer.OrdinalIgnoreCase);
@@ -27,8 +28,9 @@ public sealed class RemoteChatWorkBroker
 
     public RemoteChatWorkBroker(ITokenPricing pricing,
         ILogger<RemoteChatWorkBroker> logger,
-        TimeSpan? unreachableBudget = null, ModelInvocationPublisher? modelCalls = null)
+        TimeSpan? unreachableBudget = null, ModelInvocationPublisher? modelCalls = null, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _pricing = pricing;
         _modelCalls = modelCalls;
         _logger = logger;
@@ -45,11 +47,12 @@ public sealed class RemoteChatWorkBroker
         string? configuredCliType = null,
         string? configuredModel = null,
         string? quotaFallbackReason = null, ModelInvocationContext? invocation = null,
-        OrchestratorChatTurnStream? stream = null, bool artifacts = false)
+        OrchestratorChatTurnStream? stream = null, RemoteChatSessionTurn? session = null, bool artifacts = false)
     {
         var pending = PendingRemoteChatWork.Create(
             RemoteChatWorkKinds.Turn,
             route,
+            _clock.GetUtcNow().UtcDateTime,
             prompt,
             model,
             thinkingLevel,
@@ -58,6 +61,7 @@ public sealed class RemoteChatWorkBroker
             configuredModel,
             quotaFallbackReason, invocation);
         pending.Stream = stream;
+        pending.Session = session;
         pending.Artifacts = artifacts;
         lock (_gate)
         {
@@ -72,15 +76,19 @@ public sealed class RemoteChatWorkBroker
             {
                 var completed = await Task.WhenAny(
                     pending.Completion.Task,
-                    Task.Delay(_unreachableBudget, ct)).ConfigureAwait(false);
+                    Task.Delay(_unreachableBudget, _clock, ct)).ConfigureAwait(false);
                 if (completed == pending.Completion.Task)
                     return await pending.Completion.Task.ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 lock (_gate)
                 {
+                    // A lost Runner cannot poll to trigger claim expiry itself.
+                    if (pending.State == PendingRemoteChatWorkState.Claimed
+                        && pending.ClaimExpiresAt <= _clock.GetUtcNow().UtcDateTime)
+                        RequeueExpiredClaimsLocked();
                     if (pending.State == PendingRemoteChatWorkState.Pending
                         && (!_lastPollByRunner.TryGetValue(route.RunnerId, out var lastPoll)
-                            || DateTime.UtcNow - lastPoll >= _unreachableBudget))
+                            || _clock.GetUtcNow().UtcDateTime - lastPoll >= _unreachableBudget))
                     {
                         _work.Remove(pending);
                         throw new RemoteChatHostUnreachableException(route.RunnerId, pending.CreatedAt);
@@ -94,10 +102,10 @@ public sealed class RemoteChatWorkBroker
             {
                 // A request cancelled before pickup must not become surprise
                 // work on the host later. Once claimed, completion fencing owns
-                // cleanup and the host is allowed to finish the already-started
-                // CLI process.
+                // cleanup; the next renew asks the host to interrupt the turn.
                 if (pending.State == PendingRemoteChatWorkState.Pending)
                     _work.Remove(pending);
+                pending.StopRequested = true;
                 pending.Stream = null;
             }
             throw;
@@ -114,7 +122,7 @@ public sealed class RemoteChatWorkBroker
                 && item.State is PendingRemoteChatWorkState.Pending or PendingRemoteChatWorkState.Claimed);
             if (alreadyPending) return;
             _work.Add(PendingRemoteChatWork.Create(
-                RemoteChatWorkKinds.Inspect, route, prompt: null, model: null, thinkingLevel: null,
+                RemoteChatWorkKinds.Inspect, route, _clock.GetUtcNow().UtcDateTime, prompt: null, model: null, thinkingLevel: null,
                 cliType: CliTypes.Codex, configuredCliType: null, configuredModel: null,
                 quotaFallbackReason: null));
         }
@@ -135,7 +143,7 @@ public sealed class RemoteChatWorkBroker
     {
         lock (_gate)
             return _lastPollByRunner.TryGetValue(runnerId, out var lastPoll)
-                && DateTime.UtcNow - lastPoll < _unreachableBudget;
+                && _clock.GetUtcNow().UtcDateTime - lastPoll < _unreachableBudget;
     }
 
     public void RecordLocalFallback(RemoteChatWorkRoute route, ChatExecutionContext context)
@@ -170,7 +178,7 @@ public sealed class RemoteChatWorkBroker
     {
         lock (_gate)
         {
-            var now = DateTime.UtcNow;
+            var now = _clock.GetUtcNow().UtcDateTime;
             var active = _work
                 .Where(work => work.Kind == RemoteChatWorkKinds.Turn
                     && work.State == PendingRemoteChatWorkState.Claimed)
@@ -206,8 +214,9 @@ public sealed class RemoteChatWorkBroker
     {
         lock (_gate)
         {
-            _lastPollByRunner[request.RunnerId] = DateTime.UtcNow;
-            _lastPollByRunner[request.RunnerName] = DateTime.UtcNow;
+            var now = _clock.GetUtcNow().UtcDateTime;
+            _lastPollByRunner[request.RunnerId] = now;
+            _lastPollByRunner[request.RunnerName] = now;
             RequeueExpiredClaimsLocked();
             var candidates = _work
                 .Where(candidate => candidate.State == PendingRemoteChatWorkState.Pending)
@@ -246,8 +255,8 @@ public sealed class RemoteChatWorkBroker
             item.ClaimedHost = request.Hostname;
             item.DeferredReason = null;
             item.ClaimToken = Guid.NewGuid().ToString("N");
-            item.ClaimedAt = DateTime.UtcNow;
-            item.ClaimExpiresAt = DateTime.UtcNow + ClaimTtl;
+            item.ClaimedAt = _clock.GetUtcNow().UtcDateTime;
+            item.ClaimExpiresAt = item.ClaimedAt + ClaimTtl;
             return new RemoteChatWorkClaimResponse(
                 RemoteChatWorkClaimStatuses.Claimed,
                 new RemoteChatWorkItem(
@@ -272,21 +281,67 @@ public sealed class RemoteChatWorkBroker
                             item.ThinkingLevel, item.Invocation ?? new("project-chat", null, item.Route.ProjectId,
                                 null, item.Id), prompt, assembledOnly: true)
                         : null,
+                    item.Session,
                     item.Artifacts));
         }
     }
 
-    public bool Renew(RemoteChatWorkRenewRequest request)
+    /// <summary>
+    /// Extend a claim. For a session turn the Runner reports its steer capability
+    /// and follow-up deliveries, and the answer carries a requested stop and the
+    /// messages to steer into the turn. Null when the claim is stale.
+    /// </summary>
+    public RemoteChatWorkRenewResponse? Renew(RemoteChatWorkRenewRequest request)
     {
+        OrchestratorChatTurnStream? stream;
+        RemoteChatWorkRenewResponse response;
         lock (_gate)
         {
             var item = FindClaimLocked(request.WorkId, request.ClaimToken, request.RunnerId);
-            if (item == null) return false;
-            item.ClaimExpiresAt = DateTime.UtcNow + ClaimTtl;
+            if (item == null) return null;
+            item.ClaimExpiresAt = _clock.GetUtcNow().UtcDateTime + ClaimTtl;
             item.Heavy = request.Heavy;
             item.CpuPercent = request.CpuPercent;
-            return true;
+            stream = item.Stream;
+            if (request.Session is { } session && stream is not null && item.Control is null)
+            {
+                item.Control = new RemoteTurnControl(this, item, session.Steer);
+                stream.AttachControl(item.Control);
+            }
+            var steers = item.Steers.ToArray();
+            item.Steers.Clear();
+            response = new RemoteChatWorkRenewResponse(true, item.StopRequested, steers.Length == 0 ? null : steers);
         }
+        Report(stream, request.Session?.Deliveries);
+        return response;
+    }
+
+    /// <summary>Queue a steered message for the Runner's next renew. Null when the turn no longer takes input.</summary>
+    private ChatFollowUpReport? QueueSteer(PendingRemoteChatWork item, string id, string text)
+    {
+        lock (_gate)
+        {
+            if (item.State != PendingRemoteChatWorkState.Claimed || item.StopRequested || item.Stream is null)
+                return null;
+            item.Steers.Add(new RemoteChatFollowUpSignal(id, text));
+            return new ChatFollowUpReport(id, ChatFollowUpDeliveryStates.InTurn, "sent-to-runner");
+        }
+    }
+
+    private static void Report(OrchestratorChatTurnStream? stream, IEnumerable<ChatFollowUpReport>? reports)
+    {
+        if (stream is null || reports is null) return;
+        foreach (var report in reports)
+            stream.ReportFollowUp(report);
+    }
+
+    private sealed class RemoteTurnControl(RemoteChatWorkBroker owner, PendingRemoteChatWork item, bool steer)
+        : IChatTurnControl
+    {
+        public bool CanSteer => steer;
+
+        public Task<ChatFollowUpReport?> SteerAsync(string id, string text, CancellationToken ct)
+            => Task.FromResult(steer ? owner.QueueSteer(item, id, text) : null);
     }
 
     internal static bool ValidProgress(RemoteChatWorkProgressRequest request)
@@ -307,14 +362,14 @@ public sealed class RemoteChatWorkBroker
         lock (_gate)
         {
             var item = FindClaimLocked(request.WorkId, request.ClaimToken, request.RunnerId);
-            if (item is null || item.Kind != RemoteChatWorkKinds.Turn || item.ClaimExpiresAt <= DateTime.UtcNow)
+            if (item is null || item.Kind != RemoteChatWorkKinds.Turn || item.ClaimExpiresAt <= _clock.GetUtcNow().UtcDateTime)
                 return false;
             if (request.Batch <= item.LastProgressBatch) return true;
             // A replacement claim may complete normally. Keep the prior attempt's
             // live output as history rather than joining two answers in one draft.
             if (!item.ProgressFromExpiredClaim)
                 foreach (var progress in request.Events)
-                    item.Stream?.ObserveRemoteProgress(progress);
+                    item.Stream?.ObserveProgress(progress);
             item.LastProgressBatch = request.Batch;
             return true;
         }
@@ -323,11 +378,14 @@ public sealed class RemoteChatWorkBroker
     public bool Complete(RemoteChatWorkCompletionRequest request)
     {
         PendingRemoteChatWork? item;
+        RemoteChatFollowUpSignal[] unsent;
         lock (_gate)
         {
             item = FindClaimLocked(request.WorkId, request.ClaimToken, request.RunnerId);
             if (item == null) return false;
             item.State = PendingRemoteChatWorkState.Completed;
+            unsent = item.Steers.ToArray();
+            item.Steers.Clear();
             if (item.Kind == RemoteChatWorkKinds.Turn && request.TokenUsage is { } usage)
             {
                 var key = (item.ClaimedHost ?? item.Route.RunnerId, item.Route.ProjectName);
@@ -336,7 +394,7 @@ public sealed class RemoteChatWorkBroker
                     request.Model ?? item.Model,
                     usage.InputTokens, usage.OutputTokens,
                     usage.CacheReadTokens, usage.CacheCreationTokens,
-                    DateTime.UtcNow);
+                    _clock.GetUtcNow().UtcDateTime);
                 var tokens = (long)usage.InputTokens + usage.OutputTokens
                     + usage.CacheReadTokens + usage.CacheCreationTokens;
                 _completedUsage[key] = new CompletedChatUsage(
@@ -350,6 +408,11 @@ public sealed class RemoteChatWorkBroker
             _work.Remove(item);
         }
 
+        // Deliveries land before the answer, so the transcript keeps their order.
+        // Messages the Runner never picked up wait for the next turn.
+        Report(item.Stream, request.Session?.Deliveries);
+        Report(item.Stream, unsent.Select(signal => new ChatFollowUpReport(signal.Id,
+            ChatFollowUpDeliveryStates.Queued, "The turn ended before the Runner took the message.")));
         var result = new RemoteChatWorkResult(
             request.Success,
             request.ReplyText ?? "",
@@ -364,7 +427,7 @@ public sealed class RemoteChatWorkBroker
         {
             QueuedAt = item.CreatedAt,
             StartedAt = item.ClaimedAt,
-            FinishedAt = DateTime.UtcNow,
+            FinishedAt = _clock.GetUtcNow().UtcDateTime,
             ProviderThreadId = request.ProviderThreadId,
             FirstEventAt = request.FirstEventAt,
             FirstTextAt = request.FirstTextAt,
@@ -400,14 +463,20 @@ public sealed class RemoteChatWorkBroker
 
     private void RequeueExpiredClaimsLocked()
     {
-        var now = DateTime.UtcNow;
-        foreach (var item in _work.Where(item =>
-                     item.State == PendingRemoteChatWorkState.Claimed
-                     && item.ClaimExpiresAt <= now))
+        var now = _clock.GetUtcNow().UtcDateTime;
+        for (var index = _work.Count - 1; index >= 0; index--)
         {
+            var item = _work[index];
+            if (item.State != PendingRemoteChatWorkState.Claimed || item.ClaimExpiresAt > now) continue;
             _logger.LogWarning(
                 "remote-chat-work-claim-expired workId={WorkId} project={Project} runner={Runner}",
                 item.Id, item.Route.ProjectName, item.ClaimedBy);
+            // A stopped turn has no waiting caller. Its Runner can no longer acknowledge the stop.
+            if (item.StopRequested)
+            {
+                _work.RemoveAt(index);
+                continue;
+            }
             item.ProgressFromExpiredClaim |= item.LastProgressBatch > 0;
             item.LastProgressBatch = 0;
             item.State = PendingRemoteChatWorkState.Pending;
@@ -451,6 +520,10 @@ public sealed class RemoteChatWorkBroker
         public DateTime? ClaimExpiresAt { get; set; }
         public DateTime? ClaimedAt { get; set; }
         public OrchestratorChatTurnStream? Stream { get; set; }
+        public RemoteChatSessionTurn? Session { get; set; }
+        public IChatTurnControl? Control { get; set; }
+        public List<RemoteChatFollowUpSignal> Steers { get; } = [];
+        public bool StopRequested { get; set; }
         public long LastProgressBatch { get; set; }
         public bool ProgressFromExpiredClaim { get; set; }
         public bool Heavy { get; set; }
@@ -460,6 +533,7 @@ public sealed class RemoteChatWorkBroker
         public static PendingRemoteChatWork Create(
             string kind,
             RemoteChatWorkRoute route,
+            DateTime createdAt,
             string? prompt,
             string? model,
             string? thinkingLevel,
@@ -480,7 +554,7 @@ public sealed class RemoteChatWorkBroker
                 ConfiguredModel = configuredModel,
                 QuotaFallbackReason = quotaFallbackReason,
                 Invocation = invocation,
-                CreatedAt = DateTime.UtcNow,
+                CreatedAt = createdAt,
                 Completion = new TaskCompletionSource<RemoteChatWorkResult>(
                     TaskCreationOptions.RunContinuationsAsynchronously),
                 State = PendingRemoteChatWorkState.Pending,

@@ -77,7 +77,23 @@ export interface GoalDecision {
 /** Result of a goal write such as the move route. */
 export interface GoalWriteResult { success: boolean; errorCode: string | null; error: string | null; goal: GoalView | null }
 
+/**
+ * The one member that answers for a goal (AGT-5559). Without a member `filled`
+ * is false and only `role` may be named; a goal held by the Owner has no `instanceId`.
+ */
+export interface GoalResponsible { handle?: string | null; name?: string | null; role?: string | null; filled: boolean; instanceId?: string | null }
+
+/** The members "Choose" offers, from `POST /api/projects/{p}/team/load`; the id lists name who is in each team. */
+export interface GoalTeam {
+  definition: { members: string[] };
+  workspaceMembers: string[];
+  members: { id: string; name: string; handle: string; role: string; state: string }[];
+}
+
 export interface GoalDocument { id: string; key: string | null; title: string; status: string; entryPath: string }
+
+/** The goal's own document, of the kind `goal` (AGT-5554). */
+interface GoalPageDocument { id: string; title: string; entryPath: string }
 
 export interface GoalView {
   key: string;
@@ -86,6 +102,7 @@ export interface GoalView {
   state: OutcomeState | GuardrailState | 'draft' | 'rejected';
   owner: string;
   ownerName?: string | null;
+  responsible: GoalResponsible;
   contributorNames?: string[];
   contributors: string[];
   measure: string | null;
@@ -100,7 +117,11 @@ export interface GoalView {
   /** Team-lead mode (AGT-5291); a missing mode means shadow. */
   mode?: GoalMode | null;
   pausedUntil?: string | null;
+  /** Time of the move to achieved, closed or dropped (AGT-5558); null for a goal outside the archive. */
+  archivedAt?: string | null;
   computedState?: GoalComputedState | null;
+  /** Number of the goal's problems (AGT-5283); only the goal list carries it. */
+  problemCount?: number;
   milestones?: GoalMilestone[];
   check: { what: string; frequency: string } | null;
   threshold: { value: string; status: 'proposed' | 'confirmed' } | null;
@@ -114,6 +135,8 @@ export interface GoalView {
   lastReport?: { atUtc: string; state: string; trend: 'improving' | 'steady' | 'worsening' | 'unknown' } | null;
   stale?: boolean;
   documents: GoalDocument[];
+  /** Null without one; absent from servers before AGT-5554. */
+  page?: GoalPageDocument | null;
   path: string;
   revision: string;
 }

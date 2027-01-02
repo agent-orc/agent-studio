@@ -18,12 +18,13 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-4975: version sets of team member runs and the decisions they make.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Team_member_run_stores_its_version_set_and_its_decision_keeps_the_team_version_it_started_with()
     {
+        _clock.Advance(TimeSpan.FromDays(14));
         using var factory = BuildFactory();
         var services = factory.Services;
         var project = RegisterAlpha(factory);
@@ -72,12 +73,14 @@ public sealed partial class TeamMemberEndpointsTests
             runnerId, runnerInstance, CapabilityProtocol.CurrentSchemaVersion, now, 180, 1,
             [
                 new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
-                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution"),
-                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, "gpt-6-sol"), "model-acceptance", "ready",
+                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt62MinimumVersion),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Astra), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
-                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, "gpt-5.6-terra"), "model-acceptance", "ready",
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Sol), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
                 new(CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", Version: "2.1.293"),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, "claude-sonnet-5-5"), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
             ]));

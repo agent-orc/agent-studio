@@ -1,0 +1,14 @@
+@use '../card-link' as link;
+
+:host {
+  display: block;
+  min-width: 0;
+}
+
+button {
+  @include link.card-link;
+
+  /* Keeps the focus ring clear of the reason above and the chips below. */
+  margin-block: var(--studio-spacing-1);
+  text-align: start;
+}

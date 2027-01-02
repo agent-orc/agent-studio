@@ -1,6 +1,7 @@
 import { DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { teamMemberReasonLabel } from '../team-member-reasons';
 import type { TeamMemberReport } from '../team-member-team-view/team-member-team.model';
 
 @Component({
@@ -13,4 +14,5 @@ import type { TeamMemberReport } from '../team-member-team-view/team-member-team
 })
 export class TeamMemberReportContentComponent {
   readonly report = input.required<TeamMemberReport>();
+  protected readonly reasonLabel = teamMemberReasonLabel;
 }

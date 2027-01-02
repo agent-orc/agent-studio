@@ -1,6 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { finalize } from 'rxjs';
+import { Subject, finalize, takeUntil } from 'rxjs';
 
 export type QualityStudioState = 'not-connected' | 'unreachable' | 'version-too-old' | 'not-registered' | 'ready';
 export interface QualityStudioStatus {
@@ -14,7 +14,7 @@ export interface QualityStudioStatus {
 export class QualityStudioService {
   private readonly http = inject(HttpClient);
   readonly statuses = signal<Record<string, QualityStudioStatus>>({});
-  private readonly pending = new Set<string>();
+  private readonly pending = new Map<string, Subject<void>>();
 
   status(project: string): QualityStudioStatus | undefined { return this.statuses()[project]; }
 
@@ -25,9 +25,10 @@ export class QualityStudioService {
 
   refresh(project: string): void {
     if (this.pending.has(project)) return;
-    this.pending.add(project);
+    const invalidated = new Subject<void>();
+    this.pending.set(project, invalidated);
     this.http.get<QualityStudioStatus>('/api/integrations/quality-studio/status', { params: { project } })
-      .pipe(finalize(() => this.pending.delete(project))).subscribe({
+      .pipe(takeUntil(invalidated), finalize(() => this.pending.delete(project))).subscribe({
       next: status => this.statuses.update(current => ({ ...current, [project]: status })),
       error: () => this.statuses.update(current => ({ ...current, [project]: {
         state: 'unreachable', configured: false, owner: false, repositoryId: null,
@@ -49,15 +50,28 @@ export class QualityStudioService {
   }
 
   connectionChanged(): void {
-    const projects = Object.keys(this.statuses());
+    const projects = new Set([...Object.keys(this.statuses()), ...this.pending.keys()]);
     this.statuses.set({});
-    for (const project of projects) this.refresh(project);
+    for (const project of projects) this.refreshAfterSave(project);
+  }
+
+  private refreshAfterSave(project: string): void {
+    this.pending.get(project)?.next();
+    this.refresh(project);
   }
 
   setRepository(project: string, repositoryId: string, done: (error?: string) => void): void {
     this.http.put<void>('/api/integrations/quality-studio/projects/' + encodeURIComponent(project) + '/repository',
       { repositoryId }).subscribe({
-      next: () => { this.statuses.update(current => { const copy = { ...current }; delete copy[project]; return copy; }); this.refresh(project); done(); },
+      next: () => {
+        this.statuses.update(current => {
+          const copy = { ...current };
+          delete copy[project];
+          return copy;
+        });
+        this.refreshAfterSave(project);
+        done();
+      },
       error: () => done('Could not save the repository mapping.'),
     });
   }

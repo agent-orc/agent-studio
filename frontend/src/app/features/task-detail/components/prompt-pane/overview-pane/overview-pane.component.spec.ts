@@ -107,8 +107,11 @@ function baseJob(overrides: Partial<TaskInfo> = {}): TaskInfo {
   };
 }
 
-/** Most cases read the Runs pane's sections; the Brief cases pass `brief` (AGT-5021). */
-async function build(job: TaskInfo, agentWork: AgentWorkSummary | null = null, section: 'brief' | 'runs' = 'runs') {
+async function build(
+  job: TaskInfo,
+  agentWork: AgentWorkSummary | null = null,
+  section: ReturnType<OverviewPaneComponent['section']> = 'runs',
+) {
   TestBed.resetTestingModule();
   await TestBed.configureTestingModule({
     imports: [OverviewPaneComponent],
@@ -129,9 +132,7 @@ async function build(job: TaskInfo, agentWork: AgentWorkSummary | null = null, s
   const fixture = TestBed.createComponent(OverviewPaneComponent);
   fixture.componentRef.setInput('job', job);
   fixture.componentRef.setInput('section', section);
-  try { fixture.detectChanges(); } catch (e) {
-    console.warn('[smoke] OverviewPaneComponent initial render skipped:', (e as Error).message);
-  }
+  fixture.detectChanges();
   return fixture;
 }
 
@@ -335,6 +336,7 @@ describe('OverviewPaneComponent (smoke)', () => {
         lastTouchAt: new Date().toISOString(),
         currentSessionId: 'sess-1',
       },
+      'cost',
     );
     const c = fixture.componentInstance;
     expect(c.hasAgentWork()).toBe(true);
@@ -356,7 +358,7 @@ describe('OverviewPaneComponent (smoke)', () => {
       startedAt: null,
       lastTouchAt: null,
       currentSessionId: null,
-    });
+    }, 'cost');
     expect(fixture.componentInstance.hasAgentWork()).toBe(false);
   });
 
@@ -369,7 +371,7 @@ describe('OverviewPaneComponent (smoke)', () => {
       startedAt: new Date(Date.now() - 60_000).toISOString(),
       lastTouchAt: new Date().toISOString(),
       currentSessionId: 'sess-1',
-    });
+    }, 'cost');
 
     expect(fixture.componentInstance.hasAgentWork()).toBe(false);
     expect(fixture.nativeElement.querySelector('[data-testid="overview-agent-work"]')).toBeNull();
@@ -502,13 +504,15 @@ describe('OverviewPaneComponent (smoke)', () => {
 
     const host = fixture.nativeElement as HTMLElement;
     const currentTotal = host.querySelector('[data-testid="overview-pipeline-total-cost"]');
-    const lifetimeTotal = host.querySelector('[data-testid="pipeline-token-usage-grand-total-cost"]');
     expect(currentTotal?.textContent?.trim()).toBe('- no price data');
     expect(host.querySelector('[data-testid="overview-pipeline-total-label"]')?.textContent)
       .toContain('This run · pipeline total');
     expect(host.querySelector('[data-testid="overview-pipeline-total-label"]')?.textContent)
       .toContain('Run #1 incl. pre/post/review steps');
-    expect(lifetimeTotal).toBeNull();
+    fixture.componentRef.setInput('section', 'cost');
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="pipeline-token-usage-run"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="pipeline-token-usage-grand-total-cost"]')).toBeNull();
     expect(host.textContent).not.toContain('$0.00');
   });
 
@@ -529,6 +533,10 @@ describe('OverviewPaneComponent (smoke)', () => {
 
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('[data-testid="overview-pipeline-total"]')).toBeNull();
+    expect(host.querySelector('[data-testid="pipeline-token-usage"]')).toBeNull();
+
+    fixture.componentRef.setInput('section', 'cost');
+    fixture.detectChanges();
     expect(host.querySelector('[data-testid="pipeline-token-usage-total"]')?.textContent)
       .toContain('All runs · task total');
   });
@@ -550,6 +558,10 @@ describe('OverviewPaneComponent (smoke)', () => {
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('[data-testid="overview-pipeline-total-label"]')?.textContent)
       .toContain('This run · pipeline total');
+    expect(host.querySelector('[data-testid="pipeline-token-usage"]')).toBeNull();
+
+    fixture.componentRef.setInput('section', 'cost');
+    fixture.detectChanges();
     expect(host.querySelector('[data-testid="pipeline-token-usage-total"]')?.textContent)
       .toContain('All runs · task total');
   });
@@ -1329,7 +1341,7 @@ describe('OverviewPaneComponent (smoke)', () => {
     };
     TestBed.inject(TaskPipelinePollService).pipeline.set(pipe);
     fixture.componentRef.setInput('runOutcome', {
-      kind: 'task-state', status: 'succeeded', emoji: '🟢', label: 'Pipeline completed',
+      kind: 'task-state', status: 'succeeded', label: 'Pipeline completed',
       detail: 'The task is delivered.', duration: null, signals: [],
     });
     try { fixture.detectChanges(); } catch { /* ignore */ }
@@ -1751,7 +1763,7 @@ describe('OverviewPaneComponent (smoke)', () => {
 
   it('pipeline block: a failed CORE step that still claims a success verdict drops the contradictory badge (ASS-2)', async () => {
     // Bug ASS-2: a legacy on-disk record persisted the CORE step with
-    // status='failed' (red ❌ icon) AND verdict='success' (green SUCCESS badge)
+    // status='failed' (red failed icon) AND verdict='success' (green SUCCESS badge)
     // at once. The status is authoritative, so the success badge is suppressed
     // and the row tells one story.
     const fixture = await build(baseJob({ state: '3-progress' }));
@@ -1780,7 +1792,7 @@ describe('OverviewPaneComponent (smoke)', () => {
     const core = c.pipelineRows().find(r => r.id === 'core-agent-run')!;
     // Icon stays Failed; the contradictory success verdict is reconciled away.
     expect(core.status).toBe('failed');
-    expect(c.stepStatusIcon(core.status)).toBe('❌');
+    expect(c.stepStatusIcon(core.status)).toBe('alert-triangle');
     expect(core.verdict).toBeNull();
 
     // And the DOM carries no SUCCESS badge on the core row.
@@ -1873,7 +1885,7 @@ describe('OverviewPaneComponent (smoke)', () => {
     };
     TestBed.inject(TaskPipelinePollService).pipeline.set(pipe);
     fixture.componentRef.setInput('runOutcome', {
-      kind: 'problem', status: 'failed', emoji: '🔴', label: 'Watchdog timeout',
+      kind: 'problem', status: 'failed', label: 'Watchdog timeout',
       detail: 'The run will finalize as failed.', duration: null,
       signals: [],
     });

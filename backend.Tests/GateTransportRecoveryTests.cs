@@ -191,6 +191,42 @@ public sealed class GateTransportRecoveryTests : IDisposable
     }
 
     /// <summary>
+    /// AGT-5438: the gate host answers again, but the waiting delivery has no
+    /// passed review. The card used to wait without an end; it now reaches
+    /// Escalated once, and its lane change names the refusal.
+    /// </summary>
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task Waiting_card_whose_replay_is_refused_for_good_escalates_once_with_the_refusal()
+    {
+        const string refusal = "The integration check cannot be repeated: "
+            + "The current delivery has no settled passed review to reuse.";
+        var stack = Build(Shape.Develop);
+        var id = SeedDelivery(stack, "refused-wait", passedReview: false);
+        await MeetTheRefusingHostAsync(stack, id, Shape.Develop);
+        await stack.Reconciler.RunOnceAsync();
+        Assert.Equal(TaskStates.AutoReview, Card(stack, id).State);
+
+        stack.Gate.Refusing = false;
+        stack.Clock.Advance(TimeSpan.FromMinutes(1));
+        stack.HostHealth.Reachable();
+        for (var pass = 0; pass < 2; pass++)
+        {
+            await stack.Retries.RunOnceAsync();
+            await stack.Reconciler.RunOnceAsync();
+        }
+
+        var escalated = Card(stack, id);
+        Assert.Equal(TaskStates.Escalated, escalated.State);
+        Assert.Equal(GateFailureParkCategories.EnvironmentExhausted, escalated.ParkedBlocker?.BlockerType);
+        Assert.Contains(refusal, escalated.ParkedBlocker!.Reason);
+        var events = stack.Timeline.ReadAll(escalated.FolderPath);
+        Assert.Single(events, entry => entry.Kind == TimelineEventKinds.LaneChanged
+            && entry.Details?.GetValueOrDefault("to") == TaskStates.Escalated);
+        Assert.Single(events, entry => JsonSerializer.Serialize(entry).Contains(refusal, StringComparison.Ordinal));
+        Assert.Equal(0, stack.Gate.GreenRuns);
+    }
+
+    /// <summary>
     /// AGT-3403: Retry integration answered 409 not-a-gate-environment-failure
     /// with latestAttempt null. The ladder left transport failures out of
     /// "gate environment failure" altogether, so the operator's retry was
@@ -269,7 +305,7 @@ public sealed class GateTransportRecoveryTests : IDisposable
     }
 
     /// <summary>A reviewed delivery in the integration phase of Auto Review, before its merge ran.</summary>
-    private string SeedDelivery(Stack stack, string label)
+    private string SeedDelivery(Stack stack, string label, bool passedReview = true)
     {
         var (id, folder, key, deliverySha) = SeedCard(stack, label);
         ReviewSubjectStore.Write(folder, new ReviewSubjectRecord
@@ -285,7 +321,7 @@ public sealed class GateTransportRecoveryTests : IDisposable
             CompletedAtUtc = Now.AddMinutes(-30),
         });
         stack.Pipeline.Begin(folder, PipelineCatalogue.Standard, Project, id);
-        SeedPassedReview(stack, stack.Scanner.FindJob(id, _watchPath)!.Key ?? key, deliverySha, id);
+        if (passedReview) SeedPassedReview(stack, stack.Scanner.FindJob(id, _watchPath)!.Key ?? key, deliverySha, id);
         stack.Scanner.InvalidateCache();
         return id;
     }
@@ -334,7 +370,7 @@ public sealed class GateTransportRecoveryTests : IDisposable
         var (id, folder, key, deliverySha) = SeedCard(stack, label);
         Directory.CreateDirectory(Path.Combine(folder, "post-steps"));
         File.WriteAllText(Path.Combine(folder, "post-steps", "pre-develop-build-gate-1.log"),
-            GateFailureTriagePolicyTests.Fixture(fixture));
+            GateFailureRouterTests.BindDelivery(GateFailureTriagePolicyTests.Fixture(fixture), deliverySha));
         ReviewSubjectStore.Write(folder, new ReviewSubjectRecord
         {
             TaskKey = key,

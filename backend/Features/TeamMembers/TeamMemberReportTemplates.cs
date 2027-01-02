@@ -32,13 +32,20 @@ public static class TeamMemberReportTemplates
             ["docs-v1"] = new("docs-v1", ["drift", "links", "index"], ["dossier", "card"]),
             ["deck-v1"] = new("deck-v1", ["claims", "numbers", "coverage"], ["magazine-issue"]),
             ["chronicler-v1"] = new("chronicler-v1", ["milestones", "confirmations"], ["milestone", "decision-record"]),
-            ["improvement-v1"] = new("improvement-v1", ["delivery-integrity", "review-quality", "capacity-economics", "credentials-operations"], ["watcher-case", "dossier", "card"]),
+            ["improvement-v1"] = new("improvement-v1", ["delivery-integrity", "review-quality", "capacity-economics", "credentials-operations"], ["watcher-case", "dossier", "card", "missed-fault-reasons"]),
             // AGT-5247: the Quota steward reports its rounds, the choices it made and the rounds that fell back to the rules.
             [QuotaStewardRole.ReportTemplate] = new(QuotaStewardRole.ReportTemplate, ["windows", "member-choices", "fallbacks"],
                 [QuotaStewardRole.SourceKind]),
             [FleetOperatorPolicy.ReportTemplate] = new(FleetOperatorPolicy.ReportTemplate,
                 ["unresolved-cases", "evidence-gaps", "owner-requests"], ["operator-case"]),
         };
+
+    /// <summary>The template id in plain words: <c>fleet-operator-v1</c> is the "Fleet operator report".</summary>
+    internal static string Title(string id)
+    {
+        var words = System.Text.RegularExpressions.Regex.Replace(id, "-v[0-9]+$", "").Replace('-', ' ');
+        return words.Length == 0 ? "Report" : char.ToUpperInvariant(words[0]) + words[1..] + " report";
+    }
 
     public static TeamMemberReportTemplateV1? Find(string id) => Templates.GetValueOrDefault(id);
 }

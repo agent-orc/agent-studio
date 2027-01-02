@@ -655,6 +655,16 @@ public sealed partial class TaskServerStore
             var openFindings = (await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct))?.OpenFindings;
             var modelCallProject = await SaveReviewModelCallClaimAsync(connection, transaction,
                 subject, lease, attempt.AttemptNumber, claimantPrincipalId, openFindings, ct);
+            if (subject.Plan.Commands.Any(command => command.Aspect is "visual-review" or "visual"))
+            {
+                var design = await ReadCardDesignAsync(connection, transaction, subject.TaskId, ct);
+                var key = design is null ? null : await ScalarAsync(connection,
+                    "SELECT task_key FROM tasks WHERE id = $task;", ct, transaction, ("$task", subject.TaskId)) as string;
+                subject = subject with
+                {
+                    Plan = subject.Plan with { DesignReference = design is null ? null : design with { TaskKey = key } },
+                };
+            }
             response = new ReviewClaimResponse(
                 "claimed",
                 claimedAttempt,
@@ -914,6 +924,8 @@ public sealed partial class TaskServerStore
         string actorId,
         CancellationToken ct)
     {
+        if (!request.HasValidCodexCounts())
+            throw new ArgumentException("Codex counts must be non-negative and waiting steps must be part of the total.");
         // Draining stops new claims, but an already fenced review must retain
         // authority long enough to finish, report, and clean up.
         RequireWritable();
@@ -1132,13 +1144,15 @@ public sealed partial class TaskServerStore
     }
 
     private static async Task<ReviewFindingRound?> ReadPreviousFindingRoundAsync(
-        SqliteConnection connection, SqliteTransaction? transaction, string taskId, CancellationToken ct)
+        SqliteConnection connection, SqliteTransaction? transaction, string taskId, CancellationToken ct,
+        string? beforeAttempt = null)
     {
         var json = await ScalarAsync(connection, """
             SELECT json_extract(report_json, '$.findingRound') FROM review_attempts
              WHERE task_id = $task AND json_type(report_json, '$.findingRound') = 'object'
+               AND ($before IS NULL OR rowid < (SELECT rowid FROM review_attempts WHERE id = $before))
              ORDER BY reported_at DESC, rowid DESC LIMIT 1;
-            """, ct, transaction, ("$task", taskId));
+            """, ct, transaction, ("$task", taskId), ("$before", beforeAttempt));
         return json is string value ? JsonSerializer.Deserialize<ReviewFindingRound>(value, ReviewJson) : null;
     }
 
@@ -1157,11 +1171,13 @@ public sealed partial class TaskServerStore
             var subject = await ReadReviewSubjectAsync(connection, transaction, attempt.SubjectId, ct)
                 ?? throw new KeyNotFoundException("Review subject was not found.");
             var missingRange = ReviewDeliveryRange.MissingFromContainedReview(request);
+            var previousRound = await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct,
+                attempt.ReportIdempotencyKey is null ? null : attemptId);
             request = ReviewVerdictCitationPolicy.NormalizeReport(
                 request,
                 subject.Plan.Commands
                     .Where(command => ReviewCommandKinds.IsAgent(command.ExecutionKind))
-                    .Select(command => command.Aspect), subject.Plan);
+                    .Select(command => command.Aspect), subject.Plan, previousRound?.OpenFindings);
             request = TaskServerTransitionAdapter.ReviewMeasurements(request, subject.Plan,
                 replayInfrastructureOutcome: attempt.ReportIdempotencyKey == request.IdempotencyKey
                     && attempt.Outcome == ReviewOutcomeKinds.ReviewInfra
@@ -1188,11 +1204,18 @@ public sealed partial class TaskServerStore
                 throw new TaskServerConflictException(separation.Code!, separation.Message!);
             await EnsureReviewSubjectCurrentAsync(connection, transaction, subject, ct);
             if (subject.Plan.Commands.Any(command => command.LibraryStep is not null)
-                && !ReviewLibraryStepPolicy.ValidReport(
-                    subject.Plan, request.Commands, request.Outcome))
+                && ReviewLibraryStepPolicy.FirstMismatch(
+                    subject.Plan, request.Commands, request.Outcome) is { } mismatch)
                 throw new TaskServerConflictException(
                     "review-step-digest-mismatch",
-                    "Review command evidence does not match the leased library step digest.");
+                    "Review command evidence does not match the leased library step digest.",
+                    mismatch);
+            // After the idempotency check: the payload hash binds the submission, and
+            // a replay returns the stored result without reading the brief again.
+            request = ReviewContentClaimPolicy.CheckReport(request,
+                await CurrentBriefTextAsync(connection, transaction, subject.TaskId, ct) is { } brief
+                    ? ReviewFindingRoundPrompt.WithoutAppendedFindings(brief) : null,
+                (aspect, _) => ReviewContentClaimPolicy.AttachedFile(request, aspect));
             var classified = ClassifyReviewReport(subject, request, attempt, missingRange);
             var settledReport = request;
             if (ConceptRemoteReviewPolicy.AppliesTo(subject.Plan))
@@ -1209,7 +1232,7 @@ public sealed partial class TaskServerStore
                 classified = (settledReport.Outcome, settledReport.FailureClassification);
             }
             settledReport = ReviewFindingIdentity.Record(settledReport, subject.TaskId,
-                await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct), classified.Outcome);
+                previousRound, classified.Outcome);
             if (_reviewPricing is not null)
                 settledReport = AgentStudio.Tokens.ReviewSettlementPricing.WithMeasuredCost(settledReport, _reviewPricing);
             var received = UtcNow;
@@ -1225,7 +1248,7 @@ public sealed partial class TaskServerStore
                     && command.Aspect == aspect && command.Phase == "verification" && command.WorkspaceRole == "candidate"
                     && command.ExitCode is not null && command.VerifyReusedFromAttemptId is null
                     && string.Equals(command.CliType ?? command.FileName, assignment.Route.CliType, StringComparison.OrdinalIgnoreCase));
-                return evidence?.ExitCode is { } exitCode ? exitCode != 0 : null;
+                return evidence is null ? null : ProviderOutagePolicy.ForReview(evidence);
             }, ct);
             await RecordUnprovenFlakeFailuresAsync(
                 connection, transaction, request, attemptId, subject.TaskId, received, ct);
@@ -1682,11 +1705,7 @@ public sealed partial class TaskServerStore
         if (subject.Plan.Commands.Any(command => command.Required && !candidateSteps.Contains(command.StepId)
                 && !((missingRange || stoppedForMaterial) && ReviewCommandKinds.IsAgent(command.ExecutionKind))))
             return ("ReviewInfra", "IncompleteCommandEvidence");
-        var candidatePreparation = request.Commands
-            .Where(command => command.Phase == "preparation" && command.WorkspaceRole == "candidate")
-            .Select(command => command.StepId)
-            .ToHashSet(StringComparer.Ordinal);
-        if ((subject.Plan.Preparation ?? []).Any(command => !candidatePreparation.Contains(command.StepId)))
+        if (ReviewLibraryStepPolicy.MissingPreparationStep(subject.Plan, request.Commands) is not null)
             return ("ReviewInfra", "IncompletePreparationEvidence");
         foreach (var command in request.Commands)
         {
@@ -1756,26 +1775,19 @@ public sealed partial class TaskServerStore
             if (string.IsNullOrWhiteSpace(failed.BaselineSha) || failed.BaselineExitCode is null)
                 return ("ReviewInfra", "BaselineEvidenceMissing");
             var clean = ReviewRepeatFilterPolicy.DecidingRepeat(failed, request.Commands);
-            var precedingBuild = failed.Arguments.Any(argument =>
-                    argument.Contains("--no-build", StringComparison.Ordinal))
-                ? subject.Plan.Commands.TakeWhile(step => step.StepId != failed.StepId)
-                    .LastOrDefault(step => Path.GetFileName(step.FileName) is "dotnet" or "sh" or "bash" or "dash"
-                        && step.Arguments.Any(argument => argument.Contains("dotnet build", StringComparison.Ordinal)
-                            || argument == "build"))
-                : null;
+            var prerequisites = ReviewToolStepDependencies.PrerequisiteBuilds(subject.Plan, failed.StepId);
             if (clean is null && failed.Diagnosis.Classification == IntegrationBranchDefectOutcome
-                && failed.BaselineExitCode is > 0 && precedingBuild is not null
-                && request.Commands.Any(command => command.StepId == precedingBuild.StepId
+                && failed.BaselineExitCode is > 0 && prerequisites.Count > 0
+                && request.Commands.Any(command => prerequisites.Any(build => build.StepId == command.StepId)
                     && command.Phase == "verification"
                     && command.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                     && command.BaselineSha == failed.BaselineSha
                     && command.ExitCode is > 0))
                 continue;
-            if (clean is null && failed.Arguments.Any(argument =>
-                    argument.Contains("--no-build", StringComparison.Ordinal)))
+            if (clean is null && prerequisites.Count > 0)
             {
                 clean = request.Commands.FirstOrDefault(command =>
-                    command.StepId == precedingBuild?.StepId
+                    prerequisites.Any(build => build.StepId == command.StepId)
                     && command.Phase == "clean-repeat"
                     && command.WorkspaceRole == "clean-repeat"
                     && command.ExitCode is > 0);
@@ -1972,6 +1984,24 @@ public sealed partial class TaskServerStore
                 if (!string.IsNullOrWhiteSpace(version)) return version;
             }
         }
+        return await CurrentBriefTextAsync(connection, transaction, taskId, ct) is { } brief ? Hash(brief) : null;
+    }
+
+    private async Task<CardDesignReference?> ReadCardDesignAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string taskId, CancellationToken ct)
+    {
+        var brief = await CurrentBriefTextAsync(connection, transaction, taskId, ct)
+            ?? await ScalarAsync(connection, "SELECT body FROM tasks WHERE id = $task;", ct,
+                transaction, ("$task", taskId)) as string;
+        return CardDesignReference.Parse(brief);
+    }
+
+    private async Task<string?> CurrentBriefTextAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string taskId,
+        CancellationToken ct)
+    {
         string? encoded = null;
         var objectStored = false;
         string? sha256 = null;
@@ -1991,8 +2021,8 @@ public sealed partial class TaskServerStore
         if (string.IsNullOrWhiteSpace(encoded) && !objectStored) return null;
         try
         {
-            return Hash(Encoding.UTF8.GetString(ReadTaskContent(encoded ?? string.Empty, objectStored, sha256))
-                .TrimStart('\uFEFF'));
+            return Encoding.UTF8.GetString(ReadTaskContent(encoded ?? string.Empty, objectStored, sha256))
+                .TrimStart('\uFEFF');
         }
         catch (FormatException)
         {

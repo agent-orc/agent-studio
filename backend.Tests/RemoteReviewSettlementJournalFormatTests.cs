@@ -124,6 +124,9 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
     {
         var folder = Seed(ReleaseFixture, ReleaseAttempt);
         var legacy = RemoteReviewSettlementJournal.Read(folder, ReleaseAttempt).Entry!;
+        Assert.Null(legacy.Report.WorkerResources);
+        var measured = legacy.Report with { WorkerResources = new(0.75, 3145728, "process-tree") };
+        Assert.NotEqual(RemoteReviewSettlementJournal.Hash(legacy.Report), RemoteReviewSettlementJournal.Hash(measured));
         Assert.Null(RemoteReviewSettlementJournal.SubmittedReportHash(legacy));
         Assert.Equal(RemoteReviewSettlementJournal.Hash(legacy.Report), RemoteReviewSettlementJournal.ReportHash(legacy));
 
@@ -840,6 +843,54 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
             item => item.Folder == folder);
         write();
         Assert.Equal(expected, File.ReadAllText(path));
+    }
+
+    /// <summary>AGT-5503: the replay identity is the report as received.</summary>
+    [Fact]
+    public void Replay_compares_the_received_report_and_falls_back_for_entries_without_its_hash()
+    {
+        var (folder, entry) = UnacceptedEntry();
+        string received = new('1', 64), normalized = new('2', 64), other = new('3', 64);
+        RemoteReviewSettlementJournal.Write(folder, entry with
+        {
+            ReceivedReportSha256 = received,
+            SubmittedReportSha256 = normalized,
+        });
+        var current = RemoteReviewSettlementJournal.Read(folder, ReleaseAttempt).Entry!;
+
+        Assert.True(RemoteReviewSettlementJournal.MatchesSubmission(current, received, other));
+        Assert.False(RemoteReviewSettlementJournal.MatchesSubmission(current, other, normalized));
+        // Written before the field existed: the stored normalized hash decides.
+        var older = current with { ReceivedReportSha256 = null };
+        Assert.True(RemoteReviewSettlementJournal.MatchesSubmission(older, other, normalized));
+        Assert.False(RemoteReviewSettlementJournal.MatchesSubmission(older, received, other));
+        Assert.Null(RemoteReviewSettlementJournal.MatchesSubmission(
+            older with { SubmittedReportSha256 = null }, received, normalized));
+
+        Edit(folder, ReleaseAttempt, stored => stored["receivedReportSha256"] = "short");
+        Assert.Equal("corrupt-review-settlement-journal:received-report-sha256-malformed",
+            RemoteReviewSettlementJournal.Read(folder, ReleaseAttempt).Reason);
+    }
+
+    [Fact]
+    public void Racing_replay_with_another_received_report_is_a_conflict()
+    {
+        var (folder, entry) = UnacceptedEntry();
+        entry = entry with { ReceivedReportSha256 = new string('1', 64) };
+        RemoteReviewSettlementJournal.Write(folder, entry);
+        var settled = 0;
+        AttemptWriteResult Replay(string? receivedHash) => RemoteReviewSettlementJournal.PrepareAndSettle(
+            folder, entry with { ReceivedReportSha256 = receivedHash }, () => entry.IdempotencyKey, () =>
+            {
+                settled++;
+                return new AttemptWriteResult(AttemptWriteStatus.Duplicate, ReleaseAttempt);
+            });
+
+        Assert.True(RemoteReviewSettlementJournal.IsIdempotencyConflict(Replay(new string('2', 64))));
+        Assert.Equal(0, settled);
+        Assert.Equal(AttemptWriteStatus.Duplicate, Replay(entry.ReceivedReportSha256).Status);
+        Assert.Equal(AttemptWriteStatus.Duplicate, Replay(null).Status);
+        Assert.Equal(2, settled);
     }
 
     private (string Folder, RemoteReviewSettlementEntry Entry) UnacceptedEntry()

@@ -41,7 +41,7 @@ public sealed partial class AccessSecurityStore
             var next = Copy(StateLocked());
             RequireActiveGrantOwnerLocked(next, owner.User.Id);
             var agent = ActiveOperatorAgentLocked(next, request.PrincipalId);
-            ConsumeStepUpLocked(next, owner);
+            ConsumeStepUpLocked(next, owner, StepUpActions.StandingGrantIssue, "Verify a second factor before issuing a standing grant.");
             var now = Now;
             var grant = new StandingGrant
             {
@@ -73,7 +73,7 @@ public sealed partial class AccessSecurityStore
                 throw new SecurityOperationException(409, "standing-grant-ended",
                     "This grant has ended. Issue a new grant instead.");
             ActiveOperatorAgentLocked(next, grant.PrincipalId);
-            ConsumeStepUpLocked(next, owner);
+            ConsumeStepUpLocked(next, owner, StepUpActions.StandingGrantRenew, "Verify a second factor before renewing a standing grant.");
             var renewed = grant with { ExpiresAt = now + lifetime, RenewedAt = now, RenewedBy = owner.User.Id };
             next.StandingGrants[next.StandingGrants.IndexOf(grant)] = renewed;
             SaveLocked(next);
@@ -147,7 +147,7 @@ public sealed partial class AccessSecurityStore
         return new StandingGrantResponse(grant.Id, grant.PrincipalId, name, grant.Tier, grant.Operations, grant.Scope,
             grant.RatePerHour, grant.Window, grant.IssuedBy, grant.IssuedAt, grant.ExpiresAt, grant.RenewedAt, grant.RenewedBy,
             grant.RevokedAt, grant.RevokedBy, grant.Reason, grant.RevokeReason, OperatorPolicy.State(grant, now),
-            OperatorPolicy.UsesInRateWindow(grant, now));
+            OperatorPolicy.UsesInRateWindow(grant, now)) { UntilEnded = grant.UntilEnded, PausedAt = grant.PausedAt };
     }
 
     /// <summary>Revokes every live grant of an operator agent; the caller saves and audits.</summary>

@@ -3,6 +3,8 @@ namespace AgentStudio.Reports;
 /// <summary>Validates shared report metadata and each schema's payload.</summary>
 public static class ReportValidator
 {
+    internal const int MaxDriftSummaryLength = 1000;
+
     public static bool TryValidate(Report? report, out string? error)
     {
         if (report is null) { error = "report is null"; return false; }
@@ -67,7 +69,7 @@ public static class ReportValidator
         if (string.IsNullOrWhiteSpace(report.Project)) { error = "project required"; return false; }
         if (report.CreatedAt == default) { error = "createdAt required"; return false; }
         if (string.IsNullOrWhiteSpace(report.Summary)) { error = "summary required"; return false; }
-        if (report.Summary.Length > 1000) { error = "summary must be at most 1000 characters"; return false; }
+        if (report.Summary.Length > MaxDriftSummaryLength) { error = $"summary must be at most {MaxDriftSummaryLength} characters"; return false; }
         if (report.OverallScore is < 0 or > 100) { error = "overallScore must be 0..100"; return false; }
         if (!TryValidateSchemaVersion(report, out error)) return false;
         if (report.Scope is null) { error = "scope required"; return false; }
@@ -89,7 +91,7 @@ public static class ReportValidator
             if (dim.Confidence is < 0 or > 1) { error = $"dimension {dim.Type} confidence must be 0..1"; return false; }
             if (dim.SourceCoverage is < 0 or > 1) { error = $"dimension {dim.Type} sourceCoverage must be 0..1"; return false; }
             if (string.IsNullOrWhiteSpace(dim.Summary)) { error = $"dimension {dim.Type} summary required"; return false; }
-            if (dim.Summary.Length > 1000) { error = $"dimension {dim.Type} summary must be at most 1000 characters"; return false; }
+            if (dim.Summary.Length > MaxDriftSummaryLength) { error = $"dimension {dim.Type} summary must be at most {MaxDriftSummaryLength} characters"; return false; }
             if (dim.EvidenceRefs is null) { error = $"dimension {dim.Type} evidenceRefs required"; return false; }
             if (dim.RecommendedActions is null) { error = $"dimension {dim.Type} recommendedActions required"; return false; }
             foreach (var refStr in dim.EvidenceRefs)

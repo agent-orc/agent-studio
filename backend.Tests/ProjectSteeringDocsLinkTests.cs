@@ -35,6 +35,39 @@ public sealed class ProjectSteeringDocsLinkTests : IDisposable
         Assert.Equal("inside-project", docs.ReadFile("alpha", "CLAUDE.md")!.Content);
     }
 
+    [Fact]
+    public void ReadFile_UnreadableFile_ReturnsNullInsteadOfThrowing()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "AGENTS.md");
+        File.WriteAllText(path, "# Agents\n");
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["WatchPaths:0:Name"] = "alpha",
+            ["WatchPaths:0:RepositoryPath"] = _root,
+            ["WatchPaths:0:Path"] = Path.Combine(_root, ".orchestrator", "jobs"),
+        }).Build();
+        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
+        var docs = new ProjectSteeringDocsService(scanner, NullLogger<ProjectSteeringDocsService>.Instance);
+
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        try
+        {
+            var readError = Record.Exception(() => File.ReadAllText(path));
+            if (readError is null) return; // Privileged processes can bypass Unix permissions.
+            Assert.IsType<UnauthorizedAccessException>(readError);
+
+            Assert.Null(docs.ReadFile("alpha", "AGENTS.md"));
+        }
+        finally
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

@@ -198,7 +198,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         if (greenLog)
         {
             var previous = GateFailureRouter.NewestGateLog(job.FolderPath)!;
-            File.WriteAllText(log, "verdict=Ok failureKind=None\nreason=Gate passed.\n");
+            File.WriteAllText(log, $"verdict=Ok failureKind=None\nexpectedSha={delivery} testedSha={delivery} deliverySha={delivery}\nreason=Gate passed.\n");
             File.SetLastWriteTimeUtc(log, File.GetLastWriteTimeUtc(previous).AddSeconds(1));
         }
 

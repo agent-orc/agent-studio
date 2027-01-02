@@ -1,0 +1,28 @@
+# Sends every request for one short name to a fixed address with status 302.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: sample-redirect
+  namespace: hosting-sites
+spec:
+  redirectRegex:
+    regex: ^.*$
+    replacement: https://sample.example.test/
+    permanent: false
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: sample-redirect
+  namespace: hosting-sites
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`go.example.test`)
+      middlewares:
+        - name: sample-redirect
+      services:
+        - kind: TraefikService
+          name: noop@internal

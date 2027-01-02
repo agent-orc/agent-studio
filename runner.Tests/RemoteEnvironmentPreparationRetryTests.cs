@@ -5,6 +5,18 @@ namespace AgentRunner.Tests;
 
 public sealed class RemoteEnvironmentPreparationRetryTests
 {
+    [Theory]
+    [InlineData(true, false, false, false, false, true)]
+    [InlineData(false, false, false, false, false, false)]
+    [InlineData(true, true, false, false, false, false)]
+    [InlineData(true, false, true, false, false, false)]
+    [InlineData(true, false, false, true, false, false)]
+    [InlineData(true, false, false, false, true, false)]
+    public void Unexpected_failure_spends_the_budget_only_during_an_active_start(
+        bool preparing, bool leaseLost, bool stopRequested, bool shuttingDown, bool daemonStopping, bool expected)
+        => Assert.Equal(expected, RemoteTaskRunner.ShouldReportPreparationFailure(
+            preparing, leaseLost, stopRequested, shuttingDown, daemonStopping));
+
     // clock-independent: the timestamp is only a non-null process-start marker for a pure classification rule.
     [Theory]
     [InlineData(true, false, "claimed", null, false, true)]
@@ -95,6 +107,38 @@ public sealed class RemoteEnvironmentPreparationRetryTests
         Assert.Same(expected, actual);
         Assert.Equal(1, attempts);
         Assert.Equal(0, delays);
+    }
+
+    [Fact]
+    public async Task Failure_names_the_deadline_of_the_first_attempt_and_the_last_error()
+    {
+        var attempts = 0;
+        var failure = await Assert.ThrowsAsync<RemoteEnvironmentPreparationException>(() =>
+            RemoteTaskRunner.RetryEnvironmentPreparationAsync<string>(
+                _ => throw (++attempts == 1
+                    ? new RunnerGitTimeoutException(RunnerGitOperation.Local, "worktree", TimeSpan.FromSeconds(45))
+                    : new InvalidOperationException("git add --all failed (128): index.lock: File exists.")),
+                _ => { },
+                CancellationToken.None,
+                (_, _) => Task.CompletedTask));
+
+        Assert.Contains("runner-git-timeout", failure.Message);
+        Assert.Contains("index.lock: File exists.", failure.Message);
+        var detail = RemoteTaskRunner.PreparationFailureDetail(failure);
+        Assert.StartsWith("environment preparation failed: runner-git-timeout: Local operation 'worktree'", detail);
+        Assert.Contains("last error: environment preparation failed: git add --all failed", detail);
+    }
+
+    [Fact]
+    public void Repository_preparation_failure_keeps_its_prefix_before_the_first_cause()
+    {
+        var last = new InvalidOperationException("Repository preparation failed while inspecting the worktree.");
+        var detail = RemoteTaskRunner.PreparationFailureDetail(new RemoteEnvironmentPreparationException(
+            3, new InvalidOperationException("git fetch origin failed"), last));
+
+        Assert.StartsWith(last.Message, detail);
+        Assert.EndsWith("first cause: fetch failed: git fetch origin failed", detail);
+        Assert.Equal(last.Message, RemoteTaskRunner.PreparationFailureDetail(last));
     }
 
     [Fact]

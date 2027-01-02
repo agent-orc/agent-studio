@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using AgentStudio.Review;
 
@@ -18,35 +19,51 @@ internal static class TaskScopedTestEvidenceReader
         ("pre-main-test-gate-*.log", "pre-main-test-gate", "Pre-main test gate"),
     ];
 
-    public static TaskScopedTestEvidenceSnapshot Read(TaskInfo task)
+    /// <summary>Parsed files of this server process, shared by every caller.</summary>
+    private static readonly TaskEvidenceFileStore Files = new();
+
+    public static TaskScopedTestEvidenceSnapshot Read(TaskInfo task) => Read(task, Files);
+
+    internal static TaskScopedTestEvidenceSnapshot Read(TaskInfo task, TaskEvidenceFileStore files)
     {
-        if (string.IsNullOrWhiteSpace(task.FolderPath) || !Directory.Exists(task.FolderPath))
-            return new([], "missing");
+        if (!FolderExists(task, files)) return new([], "missing");
 
         var sources = new List<TaskTestEvidenceSource>();
         var signature = new List<string>();
         try
         {
+            var reports = files.Open(task.FolderPath);
             foreach (var path in Directory.EnumerateFiles(
                          task.FolderPath,
                          "remote-review-grade-*.md",
                          SearchOption.TopDirectoryOnly))
             {
-                AddSignature(path, signature);
-                sources.AddRange(ReadRemoteReview(path));
+                var stamp = EvidenceFileStamp.Read(path);
+                signature.Add(stamp.Signature);
+                if (reports.Read(path, stamp, ParseReportFile)?.Attempt is { } fact)
+                    sources.AddRange(BuildEvidenceSources(fact));
             }
+            reports.KeepOnlyRead();
 
-            var postSteps = Path.Combine(task.FolderPath, "post-steps");
-            if (Directory.Exists(postSteps))
+            var postSteps = PostStepsFolder(task);
+            if (!Directory.Exists(postSteps))
             {
+                files.Forget(postSteps);
+            }
+            else
+            {
+                var gates = files.Open(postSteps);
                 foreach (var (pattern, kind, label) in GatePatterns)
                 {
                     foreach (var path in Directory.EnumerateFiles(postSteps, pattern, SearchOption.TopDirectoryOnly))
                     {
-                        AddSignature(path, signature);
-                        if (ReadGate(path, kind, label) is { } gate) sources.Add(gate);
+                        var stamp = EvidenceFileStamp.Read(path);
+                        signature.Add(stamp.Signature);
+                        if (gates.Read(path, stamp, ParseGateFile)?.Gate is { } gate)
+                            sources.Add(BuildGateSource(gate, kind, label));
                     }
                 }
+                gates.KeepOnlyRead();
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -59,6 +76,17 @@ internal static class TaskScopedTestEvidenceReader
             string.Join('|', signature.OrderBy(value => value, StringComparer.Ordinal)));
     }
 
+    private static bool FolderExists(TaskInfo task, TaskEvidenceFileStore files)
+    {
+        if (string.IsNullOrWhiteSpace(task.FolderPath)) return false;
+        if (Directory.Exists(task.FolderPath)) return true;
+        files.Forget(task.FolderPath);
+        files.Forget(PostStepsFolder(task));
+        return false;
+    }
+
+    private static string PostStepsFolder(TaskInfo task) => Path.Combine(task.FolderPath, "post-steps");
+
     /// <summary>
     /// Every <c>remote-review-grade-*.md</c> report in the task folder, parsed
     /// once into plain facts (frontmatter + aspect verdict rows + the derived
@@ -66,21 +94,28 @@ internal static class TaskScopedTestEvidenceReader
     /// reuses this instead of re-parsing the report Markdown, so the
     /// build-tests reading rule has exactly one implementation.
     /// </summary>
-    internal static IReadOnlyList<RemoteReviewAttemptFacts> ReadRemoteReviewAttempts(TaskInfo task)
+    internal static IReadOnlyList<RemoteReviewAttemptFacts> ReadRemoteReviewAttempts(TaskInfo task) =>
+        ReadRemoteReviewAttempts(task, Files);
+
+    internal static IReadOnlyList<RemoteReviewAttemptFacts> ReadRemoteReviewAttempts(
+        TaskInfo task, TaskEvidenceFileStore files)
     {
-        if (string.IsNullOrWhiteSpace(task.FolderPath) || !Directory.Exists(task.FolderPath))
-            return [];
+        if (!FolderExists(task, files)) return [];
 
         var facts = new List<RemoteReviewAttemptFacts>();
         try
         {
+            var reports = files.Open(task.FolderPath);
             foreach (var path in Directory.EnumerateFiles(
                          task.FolderPath,
                          "remote-review-grade-*.md",
                          SearchOption.TopDirectoryOnly))
             {
-                if (ParseAttempt(path) is { } fact) facts.Add(fact);
+                if (TryReadStamp(path) is { } stamp
+                    && reports.Read(path, stamp, ParseReportFile)?.Attempt is { } fact)
+                    facts.Add(fact);
             }
+            reports.KeepOnlyRead();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -90,15 +125,21 @@ internal static class TaskScopedTestEvidenceReader
         return facts.OrderByDescending(fact => fact.ObservedAt).ToList();
     }
 
-    private static RemoteReviewAttemptFacts? ParseAttempt(string path)
+    /// <summary>The stamp of a listed file, or null when the file is gone or cannot be examined.</summary>
+    private static EvidenceFileStamp? TryReadStamp(string path)
     {
-        // Read per card for task detail and the board index; an oversized
-        // results/ file is treated like an unreadable one (AGT-2991).
-        string? text;
-        try { text = BoundedFileRead.ReadAllTextOrNull(path, BoundedFileRead.EvidenceTextBytes); }
+        try { return EvidenceFileStamp.Read(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
-        if (text is null) return null;
+    }
 
+    private static ParsedEvidenceFile ParseReportFile(string text, EvidenceFileStamp stamp) =>
+        new(stamp, Attempt: ParseAttempt(text, stamp));
+
+    private static ParsedEvidenceFile ParseGateFile(string text, EvidenceFileStamp stamp) =>
+        new(stamp, Gate: ParseGate(text, stamp));
+
+    private static RemoteReviewAttemptFacts? ParseAttempt(string text, EvidenceFileStamp stamp)
+    {
         var frontmatter = ReadFrontmatter(text);
         if (!string.Equals(frontmatter.GetValueOrDefault("type"), "remote-review-grade", StringComparison.OrdinalIgnoreCase))
             return null;
@@ -109,10 +150,10 @@ internal static class TaskScopedTestEvidenceReader
         if (string.IsNullOrWhiteSpace(commit)) return null;
 
         var observedAt = ParseDate(frontmatter.GetValueOrDefault("receivedAt"))
-                         ?? File.GetLastWriteTimeUtc(path);
-        var attemptId = frontmatter.GetValueOrDefault("attemptId") ?? Path.GetFileNameWithoutExtension(path);
+                         ?? stamp.LastWriteTimeUtc;
+        var attemptId = frontmatter.GetValueOrDefault("attemptId") ?? Path.GetFileNameWithoutExtension(stamp.Name);
         var outcome = frontmatter.GetValueOrDefault("outcome");
-        var reportRef = Path.GetFileName(path);
+        var reportRef = stamp.Name;
         // The report links each aspect to its file and carries six columns
         // (Aspect | Status | Classification | Evidence checked | Missing |
         // Summary); older reports carry the plain four-column form (AGT-3812).
@@ -121,7 +162,7 @@ internal static class TaskScopedTestEvidenceReader
             .Select(columns => columns.Count >= 6
                 ? new ReviewVerdictRow(MarkdownLinkLabel(columns[0]), columns[1], columns[2], columns[5], columns[3], columns.Count >= 7 ? columns[6] : null)
                 : new ReviewVerdictRow(MarkdownLinkLabel(columns[0]), columns[1], columns[2], columns[3]))
-            .ToList();
+            .ToImmutableArray();
         var commandRows = ReadTable(text, "## Command evidence")
             .Where(columns => columns.Count >= 3 && !IsTableHeader(columns))
             .ToList();
@@ -144,7 +185,7 @@ internal static class TaskScopedTestEvidenceReader
         var buildSteps = buildStepByRow
             .OfType<string>()
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            .ToImmutableArray();
         var integrationRef = ReadBulletValue(text, "Integration ref");
         var integrationRed = buildRows
             .Select((row, index) => (Row: row, Step: buildStepByRow[index]))
@@ -156,7 +197,8 @@ internal static class TaskScopedTestEvidenceReader
                 step => CommandCell(commandRows, step, baseline: false),
                 integrationRef,
                 step => OutputLink(commandRows, step)))
-            .ToList();
+            .Select(finding => finding with { FailingTests = finding.FailingTests.ToImmutableArray() })
+            .ToImmutableArray();
         // AGT-4808: a test command whose filter selected no tests ran green but
         // proves nothing. It neither fails the build-tests evidence nor proves
         // it; the other build-tests verdicts decide.
@@ -172,7 +214,7 @@ internal static class TaskScopedTestEvidenceReader
             : provingRows.Any(row => !row.Status.Equals("pass", StringComparison.OrdinalIgnoreCase)
                                      && !IntegrationBranchRedFinding.IsIntegrationBranchDefect(row.Classification))
                 ? "failed"
-                : integrationRed.Count > 0
+                : integrationRed.Length > 0
                     ? IntegrationRedResult
                     : "passed";
         var passedSteps = buildSteps
@@ -216,6 +258,11 @@ internal static class TaskScopedTestEvidenceReader
             FailureClassification: frontmatter.GetValueOrDefault("failureClassification"),
             Summary: frontmatter.GetValueOrDefault("summary"),
             VerdictRows: verdictRows,
+            FindingRechecks: ReadTable(text, "## Code quality findings")
+                .Where(row => row.Count >= 3 && TaskServer.Contracts.ReviewFindingIdentity.IsId(row[0])
+                    && row[1] is "addressed" or "still-present" or "withdrawn" or "not-rechecked")
+                .Select(row => new ReviewRecheckView(row[0], row[1], row.ElementAtOrDefault(3), row.ElementAtOrDefault(4)))
+                .ToArray(),
             BuildResult: buildResult,
             BuildResultLabel: buildResultLabel,
             BuildReason: buildReason,
@@ -234,12 +281,6 @@ internal static class TaskScopedTestEvidenceReader
     /// a pass: the change's own tests were never seen green.
     /// </summary>
     internal const string IntegrationRedResult = "integration-red";
-
-    private static IReadOnlyList<TaskTestEvidenceSource> ReadRemoteReview(string path)
-    {
-        if (ParseAttempt(path) is not { } fact) return [];
-        return BuildEvidenceSources(fact);
-    }
 
     private static IReadOnlyList<TaskTestEvidenceSource> BuildEvidenceSources(RemoteReviewAttemptFacts fact)
     {
@@ -285,15 +326,22 @@ internal static class TaskScopedTestEvidenceReader
         return sources;
     }
 
-    internal static TaskTestEvidenceSource? ReadGate(string path, string kind, string label)
-    {
-        // Read per card for task detail and the board index; an oversized
-        // results/ file is treated like an unreadable one (AGT-2991).
-        string? text;
-        try { text = BoundedFileRead.ReadAllTextOrNull(path, BoundedFileRead.EvidenceTextBytes); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
-        if (text is null) return null;
+    internal static TaskTestEvidenceSource? ReadGate(string path, string kind, string label) =>
+        ReadGate(path, kind, label, Files);
 
+    internal static TaskTestEvidenceSource? ReadGate(
+        string path, string kind, string label, TaskEvidenceFileStore files)
+    {
+        if (Path.GetDirectoryName(path) is not { Length: > 0 } folder || TryReadStamp(path) is not { } stamp)
+            return null;
+        var gates = files.Open(folder);
+        var gate = gates.Read(path, stamp, ParseGateFile)?.Gate;
+        gates.KeepAlsoRead();
+        return gate is null ? null : BuildGateSource(gate, kind, label);
+    }
+
+    private static GateLogFacts? ParseGate(string text, EvidenceFileStamp stamp)
+    {
         var verdict = ReadToken(text, "verdict");
         var reason = ReadLineValue(text, "reason");
         var commit = ReadToken(text, "testedSha");
@@ -320,37 +368,50 @@ internal static class TaskScopedTestEvidenceReader
             "skipped" when legacyNotApplicable => "not-applicable",
             _ => "not-proven",
         };
-        var resultLabel = result switch
+        var observedAt = ParseDate(ReadToken(text, "completedAtUtc"))
+                         ?? stamp.LastWriteTimeUtc;
+        var id = ReadToken(text, "gateRunId");
+        if (string.IsNullOrWhiteSpace(id) || id.Equals("n/a", StringComparison.OrdinalIgnoreCase))
+            id = Path.GetFileNameWithoutExtension(stamp.Name);
+
+        return new GateLogFacts(
+            FileName: stamp.Name,
+            Id: id,
+            Commit: commit,
+            Verdict: verdict,
+            Result: result,
+            ObservedAt: observedAt,
+            Reason: reason,
+            GuardFailures: ReadToken(text, "guardViolation") == "true"
+                && string.Equals(ReadToken(text, "expectedSha"), ReadToken(text, "testedSha"),
+                    StringComparison.OrdinalIgnoreCase)
+                ? AgentStudio.Gates.GateFlakyRerunPolicy.ParseFailedTests(text).ToImmutableArray() : null);
+    }
+
+    private static TaskTestEvidenceSource BuildGateSource(GateLogFacts gate, string kind, string label)
+    {
+        var resultLabel = gate.Result switch
         {
             "passed" => "green",
             "failed" => "failed",
             "not-applicable" => "not applicable",
             _ => "skipped",
         };
-        var observedAt = ParseDate(ReadToken(text, "completedAtUtc"))
-                         ?? File.GetLastWriteTimeUtc(path);
-        var id = ReadToken(text, "gateRunId");
-        if (string.IsNullOrWhiteSpace(id) || id.Equals("n/a", StringComparison.OrdinalIgnoreCase))
-            id = Path.GetFileNameWithoutExtension(path);
-
         return new TaskTestEvidenceSource
         {
             Kind = kind,
-            Id = id,
-            Commit = commit,
-            Result = result,
-            ObservedAt = observedAt,
-            Summary = result == "not-applicable" && kind == "build-test-gate"
+            Id = gate.Id,
+            Commit = gate.Commit,
+            Result = gate.Result,
+            ObservedAt = gate.ObservedAt,
+            Summary = gate.Result == "not-applicable" && kind == "build-test-gate"
                 ? "No build/test defined"
-                : $"{label} {resultLabel} at {Short(commit)}",
-            Reason = Sentence(string.IsNullOrWhiteSpace(reason)
-                ? $"{label} reported verdict {verdict}"
-                : reason),
-            ReportRef = $"post-steps/{Path.GetFileName(path)}",
-            GuardFailures = ReadToken(text, "guardViolation") == "true"
-                && string.Equals(ReadToken(text, "expectedSha"), ReadToken(text, "testedSha"),
-                    StringComparison.OrdinalIgnoreCase)
-                ? AgentStudio.Gates.GateFlakyRerunPolicy.ParseFailedTests(text) : null,
+                : $"{label} {resultLabel} at {Short(gate.Commit)}",
+            Reason = Sentence(string.IsNullOrWhiteSpace(gate.Reason)
+                ? $"{label} reported verdict {gate.Verdict}"
+                : gate.Reason),
+            ReportRef = $"post-steps/{gate.FileName}",
+            GuardFailures = gate.GuardFailures,
         };
     }
 
@@ -558,17 +619,25 @@ internal static class TaskScopedTestEvidenceReader
             : value;
 
     private static string Short(string sha) => sha.Length > 8 ? sha[..8] : sha;
-
-    private static void AddSignature(string path, ICollection<string> signature)
-    {
-        var info = new FileInfo(path);
-        signature.Add($"{info.Name}:{info.Length}:{info.LastWriteTimeUtc.Ticks}");
-    }
 }
 
 internal sealed record TaskScopedTestEvidenceSnapshot(
     IReadOnlyList<TaskTestEvidenceSource> Sources,
     string Signature);
+
+/// <summary>
+/// Plain facts parsed from one gate log. The evidence kind and its label belong
+/// to the caller, because two callers present the same log differently.
+/// </summary>
+internal sealed record GateLogFacts(
+    string FileName,
+    string Id,
+    string Commit,
+    string Verdict,
+    string Result,
+    DateTime ObservedAt,
+    string? Reason,
+    IReadOnlyList<string>? GuardFailures);
 
 /// <summary>One row of the report's <c>## Aspect verdicts</c> table.</summary>
 internal sealed record ReviewVerdictRow(
@@ -596,6 +665,7 @@ internal sealed record RemoteReviewAttemptFacts(
     string? FailureClassification,
     string? Summary,
     IReadOnlyList<ReviewVerdictRow> VerdictRows,
+    IReadOnlyList<ReviewRecheckView> FindingRechecks,
     string BuildResult,
     string BuildResultLabel,
     string BuildReason,

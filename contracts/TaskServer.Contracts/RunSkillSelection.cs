@@ -2,7 +2,26 @@ using System.Text.Json;
 
 namespace AgentStudio.TaskServer.Contracts;
 
-public sealed record RunSkillCandidate(string SkillId, string? Version, string? ContentDigest, int? TokenCount, string Reason);
+public sealed record RunSkillCandidate(string SkillId, string? Version, string? ContentDigest, int? TokenCount, string Reason)
+{
+    /// <summary>AGT-5768: true when the role declares this skill as required. Used by session-kind selection.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Required { get; init; }
+}
+
+/// <summary>
+/// AGT-5768: one catalogue package's facts for team member session-kind skill selection. The pure
+/// <c>TeamMemberSkillPolicy</c> in orchestration-decisions decides only from these fields.
+/// </summary>
+public sealed record TeamMemberSkillEntry(string SkillId, IReadOnlyList<string> Roles, IReadOnlyList<string> Sessions,
+    string? Version, string? ContentDigest, int? TokenCount);
+
+/// <summary>
+/// AGT-5768: the subset of a role's <c>RoleSkillDeclaration</c> the pure policy needs. The Runner
+/// layer maps the role declarations it reads into this shape, keeping the policy free of that
+/// feature's types.
+/// </summary>
+public sealed record TeamMemberSkillDeclaration(string SkillId, bool Required);
 
 public sealed record RunSkillReceipt(
     string SelectionId, string TaskKey, string AttemptId, string Mode, string RoleId, string RoleRevision,
@@ -25,12 +44,25 @@ public sealed record RunSkillPackage(
 
     /// <summary>Ids that conflict with this package in either direction. Null in selections frozen before AGT-5254.</summary>
     public IReadOnlyList<string>? ConflictsWith { get; init; }
+
+    /// <summary>
+    /// The product skill id a workspace package is delivered instead of (AGT-5259). It fills
+    /// the role's declaration of that id. Null for product packages and older selections.
+    /// </summary>
+    public string? Replaces { get; init; }
 }
 
 /// <summary>Frozen instruction bundle for a single role skill selection and its delivery check.</summary>
 public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<RunSkillPackage> Packages)
 {
     public string? RoleContent { get; init; }
+
+    /// <summary>
+    /// AGT-5258: skills whose text came from a project pin during this preparation. Admission
+    /// reads it once; an admitted selection is frozen without it, and workers never receive it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> PinnedSkillIds { get; init; } = [];
 
     public const string Included = "included";
     public const string Extension = "extension";
@@ -39,7 +71,12 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
     public const string OmittedBudget = "omitted-budget";
     public const string OmittedSize = "omitted-size";
     public const string SourceMissing = "source-missing";
+    /// <summary>AGT-5768: a declared skill whose package does not list the session kind in <c>triggers.sessions</c>.</summary>
+    public const string ExcludedSession = "excluded-session";
+    /// <summary>AGT-5768: a declared skill whose package does not list the role in <c>roles</c>.</summary>
+    public const string NotInRole = "not-in-role";
     public const string Overflow = "skill-context-overflow";
+    public const string PinMissing = "skill-pin-missing";
     public const string Conflict = "skill-conflict";
     public const string DependencyMissing = "skill-dependency-missing";
 
@@ -64,10 +101,11 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
         "Check the current task diff against the following Developer skills. Make any corrections needed, "
         + "verify the result, and finish with the task's required terminal sentinel.\n\n" + Render(entries.Where(entry => entry.Reason == Extension));
 
+    /// <summary>The next receipt revision, with <paramref name="entries"/> applied over the current candidates.</summary>
     public RunSkillReceipt Revise(IReadOnlyList<RunSkillCandidate> entries) =>
         Receipt with
         {
-            Revision = 2,
+            Revision = Receipt.Revision + 1,
             Candidates = Receipt.Candidates.Select(candidate =>
                 entries.FirstOrDefault(entry => entry.SkillId == candidate.SkillId) ?? candidate).ToArray(),
         };
@@ -76,8 +114,9 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
     {
         var name = Path.GetFileName(path);
         return name.StartsWith("skill-selection-", StringComparison.Ordinal)
-            && (name.EndsWith("-r1.json", StringComparison.Ordinal) || name.EndsWith("-r2.json", StringComparison.Ordinal))
-            && name.Length == "skill-selection-".Length + 24 + "-r1.json".Length;
+            && name.Length == "skill-selection-".Length + 24 + "-r1.json".Length
+            && name[^8..^6] == "-r" && name[^6] is >= '1' and <= '9'
+            && name.EndsWith(".json", StringComparison.Ordinal);
     }
 
     public void WriteReceipt(string resultsDirectory, RunSkillReceipt? receipt = null)

@@ -1,14 +1,6 @@
-<section class="td-deck" data-testid="commandbar" [class.td-deck--open]="open()">
+<section class="td-deck" data-testid="commandbar">
   <div class="td-deck__bar">
-    <button type="button" class="td-deck__toggle" data-testid="deck-toggle"
-            [attr.aria-expanded]="open()" aria-controls="td-deck-body"
-            (click)="toggleOpen.emit()">
-      <app-disclosure-marker [open]="open()" />
-      <span>Model &amp; worktree</span>
-    </button>
-    @if (!open()) {
-      <span class="td-deck__summary" data-testid="deck-summary">{{ summary() }}</span>
-    }
+    <h2 class="detail__section-title">Model and worktree</h2>
     <span class="td-deck__spacer"></span>
     <button type="button" class="td-deck__action" data-testid="open-in-vscode"
             [cacTooltip]="'Open the project root in VS Code (-r reuses an existing window).'"
@@ -18,7 +10,6 @@
             (click)="openLog.emit()">Full CLI log</button>
   </div>
 
-  @if (open()) {
     <div class="td-deck__body" id="td-deck-body" data-testid="deck-body">
       <label class="td-deck__field">
         <span class="td-deck__label">Project</span>
@@ -57,5 +48,4 @@
         </div>
       }
     </div>
-  }
 </section>

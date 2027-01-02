@@ -1,13 +1,19 @@
 /**
- * Deploy reporter tokens (AGT-3879, AGT-5137): the narrow credential the
- * operator's deploy chain sends as `Authorization: Bearer dpr.…` to
- * `/api/instance/deploy/runs`. The Owner lists, issues and revokes them at
+ * Deploy reporter tokens (AGT-3879, AGT-5137): a credential for the deploy
+ * chain or studio-quick. The Owner lists, issues and revokes them at
  * `/api/instance/deploy/reporter-tokens`; the secret is returned once.
  */
 
 export const DEPLOY_REPORTER_TOKENS_PATH = '/api/instance/deploy/reporter-tokens';
 /** The server refuses a longer name (`invalid-name`). */
 export const DEPLOY_REPORTER_TOKEN_NAME_MAX = 80;
+
+export const REPORTER_TOKEN_USES = [
+  { scope: 'deploy.report', label: 'Report deploys', hint: 'The deploy chain reports the steps of a deploy to Studio.' },
+  { scope: 'quick', label: 'Put quick changes live', hint: 'On the Studio host, studio-quick puts quick changes live on Master.' },
+] as const;
+
+export type ReporterTokenScope = typeof REPORTER_TOKEN_USES[number]['scope'];
 
 /** `DeployReporterTokenResponse`. */
 export interface DeployReporterToken {

@@ -1,3 +1,5 @@
+using AgentStudio.Integration;
+
 namespace AgentStudio.Deploy;
 
 internal static class DeployRegistration
@@ -18,8 +20,11 @@ internal static class DeployRegistration
         registrations.AddSingleton<DeployRecordStore>();
         registrations.AddSingleton<InstanceDeployStore>();
         registrations.AddSingleton<InstanceDeployService>();
+        registrations.AddSingleton<StudioVersionStore>();
+        registrations.AddSingleton<StudioVersionService>();
+        registrations.AddSingleton<StudioVersionMessages>();
         registrations.AddSingleton<ProdPromotionService>();
-        registrations.AddSingleton<ProdPromotionVerdictRunner>();
+        registrations.AddSingleton<ReleaseVerdictRunner>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(370, () => registrations.AddHostedService<InstanceDeployWorker>());
         registrations.AddSingleton<DeployService>();
@@ -38,8 +43,24 @@ internal static class DeployRegistration
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(390, () => registrations.AddHostedService<IntegrationReleaseReconciler>());
         registrations.AddSingleton<ReleaseCandidateEvidence>();
+        registrations.AddSingleton<FullCheckEvidence>();
+        registrations.AddSingleton<ProductionReleaseEvidence>();
         registrations.AddSingleton<RunbookVerifier>();
         registrations.AddSingleton<RunbookService>();
+        registrations.AddSingleton<QuickChangeLiveVersion>();
+        registrations.AddSingleton<MissingQuickChanges>();
+        registrations.AddSingleton<QuickChangeFigures>();
+        registrations.AddSingleton<IFullCheckPriority>(sp => sp.GetRequiredService<QuickChangeFigures>());
+        registrations.AddSingleton<QuickChangeService>();
+        registrations.AddSingleton<QuickCheckService>();
+        registrations.AddSingleton<QuickChangeEvidence>();
+        registrations.AddSingleton<QuickChangeLiveService>();
+        registrations.AddSingleton<QuickMasterService>();
+        if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
+            registrationOrder.Add(395, () => registrations.AddHostedService<QuickChangeWorker>());
+        registrations.AddSingleton<BetaReleaseService>();
+        if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
+            registrationOrder.Add(396, () => registrations.AddHostedService<BetaReleaseWorker>());
         registrations.AddSingleton<CardPreviewService>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(400, () => registrations.AddHostedService<CardPreviewSweep>());

@@ -83,7 +83,7 @@ public static class GitCommitRangeKeys
 /// The facts of one repository: commit facts by SHA, commit ranges, diff
 /// object manifests, and SHAs the repository does not have. Shared by every
 /// published generation of the repository; entries are immutable.
-/// AGT-4799: the facts only grow, so each kind is bounded. Commits, ranges,
+/// AGT-4799: the facts grow, so payload caches are bounded. Commits, ranges,
 /// manifests and in-memory diff objects keep the least recently used entries
 /// within an estimated byte budget (<see cref="GitFactCatalogLimits"/>). A
 /// commit or range that left memory is read again from the fact store on the
@@ -95,6 +95,10 @@ public sealed class GitRepositoryFactCatalog
     /// <summary>Estimated cost of a small keyed entry (abbreviation, store miss).</summary>
     private const long SmallEntryBytes = 160;
 
+    // Immutable commit identities outlive the file-list LRU. The first parent
+    // lets the producer check a diff key before it loads the commit's files.
+    private readonly SortedSet<GitCommitIdentity> _known = new(
+        Comparer<GitCommitIdentity>.Create((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Sha, b.Sha)));
     private readonly ByteBudgetLruCache<GitCommitFact> _commits;
     private readonly ByteBudgetLruCache<string> _abbreviations;
     private readonly ByteBudgetLruCache<IReadOnlyList<string>> _ranges;
@@ -131,13 +135,54 @@ public sealed class GitRepositoryFactCatalog
 
     internal int CommitCount => _commits.Usage().Entries;
 
+    internal void Remember(GitCommitIdentity identity)
+    {
+        lock (_known) _known.Add(identity);
+    }
+
+    internal void ForgetCommit(string sha)
+    {
+        lock (_known) _known.Remove(new GitCommitIdentity(sha, null, default));
+    }
+
+    /// <summary>Resolve a full SHA or a unique prefix without touching the fact LRU or SQLite.</summary>
+    internal GitCommitIdentity? ResolveCommit(string sha)
+    {
+        lock (_known)
+        {
+            var key = new GitCommitIdentity(sha, null, default);
+            if (_known.TryGetValue(key, out var exact)) return exact;
+            // A repository uses one object format. Shorter names can be prefixes.
+            if (sha.Length >= (_known.Min.Sha?.Length ?? 0)) return null;
+            var matches = _known.GetViewBetween(key, new GitCommitIdentity(sha + "~", null, default));
+            var first = matches.Min;
+            return first.Sha is not null && first == matches.Max ? first : null;
+        }
+    }
+
+    internal bool HasCommit(string sha)
+    {
+        if (ResolveCommit(sha) is not { } identity) return false;
+        // A memory-only producer must recover evicted payloads from Git.
+        return _readCommit is not null || _commits.TryGet(identity.Sha, Always, out _);
+    }
+
+    internal bool TryCachedCommit(string sha, out GitCommitFact fact)
+        => _commits.TryGet(sha, Always, out fact);
+
     /// <summary>The facts of a full or abbreviated SHA, or null.</summary>
     public GitCommitFact? Commit(string sha)
     {
         if (string.IsNullOrWhiteSpace(sha)) return null;
         sha = sha.Trim();
         if (_commits.TryGet(sha, Always, out var fact)) return fact;
-        if (_abbreviations.TryGet(sha, Always, out var full) && _commits.TryGet(full, Always, out fact)) return fact;
+        if (_abbreviations.TryGet(sha, Always, out var full))
+        {
+            // A new collision invalidates a previously unique prefix.
+            if (ResolveCommit(sha) is not { } identity || !string.Equals(full, identity.Sha, StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (_commits.TryGet(full, Always, out fact)) return fact;
+        }
         if (_readCommit is null || _absentFromStore.TryGet("c:" + sha, Always, out _)) return null;
         var stored = _readCommit(sha);
         if (stored is null)
@@ -145,7 +190,7 @@ public sealed class GitRepositoryFactCatalog
             _absentFromStore.Set("c:" + sha, sha, SmallEntryBytes);
             return null;
         }
-        _commits.Set(stored.Sha, stored, EstimatedBytes(stored));
+        AddCommit(stored);
         if (!string.Equals(sha, stored.Sha, StringComparison.OrdinalIgnoreCase))
             _abbreviations.Set(sha, stored.Sha, SmallEntryBytes);
         return stored;
@@ -170,6 +215,7 @@ public sealed class GitRepositoryFactCatalog
 
     internal void AddCommit(GitCommitFact fact)
     {
+        Remember(GitCommitIdentity.From(fact));
         _commits.Set(fact.Sha, fact, EstimatedBytes(fact));
         _absentFromStore.Remove("c:" + fact.Sha);
         _missing.TryRemove(fact.Sha, out _);
@@ -236,10 +282,15 @@ public sealed class GitRepositoryFactCatalog
     internal GitDiffObject? MemoryObject(string objectId)
         => _memoryObjects.TryGet(objectId, Always, out var diff) ? diff : null;
 
-    /// <summary>Entries, estimated bytes, limits and the read of an evicted entry per kind, for the memory monitor.</summary>
-    internal IEnumerable<(string Cache, int Entries, long Bytes, long? LimitBytes, long? LimitEntries, string OnMiss)> Usage()
+    /// <summary>Entries, estimated bytes, limits, counters and the read of an evicted entry per kind, for the memory monitor.</summary>
+    internal IEnumerable<AgentStudio.Diagnostics.BoundedCacheReading> Usage()
     {
         var store = _readCommit is null ? "Git (producer pass)" : "git facts store";
+        int knownCount;
+        lock (_known) knownCount = _known.Count;
+        // Tree node plus two SHA strings, conservatively charged even when shared.
+        yield return new AgentStudio.Diagnostics.BoundedCacheReading(nameof(GitRepositoryFactCatalog), "known-commits",
+            knownCount, knownCount * 368L, null, null, store);
         yield return Usage("commits", _commits, store);
         yield return Usage("abbreviations", _abbreviations, store);
         yield return Usage("ranges", _ranges, store);
@@ -247,16 +298,13 @@ public sealed class GitRepositoryFactCatalog
         yield return Usage("manifests", _manifests, "git facts store");
         yield return Usage("memory-diff-objects", _memoryObjects, "rebuilt by the producer");
         yield return Usage("store-misses", _absentFromStore, "git facts store");
-        yield return ("missing", _missing.Count, _missing.Count * SmallEntryBytes, null, _limits.SmallEntries,
-            "Git (producer pass)");
+        yield return new AgentStudio.Diagnostics.BoundedCacheReading(nameof(GitRepositoryFactCatalog), "missing",
+            _missing.Count, _missing.Count * SmallEntryBytes, null, _limits.SmallEntries, "Git (producer pass)");
     }
 
-    private static (string, int, long, long?, long?, string) Usage<T>(string cache, ByteBudgetLruCache<T> values,
+    private static AgentStudio.Diagnostics.BoundedCacheReading Usage<T>(string cache, ByteBudgetLruCache<T> values,
         string onMiss) where T : class
-    {
-        var (entries, bytes) = values.Usage();
-        return (cache, entries, bytes, values.BudgetBytes, null, onMiss);
-    }
+        => AgentStudio.Diagnostics.BoundedCacheReading.Of(nameof(GitRepositoryFactCatalog), cache, values, onMiss);
 
     private static bool Always<T>(T _) => true;
 
@@ -412,6 +460,14 @@ public sealed class GitCardFactReader : AgentStudio.Diagnostics.IBoundedCacheOwn
         slot.RequestWork(work);
     }
 
+    /// <summary>
+    /// The authors of the stored commits by SHA, without their file lists. A
+    /// commit the store does not have is absent. No Git, nothing is queued.
+    /// </summary>
+    internal IReadOnlyDictionary<string, string> CommitAuthors(string? watchPath, IReadOnlyCollection<string> shas)
+        => _store is not null && Read(watchPath).Facts is { } facts
+            ? _store.ReadCommitAuthors(facts.RepoId, shas) : new Dictionary<string, string>();
+
     /// <summary>The manifest of a diff object, from memory or the store. Null when it does not exist yet.</summary>
     public GitDiffObjectManifest? DiffObject(GitPublishedFacts facts, string objectId)
     {
@@ -438,9 +494,8 @@ public sealed class GitCardFactReader : AgentStudio.Diagnostics.IBoundedCacheOwn
         foreach (var slot in _repos.Values)
         {
             if (Volatile.Read(ref slot.Facts) is not { } facts || !seen.Add(facts.Catalog)) continue;
-            foreach (var (cache, entries, bytes, limitBytes, limitEntries, onMiss) in facts.Catalog.Usage())
-                yield return new AgentStudio.Diagnostics.BoundedCacheReading(nameof(GitRepositoryFactCatalog),
-                    $"{facts.RepoId}:{cache}", entries, bytes, limitBytes, limitEntries, onMiss);
+            foreach (var reading in facts.Catalog.Usage())
+                yield return reading with { Cache = $"{facts.RepoId}:{reading.Cache}" };
         }
     }
 

@@ -36,6 +36,9 @@
                   (click)="select(entry, true)" (keydown)="onListKey($event, index)">
                   {{ entry.id ?? entry.package }}
                   @if (entry.version) { <span class="skill-version">v{{ entry.version }}</span> }
+                  @if (releases().get(entry.package); as status) {
+                    <app-status-indicator [tone]="status.tone" [label]="status.label" [compact]="true" />
+                  }
                 </button>
                 @if (entry.error) {
                   <span class="skill-error">
@@ -64,6 +67,9 @@
             } @else {
               <dl class="facts">
                 <div><dt>Version</dt><dd>{{ entry.version }}</dd></div>
+                @if (releases().get(entry.package); as status) {
+                  <div><dt>Release status</dt><dd><app-status-indicator [tone]="status.tone" [label]="status.label" [compact]="true" /></dd></div>
+                }
                 <div><dt>Kind</dt><dd>{{ kindLabel(entry.kind) }}</dd></div>
                 <div><dt>Owner role</dt><dd>{{ entry.ownerRoleId }}</dd></div>
                 <div><dt>Loaded by</dt><dd>{{ entry.roles.join(', ') }}</dd></div>
@@ -107,6 +113,24 @@
                 }
               </div>
               @if (detail(); as data) {
+                <div class="detail-section">
+                  <h3>Project pins</h3>
+                  @if (data.pins.length) {
+                    <ul class="usage" data-testid="skill-pins">
+                      @for (pin of data.pins; track pin.projectId) {
+                        <li [attr.data-testid]="'skill-pin-' + pin.projectId">
+                          <div class="usage-card"><strong>{{ pin.projectName }}</strong><span>v{{ pin.version }} · <code tabindex="0" [appTooltip]="pin.digest">{{ pin.digest.slice(0, 12) }}</code></span></div>
+                          <div class="usage-meta muted">
+                            <span>Set by {{ pin.setBy }}</span>
+                            <time [attr.datetime]="pin.setAtUtc">{{ pin.setAtUtc | date: 'dd.MM. HH:mm' }}</time>
+                          </div>
+                        </li>
+                      }
+                    </ul>
+                  } @else {
+                    <p class="muted" data-testid="skill-unpinned">No project pins this skill. Runs follow the workspace release status.</p>
+                  }
+                </div>
                 <div class="detail-section" data-testid="skill-findings">
                   <h3>Review findings</h3>
                   @for (group of data.findings; track group.version) {

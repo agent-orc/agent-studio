@@ -60,6 +60,20 @@ The record API accepts only a **deploy reporter token** (scope
 `401`. The token can record deploys and nothing else: it reads no data and has
 no workspace write.
 
+As the Owner, open **Settings > Access** (labelled **Users** under **Administration**).
+In **Deploy reporter tokens**, choose **New deploy reporter token**. Under **Use**, keep **Report deploys** for
+`deploy.report` or select **Put quick changes live** for `quick`
+([install studio-quick](setup/studio-deploy.md#install-the-program-for-quick-changes)).
+Enter a name and choose **Issue token**. Copy the secret before choosing **Done**.
+The **Use** column shows each token's scope. To change it, revoke the token and issue another.
+
+A token has one scope. The body of the create call may name it in `scopes`:
+`["deploy.report"]`, which is also the value without the field and of every token
+from before AGT-5570, or `["quick"]` for the program `studio-quick`. A `quick` token
+works only on the [routes of that program](quick-changes.md#the-routes-of-the-program)
+and cannot report a deploy, and a `deploy.report` token does not work there. Another
+value, or both in one token, is `400 invalid-scope`.
+
 Create one once with an Owner session (any Owner credential the operator
 already uses with `studio-op` works) and store it in a file only the deploy
 user can read. The secret is returned once; `jq` writes it straight to the
@@ -127,6 +141,11 @@ are retried by the instance worker.
 
 A body may also name `kind`, `startedAtUtc`, `finishedAtUtc` and a `message` of
 at most 512 characters.
+
+The `kind` of a step is one of the kinds above. In the start body, `kind` can
+only be `server-only`: the run switched only the API, and `components` holds the
+new server and the versions that the other parts keep. Another value is `400`.
+The run view and the deploy history show the kind. A full deploy sends none.
 
 ## Repeating a call
 

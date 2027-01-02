@@ -1,4 +1,22 @@
-@if (auth.studioAllowed() && !noProjectAccess()) {
+@if (restart.visible()) {
+  <div class="server-restart" role="alert">
+    <sui-status-indicator tone="warning" [compact]="true" [wrap]="true"
+                          label="Studio restarts for about one minute" />
+  </div>
+}
+<!-- AGT-5394, AGT-5495: while the address names a sub-app (`#/apps/...`) or the phone view (`#/m/...`) its root replaces the shell; the desktop does not start. -->
+@if (auth.studioAllowed() && !noProjectAccess() && shellReplaced()) {
+  <div class="app-shell-replacement" [attr.data-testid]="subApps.active() ? 'app-sub-app' : 'app-phone'">
+    <app-recovery-sign-in-notice />
+    <app-public-demo-banner />
+    @if (subApps.active()) {
+      @defer (on immediate) { <app-sub-app-root /> }
+    } @else {
+      @defer (on immediate) { <app-mobile-root /> }
+    }
+    @defer (when confirmDialog.active() !== null) { <app-confirm-dialog /> }
+  </div>
+} @else if (auth.studioAllowed() && !noProjectAccess()) {
     <app-recovery-sign-in-notice />
     @if (terminalSignIn.request(); as terminalSignInRequest) {
       @defer (on immediate) { <app-terminal-sign-in-confirm [linkCode]="terminalSignInRequest.code" /> }
@@ -28,6 +46,7 @@
         }
       </ng-template>
       <app-studio-shell #studioShell data-testid="studio-shell-root"
+                        (phoneViewRequested)="mobileRoute.enter()"
                         [knownProjectNames]="projectNames()"
                         [openTaskProjectName]="selectedJob()?.info?.projectName ?? detailPreview()?.projectName ?? null"
                         [taskHeaderShown]="!detailPreview() && !!selectedJob()"
@@ -37,8 +56,6 @@
                         [runSecurityContent]="runSecurity"
                         [runInfrastructureContent]="runInfrastructure"
                         (chatToggle)="toggleOrchestratorChat()"
-                        (defaultCliChange)="onDefaultCliChange($event)"
-                        (defaultModelChange)="onDefaultModelChange($event)"
                         (toggleAuto)="onToggleAuto($event)">
         <app-status-bar studioStatusbar [projectNames]="projectNames()"
           (openUsageDetail)="studioShell.headerCockpit.onUsage($event)" />
@@ -281,14 +298,13 @@
                 <main class="workspace__main workspace__main--studio" data-testid="studio-task">
                   <app-job-detail #jobDetail
                                   [detail]="detail"
-                                  [mobilePrimary]="studioTabActionsTriage()"
                                   [watchPaths]="watchPaths()"
                                   [mutationsBlocked]="updateClient.mutationsBlocked()"
+                                  (chatToggle)="toggleOrchestratorChat()"
                                   [routePane]="routeTaskPane()"
                                   [routeDetailTab]="routeDetailTab()"
                                   [toolbar]="studioTaskToolbar()"
                                   (back)="closeDetail()"
-                                  (mobilePrimaryRequest)="onStudioTriagePrimary()"
                                   (fileSaved)="onFileSaved()"
                                   (projectChanged)="onProjectChanged($event)"
                                   (triageMoveRequested)="onTriageMove(detail.info, $event)"
@@ -322,7 +338,7 @@
               @if (studioTabState.activeTab(); as tab) {
                 @if (tab.kind === 'hub') {
                   @defer (on immediate) {
-                    <app-project-hub-view
+                    <app-project-hub-view (qualityFollowUp)="onProjectFollowUp({ projectName: tab.projectName, title: $event.title, prefill: $event.prefill })"
                       [projectName]="tab.projectName" [projectId]="projectHubUrls.projectIdForName(tab.projectName)"
                       [initialSection]="tab.section ?? 'overview'" [wikiTarget]="tab.wikiTarget"
                       [pipelineStepId]="tab.pipelineStepId" [settingKey]="tab.settingKey"
@@ -387,6 +403,8 @@
             @case ('workspace-settings') {
               <app-workspace-overlays-host [open]="workspaceOverlaysOpen()"
                                       [watchPaths]="watchPaths()"
+                                      (defaultCliChange)="onDefaultCliChange($event)"
+                                      (defaultModelChange)="onDefaultModelChange($event)"
                                       (openTask)="onOpenTaskFromReel($event)"
                                       (openProjectSettings)="onOpenProjectSettingsFromUsage($event)"
                                       (openJobDetail)="onOpenTaskFromSession($event)" />
@@ -406,7 +424,7 @@
       }
       @if (workspaceManager.onboardProjectOpen()) {
         @defer (on immediate) {
-        <app-onboard-project-dialog />
+        <app-onboard-project-dialog (firstCard)="createJobForm.open($event)" />
         }
       }
       <app-notification-stack />
@@ -438,6 +456,7 @@
           (watchPathChange)="createJobForm.selectProject($event)"
           [(newModel)]="createJobForm.newModel"
           [(newThinkingLevel)]="createJobForm.newThinkingLevel"
+          [(newShortVersion)]="createJobForm.newShortVersion"
           [(newSummary)]="createJobForm.newSummary"
           [(newPrompt)]="createJobForm.newPrompt"
           [(attachments)]="createJobForm.newAttachments"
@@ -471,7 +490,7 @@
         (securityFollowUp)="onSecurityFollowUp($event)"
         (securityOpenEvidence)="onSecurityOpenEvidence($event)"
         (securityAuditQueued)="onSecurityAuditQueued($event)"
-        (uxuiFollowUp)="onUxuiFollowUp($event)"
+        (uxuiFollowUp)="onProjectFollowUp($event)"
         (uxuiActionQueued)="onUxuiActionQueued($event)"
         (openTask)="onOpenTaskFromReel($event)" />
       }

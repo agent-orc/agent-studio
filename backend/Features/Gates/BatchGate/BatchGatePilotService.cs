@@ -83,6 +83,8 @@ public sealed partial class BatchGatePilotService
     internal Action<string>? AfterMemberMoveForTesting { get; set; }
     // AGT-3562: a hold before the reservation that ignores the lease deadline.
     internal Func<BatchGateManifest, Task>? BeforeReservationForTesting { get; set; }
+    /// <summary>Runs once the flight was granted its reservation, before the flight records it.</summary>
+    internal Func<BatchGateManifest, Task>? AfterReservationForTesting { get; set; }
     // AGT-3755: holds a tick after it took the tick lock.
     internal Func<Task>? DuringTickForTesting { get; set; }
 
@@ -923,7 +925,7 @@ public sealed partial class BatchGatePilotService
             var projection = _authority.GetTaskProjection(AuthorityKey(task));
             if (projection.CurrentReviewAttempt is not { } review
                 || projection.CurrentRunAttempt is not { } source
-                || !BatchEnabled(task.ProjectName)
+                || !BatchEnabled(task.ProjectName) && !UsesPostMerge(task.ProjectName)
                 || source.State != AttemptLifecycleState.Completed
                 || review.SourceRunAttemptId != source.AttemptId
                 || review.Subject.Plan?.BuildTestDeferredToBatch != true
@@ -932,7 +934,17 @@ public sealed partial class BatchGatePilotService
                 || !string.Equals(review.TestedResultSha,
                     source.ResultEnvelope?.ResultSha, StringComparison.OrdinalIgnoreCase)
                 || _store.IsQueued(review.AttemptId)) continue;
+            // AGT-5487: the card came back after a move took its delivery out of
+            // the integration queue, or out of this queue before the handoff.
+            var returned = DeliveryLaneRule.LastWithdrawn(task.FolderPath);
+            if (!BatchEnabled(task.ProjectName) && !returned
+                && _store.ReadPendingOutcome(review.AttemptId) != "superseded") continue;
             var ownership = BatchGateOwnershipStore.Read(task.FolderPath);
+            if (returned && ownership?.ReviewAttemptId == review.AttemptId && ownership.BatchId is null)
+            {
+                BatchGateOwnershipStore.ClearIfReviewAttempt(task.FolderPath, review.AttemptId);
+                ownership = null;
+            }
             if (ownership?.ReviewAttemptId == review.AttemptId
                 && (ownership.BatchId is not null || ownership.FallbackGateActive
                     || ownership.FallbackTestedSha is not null || ownership.FallbackIntegrated))
@@ -1797,6 +1809,8 @@ public sealed partial class BatchGatePilotService
             return;
         }
         using var reservation = acquired;
+        if (flight is not null && AfterReservationForTesting is { } granted)
+            await granted(manifest).ConfigureAwait(false);
         HoldReservation(flight, acquired);
         // A flight whose claim expired while it waited must not take the lease.
         if (!AdvanceFlight(flight, BatchFlightStage.Assembling)) return;
@@ -2865,7 +2879,8 @@ public sealed partial class BatchGatePilotService
             try
             {
                 if (Service<GateRunLedger>() is { } ledger)
-                    ledger.Append(GateRunLedger.FromResult(new BuildTestGateRequest(repo, run.CandidateSha, "batch-gate")
+                {
+                    var request = new BuildTestGateRequest(repo, run.CandidateSha, "batch-gate")
                     {
                         Project = project, GateId = "batch-gate", IntegrationRef = run.BaseSha,
                         LedgerRunId = run.BatchRunId + (rerunCause == "infrastructure-red" ? "-retry" : ""),
@@ -2875,8 +2890,12 @@ public sealed partial class BatchGatePilotService
                         LedgerCards = manifest.Members.Select(member => member.TaskKey).ToArray(),
                         LedgerType = rerunCause is null ? null : "clean-diagnostic-rerun",
                         LedgerTriggerEvent = rerunCause ?? "batch-formed:" + run.BatchId,
-                    }, result, requestedAtUtc ?? started, _time.GetUtcNow(), result.GateStartedAtUtc?.AddMilliseconds(result.GateQueueWaitMs),
-                        gateHostLoadAtStart, GateRunLedger.HostLoad()));
+                        RequiredTestLevel = level,
+                    };
+                    ledger.Record(GateRunLedger.FromResult(request, result, requestedAtUtc ?? started, _time.GetUtcNow(),
+                        result.GateStartedAtUtc?.AddMilliseconds(result.GateQueueWaitMs), gateHostLoadAtStart,
+                        GateRunLedger.HostLoad()), request, result);
+                }
             }
             catch (Exception exception)
             {
@@ -2885,6 +2904,7 @@ public sealed partial class BatchGatePilotService
         }
         using var stream = new FileStream(run.EvidencePath,
             FileMode.Append, FileAccess.Write, FileShare.None);
+        result = result.WithoutCaseReports();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(result);
         stream.Write(bytes);
         stream.WriteByte((byte)'\n');

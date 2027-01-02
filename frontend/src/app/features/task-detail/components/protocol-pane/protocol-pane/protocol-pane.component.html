@@ -2,15 +2,6 @@
          [appTaskArtifactLinks]="artifactLinkContext()"
          [class.detail__feed]="pageSection() && activeInspectorTab() === 'activity'"
          data-testid="pane-protocol">
-  <!--
-    F38: Protocol / Activity tabs are lifted into the pane-header's
-    `[tabs]` slot so the right pane mirrors the left pane's
-    "header = single row of tabs + trailing actions" pattern. The tab
-    items carry their own live-dot (Activity while running) and
-    spinner (Protocol while summary is generating), so the legacy
-    `pane__live-dot` / `pane__spinner` / `pane__badge--failed` glyphs
-    are gone from the header.
-  -->
   <app-pane-header
     modifier="cool"
     testid="pane-protocol-header"
@@ -59,7 +50,7 @@
                 data-testid="claude-telemetry"
                 role="img"
                 [attr.aria-label]="claudeSessionTooltip()">
-            🪙 {{ formatTokens(cs.outputTokens) }} · {{ cs.turnCount }}t
+            <app-icon name="coins" /> {{ formatTokens(cs.outputTokens) }} · {{ cs.turnCount }}t
           </span>
         }
       }
@@ -206,7 +197,7 @@
                   <button type="button" class="btn-regen" data-testid="protocol-regenerate-summary"
                           [cacTooltip]="'Re-run the Haiku summary on the CLI output'" [disabled]="regenerating()"
                           (click)="regenerateSummary.emit()">
-                    <span class="btn-regen__icon" aria-hidden="true">✨</span>
+                    <span class="btn-regen__icon" aria-hidden="true"><app-icon name="sparkles" /></span>
                     <span>{{ regenerating() ? 'Generating…' : 'Try again' }}</span>
                   </button>
                   <span class="summary-error__hint">See the activity feed for the raw log.</span>
@@ -224,7 +215,7 @@
                   <button type="button" class="btn-regen btn-regen--placeholder" data-testid="protocol-regenerate-summary"
                           [cacTooltip]="'Generate a short result from the recorded CLI activity'" [disabled]="regenerating()" [attr.aria-busy]="regenerating()"
                           (click)="regenerateSummary.emit()">
-                    <span class="btn-regen__icon" aria-hidden="true">✨</span>
+                    <span class="btn-regen__icon" aria-hidden="true"><app-icon name="sparkles" /></span>
                     <span>{{ regenerating() ? 'Generating…' : 'Generate result' }}</span>
                   </button>
                 } @else {
@@ -245,10 +236,10 @@
                   }
                   <span class="notes-panel__spacer"></span>
                   <button type="button" class="btn-icon" data-testid="protocol-copy-markdown"
-                          [cacTooltip]="'Copy protocol markdown'" (click)="copyProtocolMarkdown()">
-                    {{ copyIconLabel() }}
+                          [cacTooltip]="copyAction().text" [attr.aria-label]="copyAction().text" (click)="copyProtocolMarkdown()">
+                    @if (copyAction().icon; as icon) { <app-icon [name]="icon" /> }
                   </button>
-                  <button type="button" class="btn-icon" data-testid="protocol-more-actions"
+                  <button type="button" class="btn-icon" data-testid="protocol-more-actions" aria-label="More actions"
                           [cacTooltip]="'More actions'" (click)="openProtocolMenu($event)">⋯</button>
                 </div>
               }
@@ -282,7 +273,7 @@
                                  [detail]="displayedResultDetail()"
                                  [verdict]="displayedResultVerdict()"
                                  [provenance]="selectedPreviousResult() ? null : statusProvenance()"
-                                 [copyLabel]="copyIconLabel()"
+                                 [copyAction]="copyAction()"
                                  (navigateMetric)="onResultMetricNavigate($event)"
                                  (openDocument)="openAspectDocument($event)"
                                  (copyRequested)="copyProtocolMarkdown()"
@@ -529,14 +520,14 @@
                           data-testid="activity-chat-card-mode"
                           [attr.data-mode]="composeMode().mode"
                           [cacTooltip]="'Card mode: ' + composeMode().label">
-                      <span aria-hidden="true">{{ composeMode().icon }}</span>
+                      <app-icon [name]="composeMode().icon" />
                       {{ composeMode().label }}
                     </span>
                     <button type="button"
                             class="btn-sm btn-sm--primary chat-compose__send"
                             data-testid="activity-chat-send"
                             aria-keyshortcuts="Control+Enter Meta+Enter"
-                            [attr.title]="pauseBeforeSend() ? 'Pause the current run and send this message' : 'Send message'"
+                            [cacTooltip]="pauseBeforeSend() ? 'Pause the current run and send this message' : 'Send message'"
                             [disabled]="!canSendChat()"
                             (click)="sendChat.emit()">
                       {{ chatSendLabel() }}

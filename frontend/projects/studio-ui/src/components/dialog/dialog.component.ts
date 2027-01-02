@@ -45,6 +45,7 @@ import { ModalStackService } from '../../services/modal-stack.service';
  */
 @Component({
   selector: 'sui-dialog, app-dialog',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [StudioIconComponent, ModalFocusDirective],

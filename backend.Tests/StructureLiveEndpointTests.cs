@@ -240,6 +240,7 @@ public sealed class StructureLiveEndpointTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void The_documented_placement_example_is_valid_and_declares_no_connectivity()
     {
         var path = Path.Combine(RepositoryRoot.Find(), "deploy", "connectivity", "structure-placement.example.json");

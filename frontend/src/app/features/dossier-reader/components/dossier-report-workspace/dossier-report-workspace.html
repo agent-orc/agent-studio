@@ -1,7 +1,7 @@
 <section class="workspace" data-testid="dossier-report-workspace" [class.workspace--reading]="reading()"
          [attr.data-reading]="reading()" aria-label="Report and decisions">
   <div class="workspace__bar">
-    <span class="workspace__path" [title]="document().workbench.entryPath">{{ document().workbench.entryPath }}</span>
+    <span class="workspace__path" tabindex="0" [appTooltip]="document().workbench.entryPath">{{ document().workbench.entryPath }}</span>
     <button type="button" class="btn btn--ghost" data-testid="dossier-reading-mode"
             aria-controls="dossier-workspace-rail" (click)="toggleReading()">
       {{ reading() ? 'Show decisions' : 'Reading mode' }}
@@ -15,7 +15,7 @@
   <div class="workspace__body">
     <div class="workspace__report">
       <app-dossier-report-frame [projectName]="projectName()" [document]="document()" [responses]="reportAnswers()"
-        [readonly]="locked()" (choicesChange)="onReportChange($event)" />
+        [readonly]="locked()" (choicesChange)="session.fromReport($event)" />
     </div>
     <aside class="workspace__rail" id="dossier-workspace-rail" data-testid="dossier-workspace-rail" [hidden]="reading()"
            aria-label="Decision rail">
@@ -28,7 +28,9 @@
            [attr.aria-labelledby]="comments() !== null ? 'dossier-rail-panel-tab-' + tab() : null">
         <div class="workspace__pane" [hidden]="tab() !== 'decisions'">
           <app-dossier-decision-rail [states]="states()" [locked]="locked()" [busy]="busy()" [active]="active()"
-            (mark)="mark($event)" (note)="note($event)" (confirm)="confirm($event)" (reveal)="reveal($event)">
+            [cardStarts]="session.cardStarts()"
+            (mark)="session.mark($event)" (note)="session.note($event)" (confirm)="session.confirm($event)"
+            (addComment)="session.addComment($event)" (reveal)="reveal($event)">
             <ng-content select="[railFoot]" />
           </app-dossier-decision-rail>
         </div>

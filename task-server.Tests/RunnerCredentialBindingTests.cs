@@ -354,9 +354,9 @@ public abstract class RunnerCredentialBindingTestBase
         }
 
         /// <summary>A finished coding run of a new card in <paramref name="projectId"/>, queued for review.</summary>
-        public async Task<ReviewSubjectDto> SeedReviewSubjectAsync(string projectId, string title)
+        public async Task<ReviewSubjectDto> SeedReviewSubjectAsync(string projectId, string title, string body = "Do the work")
         {
-            var task = await CreateTaskAsync(projectId, title);
+            var task = await CreateTaskAsync(projectId, title, body: body);
             var codingId = "coding-" + task.TaskId;
             var instance = codingId + ":1";
             await Store.RegisterRunnerAsync(codingId, Coding(codingId, "coding-host"), "test", default);
@@ -1249,7 +1249,14 @@ public sealed class RunnerReviewClaimBindingTests : RunnerCredentialBindingTestB
         await using var server = new BoundServer(temp.Path);
         var (alpha, beta) = await server.SeedProjectsAsync();
         await server.SetPolicyAsync("coding-host", alpha.ProjectId, beta.ProjectId);
-        var alphaSubject = await server.SeedReviewSubjectAsync(alpha.ProjectId, "Alpha review");
+        var alphaSubject = await server.SeedReviewSubjectAsync(alpha.ProjectId, "Alpha review", """
+            ```design-reference
+            {"source":"board","images":[{"view":"board","width":1440,"theme":"light","image":"attachments/board.png"}]}
+            ```
+            """);
+        var card = (await server.Store.GetTaskAsync(alpha.ProjectId, alphaSubject.TaskId, default))!;
+        foreach (var name in new[] { "board.png", "other.png" })
+            await server.Store.SaveTaskAttachmentAsync(alpha.ProjectId, card.TaskKey, name, [1, 2], "image/png", "test", default);
         var betaSubject = await server.SeedReviewSubjectAsync(beta.ProjectId, "Beta review");
         await server.SetPolicyAsync("review-host-b", beta.ProjectId);
         await server.SetPolicyAsync("review-host-a", alpha.ProjectId);
@@ -1285,6 +1292,15 @@ public sealed class RunnerReviewClaimBindingTests : RunnerCredentialBindingTestB
             (await alphaClient.GetAsync($"/api/v1/runs/{alphaSubject.SourceRunId}/artifacts")).StatusCode);
         await AssertRefusedAsync(await alphaClient.GetAsync($"/api/v1/runs/{betaSubject.SourceRunId}/artifacts"),
             "runner-not-claimant");
+        var files = $"/api/v1/runner/tasks/{card.TaskKey}/attachments";
+        Assert.Equal(card.TaskKey, alphaClaim.Subject.Plan.DesignReference!.TaskKey);
+        Assert.True(alphaClaim.Subject.Plan.DesignReference.Names("board.png"));
+        var named = await alphaClient.GetAsync(files + "/board.png");
+        Assert.True(named.IsSuccessStatusCode, await named.Content.ReadAsStringAsync());
+        await AssertRefusedAsync(await alphaClient.GetAsync(files + "/other.png"), "runner-card-not-leased");
+        await AssertRefusedAsync(await betaClient.GetAsync(files + "/board.png"), "runner-card-not-leased");
+        server.Clock.Advance(TimeSpan.FromHours(1));
+        await AssertRefusedAsync(await alphaClient.GetAsync(files + "/board.png"), "runner-card-not-leased");
     }
 
     [Fact]

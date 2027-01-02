@@ -7,12 +7,12 @@
     </div>
     @if (catalogue(); as guideCatalogue) {
       <div class="style-guides__catalogue-meta">
-        <span class="style-guides__snapshot" [title]="guideCatalogue.snapshotId">
+        <span class="style-guides__snapshot" tabindex="0" [appTooltip]="guideCatalogue.snapshotId">
           Snapshot {{ guideCatalogue.snapshotId.slice(0, 8) }}
         </span>
         <div class="style-guides__technologies" aria-label="Detected technologies">
           @for (technology of guideCatalogue.technologies; track technology.key) {
-            <code [title]="'Technology key: ' + technology.key">{{ technology.displayLabel }}</code>
+            <code tabindex="0" [appTooltip]="'Technology key: ' + technology.key">{{ technology.displayLabel }}</code>
           }
         </div>
       </div>

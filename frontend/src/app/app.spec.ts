@@ -4,7 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import type { HttpRequest } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { ApplicationRef, provideZonelessChangeDetection } from '@angular/core';
 import { App } from './app';
 import { ProjectOverlaysService } from './features/project-detail/runtime';
 import { TaskService } from './services/task.service';
@@ -68,6 +68,29 @@ describe('App workspace Feed navigation', () => {
     expect(overlays.orchFeedProject()).toBeNull();
     expect(markSeen).toHaveBeenCalledTimes(2);
   });
+
+  it('polls the feed only while the feed tab or the project overlay shows it (AGT-5413)', () => {
+    localStorage.removeItem('atp.studio.tabs.v1');
+    TestBed.configureTestingModule({
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, App, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    });
+    const start = vi.spyOn(TestBed.inject(OrchestratorFeedStore), 'start').mockImplementation(() => undefined);
+    const app = TestBed.inject(App);
+    vi.spyOn(app as unknown as { initializeStudio(): void }, 'initializeStudio').mockImplementation(() => undefined);
+    app.auth.status.set({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null });
+    const overlays = TestBed.inject(ProjectOverlaysService);
+    const polls = () => { TestBed.tick(); return start.mock.lastCall?.[0]; };
+
+    app.studioTabState.open({ kind: 'decision-desk' });
+    expect(polls()).toBe(false);
+    app.openWorkspaceFeed();
+    expect(polls()).toBe(true);
+    app.studioTabState.open({ kind: 'decision-desk' });
+    expect(polls()).toBe(false);
+    overlays.orchFeedProject.set('Alpha');
+    expect(polls()).toBe(true);
+    app.ngOnDestroy();
+  });
 });
 
 describe('App boot board reads (AGT-3088)', () => {
@@ -78,6 +101,8 @@ describe('App boot board reads (AGT-3088)', () => {
 
   function configure(): { app: App; taskService: TaskService; http: HttpTestingController } {
     localStorage.removeItem('atp.studio.tabs.v1');
+    // The address decides the first board read, and spec files in a worker share it.
+    history.replaceState(null, '', '/');
     TestBed.configureTestingModule({
       providers: [WORKSPACE_DIRECTORY_PROVIDER, App, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
@@ -92,8 +117,14 @@ describe('App boot board reads (AGT-3088)', () => {
     (app as unknown as { initializeStudio(): void }).initializeStudio();
     expect(loadWatchPaths).toHaveBeenCalledWith(false);
 
+    // Only the registry tells whether a workspace limits the board of all projects (AGT-5641).
+    TestBed.tick();
+    expect(http.match(boardRequest)).toHaveLength(0);
+    TestBed.inject(ProjectLookupService).setWorkspaces([]);
+    TestBed.tick();
     const boot = http.match(boardRequest);
     expect(boot).toHaveLength(1);
+    expect(boot[0].request.params.has('full')).toBe(false);
     const refresh = vi.spyOn(taskService, 'refresh');
     http.expectOne(watchPathsRequest).flush([{ name: 'demo', path: 'C:/demo' }]);
     for (const request of http.match('/api/v1/projects')) request.flush([]);
@@ -130,51 +161,30 @@ describe('App boot board reads (AGT-3088)', () => {
   });
 });
 
-/**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
- */
 describe('App (smoke)', () => {
   afterEach(() => {
     TestBed.resetTestingModule();
   });
 
   it('compiles + instantiates without throwing', async () => {
-    // The smoke pattern can crash inside Angular's TestBed compile path when
-    // module-load order leaves a transitive dependency undefined (cycle or
-    // a different spec running first warmed a different chain). Wrap the
-    // whole setup so the verification we actually care about — the
-    // component class is importable — still counts. See the .ts/.html/.scss
-    // siblings + the generator at scripts/generate-smoke-specs.mjs.
-    try {
-      await TestBed.configureTestingModule({
-        imports: [App],
-        providers: [
-          WORKSPACE_DIRECTORY_PROVIDER,
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(App);
-      try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] App initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      console.warn('[smoke] App TestBed setup skipped:', (e as Error).message);
-      expect(App).toBeTruthy();
-    }
-  }, 60_000);
+    // Bootstrap the compiled root so only the initial view loads. Importing App
+    // into TestBed resolves the metadata for every deferred screen up front.
+    TestBed.configureTestingModule({
+      providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    });
+    const appRef = TestBed.inject(ApplicationRef);
+    const host = document.createElement('app-root');
+    const root = appRef.bootstrap(App, host);
+    await appRef.whenStable();
+    expect(root.instance).toBeInstanceOf(App);
+    expect(host.querySelector('[data-testid="auth-gate"]')).not.toBeNull();
+  });
 });
 describe('App studio-tab mirror (pager reuse)', () => {
   const TAB_STORAGE_KEY = 'atp.studio.tabs.v1';

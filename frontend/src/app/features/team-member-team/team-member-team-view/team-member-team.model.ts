@@ -1,7 +1,11 @@
+import type { TeamMemberRoleField } from '../team-member-role-update/team-member-role-update.model';
+
 export interface TeamMemberEntry {
   id: string; title: string; aspect: string; kind: string; revision: string;
   source?: 'catalogue' | 'fork';
   adoptableRevision: string | null;
+  /** The fields of the adoptable revision that wait for the Owner; absent when none do. */
+  needsOwner?: TeamMemberRoleField[] | null;
   descriptor: TeamMemberRoleDescriptor;
   activation: TeamMemberInstance | null;
 }
@@ -19,7 +23,25 @@ export interface TeamMemberInstance {
   activationRevision: number; attributes: TeamMemberAttributes; allowance: { tokensPerWeek: number };
   /** The Owner's overrides; a model category set here replaces the Agent role's. */
   settings?: { attributes?: { modelCategory?: string | null } | null } | null;
-  history: { at: string; action: string; state: string; descriptorRevision: string }[];
+  history: TeamMemberHistoryEvent[]; needsOwner?: TeamMemberRoleField[] | null;
+  activatedAt?: string; pausedAt?: string | null; deactivatedAt?: string | null;
+  /** Line and picture from the team file; absent without values. */
+  presentation?: { line?: string; portraitUrl?: string };
+}
+
+export interface TeamMemberHistoryEvent {
+  at: string; actor?: string; action: string; state: string; descriptorRevision: string;
+  /** Only on `adopted`: a revision the member took over by itself. */
+  previousRevision?: string; changedFields?: string[];
+}
+
+/** The state the member's page names below the name; a serving member needs no line. */
+export function memberStop(member: TeamMemberInstance | null): { label: string; since: string | null } | null {
+  switch (member?.state) {
+    case 'inactive': return { label: 'Deactivated', since: member.deactivatedAt ?? null };
+    case 'paused': return { label: 'Paused', since: member.pausedAt ?? null };
+    default: return null;
+  }
 }
 
 interface TeamMemberNameEvent {
@@ -54,7 +76,14 @@ export interface TeamMemberStatsWindow { window: string; activationRevision: num
   calibration: number | null; misses: number; tooFewDecisions: boolean }
 export interface TeamMemberSheet { experience: number; rank: string; eligibility: string;
   windows: TeamMemberStatsWindow[]; revisions: TeamMemberStatsWindow[]; value: TeamMemberValue | null;
-  nextWake?: TeamMemberWake | null }
+  nextWake?: TeamMemberWake | null; sessions?: TeamMemberSheetSession[] }
+export interface TeamMemberSheetSession { key: string; wakeCause: string | null; state: string; reason: string | null;
+  createdAtUtc: string; lastNoCallAtUtc: string | null; noCalls: { atUtc: string; reason: string }[];
+  /** The server's sentence for the reason of a waiting session. */
+  reasonText?: string | null;
+  /** Set when the row stands for several sessions in a row that wait for the same reason (AGT-5391). */
+  waitingSinceUtc?: string | null;
+  refusedAnswers?: { id: string; atUtc: string; detail: string; url: string | null }[] }
 export const teamMemberWakeLabels = { 'base-rhythm': 'Base rhythm', 'self-set': 'Self-set', alarm: 'Alarm' } as const;
 export interface TeamMemberWake { atUtc: string; cause: keyof typeof teamMemberWakeLabels }
 export type DepartmentStatus = 'good' | 'watch' | 'bad';
@@ -110,11 +139,14 @@ export interface SteeringActivationPreview {
   }[];
 }
 
+/** Goal sessions of this week; they stay outside the member's own weekly figures. */
+export interface TeamMemberBudgetGoal { instanceId: string; teamMemberId: string; project: string; key: string;
+  sessions: number; tokens: number }
 export interface TeamMemberBudget { poolTokens: number; usedTokens: number; startUtc: string; endUtc: string;
   teamMembers: Record<string, { allowanceTokens: number; usedTokens: number }>;
-  instances?: Record<string, { allowanceTokens: number; usedTokens: number }> }
+  instances?: Record<string, { allowanceTokens: number; usedTokens: number }>; goals?: TeamMemberBudgetGoal[] }
 export interface TeamMemberCard { entry: TeamMemberEntry; used: number; allowance: number; report: TeamMemberReport | null;
-  highest: number | null; overdue: boolean }
+  highest: number | null; overdue: boolean; goals: TeamMemberBudgetGoal[] }
 export const teamMemberItemStateTone = (item: TeamMemberItem): 'warning' | 'neutral' =>
   item.kind === 'decision-request' && item.state === 'open' ? 'warning' : 'neutral';
 
@@ -140,14 +172,41 @@ export function teamMemberCards(entries: TeamMemberEntry[], budget: TeamMemberBu
       ?? budget?.teamMembers[active.teamMemberId];
     const allowance = balance?.allowanceTokens ?? active.allowance.tokensPerWeek;
     const used = balance?.usedTokens ?? 0;
+    const goals = (budget?.goals ?? []).filter(goal => belongsToTeamMember(entry, goal));
     const period = Number(entry.descriptor.cadence.report.match(/^P(\d+)D$/)?.[1] ?? 7);
+    // Without a report the first period starts with the activation; an unknown start is never overdue.
+    const start = Date.parse(report?.publishedAtUtc ?? active.activatedAt ?? '');
     const overdue = active.state !== 'inactive' && active.state !== 'paused' && active.state !== 'retired'
-      && (!report || now.getTime() - Date.parse(report.publishedAtUtc) > period * 86_400_000);
-    return { entry, report, highest, allowance, used, overdue };
+      && now.getTime() - start > period * 86_400_000;
+    return { entry, report, highest, allowance, used, overdue, goals };
   });
 }
+export const goalBudgetLine = (goal: TeamMemberBudgetGoal): string =>
+  `Goal ${goal.key}: ${goal.sessions.toLocaleString('en-US')} ${goal.sessions === 1 ? 'session' : 'sessions'}, `
+  + `${goal.tokens.toLocaleString('en-US')} tokens this week`;
 export function poolTotals(cards: TeamMemberCard[], pool: number) {
   const allocated = cards.reduce((sum, card) => sum + card.allowance, 0);
   const used = cards.reduce((sum, card) => sum + card.used, 0);
   return { used, allocated, unallocated: Math.max(0, pool - allocated), pool };
+}
+
+/** One entry per installed member; a role without a member keeps its own entry. */
+export function instanceEntries(roles: TeamMemberEntry[], instances?: TeamMemberInstance[]): TeamMemberEntry[] {
+  if (!instances) return roles;
+  const byRole = new Map(roles.map(role => [role.id, role]));
+  return [...roles.filter(role => !role.activation), ...instances.flatMap(instance => {
+    const role = byRole.get(instance.roleId ?? instance.teamMemberId);
+    if (!role) return [];
+    const primary = role.activation?.instanceId === instance.instanceId;
+    return [{
+      ...role,
+      id: primary ? role.id : instance.instanceId ?? instance.teamMemberId,
+      title: instance.displayName ?? role.title,
+      descriptor: instance.descriptor ?? role.descriptor,
+      adoptableRevision: primary ? role.adoptableRevision
+        : instance.descriptorRevision !== role.revision ? role.revision : null,
+      needsOwner: primary ? role.needsOwner : instance.needsOwner,
+      activation: instance,
+    }];
+  })];
 }

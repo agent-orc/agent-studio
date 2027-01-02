@@ -175,8 +175,16 @@ public class ClientIdentityStore
         return Volatile.Read(ref _published).Values;
     }
 
-    /// <summary>Board reads use the same in-memory stamp as every request.</summary>
-    public void RecordSeenDeferred(string id) => RecordSeen(id);
+    /// <summary>
+    /// Stamps a board read without waiting. A writer holds the lock while it
+    /// persists an identity; the client's next read then records the stamp.
+    /// </summary>
+    public void RecordSeenDeferred(string id)
+    {
+        if (!Monitor.TryEnter(_lock)) return;
+        try { RecordSeen(id); }
+        finally { Monitor.Exit(_lock); }
+    }
 
     private void SetRecordLocked(ClientIdentity record)
     {
@@ -890,7 +898,7 @@ public class ClientIdentityStore
             if (record is null || string.IsNullOrWhiteSpace(record.Id))
                 throw new InvalidDataException("The identity document has no id.");
             if ((!SlugAllowed.IsMatch(record.Id)
-                 && !(IsEnrolledServiceId(record.Id) && record.Kind == ClientIdentityKind.Service))
+                 && !(IsEnrolledServiceId(record.Id) && record.Kind is ClientIdentityKind.Service or ClientIdentityKind.Retired))
                 || !string.Equals(record.Id, identityId, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException(

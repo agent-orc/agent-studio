@@ -51,9 +51,9 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     }));
 
     expect(layout).toEqual([
-      { label: 'Work', items: ['Overview', 'Taskboard', 'Projects', 'Goals', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat'] },
+      { label: 'Work', items: ['Overview', 'Journal', 'Taskboard', 'Projects', 'Goals', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat'] },
       { label: 'Context', items: ['Documents', 'Wiki', 'Team', 'Instructions'] },
-      { label: 'Run', items: ['Development', 'Delivery', 'Operations', 'Insights'] },
+      { label: 'Run', items: ['Development', 'Delivery', 'Builds & tests', 'Code quality', 'Operations', 'Insights'] },
       { label: 'Administration', items: ['Users', 'Installation', 'Workspace settings', 'Style system'] },
     ]);
   });
@@ -117,11 +117,27 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     click(root, 'studio-nav-projects');
     expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'projects' });
     fixture.detectChanges();
-    expect(root.querySelector('[data-testid="studio-projects"]')).not.toBeNull();
+    // AGT-5388: the Projects page shows only the portfolio table; the
+    // workspace tree ("Workspaces and destinations") was removed.
+    expect(root.querySelector('[data-testid="studio-projects"]')).toBeNull();
+    expect(root.textContent).not.toContain('Workspaces and destinations');
 
     click(root, 'studio-nav-chat');
     expect(chatToggles).toBe(0);
     expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'chat' });
+  });
+
+  // AGT-5388: the project page replaced the tree's per-project Documents row.
+  it('opens the Documents board of the open project, and of all projects otherwise', async () => {
+    const { root, tabs } = await mount();
+    tabs.open({ kind: 'hub', projectName: 'Alpha', section: 'overview' });
+    click(root, 'studio-nav-documents');
+    expect(window.location.hash).toBe('#/projects/alpha/workbenches?board=1');
+
+    tabs.open({ kind: 'board', projectName: '__all__' });
+    window.location.hash = '';
+    click(root, 'studio-nav-documents');
+    expect(window.location.hash).toBe('#/workbenches?board=1');
   });
 
   it('opens Style system in the same shell and links to the Handbook from the footer', async () => {

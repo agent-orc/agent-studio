@@ -222,6 +222,17 @@ Do **not** select by CSS class names; they belong to styling and change often.
   and deterministic.
 - `quota.ts` — fetches `/api/cli/usage` and asserts the Claude section is
   available and has spare quota.
+- `studio-nav.ts`: navigation through the Studio shell the way a person
+  uses it: `openSidebarItem`, `openAreaView`, `openDocumentsList`,
+  `openWorkspaceSettings`, `viewTitle`. The Projects page shows the project
+  portfolio only (AGT-5388 removed its workspace tree and the helper that
+  opened it): `openProjectsPage` opens it, `openProjectPage`
+  filters the portfolio and opens a project's page, and
+  `openProjectDestination` continues from there to the board, documents,
+  wiki, deploy, operations or settings through the project rail, the
+  overview buttons or the sidebar, which scopes to the open project.
+  Workspaces and projects are created, moved, renamed and deleted in
+  Settings > Workspaces (`openWorkspaceManagement`).
 
 ## Fixtures
 
@@ -279,7 +290,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `create-job-with-screenshot.spec.ts` | Add Task dialog - drop + paste screenshot uploads |
 | `promote-planning-to-coding.spec.ts` | Promote planning result -> coding task |
 
-### `board/` - 82 specs
+### `board/` - 80 specs
 
 | Spec | Summary |
 |------|---------|
@@ -312,8 +323,6 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `effective-model-on-card.spec.ts` | job-card effective model |
 | `effective-model-screenshots.spec.ts` | effective model screenshots |
 | `execution-location-badge.spec.ts` | shows each concurrent task owner and limits warnings to the stale remote run |
-| `explorer-collapse-screenshots.spec.ts` | F27 visual evidence (Projects page tree) |
-| `explorer-collapse.spec.ts` | F27: Projects page (former Explorer) tree folder headers are all collapsible |
 | `f39-running-card-themes.spec.ts` | F39 - running task-card across themes |
 | `failed-pickup-lane.spec.ts` | ADR-0051 failed-pickup lane is eliminated |
 | `filter-active-badge.spec.ts` | Board toolbar Filters count (F59) |
@@ -446,13 +455,12 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `git-tree-no-ng0600.spec.ts` | git file tree renders without NG0600 (signal write inside computed) |
 | `git-view-layout-shots.spec.ts` | AGT-2011 · Git-View layout shots (mocked) |
 
-### `layout/` - 18 specs
+### `layout/` - 17 specs
 
 | Spec | Summary |
 |------|---------|
 | `cli-model-selector-parity.spec.ts` | CLI + model selector parity across sites |
 | `drag-auto-scroll.spec.ts` | Drag auto-scroll |
-| `explorer-count-row-spacing.spec.ts` | Projects page tree count-row vertical spacing |
 | `header-buttons-cleanup-screenshots.spec.ts` | header cleanup - visual snapshot |
 | `board-filter-panel.spec.ts` | Board filter panel: type and tags, URL hash round-trip, card type chip |
 | `kanban-filter-sidesheet.spec.ts` | Kanban filter panel (board toolbar) |
@@ -586,6 +594,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `access-pilot.spec.ts` | AGT-4029 · Access as the pilot page of the UI standard: service account detail with bindings and tokens, one-time token with copy, revoke confirmed in place, every earlier action, outline counts, empty states; writes the `after/` and `patterns/` captures (mocked, data in `access-pilot.fixture.ts`) |
 | `appearance-layout-toggles.spec.ts` | Settings - Appearance theme and Sidebar (Full / Icons only) toggles |
 | `operator-agents.spec.ts` | AGT-3372 · Access operator agents: create, one-time session token, audited activity, chain and forwarding strip; AGT-3373 · kill switch: end one session, end all operator access, drill, acute states; light and dark (mocked) |
+| `studio-version.spec.ts` | AGT-5538 · Delivery, Studio version: running, on hold, waiting for the Owner, went back, no check result, unreadable; hold with the keyboard, start of the stored commit; light, dark and 390 px (mocked) |
 | `structure-live.spec.ts` | AGT-4024 · Live structure view in Operations: select a node on the canvas, each of the five layers, one-click jump from the outline and the jump field to the container level, Back and Escape, drag, wheel, pinch and arrow keys, no bare box at the container level, facts per zoom level, place kept on layer switch and data refresh, not observed sources, phone sheet; light and dark (mocked) |
 | `quota-forecast.spec.ts` | AGT-3001 · CLI Management quota forecast: curve, rate, 100% time, session gauge, armed fallback (mocked) |
 | `remote-hosts.spec.ts` | Execution Hosts settings section |
@@ -599,7 +608,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | Spec | Summary |
 |------|---------|
 | `empty-state-refresh.spec.ts` | studio-shell · refreshed empty state |
-| `explorer-project-board-and-view-links.spec.ts` | Projects page · project links to Board / Deck / Wiki / Dossiers |
+| `explorer-project-board-and-view-links.spec.ts` | Project page · project destinations |
 | `header-toolbar-polish.spec.ts` | Header toolbar polish |
 | `modal-focus-keyboard.spec.ts` | Needs you, Add task, escalation confirmation, project picker, card menu and usage sheet keep keyboard focus at 1280 px (AGT-3831) |
 | `hub-project-wiki-switch.spec.ts` | Project ⇄ Wiki switch with the Hub view already open (AGT-2023) |
@@ -607,13 +616,13 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `project-hub-git-view.spec.ts` | Project Hub · Git View (mocked) |
 | `project-hub-integration-view.spec.ts` | Project Hub Integration shows queue, publisher merges, and promotion file stat |
 | `project-hub-publish-badges.spec.ts` | PUB-1 · Project Hub publish badges (mocked) |
-| `project-urls.spec.ts` | Project URLs · Projects page tree row + Project Hub page |
+| `project-urls.spec.ts` | Project URLs · project page panel |
 | `reload-restores-current-view.spec.ts` | studio-shell · reload restores the current view (F5 bug) |
 | `route-restoration.spec.ts` | Studio route restoration |
 | `tab-label-tooltip-alignment.spec.ts` | restored task view hides its watch path in the view title in both themes |
 | `url-preview-failure-recovery.spec.ts` | offline 4184 is actionable, responsive, and links to quick setup |
 
-### `system/` - 24 specs
+### `system/` - 25 specs
 
 | Spec | Summary |
 |------|---------|
@@ -630,6 +639,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `f56-toast-all-notifications.spec.ts` | F56 - Toast-pattern for all notifications |
 | `live-decision-banner.spec.ts` | live decision banner renders with reply affordance |
 | `markdown-body-consolidation.spec.ts` | Markdown typography consolidation |
+| `open-tab-after-switch.spec.ts` | an open tab loads new parts after a version switch and a way back |
 | `probe-mainpage-health.spec.ts` | main page health probe |
 | `runner-architecture.spec.ts` | ADR-0044 runner architecture surfaces |
 | `stop-no-error-modal.spec.ts` | Stop -> stopped (no error modal) |
@@ -739,7 +749,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `undo-state-move.spec.ts` | Detail header - state-change undo toast |
 | `verbose-debug-overlay.spec.ts` | Verbose Debug overlay - task workbench |
 
-### `visual-evidence/` - 14 specs
+### `visual-evidence/` - 15 specs
 
 | Spec | Summary |
 |------|---------|
@@ -749,6 +759,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `f20-diff-syntax-highlighting.spec.ts` | F20 - diff body syntax highlighting |
 | `f23-shared-menu.spec.ts` | F23 shared <app-menu> migrations, including the System tools menu in Workspace settings |
 | `job-screenshots-in-protocol.spec.ts` | Job artifacts harvesting (images-and-protocol) |
+| `member-pictures.spec.ts` | Member picture overview, and the six default faces in all drawing styles |
 | `presentation-capture.spec.ts` | presentation still 01 - cross-lane board |
 | `prompt-screenshot-attachment.spec.ts` | Prompt editor - screenshot attachments |
 | `readme-screenshots.spec.ts` | readme screenshots - board and task detail states |
@@ -765,17 +776,13 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `capacity-forecast.spec.ts` | Near-exhausted window states what is left; the usage detail Capacity section lists two Ready cards that would fall back, one flagged as not offered by the installed CLI (AGT-3584) |
 | `footer-subscription-usage.spec.ts` | One footer entry per subscription, stale age, host sign-in problem, top-right account and Settings, and responsive screenshots |
 
-### `workspace/` - 8 specs
+### `workspace/` - 4 specs
 
 | Spec | Summary |
 |------|---------|
-| `explorer-auto-pickup-indicator.spec.ts` | Projects page project rows show mixed auto-pickup states without changing row height |
-| `explorer-micro-dashboard.spec.ts` | numbers default, dots toggle, cap, order, a11y, and both themes |
-| `explorer-tree-nesting.spec.ts` | AGT-2057: Projects page tree destination nesting |
-| `project-board-lane-counters.spec.ts` | Projects page Project Board row shows subtle live lane counters |
+| `project-board-lane-counters.spec.ts` | missing test evidence is lane-aware while recorded evidence remains visible |
 | `project-move-inputs.spec.ts` | project move input paths |
 | `project-onboarding-basics.spec.ts` | project onboarding and editable project basics |
 | `workspace-rename.spec.ts` | F46: workspace-header inline rename |
-| `workspace-tree.spec.ts` | F46: Projects page (#/projects) two-level workspace -> project tree |
 
 <!-- COVERAGE-MAP-END -->

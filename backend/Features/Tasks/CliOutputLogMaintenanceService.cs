@@ -33,7 +33,10 @@ internal sealed class CliOutputLogMaintenanceService
     {
         var migrated = 0;
         var failed = 0;
-        var paths = _scanner.ScanAllJobs()
+        var taskRepository = _configuration["TaskRepository"];
+        var receipt = new StartupMigrationReceipt(taskRepository, _scanner, "cli-output-log-rotation-v1");
+        var alreadyMigrated = receipt.Completed;
+        List<string> paths = alreadyMigrated ? [] : _scanner.ScanAllJobsWithArchive()
             .Select(job => TaskPaths.CliOutputLog(job.FolderPath))
             .Where(File.Exists)
             .Distinct(OperatingSystem.IsWindows()
@@ -56,13 +59,13 @@ internal sealed class CliOutputLogMaintenanceService
 
         var ignoreUpdated = false;
         var runtimeDeleted = 0;
-        var taskRepository = _configuration["TaskRepository"];
         if (!string.IsNullOrWhiteSpace(taskRepository) && Directory.Exists(taskRepository))
         {
             try
             {
                 ignoreUpdated = EnsureRotationIgnored(taskRepository);
                 runtimeDeleted = DeleteExpiredRuntimeFiles(taskRepository, _clock.GetUtcNow(), _attempts);
+                if (!alreadyMigrated && failed == 0) receipt.Complete();
             }
             catch (Exception ex)
             {

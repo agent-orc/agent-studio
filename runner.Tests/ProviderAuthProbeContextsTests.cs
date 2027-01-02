@@ -39,7 +39,17 @@ public sealed class ProviderAuthProbeContextsTests : IDisposable
         Assert.NotNull(afterLogin);
         Assert.True(afterLogin.Reused);
         Assert.Equal(beforeLogin.HomePath, afterLogin.HomePath);
-        Assert.True(File.Exists(Path.Combine(afterLogin.HomePath, "auth.json")));
+        var link = Path.Combine(afterLogin.HomePath, "auth.json");
+        Assert.Equal(sourceAuth, new FileInfo(link).LinkTarget);
+        File.WriteAllText(sourceAuth + ".next", "renewed");
+        File.Move(sourceAuth + ".next", sourceAuth, overwrite: true);
+        Assert.Equal("renewed", File.ReadAllText(link));
+        File.Delete(link);
+        File.Copy(sourceAuth, link);
+        File.Delete(sourceAuth);
+        using var signedOut = contexts.Acquire("codex");
+        Assert.NotNull(signedOut);
+        Assert.False(File.Exists(link));
         Assert.Empty(logs);
     }
 

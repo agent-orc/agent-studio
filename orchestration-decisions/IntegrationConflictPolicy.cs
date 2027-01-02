@@ -46,6 +46,27 @@ public sealed record QueuedConflictPrecheckFacts(
     bool SameTarget, bool ReleaseTarget, bool CurrentDelivery, bool CheckedAtTip,
     bool ConflictReceiptForDelivery, bool Quarantined, bool HeldByOlderOwner);
 
+/// <summary>AGT-5876: what an operator move does with the integration round queued for its card.</summary>
+public enum QueuedRoundMoveAction
+{
+    KeepNotRequested,
+    KeepNoWaitingRound,
+    KeepRunStarted,
+    CheckDelivery,
+    KeepNotIntegrated,
+    TakeBack,
+}
+
+/// <summary>
+/// Facts of one move of a card with a queued integration round.
+/// <paramref name="RoundWaiting"/> is a queued round that no earlier move took back.
+/// <paramref name="RunSinceQueued"/> is an agent run that started after it was queued.
+/// <paramref name="DeliveryIntegrated"/> is the Git answer, or null before Git was asked.
+/// </summary>
+public sealed record QueuedRoundMoveFacts(
+    string FromLane, string TargetLane, bool OperatorMove, bool RevokeIntent,
+    bool RoundWaiting, bool RunSinceQueued, bool? DeliveryIntegrated = null);
+
 /// <summary>Conflict recovery limits, retry admission and overlapping delivery order.</summary>
 public static class IntegrationConflictPolicy
 {
@@ -79,6 +100,30 @@ public static class IntegrationConflictPolicy
         if (deliverySuperseded) return ConflictOwnerReleaseReason.DeliverySuperseded;
         if (lane is null && retiredAttempt) return ConflictOwnerReleaseReason.OwnerMissing;
         return sourceRecoveryActive && repairOwner && retiredAttempt ? ConflictOwnerReleaseReason.SourceRecoveryActive : null;
+    }
+
+    /// <summary>
+    /// A move with the revoke intent takes a waiting round back when its delivery
+    /// is integrated. A card that already left Ready had its round taken back
+    /// earlier, so its move to Human Review needs no intent. Git is asked last.
+    /// </summary>
+    public static QueuedRoundMoveAction QueuedRoundMove(QueuedRoundMoveFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var leavesQueue = facts.TargetLane is TaskStates.Backlog or TaskStates.Preparation
+            or TaskStates.AutoReview or TaskStates.HumanReview;
+        var repairsEarlierMove = facts.TargetLane == TaskStates.HumanReview
+            && facts.FromLane is TaskStates.Preparation or TaskStates.AutoReview;
+        if (!facts.OperatorMove || !leavesQueue || !facts.RevokeIntent && !repairsEarlierMove)
+            return QueuedRoundMoveAction.KeepNotRequested;
+        if (!facts.RoundWaiting) return QueuedRoundMoveAction.KeepNoWaitingRound;
+        if (facts.RunSinceQueued) return QueuedRoundMoveAction.KeepRunStarted;
+        return facts.DeliveryIntegrated switch
+        {
+            null => QueuedRoundMoveAction.CheckDelivery,
+            true => QueuedRoundMoveAction.TakeBack,
+            false => QueuedRoundMoveAction.KeepNotIntegrated,
+        };
     }
 
     public static IntegrationConflictAction Round(string outcome, int used, int maximum = MaximumRounds)

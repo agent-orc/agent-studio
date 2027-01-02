@@ -172,6 +172,15 @@ public static class TaskCommitSupersession
         => IsSuperseded(commit) && !IsReplacementPending(commit);
 
     /// <summary>
+    /// A later run attempt took over this commit's delivery. A replacement SHA
+    /// alone is the platform's own integration of the same delivery after a
+    /// rebase, so the delivery stays current and the replacement can prove it.
+    /// </summary>
+    public static bool IsReplacedByLaterDelivery(TaskCommitInfo commit)
+        => !string.IsNullOrWhiteSpace(commit.SupersededByAttempt)
+            && !string.Equals(commit.SupersededByAttempt.Trim(), PendingAttempt, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Commits that still count towards the card's current delivery
     /// expectation. A pending placeholder keeps the commit effective: until a
     /// replacement publishes, it is still the only delivery the card has.

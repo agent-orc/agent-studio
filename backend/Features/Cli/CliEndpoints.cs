@@ -49,8 +49,8 @@ public static class CliEndpoints
     {
         if (!string.IsNullOrWhiteSpace(pipelineType) && !AgentStudio.Shared.PipelineTypes.IsValid(pipelineType))
             return Results.BadRequest(new { error = "Unknown pipelineType." });
-        var teamMember = await selection.GetTeamMemberAsync(project, clients, registry, time, ct);
-        return Results.Ok(new { project, pipelineType, routes = selection.Get(project, pipelineType).Append(teamMember),
+        var routes = await selection.GetRoutesAsync(project, pipelineType, clients, registry, time, ct);
+        return Results.Ok(new { project, pipelineType, routes,
             teamMemberCategories = TeamMemberModelCategory.Categories });
     }
 
@@ -67,6 +67,8 @@ public static class CliEndpoints
         app.MapGet("/api/model-selection/drill", (string? project, string? pipelineType, ModelRoutingDrill drill) =>
             Results.Ok(drill.Run(project, pipelineType)));
         app.MapQuotaPaceEndpoints();
+        app.MapClaudeParallelLimitEndpoints();
+        app.MapCodexRunsPerSignInEndpoints();
         app.MapCardMoveEndpoints();
         app.MapFitOutcomeEndpoints();
         cliGroup.MapQuotaChanges();
@@ -113,15 +115,13 @@ public static class CliEndpoints
             };
             return Results.Ok(selection.Select(new ModelSelectionCall(request,
                 "task-server-claim",
-                HostAccepts: (provider, model) => !input.UnavailableProviders.Contains(provider)
-                    && input.AcceptedRoutes.Any(route => route.CliType == provider
-                        && (string.IsNullOrWhiteSpace(model) || route.Model == model)),
-                HostAcceptsFallback: (provider, model) => !input.UnavailableProviders.Contains(provider)
-                    && input.AcceptedRoutes.Any(route => route.CliType == provider
-                        && (string.IsNullOrWhiteSpace(model) || route.Model == model)),
+                HostAccepts: input.Accepts,
                 CorrectnessFloor: request.Consumer == AgentStudio.TaskServer.Contracts.SelectionConsumers.Coding
                     ? () => routing.CorrectnessFloor(request.TaskType, task?.Title ?? request.TaskTitle, request.TaskPrompt) : null,
-                DecisionKey: request.AttemptId, RecordEveryCall: true)).Result);
+                DecisionKey: request.AttemptId, RecordEveryCall: true)
+            {
+                HostAdmission = input.HostProbes is null ? null : input.Admission,
+            }).Result);
         }).WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapGet("/api/model-selection/policy", (ModelSelectionPolicyStore policy) => Results.Ok(policy.Get()));
         // AGT-4746: prefer one provider for new and waiting coding cards until a time or a quota level.
@@ -145,16 +145,10 @@ public static class CliEndpoints
         app.MapPut("/api/model-selection/policy/consumers/{consumer}",
             (string consumer, ConsumerModelPolicy setting, ModelSelectionPolicyStore policy) =>
         {
+            if (ModelSelectionPolicyStore.ValidateConsumer(consumer, setting) is { } error)
+                return Results.BadRequest(new { error });
             if (!policy.Get().Consumers.ContainsKey(consumer))
                 return Results.BadRequest(new { error = "Unknown consumer class." });
-            if (setting.CostGuardFactor is <= 0)
-                return Results.BadRequest(new { error = "costGuardFactor must be positive." });
-            if (setting.Primary is { } primary && !CliTypes.IsValid(primary.Cli))
-                return Results.BadRequest(new { error = "Primary route has an unknown CLI." });
-            if (setting.Fallbacks?.Routes.Any(route => !CliTypes.IsValid(route.Cli)) == true)
-                return Results.BadRequest(new { error = "Fallback route has an unknown CLI." });
-            if (ModelSelectionPolicyStore.ValidateConsumerCategory(consumer, setting) is { } error)
-                return Results.BadRequest(new { error });
             return Results.Ok(policy.SetConsumer(consumer, setting));
         });
         app.MapGet("/api/model-selection/events", (string? provider, string? project,
@@ -677,7 +671,7 @@ public static class CliEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         if (ModelSelectionLedger.IsExecutionEventId(entry.Id) || entry.ExecutionId is not null
-            || entry.ExecutionProvider is not null || entry.ProviderFailure || entry.ExecutorId is not null)
+            || entry.ExecutionProvider is not null || entry.ProviderFailure || entry.Cause is not null || entry.ExecutorId is not null)
             return Results.BadRequest(new { error = "Execution fields are reserved for the Task Server completion route." });
 
         if (!taskServer)

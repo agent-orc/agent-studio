@@ -330,7 +330,9 @@ public sealed class GitStateIndexServiceTests(ITestOutputHelper output) : IDispo
         await service.StartAsync(CancellationToken.None);
         try
         {
-            await WaitUntilAsync(() => service.IsRunning("proj"));
+            // Running is set before MarkRefreshing. The gated builder starts after it.
+            await WaitUntilAsync(() => Volatile.Read(ref builder.Calls) >= 1);
+            Assert.True(service.IsRunning("proj"));
 
             // The run is in flight: reads must still return the prior
             // snapshot (never block, never spawn Git), but freshness reports
@@ -346,6 +348,7 @@ public sealed class GitStateIndexServiceTests(ITestOutputHelper output) : IDispo
         }
         finally
         {
+            gate.TrySetResult(true);
             await service.StopAsync(CancellationToken.None);
         }
     }
@@ -1285,6 +1288,88 @@ public sealed class GitStateIndexServiceTests(ITestOutputHelper output) : IDispo
         Assert.NotEqual(ledgerChange.Durable, verificationChange.Durable);
         Assert.Equal(verificationChange, GitStateIndexService.CaptureTaskInputSignatures(tasks, cache));
     }
+
+    [Fact]
+    public async Task RunReport_ShowsTheStepsAndTheSlowRunWarningNamesOneWithoutGitCommands()
+    {
+        var jobsPath = NewRepoWatchPath("proj");
+        var repoPath = Path.Combine(Path.GetDirectoryName(jobsPath)!, "repo");
+        void WriteCard(string id)
+        {
+            var folder = Path.Combine(jobsPath, TaskStates.Progress, id);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "task.json"),
+                $"{{\"id\":\"{id}\",\"state\":\"{TaskStates.Progress}\",\"title\":\"{id}\"}}");
+        }
+        WriteCard("card-a");
+        var scanner = BuildScanner("proj", jobsPath, repoPath);
+        var logger = new RecordingLogger();
+        var clock = NewClock();
+        var store = new GitFactStore(Path.Combine(Path.GetDirectoryName(jobsPath)!, "state", "git-facts.db"),
+            NullLogger.Instance, clock);
+        var reports = new System.Collections.Concurrent.ConcurrentQueue<GitIndexRunReport>();
+        using var service = new GitStateIndexService(scanner, BuildWatcher(scanner),
+            new TaskListGitProjectionCache(),
+            async _ => { await Task.Delay(100); return TaskListGitProjection.Empty; },
+            _ => { }, logger, FastOptions() with { SlowRunWarnMs = TimeSpan.Zero }, clock, factStore: store);
+        service.RunCompleted += reports.Enqueue;
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            await WaitUntilAsync(() => reports.Any(report => report.Outcome == "published"));
+            // The first run resolves the configuration through Git; the second one starts no process.
+            Assert.Contains("slowestCommand=config", logger.First("git-index-run-slow").Message);
+            Assert.Equal(1, reports.First(report => report.Outcome == "published").CardRowsWritten);
+            WriteCard("card-b");
+            service.RequestRefresh("proj", "task-event");
+            await WaitUntilAsync(() => reports.Count(report => report.Outcome == "published") >= 2);
+        }
+        finally { await service.StopAsync(CancellationToken.None); }
+
+        var run = reports.Where(report => report.Outcome == "published").ElementAt(1);
+        Assert.Equal(0, run.Spawns);
+        Assert.Equal((1, 0), (run.CardRowsWritten, run.CardRowsDeleted));
+        var steps = run.Steps;
+        Assert.NotEqual(0, steps.ProjectionMs);
+        Assert.Equal(1, logger.Count($"readTasksMs={steps.ReadTasksMs} captureInputMs={steps.CaptureInputMs} "
+            + $"projectionMs={steps.ProjectionMs} cardFactPassMs={steps.CardFactPassMs} "
+            + $"storePublishMs={steps.StorePublishMs} cardRowsWritten=1 cardRowsDeleted=0"));
+        var slowest = steps.Slowest()!.Value;
+        Assert.Equal(1, logger.Count($"git-index-run-slow repository=proj ms={run.ElapsedMs} "
+            + $"slowestStep={slowest.Step} slowestMs={slowest.Ms}"));
+    }
+
+    [Fact]
+    public async Task RunReport_OfAFailedProjection_KeepsItsTimeAndReportsNoCardRows()
+    {
+        var jobsPath = NewRepoWatchPath("proj");
+        var scanner = BuildScanner("proj", jobsPath, Path.Combine(Path.GetDirectoryName(jobsPath)!, "repo"));
+        var reports = new System.Collections.Concurrent.ConcurrentQueue<GitIndexRunReport>();
+        using var service = new GitStateIndexService(scanner, BuildWatcher(scanner),
+            new TaskListGitProjectionCache(),
+            async _ => { await Task.Delay(100); throw new IOException("fake Git failure"); },
+            _ => { }, NullLogger.Instance, FastOptions() with { MaxRetries = 0 }, NewClock());
+        service.RunCompleted += reports.Enqueue;
+        await service.StartAsync(CancellationToken.None);
+        try { await WaitUntilAsync(() => reports.Any(report => report.Outcome == "failed")); }
+        finally { await service.StopAsync(CancellationToken.None); }
+
+        var failed = reports.First(report => report.Outcome == "failed");
+        Assert.NotEqual(0, failed.Steps.ProjectionMs);
+        Assert.Equal((0, 0), (failed.Steps.CardFactPassMs, failed.Steps.StorePublishMs));
+        Assert.Equal((0, 0), (failed.CardRowsWritten, failed.CardRowsDeleted));
+    }
+
+    [Theory]
+    [InlineData(5, 1, 1, 1, 1, "readTasks")]
+    [InlineData(1, 5, 1, 1, 1, "captureInput")]
+    [InlineData(1, 1, 5, 1, 1, "projection")]
+    [InlineData(1, 1, 1, 5, 1, "cardFactPass")]
+    [InlineData(1, 1, 1, 1, 5, "storePublish")]
+    [InlineData(0, 0, 0, 0, 0, null)]
+    public void RunSteps_NameTheSlowest(long read, long capture, long projection, long pass, long publish,
+        string? expected)
+        => Assert.Equal(expected, new GitIndexRunSteps(read, capture, projection, pass, publish).Slowest()?.Step);
 
     private sealed class RecordingLogger : ILogger
     {

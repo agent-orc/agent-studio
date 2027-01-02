@@ -1,46 +1,44 @@
 <div class="statusbar" data-testid="status-bar">
   @if (shellAccess.operator()) {
-    <button #summary type="button" class="statusbar__item statusbar__item--btn statusbar__summary"
-            data-testid="status-bar-summary" aria-controls="status-bar-details"
-            [attr.aria-expanded]="detailsOpen()" (click)="detailsOpen.update(open => !open)"
-            (keydown.escape)="closeDetails(summary, stale)">
-      <span>{{ recoveryCount() }} {{ recoveryCount() === 1 ? 'recovery' : 'recoveries' }}</span>
-      <span>{{ reviewSummary() }}</span>
-      <span>{{ lowestRemaining() === null ? 'Quota unknown' : lowestRemaining() + '% left' }}</span>
-      @if (staleUsageClis().length) { <span>{{ staleUsageClis().length }} stale</span> }
-      <span class="statusbar__summary-caret" aria-hidden="true">{{ detailsOpen() ? '▾' : '▴' }}</span>
-    </button>
     @if (detailsOpen()) {
       <button type="button" class="statusbar__dismiss" tabindex="-1" aria-label="Close status details"
-              (click)="closeDetails(summary, stale)"></button>
+              (click)="closeDetails(stale)"></button>
     }
-    <div class="statusbar__details" id="status-bar-details" tabindex="-1" [class.statusbar__details--open]="detailsOpen()"
-         (keydown.escape)="closeDetails(summary, stale)">
+    <div class="statusbar__details" tabindex="-1"
+         (keydown.escape)="closeDetails(stale)">
       <div class="statusbar__group statusbar__group--left">
         <!-- Renders only while recoveries are pending; its dialog code loads with it. -->
-        @defer (on immediate) { <app-crash-recovery-prompt #recovery /> }
-        <app-statusbar-item
-          bullet="●"
-          [signalTone]="hostLoad()?.tone ?? 'unknown'"
-          [signalCorrelation]="hostLoad()?.correlation ?? 'unknown'"
-          [label]="runningLabel()"
-          [tooltip]="runningTooltip()"
-          [warning]="runningSourcesDiverge()"
-          testid="status-bar-running"
-          (activated)="openRunnerEntry()" />
-        <app-statusbar-item class="statusbar__review"
-          bullet="◎"
-          [signalTone]="reviewAttention() ? 'mismatch' : (reviewActiveSlots() > 0 ? 'working' : null)"
-          [label]="reviewLabel()"
-          [tooltip]="reviewTooltip()"
-          [button]="false"
-          testid="status-bar-review" />
-        <app-statusbar-item class="statusbar__automation"
-          [button]="false"
-          icon="refresh"
-          [iconSize]="11"
-          [label]="'auto ' + autoCount() + '/' + projectCount()"
-          [tooltip]="autoTooltip()" />
+        @defer (on immediate) { <app-crash-recovery-prompt /> }
+        @if (planesSettled()) {
+          @if (boardKnown()) {
+            <app-statusbar-item
+              bullet="●"
+              [signalTone]="hostLoad()?.tone ?? 'unknown'"
+              [signalCorrelation]="hostLoad()?.correlation ?? 'unknown'"
+              [label]="runningLabel()"
+              [tooltip]="runningTooltip()"
+              [warning]="runningSourcesDiverge()"
+              testid="status-bar-running"
+              (activated)="openRunnerEntry()" />
+            <app-statusbar-item
+              bullet="◎"
+              [signalTone]="reviewAttention() ? 'mismatch' : (reviewActiveSlots() > 0 ? 'working' : null)"
+              [label]="reviewLabel()"
+              [tooltip]="reviewTooltip()"
+              [button]="false"
+              testid="status-bar-review" />
+          } @else {
+            <app-statusbar-item [button]="false" bullet="●" label="cards not available"
+              tooltip="The board could not be read. It is read again automatically." testid="status-bar-board-unavailable" />
+          }
+          <app-statusbar-item
+            [button]="false"
+            icon="refresh"
+            [iconSize]="11"
+            [label]="runnerKnown() ? 'auto ' + autoCount() + '/' + projectCount() : 'auto not available'"
+            [tooltip]="runnerKnown() ? autoTooltip() : 'The runner status could not be read. It is read again automatically.'"
+            testid="status-bar-auto" />
+        }
         @if (latestCliRepair(); as repair) {
           <app-statusbar-item
             [button]="false"
@@ -76,59 +74,54 @@
             <a class="statusbar__item statusbar__item--btn statusbar__usage-entry" [attr.data-testid]="'footer-usage-' + cli.cliId"
                     [href]="cli.cliId.toLowerCase() === 'gemini' ? '#/workspace/settings/caps' : '#/workspace/settings/tokens/' + cli.cliId.toLowerCase()"
                     [attr.data-state]="v.state" [attr.data-usage-trigger]="'cli:' + usageKey(cli)"
-                    [attr.aria-label]="v.ariaLabel" [title]="v.tooltip">
+                    [attr.aria-label]="v.ariaLabel" [appTooltip]="v.tooltip">
               <strong>{{ v.name }} </strong>
               <span class="statusbar__weekly-value">{{ v.weekly ?? 'Unavailable' }}</span>
-              <span class="statusbar__account-detail">
-                @for (window of v.windows; track window.id) {
-                  <span>{{ window.text }} {{ window.reset }} </span>
-                } @empty { <span>Usage unavailable </span> }
-                @if (cli.probeFailedAt) { <span>Probe failed </span> }
-                @if (v.age) { <span class="statusbar__age">{{ v.age }}</span> }
-              </span>
             </a>
             @if (hostProblem(cli.cliId); as problem) {
               <button type="button" class="statusbar__item statusbar__item--btn statusbar__host-problem" [attr.data-testid]="'footer-host-problem-' + cli.cliId"
-                      [title]="v.name + ': ' + problem + '. Open Execution Hosts to restore sign-in.'"
-                      (click)="navigateToExecutionHosts()">{{ v.name }}: Sign-in needed</button>
+                      [appTooltip]="v.name + ': ' + problem + '. Open Execution Hosts to restore sign-in.'"
+                      (click)="navigateToExecutionHosts()">{{ v.name }}: {{ problem }}</button>
             }
           }
           @if (usage.snapshot()?.cost; as cost) {
             @let c = costView();
             <button type="button" class="statusbar__item statusbar__item--btn statusbar__usage-entry" data-testid="footer-usage-cost"
-                    [attr.data-state]="c.state" data-usage-trigger="cost" [title]="c.detail" [attr.aria-label]="c.ariaLabel"
+                    [attr.data-state]="c.state" data-usage-trigger="cost" [appTooltip]="c.detail" [attr.aria-label]="c.ariaLabel"
                     (click)="openUsageDetail.emit({ section: 'cost', cliId: null })">
-              <strong>Today</strong> <span>{{ c.value }}</span>
-              @if (c.state === 'partial') { <span>Partial</span> }
-              @if (c.state === 'stale') { <span class="statusbar__age">{{ age(cost.coverage.observedAt) }}</span> }
+              <strong>Today </strong> <span>{{ costText(cost.todayUsd, c.state) }}</span>
             </button>
           }
           <app-usage-alarm-status />
       </div>
-      @if (detailsOpen() && staleUsageClis().length) {
+      @if (detailsOpen() && usageNote(); as note) {
         <section class="statusbar__stale-details" id="status-bar-stale-details"
-                 aria-label="Stale subscriptions" data-testid="status-bar-stale-details">
-          <h2>Stale subscriptions</h2>
-          <ul>
-            @for (cli of staleUsageClis(); track usageKey(cli)) {
-              @let view = usageView(cli);
-              <li>
-                <strong>{{ view.name }}</strong> · {{ age(cli.fetchedAt) }}
-                @if (cli.probeFailedAt) { <span> · Probe failed</span> }
-                @for (window of view.windows; track window.id) {
-                  <div>{{ window.text }} {{ window.reset }}</div>
-                }
-              </li>
-            }
-          </ul>
+                 aria-label="Incomplete or old usage" data-testid="status-bar-stale-details">
+          <p data-testid="status-bar-usage-note-text">{{ note }}</p>
+          @if (staleUsageClis().length) {
+            <h2>Stale subscriptions</h2>
+            <ul>
+              @for (cli of staleUsageClis(); track usageKey(cli)) {
+                @let view = usageView(cli);
+                <li>
+                  <strong>{{ view.account }}</strong>@if (cli.plan) { ({{ cli.plan }}) } · {{ age(cli.fetchedAt) }}
+                  @if (cli.probeFailedAt) { <span> · Probe failed</span> }
+                  @for (window of view.windows; track window.id) {
+                    <div>{{ window.text }} {{ window.reset }}</div>
+                  }
+                </li>
+              }
+            </ul>
+          }
         </section>
       }
     </div>
     <button #stale type="button" class="statusbar__item statusbar__item--btn statusbar__stale"
             data-testid="status-bar-stale" aria-controls="status-bar-stale-details"
-            [hidden]="!staleUsageClis().length" [attr.aria-expanded]="detailsOpen()"
-            (keydown.escape)="closeDetails(summary, stale)"
-            (click)="detailsOpen.update(open => !open)">{{ staleUsageClis().length }} stale</button>
+            [hidden]="!usageNote()" [attr.aria-expanded]="detailsOpen()"
+            [attr.aria-label]="usageNote()" [appTooltip]="detailsOpen() ? null : usageNote()" #noteTip="appTooltip"
+            (keydown.escape)="closeDetails(stale)"
+            (click)="noteTip.hide(); detailsOpen.update(open => !open)"><app-studio-icon class="statusbar__warning" name="warn" [size]="12" /></button>
   } @else {
     <span class="statusbar__item" data-testid="status-bar-limited">Board</span>
   }

@@ -1,6 +1,8 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
-import type { Subscription } from 'rxjs';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { finalize, type Subscription } from 'rxjs';
 import { GroupedJobsResponse, GroupedJobs, TaskInfo, taskDependencyKey } from '../../../models/task.model';
+import type { IconName } from '../../../models/icon-name';
 import { TaskService } from '../../../services/task.service';
 import { shortModelName } from '../../../services/format.util';
 import { ClientService } from '../../../services/client.service';
@@ -9,7 +11,7 @@ import { WorkspaceScopeService } from '../../../services/workspace-scope.service
 import { projectIdentity } from '../../../services/project-identity.util';
 import { kvValueOf, routeSegmentOf, withKvSegment } from '../../../core/navigation/url-hash.util';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
-import { mergeBoardWindow } from './board-window-merge';
+import { BoardWindowChanges, mergeBoardWindow, windowIdentities } from './board-window-merge';
 
 export type EnvironmentCardFilter = 'all' | 'staging-only' | 'production' | 'not-production' | 'rolled-back';
 
@@ -42,6 +44,8 @@ export interface ActiveFilterPill {
   label: string;
   /** Optional CSS colour for the leading swatch (tag colour, project colour). */
   swatch: string | null;
+  /** Optional leading icon. */
+  icon?: IconName;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -55,6 +59,15 @@ export class BoardFiltersService {
   private readonly workspaceScope = inject(WorkspaceScopeService);
   constructor() {
     this.destroyRef.onDestroy(() => this.stopFullBoardRead());
+    this.jobService.taskEvents.pipe(takeUntilDestroyed()).subscribe(event => {
+      // A live deletion can follow a page refresh before the window effect runs.
+      if (event.kind === 'snapshot') this.recordWindowChange();
+      // Reconnecting reloads only the page. A failed initial filter read has
+      // no held board to refresh when that page arrives.
+      if (event.kind === 'reconnected' && this.boardActive() && this.filterLoadFailed()) {
+        this.retryFilterMatches();
+      }
+    });
     if (typeof window === 'undefined') return;
     const syncHashFilters = () => this.readFilterHash();
     window.addEventListener('hashchange', syncHashFilters);
@@ -151,6 +164,9 @@ export class BoardFiltersService {
    */
   private readonly workspaceProjects = computed(() =>
     this.activeProjects().size > 0 ? null : this.workspaceScope.projectNames());
+  /** Names of the projects the board shows: the project filter, else the chosen workspace; null without a limit. */
+  readonly shownProjects = computed<ReadonlySet<string> | null>(() =>
+    this.activeProjects().size > 0 ? this.activeProjects() : this.workspaceProjects());
   readonly hasBoardFilter = computed(() =>
     this.activeProjects().size > 0 || this.workspaceProjects() !== null || this.hasActiveFiltersOrSearch());
   /**
@@ -183,16 +199,26 @@ export class BoardFiltersService {
   private fullBoardRefresh: ReturnType<typeof setTimeout> | null = null;
   private lastFullBoardReadAt = 0;
   private previousWindow: GroupedJobs | null = null;
+  private pendingChanges: BoardWindowChanges | null = null;
+
+  private recordWindowChange(): void {
+    this.pendingChanges?.observe(this.jobService.grouped(), this.jobService.boardWindow().laneReferences);
+  }
 
   private readonly loadFilterMatches = effect(() => {
     this.filterRetry();
     const key = this.filterKey();
     const needed = this.needsFullBoard();
     const active = this.boardActive();
+    const wholeBoard = this.jobService.wholeBoard();
     untracked(() => {
       this.stopFullBoardRead();
       if (!needed) {
-        this.heldBoard.set(null);
+        // The first read already brought every card (AGT-5641): hold it, so the
+        // paged snapshot that follows does not ask for the board again.
+        const whole = this.hasBoardFilter() && wholeBoard;
+        if (whole) this.lastFullBoardReadAt = Date.now();
+        this.heldBoard.set(whole ? { key, board: this.jobService.grouped() } : null);
         this.loadingFilterMatches.set(false);
         this.filterLoadFailed.set(false);
         return;
@@ -210,10 +236,18 @@ export class BoardFiltersService {
     const window = this.jobService.grouped();
     untracked(() => {
       const previous = this.previousWindow;
-      this.previousWindow = window;
+      const whole = this.jobService.wholeBoard();
+      // A whole board is no page: a card the next page leaves out is not gone.
+      this.previousWindow = whole ? null : window;
+      this.recordWindowChange();
       const held = this.heldBoard();
       if (!held) return;
-      this.heldBoard.set({ key: held.key, board: mergeBoardWindow(held.board, previous, window) });
+      if (whole) {
+        this.heldBoard.set({ key: held.key, board: window });
+        return;
+      }
+      const previousIds = previous ? windowIdentities(previous) : new Set<string>();
+      this.heldBoard.set({ key: held.key, board: mergeBoardWindow(held.board, window, previousIds) });
       if (this.boardActive() && this.needsFullBoard()) this.scheduleFullBoardRefresh();
     });
   });
@@ -232,10 +266,18 @@ export class BoardFiltersService {
     if (first) this.loadingFilterMatches.set(true);
     this.filterLoadFailed.set(false);
     this.lastFullBoardReadAt = Date.now();
-    const request = this.jobService.getFullBoard().subscribe({
+    const changes = new BoardWindowChanges(this.jobService.grouped(), this.jobService.boardWindow().laneReferences);
+    this.pendingChanges = changes;
+    const request = this.jobService.getFullBoard().pipe(
+      finalize(() => { this.pendingChanges = null; }),
+    ).subscribe({
       next: full => {
         this.fullBoardRequest = null;
-        this.heldBoard.set({ key, board: mergeBoardWindow(full, null, this.jobService.grouped()) });
+        this.recordWindowChange();
+        const current = this.jobService.grouped();
+        // A queued effect must not replay the same displacement as a deletion.
+        this.previousWindow = this.jobService.wholeBoard() ? null : current;
+        this.heldBoard.set({ key, board: mergeBoardWindow(full, current, changes.removed) });
         this.loadingFilterMatches.set(false);
       },
       error: () => {
@@ -427,6 +469,7 @@ export class BoardFiltersService {
         kind: 'type', kindLabel: 'Type', value: t,
         label: `Type: ${typeFilterLabel(t)}`,
         swatch: null,
+        icon: TYPE_FILTER_ICONS[t],
       });
     }
     const byId = this.tagRegistryStore.byId();
@@ -936,11 +979,13 @@ function releaseTargetRef(key: string | null | undefined): string {
   return (key ?? '').trim().toUpperCase();
 }
 
+const TYPE_FILTER_ICONS: Readonly<Record<string, IconName | undefined>> = { bug: 'bug', feature: 'sparkles', chore: 'circle' };
+
 function typeFilterLabel(value: string): string {
   switch (value) {
-    case 'bug': return '🐞 Bugs';
-    case 'feature': return '✨ Features';
-    case 'chore': return '· Chores';
+    case 'bug': return 'Bugs';
+    case 'feature': return 'Features';
+    case 'chore': return 'Chores';
     default: return value;
   }
 }

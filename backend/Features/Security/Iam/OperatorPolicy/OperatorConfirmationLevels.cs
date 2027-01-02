@@ -46,6 +46,7 @@ public static class OperatorConfirmationLevels
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> Defaults = new Dictionary<string, string>(StringComparer.Ordinal)
     {
+        [OperatorOperationIds.ToolUseRead] = Free,
         [OperatorOperationIds.Observe] = Free,
         [OperatorOperationIds.HostInspect] = Free,
         [OperatorOperationIds.RouteRequestPreview] = Free,
@@ -57,6 +58,7 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.CardAccept] = Free,
         [OperatorOperationIds.CardRoute] = Free,
         [OperatorOperationIds.CardExclusive] = Free,
+        [OperatorOperationIds.CardImprovement] = Free,
         [OperatorOperationIds.CardPromptAppend] = Free,
         [OperatorOperationIds.StepRouteSet] = Free,
         [OperatorOperationIds.ProviderPreferenceSet] = Free,
@@ -116,7 +118,7 @@ public static class OperatorConfirmationLevels
     /// </summary>
     private static readonly IReadOnlySet<string> Fixed = new HashSet<string>(StringComparer.Ordinal)
     {
-        OperatorOperationIds.Observe, OperatorOperationIds.AccessChange, OperatorOperationIds.GrantChange,
+        OperatorOperationIds.ToolUseRead, OperatorOperationIds.Observe, OperatorOperationIds.AccessChange, OperatorOperationIds.GrantChange,
         OperatorOperationIds.CatalogueChange,
         OperatorOperationIds.TeamMemberChangeRequest,
     };

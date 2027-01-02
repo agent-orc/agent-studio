@@ -283,7 +283,7 @@ public sealed class PersistedBoardReadTests : IDisposable
     private WebApplicationFactory<Program> Host(ScanGate gate, bool hostedServices = false, StartupCalls? calls = null)
     {
         _gates.Add(gate);
-        return new TestHostFactory().WithWebHostBuilder(builder =>
+        return new TestHostFactory { SharedStateRoot = Path.Combine(_workspace, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             if (hostedServices) builder.UseSetting("Startup:HostedServices", "true");
@@ -394,13 +394,15 @@ public sealed class PersistedBoardReadTests : IDisposable
     [Fact]
     public async Task After_a_restart_the_board_answers_from_the_persisted_board_marked_restored_while_the_first_scan_runs()
     {
-        byte[] liveList, liveGrouped, liveFixtures;
+        byte[] liveList, liveGrouped, liveFixtures, liveBrief;
+        const string briefBoard = "/api/v1/studio/board?view=brief";
         await using (var first = Host(new ScanGate()))
         {
             using var client = Client(first);
             liveGrouped = (await Get(client, "/api/tasks/grouped")).Body;
             liveList = (await Get(client, "/api/tasks/")).Body;
             liveFixtures = (await Get(client, "/api/tasks/?includeFixtures=true")).Body;
+            liveBrief = (await Get(client, briefBoard)).Body;
             Assert.Equal(1, first.Services.GetRequiredService<BoardSummaryPersister>().PersistPublished());
         }
 
@@ -423,6 +425,12 @@ public sealed class PersistedBoardReadTests : IDisposable
             Assert.Equal(["pb-auto"], JsonDocument.Parse(grouped.Body).RootElement.GetProperty("review")
                 .EnumerateArray().Select(card => card.GetProperty("id").GetString()));
             Assert.True(JsonDocument.Parse(grouped.Body).RootElement.GetProperty("stale").GetBoolean());
+
+            // The small board of a page without cards (AGT-5641) comes from the same cards.
+            var brief = await Get(restartedClient, briefBoard);
+            Assert.Equal(RestoredBoard.Restored, brief.State);
+            AssertSameLanes(liveBrief, brief.Body, "restored brief read");
+            Assert.False(JsonDocument.Parse(brief.Body).RootElement.GetProperty("review")[0].TryGetProperty("shortVersion", out _));
 
             // The list body is the live body, byte for byte, under the same tag rule.
             var list = await Get(restartedClient, "/api/tasks/");
@@ -512,6 +520,40 @@ public sealed class PersistedBoardReadTests : IDisposable
             }
             finally { await restarted.DisposeAsync(); }
         }
+    }
+
+    [Fact]
+    public async Task Deploy_probe_and_concurrent_first_reads_share_the_cold_retry()
+    {
+        var gate = new ScanGate();
+        gate.Fail(1);
+        await using var host = Host(gate);
+        using var client = Client(host);
+        gate.Hold();
+        try
+        {
+            using var cold = await client.GetAsync("/healthz");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, cold.StatusCode);
+            await Within(gate.Entered(2), "readiness retry");
+            var reads = Enumerable.Range(0, 4)
+                .Select(_ => Get(client, "/api/tasks/grouped")).ToArray();
+            using var second = await client.GetAsync("/healthz");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, second.StatusCode);
+            Assert.Equal(2, gate.Scans);
+            gate.Release();
+            var answers = await Task.WhenAll(reads);
+            Assert.All(answers, answer =>
+            {
+                Assert.Equal(HttpStatusCode.OK, answer.Status);
+                Assert.Equal(RestoredBoard.Ready, answer.State);
+                Assert.Equal(answers[0].Body, answer.Body);
+            });
+            Assert.Equal(1, gate.Completed);
+            Assert.Equal(1, host.Services.GetRequiredService<BoardReadConcurrencyGate>().Builds);
+            using var ready = await client.GetAsync("/healthz");
+            Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        }
+        finally { gate.Release(); }
     }
 
     [Fact]

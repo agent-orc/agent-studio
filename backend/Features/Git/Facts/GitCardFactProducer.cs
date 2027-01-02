@@ -9,6 +9,8 @@ namespace AgentStudio.Git;
 /// <summary>Bounds of one producer pass of Git facts S3.</summary>
 public sealed record GitCardFactOptions
 {
+    internal GitFactCatalogLimits CatalogLimits { get; init; } = GitFactCatalogLimits.Default;
+
     /// <summary>Git work one pass may start before it hands the rest to a follow-up pass.</summary>
     public TimeSpan WorkBudget { get; init; } = TimeSpan.FromSeconds(20);
 
@@ -159,11 +161,11 @@ internal sealed class GitCardFactProducer
     /// </summary>
     private GitRepositoryFactCatalog NewCatalog(string project)
     {
-        if (_store is null) return new GitRepositoryFactCatalog();
+        if (_store is null) return new GitRepositoryFactCatalog(limits: _options.CatalogLimits);
         var store = _store;
         return new GitRepositoryFactCatalog(
             sha => StoreRead(() => store.ReadCommit(project, sha), project),
-            key => StoreRead(() => store.ReadRange(project, key), project));
+            key => StoreRead(() => store.ReadRange(project, key), project), _options.CatalogLimits);
     }
 
     private T? StoreRead<T>(Func<T?> read, string project) where T : class
@@ -198,7 +200,7 @@ internal sealed class GitCardFactProducer
         if (!_repos.TryGetValue(project, out var repo) || _store is not { IsAvailable: true }) return;
         var stored = _store.LoadCardFacts(project);
         if (stored is null) return;
-        foreach (var commit in stored.Commits) repo.Catalog.AddCommit(commit);
+        repo.SeedCommits(stored.Commits);
         foreach (var (key, shas) in stored.Ranges) repo.Catalog.AddRange(key, shas);
         foreach (var (job, shas) in stored.RunCommits) repo.RunCommits[job] = shas.ToList();
         foreach (var (name, merges) in stored.Merges)
@@ -258,9 +260,10 @@ internal sealed class GitCardFactProducer
     }
 
     /// <summary>Publishes a pass's pointer; the index calls it with the generation's projection swap.</summary>
-    internal void Publish(GitCardFactPass pass, long generation, DateTimeOffset publishedAt)
+    internal void Publish(GitCardFactPass pass, long generation, DateTimeOffset publishedAt, bool stored = false)
     {
         if (!_repos.TryGetValue(pass.Project, out var repo)) return;
+        if (stored) repo.UnconfirmedCommits.Clear();
         repo.Generation = generation;
         if (pass.Write.ProjectView is { } view && ReferenceEquals(view, repo.View))
             repo.View = view with { Generation = generation };
@@ -274,7 +277,10 @@ internal sealed class GitCardFactProducer
     {
         if (pass.Write.IsEmpty || _store is not { IsAvailable: true }) return;
         if (!_repos.TryGetValue(pass.Project, out var repo)) return;
-        try { _store.WriteCardFacts(pass.Write, repo.Generation); }
+        try
+        {
+            if (_store.WriteCardFacts(pass.Write, repo.Generation)) repo.UnconfirmedCommits.Clear();
+        }
         catch (Exception ex) when (ex is DbException or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             _logger.LogWarning(ex, "git-card-facts-write-failed repository={Repository}", pass.Project);
@@ -301,7 +307,7 @@ internal sealed class GitCardFactProducer
             return pass;
         }
         catch (Exception ex) when (ex is GitFactReadException or IOException or UnauthorizedAccessException
-            or JsonException or DbException)
+            or JsonException or DbException or InvalidOperationException)
         {
             // Queued reads are kept for the retry; the last good facts serve.
             repo.Requeue(work);
@@ -317,6 +323,8 @@ internal sealed class GitCardFactProducer
         CancellationToken cancellationToken)
     {
         var spawnsBefore = GitProcessTelemetry.CurrentTally()?.Spawns ?? 0;
+        if (!repo.CommitsSeeded && _store is { IsAvailable: true })
+            repo.SeedCommits(_store.ReadCommitIdentities(repo.Project));
         var root = ResolveRoot(repo);
         var refs = GitRefObjectIds.Read(root);
         if (refs.ContainsKey(GitRefObjectIds.FormatKey) || refs.ContainsKey(GitRefObjectIds.TruncatedKey))
@@ -406,18 +414,29 @@ internal sealed class GitCardFactProducer
                 case GitAggregateDiffWork aggregate: foreach (var sha in aggregate.Shas) Need(repo, needed, sha); break;
             }
         }
+        // An earlier pass can fail after adding facts to the catalog but
+        // before its transaction commits. Retry only those unconfirmed rows.
+        foreach (var sha in repo.UnconfirmedCommits)
+        {
+            if (repo.Catalog.TryCachedCommit(sha, out var cached)) newCommits.Add(cached);
+            else if (!repo.Catalog.IsMissing(sha)) needed.Add(sha);
+        }
         if (needed.Count > 0)
         {
             var facts = GitFactCommands.ReadCommits(root, needed, out var missing);
-            foreach (var fact in facts)
+            foreach (var fact in facts.DistinctBy(item => item.Sha, StringComparer.OrdinalIgnoreCase))
             {
-                if (repo.Catalog.Commit(fact.Sha) is null) newCommits.Add(fact);
+                if (!repo.Catalog.HasCommit(fact.Sha) || repo.UnconfirmedCommits.Contains(fact.Sha))
+                {
+                    newCommits.Add(fact);
+                    if (_store is not null) repo.UnconfirmedCommits.Add(fact.Sha);
+                }
                 repo.Catalog.AddCommit(fact);
             }
             foreach (var requested in needed)
             {
-                var match = facts.FirstOrDefault(fact => fact.Sha.StartsWith(requested, StringComparison.OrdinalIgnoreCase));
-                if (match is not null) repo.Catalog.AddAbbreviation(requested, match.Sha);
+                if (repo.Catalog.ResolveCommit(requested) is { } match)
+                    repo.Catalog.AddAbbreviation(requested, match.Sha);
             }
             foreach (var sha in missing) repo.Catalog.MarkMissing(sha);
         }
@@ -458,7 +477,7 @@ internal sealed class GitCardFactProducer
             .Concat(LiveDefaultDiffs(repo, tasks, draft))
             .DistinctBy(item => item.Key)
             .ToList();
-        var (diffsStored, deferredDiffs) = WriteDiffObjects(repo, root, diffWork, started);
+        var (diffsStored, deferredDiffs, storeReads) = WriteDiffObjects(repo, root, diffWork, started, newCommits);
         deferred.AddRange(deferredDiffs);
 
         // 8. Legacy attribution backfill, moved off GET /commits.
@@ -479,8 +498,8 @@ internal sealed class GitCardFactProducer
             newRunCommits, mergeChanges, cursors, view);
         var spawned = (GitProcessTelemetry.CurrentTally()?.Spawns ?? 0) > spawnsBefore;
         _logger.LogInformation(
-            "git-card-facts-pass repository={Repository} commits={Commits} ranges={Ranges} trailers={Trailers} merges={Merges} view={View} stored={Stored} deferred={Deferred} diffDeferred={DiffDeferred} oldestDiffDeferredMs={OldestDiffDeferredMs} ms={Ms}",
-            repo.Project, newCommits.Count, newRanges.Count, newRunCommits.Count, mergeChanges.Count,
+            "git-card-facts-pass repository={Repository} commits={Commits} storeCommitReads={StoreCommitReads} ranges={Ranges} trailers={Trailers} merges={Merges} view={View} stored={Stored} deferred={Deferred} diffDeferred={DiffDeferred} oldestDiffDeferredMs={OldestDiffDeferredMs} ms={Ms}",
+            repo.Project, newCommits.Count, storeReads, newRanges.Count, newRunCommits.Count, mergeChanges.Count,
             view is not null, diffsStored, deferred.Count, diffDeferredSince.Count, oldestDiffDeferredMs,
             (long)_time.GetElapsedTime(started).TotalMilliseconds);
         var runCommits = repo.RunCommits.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<string>)pair.Value.ToArray(),
@@ -549,7 +568,7 @@ internal sealed class GitCardFactProducer
         {
             if (!LiveLanes.Contains(task.State) || task.Commits.Count == 0 && task.Commit is null) continue;
             var misses = new List<GitFactWork>();
-            var aggregate = GitCardFactJoins.Commits(task, repo.Runs(task), draft, misses);
+            var aggregate = GitCardFactJoins.Commits(task, repo.Runs(task), draft, misses, orderingOnly: true);
             // A card whose facts are still missing gets its objects on read.
             if (misses.Count > 0) continue;
             foreach (var item in GitCardFactJoins.DefaultDiffWork(task, GitCardFactJoins.ActiveShas(task, aggregate)))
@@ -558,25 +577,25 @@ internal sealed class GitCardFactProducer
     }
 
     /// <summary>Writes missing diff objects and reports progress and remaining work.</summary>
-    private (int Stored, List<GitFactWork> Deferred) WriteDiffObjects(
-        RepoFacts repo, string root, IReadOnlyList<GitFactWork> work, long started)
+    private (int Stored, List<GitFactWork> Deferred, int StoreReads) WriteDiffObjects(
+        RepoFacts repo, string root, IReadOnlyList<GitFactWork> work, long started, IReadOnlyList<GitCommitFact> newCommits)
     {
-        if (work.Count == 0) return (0, []);
+        if (work.Count == 0) return (0, [], 0);
 
         var deferred = new List<GitFactWork>();
         var now = _time.GetUtcNow();
         // The manifest LRU can evict entries even within this pass. Keep durable
         // IDs for this working set, including members needed by pending aggregates.
         var objectIds = new HashSet<string>(StringComparer.Ordinal);
-        var commitObjects = new Dictionary<string, GitCommitFact>(StringComparer.Ordinal);
-        var aggregates = new List<(GitAggregateDiffWork Work, GitDiffObjectKey Key, List<GitCommitFact> Members,
+        var commitObjects = new Dictionary<string, GitCommitIdentity>(StringComparer.Ordinal);
+        var aggregates = new List<(GitAggregateDiffWork Work, GitDiffObjectKey Key, List<GitCommitIdentity> Members,
             List<string> MemberIds)>();
         var ranges = new List<(GitRangeDiffWork Work, GitDiffObjectKey Key)>();
         foreach (var item in work)
         {
             switch (item)
             {
-                case GitCommitDiffWork commit when repo.Catalog.Commit(commit.Sha) is { } fact:
+                case GitCommitDiffWork commit when repo.Catalog.ResolveCommit(commit.Sha) is { } fact:
                     AddCommit(fact);
                     break;
                 case GitAggregateDiffWork aggregate:
@@ -595,7 +614,7 @@ internal sealed class GitCardFactProducer
             }
         }
 
-        string AddCommit(GitCommitFact fact)
+        string AddCommit(GitCommitIdentity fact)
         {
             var id = GitDiffObjectKey.Commit(repo.Project, fact).ObjectId;
             objectIds.Add(id);
@@ -629,12 +648,22 @@ internal sealed class GitCardFactProducer
                 : GitDiffObjectBuilder.FromRange(repo.Project, range.BaseSha, range.HeadSha, files, patch, now));
         }
 
-        var pending = commitObjects.Where(pair => !Exists(pair.Key)).Select(pair => pair.Value).ToList();
+        // Existing immutable objects need only their keys. Load files for the
+        // missing commits and aggregates together, even if the LRU is smaller.
+        var pending = commitObjects.Where(pair => !Exists(pair.Key)).Select(pair => pair.Value.Sha).ToList();
+        var required = pending.Concat(aggregates.Where(entry => !Exists(entry.Key.ObjectId))
+            .SelectMany(entry => entry.Members.Select(member => member.Sha))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var (facts, storeReads) = LoadDiffFacts(repo, required, newCommits);
         var batches = new List<List<GitCommitFact>>();
         var batch = new List<GitCommitFact>();
         var batchLines = 0;
-        foreach (var fact in pending)
+        foreach (var sha in pending)
         {
+            if (!facts.TryGetValue(sha, out var fact))
+            {
+                deferred.Add(new GitCommitDiffWork(sha));
+                continue;
+            }
             var lines = fact.Added + fact.Removed;
             if (lines > _options.MaxLinesPerObject || fact.Files.Count > GitDiffObjectManifest.MaxFiles)
             {
@@ -668,14 +697,43 @@ internal sealed class GitCardFactProducer
         foreach (var (item, key, members, memberIds) in aggregates)
         {
             if (Exists(key.ObjectId)) continue;
-            if (memberIds.Any(id => !Exists(id)))
+            if (memberIds.Any(id => !Exists(id)) || members.Any(member => !facts.ContainsKey(member.Sha)))
             {
                 deferred.Add(item);
                 continue;
             }
-            Store(GitDiffObjectBuilder.Aggregate(repo.Project, members, now));
+            Store(GitDiffObjectBuilder.Aggregate(repo.Project, members.Select(member => facts[member.Sha]).ToList(), now));
         }
-        return (stored, deferred);
+        return (stored, deferred, storeReads);
+    }
+
+    private (Dictionary<string, GitCommitFact> Facts, int StoreReads) LoadDiffFacts(
+        RepoFacts repo, HashSet<string> required, IReadOnlyList<GitCommitFact> newCommits)
+    {
+        var facts = new Dictionary<string, GitCommitFact>(StringComparer.OrdinalIgnoreCase);
+        if (required.Count == 0) return (facts, 0);
+        // New rows are written after Prepare. Retain them even when one fact
+        // alone exceeds the cache budget.
+        foreach (var fact in newCommits)
+            if (required.Remove(fact.Sha)) facts.Add(fact.Sha, fact);
+        foreach (var sha in required)
+            if (repo.Catalog.TryCachedCommit(sha, out var cached)) facts.Add(sha, cached);
+        required.ExceptWith(facts.Keys);
+        if (required.Count == 0 || _store is null) return (facts, 0);
+        var rows = _store.ReadCommits(repo.Project, required);
+        if (rows.Count != required.Count)
+        {
+            // The store may have been rebuilt during this pass. Refresh the
+            // membership of the missing rows so deferred work can recover.
+            required.ExceptWith(rows.Select(row => row.Sha));
+            foreach (var sha in required) repo.Catalog.ForgetCommit(sha);
+        }
+        foreach (var row in rows)
+        {
+            repo.Catalog.AddCommit(row);
+            facts.Add(row.Sha, row);
+        }
+        return (facts, rows.Count);
     }
 
     /// <summary>
@@ -710,12 +768,12 @@ internal sealed class GitCardFactProducer
     /// does not have (the reader leaves them out too, so both derive one key).
     /// Null while a member's facts are still unknown.
     /// </summary>
-    private static List<GitCommitFact>? Members(RepoFacts repo, GitAggregateDiffWork aggregate)
+    private static List<GitCommitIdentity>? Members(RepoFacts repo, GitAggregateDiffWork aggregate)
     {
-        var members = new List<GitCommitFact>();
+        var members = new List<GitCommitIdentity>();
         foreach (var sha in aggregate.Shas)
         {
-            if (repo.Catalog.Commit(sha) is { } fact) members.Add(fact);
+            if (repo.Catalog.ResolveCommit(sha) is { } fact) members.Add(fact);
             else if (!repo.Catalog.IsMissing(sha)) return null;
         }
         return members;
@@ -917,7 +975,7 @@ internal sealed class GitCardFactProducer
     private static void Need(RepoFacts repo, HashSet<string> needed, string? sha)
     {
         if (!GitCardFactJoins.IsSha(sha)) return;
-        if (repo.Catalog.Commit(sha!) is null && !repo.Catalog.IsMissing(sha!)) needed.Add(sha!.Trim());
+        if (!repo.Catalog.IsMissing(sha!) && !repo.Catalog.HasCommit(sha!)) needed.Add(sha!);
     }
 
     private bool OverBudget(long started) => _time.GetElapsedTime(started) > _options.WorkBudget;
@@ -987,6 +1045,15 @@ internal sealed class GitCardFactProducer
         public string RepositoryPath { get; } = repositoryPath;
         public string Root { get; set; } = repositoryPath;
         public GitRepositoryFactCatalog Catalog { get; } = catalog;
+        public bool CommitsSeeded { get; private set; }
+        public HashSet<string> UnconfirmedCommits { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public void SeedCommits(IReadOnlyList<GitCommitIdentity> commits)
+        {
+            foreach (var commit in commits) Catalog.Remember(commit);
+            CommitsSeeded = true;
+        }
+
         public Dictionary<string, List<string>> RunCommits { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, MergeIndex> Merges { get; } = new(StringComparer.Ordinal);
         public HashSet<string>? TrailerTips { get; set; }

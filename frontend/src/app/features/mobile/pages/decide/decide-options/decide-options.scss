@@ -1,0 +1,14 @@
+:host {
+  display: grid;
+  gap: var(--studio-spacing-3);
+}
+
+.m-option {
+  cursor: pointer;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+  &:disabled { cursor: not-allowed; }
+  &:disabled:not([aria-checked='true']) { opacity: 0.55; }
+}
+
+.m-link { justify-self: start; }

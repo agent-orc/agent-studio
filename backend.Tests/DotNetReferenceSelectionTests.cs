@@ -1,4 +1,6 @@
+using AgentStudio.Gates;
 using System.Text;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tests.Architecture;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -35,6 +37,9 @@ public sealed class DotNetReferenceSelectionTests : IDisposable
     public void ProductionDiff_SelectsTheTestClassThatNamesTheChangedType()
     {
         FooServiceFixture();
+
+        var quick = BuildTestGateRunner.ServerTests(_root, BackendVerifyPlan(), ["backend/Features/Foo/FooService.cs"]);
+        Assert.Contains("FullyQualifiedName~FooServiceTests", Assert.Single(quick));
 
         var result = Plan(["backend/Features/Foo/FooService.cs"]);
 
@@ -103,17 +108,220 @@ public sealed class DotNetReferenceSelectionTests : IDisposable
         Write("backend.Tests/Probe.Extra.cs", "public partial class Probe { [Fact] public void Extra() { } }");
         var broad = FastScope([production, part]);
         // A changed helper-only part makes its runnable class mandatory and
-        // frees both parts from the optional source-file budget.
+        // keeps both parts outside the optional time budget.
         Assert.Equal(narrow.Audit.SelectedTestClasses, broad.Audit.SelectedTestClasses);
-        var clipped = FastScope([production]);
-        Assert.Empty(clipped.Audit.SelectedTestClasses);
-        Assert.Contains(clipped.Audit.Reasons, reason => reason.Contains("33 test-source files", StringComparison.Ordinal)
-            && reason.Contains("backend.Tests/Probe.Extra.cs", StringComparison.Ordinal));
+        var expanded = FastScope([production]);
+        Assert.Equal(narrow.Audit.SelectedTestClasses, expanded.Audit.SelectedTestClasses);
+        Assert.Contains(expanded.Audit.Reasons, reason => reason.Contains("backend.Tests/Probe.Extra.cs", StringComparison.Ordinal));
 
         Write("backend.Tests/Probe.cs", "public partial class Probe { [Fact] public void Runs() => _ = typeof(ChangedStore); }");
         var oneDirectPart = FastScope([production]);
         Assert.Equal(narrow.Audit.SelectedTestClasses, oneDirectPart.Audit.SelectedTestClasses);
     }
+
+    [Fact, Trait("Category", "Guard")]
+    public void AGT_5639_selects_the_operator_decision_policy_from_the_contracts_diff()
+    {
+        BackendRepository();
+        var root = AgentStudio.TestSupport.RepositoryRoot.Find();
+        const string contracts = "backend/Features/Operator/Decisions/OperatorDecisionContracts.cs";
+        const string policy = "backend.Tests/OperatorDecisionPolicyTests.cs";
+        Write(contracts, File.ReadAllText(Path.Combine(root, contracts)));
+        Write(policy, File.ReadAllText(Path.Combine(root, policy)));
+        for (var index = 0; index < 41; index++)
+            Write($"backend.Tests/Caller{index}.cs", TheorySource($"Caller{index}", "OperatorDecisionTypes", 100));
+
+        var plan = FastScope([contracts]);
+
+        Assert.Contains("OperatorDecisionPolicyTests", plan.Audit.SelectedTestClasses);
+        Assert.Contains(plan.Commands, command => command.Command.Contains(
+            "FullyQualifiedName~OperatorDecisionPolicyTests", StringComparison.Ordinal));
+        Assert.Contains(plan.Audit.Reasons, reason => reason.Contains("selected " + policy, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Fast_review_ranks_42_sources_by_specificity_and_cost_and_replays_the_same_digest()
+    {
+        BackendRepository();
+        const string path = "backend/DecisionContracts.cs";
+        Write(path, "public class CommonType { }\npublic class RareType { }");
+        Write("backend.Tests/SpecificTests.cs", TheorySource("SpecificTests", "RareType", 1));
+        for (var index = 0; index < 41; index++)
+            Write($"backend.Tests/Caller{index:D2}.cs",
+                TheorySource($"Caller{index:D2}", "CommonType", index == 0 ? 200 : 100));
+
+        var plan = FastScope([path]);
+        var replay = FastScope([path]);
+
+        Assert.Equal(30, plan.Audit.SelectedTestClasses.Count);
+        Assert.Contains("SpecificTests", plan.Audit.SelectedTestClasses);
+        Assert.Contains("Caller29", plan.Audit.SelectedTestClasses);
+        Assert.DoesNotContain("Caller00", plan.Audit.SelectedTestClasses);
+        Assert.DoesNotContain("Caller30", plan.Audit.SelectedTestClasses);
+        Assert.Contains(plan.Audit.Reasons, reason => reason.Contains("30 optional files", StringComparison.Ordinal)
+            && reason.Contains("12 deferred", StringComparison.Ordinal) && reason.Contains("580.2", StringComparison.Ordinal));
+        for (var index = 0; index < 41; index++)
+            Assert.Contains(plan.Audit.Reasons, reason => reason.Contains($"backend.Tests/Caller{index:D2}.cs", StringComparison.Ordinal)
+                && reason.Contains(index is > 0 and <= 29 ? "selected" : "deferred", StringComparison.Ordinal));
+        Assert.Equal(plan.Commands.Select(command => command.Command), replay.Commands.Select(command => command.Command));
+        Assert.Equal(plan.Audit.Reasons, replay.Audit.Reasons);
+        Assert.Equal(plan.Audit.Digest, replay.Audit.Digest);
+    }
+
+    [Fact]
+    public void AGT_5785_impacted_tests_audit_replays_the_same_cut_the_planner_used_at_other_time_limits()
+    {
+        BackendRepository();
+        const string path = "backend/DecisionContracts.cs";
+        Write(path, "public class CommonType { }\npublic class RareType { }");
+        Write("backend.Tests/SpecificTests.cs", TheorySource("SpecificTests", "RareType", 1));
+        for (var index = 0; index < 41; index++)
+            Write($"backend.Tests/Caller{index:D2}.cs",
+                TheorySource($"Caller{index:D2}", "CommonType", index == 0 ? 200 : 100));
+
+        var plan = FastScope([path]);
+        var audit = plan.Audit.ImpactedTests;
+        Assert.NotNull(audit);
+        Assert.Equal(42, audit!.TotalMatchedFiles);
+        Assert.Equal(42, audit.Files.Count);
+        Assert.All(audit.Files, file => Assert.False(file.PartOfChange));
+        // No partial classes in this fixture: every rank is unique and 1-based.
+        Assert.Equal(Enumerable.Range(1, 42), audit.Files.Select(file => file.Order).Order());
+        var specific = Assert.Single(audit.Files, file => file.Path == "backend.Tests/SpecificTests.cs");
+        Assert.Equal(1, specific.Order);
+        Assert.Equal(1, specific.Cases);
+        Assert.Contains(specific.MatchedTypes, type => type.Type == "RareType" && type.TestFileCount == 1);
+        Assert.Equal(10, audit.TimeLimitMinutes);
+        Assert.Equal(580.2m, audit.SelectedSeconds);
+        Assert.Equal(30, audit.SelectedFiles);
+        Assert.Equal(0.2m, specific.EstimatedSeconds);
+        Assert.Equal(40m, audit.Files.Single(file => file.Path.EndsWith("Caller00.cs", StringComparison.Ordinal)).EstimatedSeconds);
+        Assert.Equal(plan.Audit.SelectedTestClasses.Order(StringComparer.Ordinal),
+            audit.Files.Where(file => file.Selected == true).SelectMany(file => file.Classes).Order(StringComparer.Ordinal));
+
+        var declared = BackendVerifyPlan();
+        var reasons = new List<string>();
+        var candidates = PerCardVerifyPlanner.DotNetReviewCandidates(_root, declared, [path],
+            new DotNetReferenceSelection { Time = _clock }, reasons);
+
+        foreach (var limitMinutes in new[] { 2, 5, 10, 20 })
+        {
+            var fromStoredAudit = DotNetReviewCut.Selected(audit.Files, limitMinutes);
+            var fromPlanner = DotNetReviewBudget.Select(candidates, limitMinutes)
+                .Selected.Select(file => file.Path).ToHashSet(StringComparer.Ordinal);
+            Assert.Equal(fromPlanner.Order(StringComparer.Ordinal), fromStoredAudit.Order(StringComparer.Ordinal));
+        }
+
+        // At the limit the review actually used, the replayed cut names exactly
+        // the classes the review selected.
+        var byPath = audit.Files.ToDictionary(file => file.Path, StringComparer.Ordinal);
+        var atReviewLimit = DotNetReviewCut.Selected(audit.Files, audit.TimeLimitMinutes)
+            .Select(selectedPath => byPath[selectedPath].Classes.Single());
+        Assert.Equal(plan.Audit.SelectedTestClasses.Order(StringComparer.Ordinal),
+            atReviewLimit.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Mandatory_only_change_still_has_an_impacted_tests_audit_with_its_own_row()
+    {
+        BackendRepository();
+        const string path = "backend.Tests/FooTests.cs";
+        Write(path, "namespace AgentStudio.Tests;\npublic sealed class FooTests\n{\n    [Fact]\n    public void Runs() { }\n}\n");
+
+        // The change touches only the test file itself: nothing else in the suite names a
+        // changed type, so the closest-first ranking has nothing to order — the audit must
+        // still report the mandatory row rather than disappear entirely.
+        var plan = FastScope([path]);
+        var audit = plan.Audit.ImpactedTests;
+
+        Assert.NotNull(audit);
+        var row = Assert.Single(audit!.Files);
+        Assert.True(row.PartOfChange);
+        Assert.True(row.ChangedSource);
+        Assert.True(row.Selected);
+        Assert.Equal(path, row.Path);
+        Assert.Equal(1, audit.TotalMatchedFiles);
+    }
+
+    [Fact]
+    public void Partial_class_at_cap_stays_together_and_keeps_its_decision()
+    {
+        var parts = Enumerable.Range(1, 2).Select(i =>
+            new DotNetReviewFile("Tests", $"Partial{i}.cs", ["Partial"], [], 400000) { Order = 1 }).ToArray();
+        var mandatory = Enumerable.Range(1, 499).Select(i =>
+            new DotNetReviewFile("Tests", $"Mandatory{i}.cs", [$"T{i}"], [], 200)).ToArray();
+        DotNetFastReviewCandidates project = new("Tests", [], new Dictionary<string, string[]>(), [],
+            new Dictionary<string, string[]>(), parts, new Dictionary<string, int>()) { MandatoryFiles = mandatory };
+        var budget = DotNetReviewBudget.Select([project]);
+        var planned = mandatory.Select(file => (file.Project, file.Classes.Single())).ToHashSet();
+        var audit = PerCardVerifyPlanner.BuildImpactedTestsAudit([project], budget, planned, [])!;
+        Assert.Equal(499, audit.Files.Count);
+        Assert.Equal(501, audit.TotalMatchedFiles);
+        Assert.Equal(499, audit.SelectedFiles);
+        Assert.All(audit.Files, file => Assert.True(file.Selected));
+    }
+
+    [Theory]
+    [InlineData(248, true, "597.8")]
+    [InlineData(249, false, "600.2")]
+    public void Fast_review_charges_nested_cases_to_the_outer_filter_at_their_own_rates(
+        int inlineRows, bool selected, string seconds)
+    {
+        BackendRepository();
+        const string path = "backend/Change.cs";
+        Write(path, "public class Change { }");
+        Write("backend.Tests/Container.cs", $$"""
+            public class Container
+            {
+                public abstract class ServerBase
+                {
+                    private TestHostFactory _host = new();
+                    [Fact] public void Inherited() { }
+                }
+                public class Hosted : ServerBase
+                {
+                    [Theory]{{string.Concat(Enumerable.Repeat("[InlineData(0)]", inlineRows))}}
+                    public void Runs(int value) => _ = typeof(Change);
+                }
+                public class Local
+                {
+                    [Fact] public void Runs() { }
+                }
+            }
+            """);
+
+        var plan = FastScope([path]);
+
+        Assert.Equal(selected, plan.Audit.SelectedTestClasses.Contains("Container"));
+        var decision = selected ? "selected" : "deferred";
+        Assert.Contains($"fast .NET review: {decision} backend.Tests/Container.cs (estimated {seconds} s)", plan.Audit.Reasons);
+    }
+
+    [Fact]
+    public void Fast_review_skips_an_oversized_inherited_host_and_continues_to_an_exact_fit()
+    {
+        BackendRepository();
+        const string path = "backend/Change.cs";
+        Write(path, "public class Rare { }\npublic class Common { }");
+        Write("backend.Tests/ServerBase.cs", "public abstract class ServerBase { private TestHostFactory _host = new(); }");
+        Write("backend.Tests/Heavy.cs", TheorySource("Heavy", "Rare", 251, " : ServerBase"));
+        for (var index = 0; index < 15; index++)
+            Write($"backend.Tests/Small{index}.cs", TheorySource($"Small{index}", "Common", 200));
+        Write("backend.Tests/CommonTests.cs", TheorySource("CommonTests", "Common", 10));
+
+        var plan = FastScope([path]);
+
+        Assert.DoesNotContain("Heavy", plan.Audit.SelectedTestClasses);
+        Assert.Contains("CommonTests", plan.Audit.SelectedTestClasses);
+        Assert.Equal(16, plan.Audit.SelectedTestClasses.Count);
+        Assert.Contains(plan.Audit.Reasons, reason => reason.Contains("deferred", StringComparison.Ordinal)
+            && reason.Contains("backend.Tests/Heavy.cs", StringComparison.Ordinal) && reason.Contains("602.4", StringComparison.Ordinal));
+        Assert.Contains(plan.Audit.Reasons, reason => reason.Contains("600.0", StringComparison.Ordinal));
+    }
+
+    private static string TheorySource(string name, string reference, int rows, string bases = "")
+        => $"public class {name}{bases}\n{{\n[Theory]{string.Concat(Enumerable.Repeat("[InlineData(0)]", rows))}\n"
+            + $"public void Runs(int value) => _ = typeof({reference});\n}}";
 
     private StagedVerifyPlan FastScope(IReadOnlyList<string> paths, DotNetReferenceSelection? reference = null)
     {

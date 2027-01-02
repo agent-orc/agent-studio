@@ -26,6 +26,11 @@ public sealed record ModelSelectionCall(
     Func<string?, QuotaSnapshot?>? SnapshotOverride = null,
     string? TeamMemberCategory = null)
 {
+    public ModelQualificationDecision? Qualification { get; init; }
+    internal bool CheckCardRoute { get; init; }
+    internal Func<string, string?, bool>? OneShotHostAccepts { get; init; }
+    public Func<string, string?, ModelAcceptanceAdmission>? HostAdmission { get; init; }
+
     /// <summary>The selection call behind a legacy admission request (adapter until MS-6).</summary>
     public static ModelSelectionCall FromAdmission(QuotaAdmissionRequest request)
     {
@@ -83,7 +88,8 @@ public interface IModelSelectionService
     ModelSelectionDecision Select(ModelSelectionCall call);
 
     bool IsOperatorSwitchActive(string? cliType);
-    bool RecordExecution(string? selectionId, string? provider = null, bool providerFailure = false) => false;
+    /// <param name="cause">One of <see cref="ProviderCallCauses"/>, decided by <see cref="ProviderOutagePolicy"/>.</param>
+    bool RecordExecution(string? selectionId, string? provider, string cause) => false;
     void RecordCodingStart(string? selectionId, DateTime startedAt) { }
 }
 
@@ -103,6 +109,8 @@ public sealed class ModelSelectionService : IModelSelectionService
     private readonly TimeProvider _timeProvider;
     private readonly ITokenPricing? _pricing;
     private readonly ProviderRoutingHealth? _health;
+    private readonly Review.V1ReviewExecutorRegistry? _executors;
+    private readonly Runner.RunnerIdentity? _localRunner;
     private readonly Func<CardMoveService>? _cardMoves;
     private readonly CardMoveStore? _distribution;
     private readonly object _receiptSync = new();
@@ -123,7 +131,9 @@ public sealed class ModelSelectionService : IModelSelectionService
         ITokenPricing? pricing = null,
         ProviderRoutingHealth? health = null,
         Func<CardMoveService>? cardMoves = null,
-        CardMoveStore? distribution = null)
+        CardMoveStore? distribution = null,
+        Review.V1ReviewExecutorRegistry? executors = null,
+        Runner.RunnerIdentity? localRunner = null)
     {
         _quota = quota;
         _caps = caps;
@@ -140,6 +150,8 @@ public sealed class ModelSelectionService : IModelSelectionService
         _health = health;
         _cardMoves = cardMoves;
         _distribution = distribution;
+        _executors = executors;
+        _localRunner = localRunner;
     }
 
     /// <summary>AGT-5244: the windows whose active reset-tail allowance lifts the coding reserve.</summary>
@@ -164,17 +176,17 @@ public sealed class ModelSelectionService : IModelSelectionService
         if (selectionId is not null) _ledger?.RecordCodingStart(selectionId, startedAt);
     }
 
-    public bool RecordExecution(string? selectionId, string? provider = null, bool providerFailure = false)
+    public bool RecordExecution(string? selectionId, string? provider, string cause)
     {
-        var added = selectionId is not null && _ledger?.RecordExecution(selectionId, providerFailure) == true;
-        if ((added || selectionId is null) && !string.IsNullOrWhiteSpace(provider)) _health?.Observe(provider, providerFailure);
+        var added = selectionId is not null && _ledger?.RecordExecution(selectionId, cause) == true;
+        if ((added || selectionId is null) && !string.IsNullOrWhiteSpace(provider)) _health?.Observe(provider, cause);
         return added;
     }
 
     internal ModelSelectionExecutionStatus RecordTaskServerExecution(ModelSelectionLedger ledger, ModelRouteExecutionReport report)
     {
         var status = ledger.RecordTaskServerExecution(report, out var provider);
-        if (provider is not null) _health?.Observe(provider, report.ProviderFailure);
+        if (provider is not null) _health?.Observe(provider, report.EffectiveCause);
         return status;
     }
 
@@ -244,10 +256,12 @@ public sealed class ModelSelectionService : IModelSelectionService
         var step = PipelineCatalogue.FindStep(request.StepId);
         var stepSettings = PipelineTypeSettings.ForType(project, request.PipelineType)?.PipelineSteps
             ?.GetValueOrDefault(request.StepId ?? "");
+        var summaryDefault = step?.WorkClass == SelectionWorkClasses.Summary && OneShotEffortDial.IsOneShot(request.Consumer);
         request = request with
         {
             WorkClass = request.WorkClass ?? step?.WorkClass ?? SelectionWorkClasses.ForConsumer(request.Consumer),
-            IsExplicitPin = request.IsExplicitPin || step is not null || !string.IsNullOrWhiteSpace(stepSettings?.Model)
+            IsExplicitPin = request.IsExplicitPin || (step is not null && !summaryDefault)
+                || !string.IsNullOrWhiteSpace(stepSettings?.Model)
                 || !string.IsNullOrWhiteSpace(stepSettings?.CliType),
             Pins = stepSettings?.PinMode == "hard" ? request.Pins with { Mode = SelectionPinMode.Hard } : request.Pins,
         };
@@ -257,8 +271,7 @@ public sealed class ModelSelectionService : IModelSelectionService
                 Consumer = step.WorkClass == SelectionWorkClasses.Grade ? SelectionConsumers.ReviewGrade : SelectionConsumers.ReviewAspect,
                 Required = request.Required with { SameClassOnly = true },
             };
-        var consumer = request.Consumer.StartsWith("one-shot:", StringComparison.Ordinal)
-            ? "one-shot" : request.Consumer;
+        var consumer = OneShotEffortDial.IsOneShot(request.Consumer) ? "one-shot" : request.Consumer;
         var workspacePolicy = _policy?.Get();
         var consumerPolicy = workspacePolicy?.Consumers.GetValueOrDefault(consumer);
         var teamMember = consumer == SelectionConsumers.TeamMember;
@@ -268,7 +281,14 @@ public sealed class ModelSelectionService : IModelSelectionService
         if (request.StepId is not null)
             projectOverride = projectOverride?.ByStep?.GetValueOrDefault(request.StepId) ?? projectOverride;
         var preferred = projectOverride?.Primary ?? consumerPolicy?.Primary?.ToSelectionRoute();
-        if (!teamMember && !request.IsExplicitPin && preferred is not null)
+        var useDial = OneShotEffortDial.Applies(request, consumerPolicy, projectOverride);
+        if (useDial)
+        {
+            preferred = OneShotEffortDial.Primary;
+            request = request with { WorkClass = SelectionWorkClasses.Summary };
+        }
+        if (!teamMember && !request.IsExplicitPin && call.Qualification is null
+            && request.Continuation is null && preferred is not null)
             request = request with { Pins = new SelectionPins(preferred.CliType, preferred.Model,
                 preferred.ThinkingLevel, request.Pins.Mode) };
         if (projectOverride?.PinMode == "hard")
@@ -277,7 +297,7 @@ public sealed class ModelSelectionService : IModelSelectionService
             ?? (request.IsExplicitPin ? null
                 : consumerPolicy?.Fallbacks?.Routes.Select(route => route.ToSelectionRoute()).ToArray());
         var explicitKey = $"{request.Pins.Model}:{request.Pins.ThinkingLevel}";
-        var modelFallbacks = _policy?.Get().ModelFallbacks;
+        var modelFallbacks = workspacePolicy?.ModelFallbacks;
         if (modelFallbacks is not null && modelFallbacks.TryGetValue(explicitKey, out var explicitFallback))
             configuredFallback = [explicitFallback];
         if (request.Continuation is not null) configuredFallback = null;
@@ -288,7 +308,10 @@ public sealed class ModelSelectionService : IModelSelectionService
         routing = routing with { Profile = cli => profile(cli) is { } preferredProfile
             ? preferredProfile with { FallbackCliType = null, FallbackModel = null, FallbackThinkingLevel = null }
             : null };
-        if (configuredFallback is not null)
+        // The dial publishes both routes for summary, independently of catalogue equivalence.
+        if (useDial)
+            configuredFallback = [OneShotEffortDial.Alternative];
+        else if (configuredFallback is not null)
             configuredFallback = configuredFallback.Where(candidate =>
                 routing.Equivalence?.Routes.Any(pair => pair.FromCliType == request.Pins.CliType
                     && pair.FromModel == request.Pins.Model && pair.FromThinkingLevel == request.Pins.ThinkingLevel
@@ -321,10 +344,19 @@ public sealed class ModelSelectionService : IModelSelectionService
             _ => null,
         };
         string RecoveryAction(string cli)
-            => $"No current {cli} account quota evidence. On an execution host, sign in to the current account and refresh quota";
+        {
+            var (reading, failed) = _quota.LastHostObservations(cli);
+            return QuotaRecoveryText.Facts(cli, reading, failed, now)
+                + " On an execution host, sign in to the current account and refresh quota";
+        }
         string? Unavailable(string cli) => _health?.UnavailableReason(cli)
             ?? (bindings is null && snapshotOverride is null && EvidenceFor(cli).Kind == QuotaRoutingEvidenceKind.Missing
                 ? RecoveryAction(cli) : null);
+        var dialHosts = useDial ? call.OneShotHostAccepts : null;
+        if (call.ExecutionPath == Runner.CodingSelectionCalls.ExecutionPath && call.HostAdmission is null
+            && call.HostAccepts is null && _localRunner is { } local && _executors is { } registry
+            && registry.CurrentInstanceId(local.RunnerId) is { } instance)
+            call = call with { HostAdmission = (cli, model) => registry.ModelAdmission(local.RunnerId, instance, cli, model) };
         var facts = new SelectionFacts
         {
             NowUtc = now,
@@ -341,9 +373,10 @@ public sealed class ModelSelectionService : IModelSelectionService
             WaitPolicy = _waitPolicy.Resolve(project),
             OperatorSwitch = _preference?.Get(request.Pins.CliType ?? CliTypes.Claude),
             FallbackProviderAllowed = cli => _preference?.Get(cli).Active != true,
-            HostAccepts = call.HostAccepts,
-            HostAcceptsFallback = call.HostAcceptsFallback,
-            OlderReleaseSibling = _routing is null ? null : _routing.OlderReleaseSibling,
+            HostAdmission = call.HostAdmission,
+            HostAccepts = dialHosts ?? call.HostAccepts,
+            HostAcceptsFallback = dialHosts ?? call.HostAcceptsFallback,
+            OlderReleaseSibling = useDial || _routing is null ? null : _routing.OlderReleaseSibling,
             Tiers = _routing?.Policy.Tiers ?? [],
             NormalizeModelId = ModelMetadataRegistry.NormalizeId,
             CorrectnessFloor = call.CorrectnessFloor,
@@ -358,6 +391,11 @@ public sealed class ModelSelectionService : IModelSelectionService
 
         if (teamMember)
             return SelectTeamMember(call, request, facts, consumerPolicy, workspacePolicy?.ProviderPreference);
+
+        // A temporary substitute can resume if ordinary fresh admission still blocks the card.
+        // Both plans see the same host and quota evidence. Only the chosen plan gets a receipt.
+        var substitute = call.CheckCardRoute ? request.Continuation : null;
+        if (substitute is not null) request = request with { Continuation = null };
 
         // AGT-4746: a provider preference moves a fresh coding selection to its equivalent on the
         // preferred provider, as the operator switch does for this one call. Without a usable
@@ -376,6 +414,11 @@ public sealed class ModelSelectionService : IModelSelectionService
                     + (providerPreference.UntilUsedPercent is { } limit ? $" or {limit} percent quota" : ""),
             }
             : ModelSelectionPlanner.Plan(request, facts);
+        if (substitute is not null && result.Outcome != SelectionOutcome.Primary)
+        {
+            request = request with { Continuation = substitute };
+            result = ModelSelectionPlanner.Plan(request, facts);
+        }
         string? moveRefusal = null;
         CardMove? move = null;
         if (request.Consumer == SelectionConsumers.Coding && request.TaskKey is not null)
@@ -394,7 +437,8 @@ public sealed class ModelSelectionService : IModelSelectionService
                 OperatorSwitch = new CliFallbackPreference(move.From.CliType, true, move.SetAt, move.Until),
                 ActiveSwitch = null,
             });
-            if (moved.Outcome == SelectionOutcome.Fallback && moved.Route == new SelectionRoute(move.TargetCli, move.Model, move.ThinkingLevel)
+            if (moved.Outcome == SelectionOutcome.Fallback && moved.Rule != SelectionRules.HostCapability
+                && moved.Route == new SelectionRoute(move.TargetCli, move.Model, move.ThinkingLevel)
                 && moved.Primary == move.From)
                 result = moved with { Rule = "team-distribution", Reason = $"{moved.Reason}; distribution move {move.Id}", ReturnToPrimaryAt = move.Until };
             else
@@ -415,7 +459,8 @@ public sealed class ModelSelectionService : IModelSelectionService
                 RetryAt = null,
             };
         if (moveRefusal is not null) result = result with { Reason = $"{result.Reason}; {moveRefusal}" };
-        result = result with { EquivalentRoutes = routing.Equivalence?.Routes.Where(pair =>
+        result = result with { EquivalentRoutes = useDial ? [OneShotEffortDial.Alternative]
+            : routing.Equivalence?.Routes.Where(pair =>
             pair.FromCliType == result.Primary.CliType && pair.FromModel == result.Primary.Model
             && pair.FromThinkingLevel == result.Primary.ThinkingLevel
             && (!request.Required.SameClassOnly || routing.Equivalence.SameCapabilityClass(pair.FromModel, pair.ToModel)))
@@ -425,10 +470,24 @@ public sealed class ModelSelectionService : IModelSelectionService
         var evidenceProvider = result.ShouldLaunch ? result.Route.CliType : result.Primary.CliType;
         if (BindingFor(evidenceProvider) is { } binding)
         {
-            var observation = EvidenceFor(evidenceProvider).Snapshot?.FetchedAt;
-            result = result with { AccountQuota = new(binding, observation, observation + _quota.Ttl) };
+            var observed = EvidenceFor(evidenceProvider).Snapshot;
+            result = result with { AccountQuota = new(binding, observed?.FetchedAt,
+                observed is null ? null : observed.FetchedAt + _quota.AdmissionTtl(observed)) };
         }
         // Temporary distribution selections must not enter fallback hysteresis.
+        var returnedToCardRoute = substitute is not null && request.Continuation is null
+            && result.Outcome == SelectionOutcome.Primary;
+        var retained = returnedToCardRoute && call.Qualification is { } original
+            ? original with { SelectionSource = "task-override" } : call.Qualification;
+        var qualification = retained?.ForLaunch(result.Route.CliType, result.Route.Model, result.Route.ThinkingLevel);
+        if (qualification?.Dial is not null && result.ShouldLaunch)
+        {
+            var reason = result.IsFallback
+                ? $"{qualification.Reason.TrimEnd('.')} after a switch ({result.Reason.TrimEnd('.')})."
+                : qualification.Reason;
+            qualification = qualification with { Reason = reason };
+            result = result with { Reason = reason };
+        }
         var entry = result.Rule == "team-distribution"
             ? new SelectionLedgerEntry(ModelSelectionLedger.NewId(), now, SelectionLedgerKinds.Selected,
                 request.Consumer, request.Host?.HostId, request.Project, request.PipelineType, request.StepId, request.TaskKey,
@@ -444,14 +503,15 @@ public sealed class ModelSelectionService : IModelSelectionService
                 active.Rule, moveRefusal is null ? "Returned to the primary route after the quota return rule cleared."
                     : $"Returned to the primary route after the quota return rule cleared; {moveRefusal}.",
                 result.Quota, result.Equivalence, null, null) { ClosesId = active.Id }
-            : result.Outcome == SelectionOutcome.Primary && (call.RecordEveryCall || move is not null)
+            : result.Outcome == SelectionOutcome.Primary && (call.RecordEveryCall || useDial || move is not null)
                 ? new SelectionLedgerEntry(ModelSelectionLedger.NewId(), now,
                     SelectionLedgerKinds.Selected, request.Consumer, request.Host?.HostId,
                     request.Project, request.PipelineType, request.StepId, request.TaskKey,
                     request.AttemptId, request.Round, call.ExecutionPath, result.Primary, result.Route,
                     result.Rule, result.Reason, result.Quota, result.Equivalence, null, null)
-            : result.Outcome == SelectionOutcome.Fallback && active?.To == result.Route
-                ? (call.RecordEveryCall || move is not null)
+            : result.Outcome == SelectionOutcome.Fallback && active?.Rule == result.Rule
+                && active.From == result.Primary && active.To == result.Route
+                ? (call.RecordEveryCall || useDial || move is not null)
                     ? new SelectionLedgerEntry(ModelSelectionLedger.NewId(), now,
                         SelectionLedgerKinds.Selected, request.Consumer, request.Host?.HostId,
                         request.Project, request.PipelineType, request.StepId, request.TaskKey,
@@ -465,12 +525,15 @@ public sealed class ModelSelectionService : IModelSelectionService
         {
             entry = entry with
             {
+                Dial = qualification?.Dial,
+                Reason = qualification?.Dial is not null && result.ShouldLaunch ? qualification.Reason : entry.Reason,
                 FromPricePerMTok = facts.PricePerMTok(entry.From.Model),
                 ToPricePerMTok = facts.PricePerMTok(entry.To.Model),
                 AdmissionOutcome = result.Outcome,
                 QuotaSubscriptionKey = subscriptionKey,
                 AccountQuota = result.AccountQuota,
                 ExecutorId = request.ExecutorId,
+                EffortDial = useDial ? OneShotEffortDial.Evidence(result.Route) : null,
                 DistributionMoveId = move?.Id,
             };
             try
@@ -514,6 +577,9 @@ public sealed class ModelSelectionService : IModelSelectionService
 
         var admission = QuotaAdmissionPlan.From(result) with
         {
+            Qualification = qualification,
+            ContinuesSession = request.Continuation is not null,
+            ReturnedToCardRoute = returnedToCardRoute,
             BetterCandidates = _betterCandidates.FindRoute(
                 result.Route.Model,
                 result.Route.ThinkingLevel,

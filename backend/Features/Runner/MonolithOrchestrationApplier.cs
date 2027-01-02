@@ -327,6 +327,11 @@ public sealed class MonolithOrchestrationApplier(
                 // and its folder with it; read the card it left.
                 scanner.InvalidateCache();
                 task = scanner.FindJob(task.Id, task.WatchPath) ?? task;
+                // AGT-5487: a person took the card out before the publication.
+                // The settlement stays pending, so the next lane visit asks the
+                // engine again and integrates without a new review.
+                if (result.FailureCode == AcceptedIntegrationFailureCodes.CardLeftLane)
+                    throw new OrchestrationSourceStateMismatchException(task.State);
                 deliverySettlement = RemoteDeliverySettlementStore.RecordIntegration(task.FolderPath,
                     settlement, result.Outcome.ToString(), RemoteDeliveryParkReason.For(result));
                 if (deliverySettlement is null)
@@ -375,14 +380,15 @@ public sealed class MonolithOrchestrationApplier(
             scanner.PublishCoreFromKnownFolder(task.FolderPath);
             return;
         }
+        ReviewedRoundBase? reviewedBase = null;
         if (decision?.ContinuationBase is { } continuation
             && decision.Action is TransitionAction.FindingRound or TransitionAction.ConcernRound)
         {
             var baseRecord = ReviewFixRoundBase.Decide(
                 continuation.AttemptId, continuation.ResultRef, continuation.ResultSha,
                 DateTime.UtcNow);
-            if (baseRecord is not null && !ContinuationBaseStore.Save(task.FolderPath, baseRecord))
-                throw new IOException("The reviewed continuation base could not be saved.");
+            if (baseRecord is not null)
+                reviewedBase = transitions.PrepareReviewedRoundBase(task, baseRecord);
         }
         var diagnosisRound = decision?.Action == TransitionAction.FindingRound
             && occurrence.Profile == "ReviewReport"
@@ -427,6 +433,8 @@ public sealed class MonolithOrchestrationApplier(
                     .FirstOrDefault(category => gateReason.StartsWith(
                         HumanReviewEscalation.FormatReason(category, ""), StringComparison.Ordinal))
                 : null;
+            if (reviewedBase is not null && !reviewedBase.TrySave(task.FolderPath))
+                throw new IOException("The reviewed continuation base could not be saved.");
             var move = await transitions.MoveAsync(task.Id, target, task.WatchPath, ct,
                 cause: "engine-decision",
                 reason: deliverySettlement?.IntegrationOutcome == nameof(MergeIntoIntegrationOutcome.RuntimeCatalogTimedOut)
@@ -450,6 +458,8 @@ public sealed class MonolithOrchestrationApplier(
                     && HasPayloadProperty(occurrence.Run.PayloadJson, "reviewOutcome"));
             if (move.Status != MoveJobStatus.Success)
             {
+                if (reviewedBase is not null && !reviewedBase.Restore(task.FolderPath))
+                    throw new IOException($"Engine lane move failed and the previous base could not be restored: {move.Message}");
                 var reason = $"Engine lane move failed: {move.Status} {move.Message}";
                 if (move.Status == MoveJobStatus.IntegrationFailed)
                     throw new OrchestrationApplicationRefusedException(reason);
@@ -463,6 +473,7 @@ public sealed class MonolithOrchestrationApplier(
         else if (task.State != target)
             throw new OrchestrationSourceStateMismatchException(task.State);
 
+        reviewedBase?.RecordIfKept(timeline, task.FolderPath, ReviewFixRoundBase.SourceReviewPlane);
         if (deliverySettlement is not null && task.State != TaskStates.AutoReview)
             RemoteDeliverySettlementStore.Advance(task.FolderPath,
                 deliverySettlement, RemoteDeliverySettlementStage.LaneSettled);
@@ -739,6 +750,7 @@ public sealed class MonolithOrchestrationApplier(
             };
             if (!result.Started) throw new InvalidOperationException(result.Detail);
             var moved = scanner.FindJob(task.Id, task.WatchPath) ?? task;
+            result.ReviewedBase?.RecordIfKept(timeline, moved.FolderPath, ReviewFixRoundBase.SourceOperatorSweep);
             var workspace = configuration["TaskRepository"]
                 ?? throw new InvalidOperationException("TaskRepository is unavailable.");
             if (!ReviewDecisionLog.ReadAll(workspace, task.ProjectName).Any(record =>

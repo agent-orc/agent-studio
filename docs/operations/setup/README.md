@@ -31,6 +31,16 @@ The release and the source path describe the same one-box stack: Task Server,
 Engine, Studio BFF and API, web UI on `http://127.0.0.1:4011`, and one coding
 and one review runner.
 
+## Short address for the phone
+
+`https://<studio>/m` opens the phone view on every device, and a phone opens it
+from the normal address too (see the [user guide](../../areas/task-and-board-ui/guide.md#phone-view)).
+To give the installation a short hostname, for example `s.example.org`, set up a
+redirect at your DNS provider (often called URL forwarding or a redirect rule)
+from that hostname to `https://<studio>/m`. Do not point the short hostname at
+the Studio itself: session cookies belong to one hostname, so a second hostname
+without a redirect would need its own sign-in.
+
 ## Pages
 
 | File | Use it when |
@@ -60,7 +70,7 @@ and one review runner.
 | [remote-compose-test-harness.md](./remote-compose-test-harness.md) | Run the isolated Task Server, Agent Runner, and Studio Compose acceptance harness on a remote Docker host, with deterministic partitions, rolling replacements, evidence export, and identity-scoped cleanup. |
 | [networked-deploy.md](./networked-deploy.md) | Configure and run the server-first networked deploy, dry run, timing journal, and rollback from an operator-owned host manifest. |
 | [k3s-install.md](./k3s-install.md) | Install the Studio package of `deploy/k8s` into a k3s cluster: one-time cluster-scoped steps, image pull and other secrets, GitOps deploy and rollback through the environment repository, and the services left out of the cluster. |
-| [hosting-cluster.md](./hosting-cluster.md) | Install the hosting k3s cluster alongside Docker, bootstrap Flux, route domains through Caddy, copy etcd snapshots off host, and join the two additional servers. |
+| [hosting-cluster.md](./hosting-cluster.md) | Install the hosting k3s cluster alongside Docker, bootstrap Flux, open one public entrance for the hosted apps, copy etcd snapshots off host, and join the two additional servers. |
 | [presentation-capture.md](./presentation-capture.md) | Regenerating deterministic presentation stills and recording safe silent loops or narrated backup footage against the ADR-0056 demo workspace. |
 | [hosted-wiki-publication.md](./hosted-wiki-publication.md) | Publishing the accepted documentation revision to the hosted Wiki: published-revision rules, freshness SLO, read-only fetch credentials, scheduled and forced triggers, atomic promotion, typed deployment failures, and the rehearsed rollback drill. |
 | [docker-compose-connector-gap.md](./docker-compose-connector-gap.md) | Option C decision and the remaining Connector route-coverage limit for the one-box deployment. |

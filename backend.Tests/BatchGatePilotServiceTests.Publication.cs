@@ -157,17 +157,7 @@ public sealed class BatchGatePilotPublicationTests : BatchGatePilotServiceTests
         // This test exercises fallback-marker repair. The published graph was
         // verified above; supply that containment fact so the unrelated Git
         // reachability projection cannot time out under suite load.
-        factory.Services.GetRequiredService<TaskIntegrationStatusService>().TestStatusOverride = job =>
-            job.Id == member.Key
-                ? new TaskIntegrationStatus
-                {
-                    Status = IntegrationStatuses.Integrated,
-                    Sha = containedIn[..7],
-                    IntegrationBranch = "develop",
-                    TargetRefFingerprint = containedIn,
-                    Detail = "Published fixture delivery.",
-                }
-                : null;
+        ReportIntegrated(factory, member.Key, containedIn);
 
         using var response = await http.PostAsJsonAsync(
             $"/api/tasks/{member.Key}/move?watchPath={Uri.EscapeDataString(_watchPath)}",
@@ -191,6 +181,107 @@ public sealed class BatchGatePilotPublicationTests : BatchGatePilotServiceTests
 
         AssertLane(member.Key, TaskStates.Completed);
     }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Acceptance_fetches_the_published_branch_before_the_claim_gate_and_not_again_under_it()
+    {
+        // AGT-5691: a network fetch under the claim gate makes every claim,
+        // completion and move on the server wait for the remote.
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        EnableBatchGate(factory, closeSize: 4);
+        var member = SeedMember(factory, "DOC-FETCH-AHEAD", "docs/fetch-ahead.md",
+            initialState: TaskStates.HumanReview);
+        Git(_repo, "push", "-q", "origin", $"{member.ResultSha}:refs/heads/develop");
+        var containedIn = RemoteTip();
+        ReportIntegrated(factory, member.Key, containedIn);
+        const string trackingRef = "refs/remotes/origin/develop";
+        Git(_repo, "update-ref", "-d", trackingRef);
+
+        Task<HttpResponseMessage> move;
+        await LeaseEndpoints.ClaimGate.WaitAsync();
+        try
+        {
+            move = http.PostAsJsonAsync(
+                $"/api/tasks/{member.Key}/move?watchPath={Uri.EscapeDataString(_watchPath)}",
+                new { targetState = TaskStates.Completed, operatorOverride = true,
+                    reason = "Published delivery verified by operator." });
+            var waited = Stopwatch.StartNew();
+            while (Git(_repo, "for-each-ref", "--format=%(objectname)", trackingRef) != containedIn
+                && waited.Elapsed < TimeSpan.FromSeconds(30)) await Task.Delay(50);
+            Assert.Equal(containedIn, Git(_repo, "for-each-ref", "--format=%(objectname)", trackingRef));
+            // The preparation wrote nothing, and the move still waits for the gate.
+            Assert.False(move.IsCompleted);
+            AssertLane(member.Key, TaskStates.HumanReview);
+            Assert.Null(HumanReviewOwnership(member.Key)?.ContainedInSha);
+            // From here a second fetch would fail and refuse the move.
+            Git(_repo, "remote", "set-url", "origin", Path.Combine(_origin, "gone"));
+        }
+        finally { LeaseEndpoints.ClaimGate.Release(); }
+
+        using var response = await move;
+        Assert.True(response.StatusCode == System.Net.HttpStatusCode.OK,
+            await response.Content.ReadAsStringAsync());
+        AssertLane(member.Key, TaskStates.Completed);
+        Assert.Equal(containedIn, Ownership(member.Key)!.ContainedInSha);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Acceptance_does_not_fetch_for_a_refused_lane_and_is_refused_when_its_fetch_fails()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        EnableBatchGate(factory, closeSize: 4);
+        var member = SeedMember(factory, "DOC-FETCH-FAILS", "docs/fetch-fails.md",
+            initialState: TaskStates.HumanReview);
+        Git(_repo, "push", "-q", "origin", $"{member.ResultSha}:refs/heads/develop");
+        var containedIn = RemoteTip();
+        ReportIntegrated(factory, member.Key, containedIn);
+        const string trackingRef = "refs/remotes/origin/develop";
+        Task<HttpResponseMessage> Accept(string expectedSourceState) => http.PostAsJsonAsync(
+            $"/api/tasks/{member.Key}/move?watchPath={Uri.EscapeDataString(_watchPath)}",
+            new { targetState = TaskStates.Completed, expectedSourceState, operatorOverride = true,
+                reason = "Published delivery verified by operator." });
+
+        // The caller saw another lane: refused without a call to the remote.
+        Git(_repo, "update-ref", "-d", trackingRef);
+        using (var wrongLane = await Accept(TaskStates.Ready))
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, wrongLane.StatusCode);
+        Assert.Empty(Git(_repo, "for-each-ref", trackingRef));
+
+        // The known tip holds the delivery, but the remote does not confirm it now.
+        Git(_repo, "update-ref", trackingRef, containedIn);
+        var origin = Git(_repo, "remote", "get-url", "origin");
+        Git(_repo, "remote", "set-url", "origin", Path.Combine(_origin, "gone"));
+        using (var unconfirmed = await Accept(TaskStates.HumanReview))
+            Assert.False(unconfirmed.IsSuccessStatusCode);
+        AssertLane(member.Key, TaskStates.HumanReview);
+        Assert.Null(HumanReviewOwnership(member.Key)?.ContainedInSha);
+
+        // The same acceptance succeeds once the remote answers again.
+        Git(_repo, "remote", "set-url", "origin", origin);
+        using var accepted = await Accept(TaskStates.HumanReview);
+        Assert.True(accepted.IsSuccessStatusCode, await accepted.Content.ReadAsStringAsync());
+        AssertLane(member.Key, TaskStates.Completed);
+        Assert.Equal(containedIn, Ownership(member.Key)!.ContainedInSha);
+    }
+
+    private static void ReportIntegrated(WebApplicationFactory<Program> factory, string key, string containedIn)
+        => factory.Services.GetRequiredService<TaskIntegrationStatusService>().TestStatusOverride = job =>
+            job.Id == key
+                ? new TaskIntegrationStatus
+                {
+                    Status = IntegrationStatuses.Integrated,
+                    Sha = containedIn[..7],
+                    IntegrationBranch = "develop",
+                    TargetRefFingerprint = containedIn,
+                    Detail = "Published fixture delivery.",
+                }
+                : null;
 
     [Fact]
     public async Task Patch_equivalent_member_leaves_through_its_containment_record_without_a_gate()

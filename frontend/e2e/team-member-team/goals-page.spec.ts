@@ -32,26 +32,38 @@ const guardrails = [
 const base = { measure: null, targetDate: null, health: null, heldAs: null, check: null, threshold: null, consequence: null,
   reviewDate: null, rank: null, hardLimit: false, continuesOutcome: null, history: [seeded], lastStateChange: seeded,
   documents: [], revision: fileVersion };
+const responsible = (role: string, name: string) => ({ handle: `@${name.toLowerCase()}`, name, role, filled: true, instanceId: `prs_${name.toLowerCase()}` });
+const people = ['Otto', 'Noah', 'Robin', 'Casey', 'Quinn', 'Rowan', 'Iris', 'Drew'];
 const items = [
   ...guardrails.map(([title, owner, contributors, hardLimit], index) => ({ ...base, key: `AGT-G${index + 1}`, type: 'guardrail',
-    title, state: 'defined', owner, contributors, rank: index + 1, hardLimit,
+    title, state: 'defined', owner, responsible: responsible(owner, people[index]), contributors, rank: index + 1, hardLimit,
     check: { what: `Check that ${title.toLowerCase()}`, frequency: 'weekly' },
     threshold: { value: 'To be agreed with the Owner', status: 'proposed' },
     ...(index === 0 ? { stale: true, lastReport: { atUtc: stamp, state: 'healthy', trend: 'steady' } } : {}),
     consequence: 'Work that breaks it stops until it holds again.', reviewDate: '2027-03-01',
     path: `${dataGoals}/AGT-G${index + 1}.json` })),
   { ...base, key: 'AGT-G9', type: 'outcome', title: 'Goals are visible in the Studio', state: 'active', health: 'on-track',
-    owner: 'product-manager', contributors: ['design-lead'], measure: 'Every project shows its Guardrails and Outcomes on one page.',
+    owner: 'product-manager', responsible: responsible('product-manager', 'Pat'), contributors: ['design-lead'], measure: 'Every project shows its Guardrails and Outcomes on one page.',
     targetDate: '2027-01-31', path: `${dataGoals}/AGT-G9.json`,
     history: [seeded, { at: '2026-12-05T14:30:00Z', actor: 'Operator', reason: 'The Goals page work started.', from: 'proposed', to: 'active' }],
     lastStateChange: { at: '2026-12-05T14:30:00Z', actor: 'Operator', reason: 'The Goals page work started.', from: 'proposed', to: 'active' },
     documents: [{ id: 'goal-objects', key: 'AGT-W12', title: 'Goal objects', status: 'active', entryPath: 'docs/workbenches/goal-objects/index.html' }] },
 ];
+// AGT-5558: ended Outcomes, given oldest first.
+const ended = ([
+  ['AGT-G12', 'The first release is out', 'dropped', 'design-lead', 'Iris', '2026-11-28T09:00:00Z', 'Owner', 'Replaced by the daily release.'],
+  ['AGT-G13', 'Every project has a page with its own address and its own list of goals', 'closed', 'product-manager', 'Pat', '2026-12-04T09:00:00Z', 'Owner', 'The project ended.'],
+  ['AGT-G14', 'All servers run the new version', 'achieved', 'operations-warden', 'Noah', '2026-12-10T09:00:00Z', 'Studio', 'All milestones reached'],
+] as const).map(([key, title, state, owner, name, at, actor, reason]) => {
+  const change = { at, actor, reason, from: 'active', to: state };
+  return { ...base, key, type: 'outcome', title, state, owner, responsible: responsible(owner, name), contributors: [], archivedAt: at, measure: 'Agreed with the Owner',
+    history: [seeded, change], lastStateChange: change, path: `${dataGoals}/${key}.json` };
+});
 const goalList = { projectName: project.id, folder: 'docs/goals', count: items.length, items, invalid: [] };
 
 const proposed = { at: stamp, actor: '@quality-agt', reason: 'Proposed for Owner review.', from: null, to: 'draft' };
 const draft = { ...base, history: [proposed], lastStateChange: proposed, key: 'AGT-G10', type: 'guardrail', title: 'Keep review churn low', state: 'draft',
-  owner: '@quality-agt', ownerName: 'Quality · AGT', contributors: [], measure: 'Review rounds per card',
+  owner: '@quality-agt', ownerName: 'Quality · AGT', responsible: responsible('quality-lead', 'Quality · AGT'), contributors: [], measure: 'Review rounds per card',
   threshold: { value: 'At most two', status: 'proposed' }, path: `${dataGoals}/AGT-G10.json` };
 
 function graphNode(id: string, type: GraphNode['type'], title: string, fields: Partial<GraphNode> = {}): GraphNode {
@@ -151,8 +163,7 @@ for (const [device, viewport] of [
     page.on('pageerror', error => pageErrors.push(error.message));
     await mockStudio(page, goalRequests);
 
-    await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: `${project.displayName} · Goals` }).click();
+    await page.goto('/#/workspace/team/goals%3APROJ-002', { waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(/#\/workspace\/team\/goals%3APROJ-002/);
     const goals = page.getByTestId('goals-page');
     await expect(page.getByRole('heading', { level: 1, name: 'Goals', exact: true })).toBeVisible();
@@ -170,7 +181,7 @@ for (const [device, viewport] of [
     await expect(goals.getByTestId('goal-AGT-G2').getByTestId('goal-hard-limit')).toBeVisible();
     await expect(goals.getByTestId('goal-AGT-G3').getByTestId('goal-hard-limit')).toHaveCount(0);
     await expect(guardrailLane.getByTestId('goal-threshold-proposed')).toHaveCount(8);
-    await expect(goals.getByTestId('goal-AGT-G1').getByTestId('goal-owner')).toHaveText('Security officer');
+    await expect(goals.getByTestId('goal-AGT-G1').getByTestId('goal-responsible-name')).toHaveText('Otto');
     await expect(goals.getByTestId('goal-AGT-G1').getByTestId('goal-contributors')).toHaveText('Operations warden, Quality lead');
     await expect(goals.getByTestId('goal-state-AGT-G1')).toContainText('Defined');
     await expect(goals.getByTestId('goal-stale-AGT-G1')).toHaveAttribute('data-tone', 'neutral');
@@ -219,7 +230,7 @@ for (const [device, viewport] of [
     await page.goto('/#/workspace/team/goals%3APROJ-002', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /Keep review churn low/ }).click();
     const card = page.getByTestId(`goal-${draft.key}`);
-    await expect(card.getByTestId('goal-owner')).toHaveText('Quality · AGT');
+    await expect(card.getByTestId('goal-responsible-name')).toHaveText('Quality · AGT');
     await expect(card.getByTestId(`goal-state-${draft.key}`)).toHaveText('Draft');
     await card.getByRole('button', { name: 'Review draft' }).click();
     await card.getByRole('combobox', { name: /Decision/ }).selectOption('rejected');
@@ -246,6 +257,90 @@ for (const [device, viewport] of [
 }
 
 
+for (const [device, viewport] of [
+  ['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }],
+] as const) {
+  test(`Open and Archive separate the goals at ${device} px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await mockStudio(page, []);
+    await page.route(`**/api/projects/${project.id}/goals`, route => route.fulfill({ json: { ...goalList, items: [...items, ...ended], count: 12 } }));
+    await page.goto('/#/workspace/team/goals:PROJ-002');
+    const view = page.getByTestId('goals-page');
+    const noSidewaysScroll = async () => {
+      expect(await view.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+    };
+    mkdirSync(resultDir, { recursive: true });
+    const capture = async (name: string) => {
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ animations: 'disabled', path: join(resultDir, `${name}-${device}-${theme}.png`) });
+      }
+    };
+    await expect(view.getByRole('table', { name: 'Goals', exact: true }).locator('tbody tr')).toHaveCount(items.length);
+    await expect(view).not.toContainText('All servers run the new version');
+    await noSidewaysScroll();
+    await capture('goals-open');
+
+    await view.getByRole('tab', { name: /^Archive/ }).click();
+    const rows = view.getByTestId('goals-archive').locator('tbody tr');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText('All servers run the new version');
+    await expect(rows.nth(0).getByRole('cell')).toContainText(['Achieved', 'Noah', '10 Dec 2026']);
+    await expect(rows.nth(1).getByRole('cell')).toContainText(['Closed', 'Pat', '4 Dec 2026']);
+    await expect(rows.nth(2).getByRole('cell')).toContainText(['Dropped', 'Iris', '28 Nov 2026']);
+    // Every column stands inside the table's own area.
+    const area = view.locator('.goals__table-scroll');
+    expect(await area.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+    await noSidewaysScroll();
+    await capture('goals-archive');
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const [device, viewport] of [
+  ['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }],
+] as const) {
+  test(`All projects has the same Open and Archive tabs at ${device} px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await mockStudio(page, []);
+    const second = { ...project, id: 'PROJ-003', displayName: 'Second Project', shortCode: 'SEC' };
+    const answer = (projectName: string, goals: readonly unknown[]) => ({ projectName, folder: 'goals', count: goals.length, items: goals, invalid: [] });
+    await page.route(/\/api\/v1\/workspaces(\?|$)/, route => route.fulfill({ json: [{ ...workspace, projects: [project, second] }] }));
+    await page.route(/\/api\/v1\/projects(\?|$)/, route => route.fulfill({ json: [project, second] }));
+    await page.route(`**/api/projects/${project.id}/goals`, route => route.fulfill({ json: answer(project.id, [...items, ended[0], ended[2]]) }));
+    await page.route(`**/api/projects/${second.id}/goals`, route => route.fulfill({ json: answer(second.id, [ended[1]]) }));
+    await page.goto('/#/workspace/team/goals');
+    const view = page.getByTestId('workspace-goals');
+    const rows = view.getByTestId('workspace-goal-row');
+    await expect(rows).toHaveCount(items.length);
+    // The navigation counts what Open lists.
+    if (device === '1440') await expect(page.getByTestId('studio-nav-count-goals')).toHaveText(String(items.length));
+    await view.getByRole('tab', { name: /^Archive/ }).click();
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText('10 Dec 2026');
+    await expect(rows.nth(1)).toContainText('Second Project');
+    await expect(rows.nth(1)).toContainText('Closed');
+    await expect(rows.nth(2)).toContainText('Dropped');
+    // The long title wraps instead of being cut off.
+    expect(await rows.nth(1).locator('.workspace-goals__title').evaluate(element => element.scrollWidth > element.closest('td')!.clientWidth)).toBe(false);
+    expect(await view.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+    mkdirSync(resultDir, { recursive: true });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ animations: 'disabled', path: join(resultDir, `workspace-goals-archive-${device}-${theme}.png`) });
+    }
+    await view.getByRole('tab', { name: /^Open/ }).click();
+    await expect(rows).toHaveCount(items.length);
+    expect(errors).toEqual([]);
+  });
+}
+
 test('selects a goal and traces it on the System Canvas', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const errors: string[] = [];
@@ -256,11 +351,12 @@ test('selects a goal and traces it on the System Canvas', async ({ page }) => {
   const table = view.getByRole('table', { name: 'Goals' });
   await expect(view.getByTestId('goals-project')).toHaveText(project.displayName);
   await expect(view).not.toContainText(project.id);
-  await expect(table.getByRole('columnheader')).toHaveText(['Goal', 'Team owner', 'Decisions', 'Cards', 'Measured trend', 'Status']);
+  await expect(table.getByRole('columnheader')).toHaveText(['Goal', 'Responsible', 'Decisions', 'Cards', 'Measured trend', 'Status']);
   await expect(table.locator('tbody tr')).toHaveCount(items.length);
   const detail = view.getByRole('complementary', { name: 'Goal details' });
   const secure = table.getByRole('row', { name: /The software is secure/ });
-  await expect(secure.getByRole('cell')).toHaveText(['Security officer', '1', '1', 'Steady', 'Defined']);
+  await expect(secure.getByTestId('goal-responsible-name')).toHaveText('Otto');
+  await expect(secure.getByRole('cell')).toHaveText([/Otto/, '1', '1', 'Steady', 'Defined']);
   await expect(detail.getByText('Measured trend')).toBeVisible();
   await expect(detail.getByTestId('goal-threshold')).toContainText('To be agreed with the Owner');
   await expect(detail.getByRole('link', { name: /Verify every restore/ })).toBeVisible();
@@ -299,7 +395,7 @@ test('selects a goal and traces it on the System Canvas', async ({ page }) => {
   await expect(view.getByRole('tab', { name: 'System Canvas' })).toHaveAttribute('aria-selected', 'true');
   await expect(canvas.getByTestId('graph-current')).toHaveText('The installation is recoverable');
 
-  await view.getByRole('tab', { name: /Goals, decisions and cards/ }).click();
+  await view.getByRole('tab', { name: /^Open/ }).click();
   await expect(recovery).toHaveAttribute('aria-current', 'true');
   await page.goto('/#/workspace/team/goals:PROJ-002?focus=AGT-G9');
   await expect(detail.getByRole('heading', { name: 'Goals are visible in the Studio' })).toBeFocused();

@@ -38,9 +38,5 @@ public sealed partial class AttemptAuthorityService : IBoundedCacheOwner
 
     private static BoundedCacheReading Reading<T>(string cache, ByteBudgetLruCache<T> values, string onMiss)
         where T : class
-    {
-        var (entries, bytes) = values.Usage();
-        return new BoundedCacheReading(nameof(AttemptAuthorityService), cache, entries, bytes,
-            values.BudgetBytes, null, onMiss);
-    }
+        => BoundedCacheReading.Of(nameof(AttemptAuthorityService), cache, values, onMiss);
 }

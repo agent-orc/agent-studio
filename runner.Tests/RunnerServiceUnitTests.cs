@@ -9,6 +9,7 @@ namespace AgentRunner.Tests;
 public sealed class RunnerServiceUnitTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public void RunTargetUnit_UsesIndependentIdentityAndPersistentRuntimeDirectory()
     {
         var root = RepoRoot();
@@ -28,6 +29,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("deploy/systemd/agent-host.service")]
     [InlineData("scripts/remote-runner-onboard.sh")]
     public void Installed_units_preserve_workers_and_bound_restart_loops(string relativePath)
@@ -42,6 +44,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("deploy/systemd/agent-host.service")]
     [InlineData("deploy/agent-host/systemd/agent-host.service")]
     [InlineData("scripts/remote-runner-onboard.sh")]
@@ -62,6 +65,7 @@ public sealed class RunnerServiceUnitTests
     /// test step cannot use /tmp.
     /// </summary>
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("deploy/systemd/agent-host.service")]
     [InlineData("scripts/remote-runner-onboard.sh")]
     [InlineData("deploy/agent-host/systemd/10-agent-runner-hardening.conf")]
@@ -90,6 +94,7 @@ public sealed class RunnerServiceUnitTests
     /// cgroup: Device or resource busy", for as long as one worker survives.</para>
     /// </summary>
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("deploy/systemd/agent-host.service")]
     [InlineData("scripts/remote-runner-onboard.sh")]
     [InlineData("deploy/agent-host/systemd/10-agent-runner-hardening.conf")]
@@ -111,6 +116,7 @@ public sealed class RunnerServiceUnitTests
     /// RUNNER_MAX_PARALLELISM from the same values; nothing is hard-coded.
     /// </summary>
     [Fact]
+    [Trait("Category", "Guard")]
     public void Onboarding_declares_both_role_slot_counts_from_one_envelope()
     {
         var content = File.ReadAllText(
@@ -135,6 +141,7 @@ public sealed class RunnerServiceUnitTests
     /// <c>/proc/sys</c> until the next gate.
     /// </summary>
     [Fact]
+    [Trait("Category", "Guard")]
     public void Onboarding_declares_and_verifies_the_kernel_limits_parallel_suites_need()
     {
         var content = File.ReadAllText(
@@ -157,6 +164,7 @@ public sealed class RunnerServiceUnitTests
     /// provisioning a host by hand never runs the onboarding controller.
     /// </summary>
     [Fact]
+    [Trait("Category", "Guard")]
     public void Runbook_host_checklist_names_both_inotify_limits()
     {
         var content = File.ReadAllText(
@@ -168,6 +176,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Review_unit_refuses_direct_manual_stop_through_a_review_only_drop_in()
     {
         var guardPath = Path.Combine(
@@ -222,6 +231,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Agent_host_unit_uses_the_atomic_current_release_path()
     {
         var content = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "systemd", "agent-host.service"));
@@ -232,6 +242,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("deploy/systemd/agent-host.service")]
     [InlineData("scripts/remote-runner-onboard.sh")]
     public void Agent_host_units_load_the_shared_provider_auth_file_after_the_role_environment(
@@ -254,6 +265,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Static_and_managed_units_load_the_shared_provider_auth_file_last()
     {
         var staticUnit = File.ReadAllText(
@@ -293,6 +305,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Onboarding_installs_immutable_tool_releases_and_switches_current_atomically()
     {
         var content = File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "remote-runner-onboard.sh"));
@@ -329,6 +342,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Onboarding_emits_each_provider_cli_setting_once()
     {
         var content = File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "remote-runner-onboard.sh"));
@@ -339,6 +353,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Manual_runner_publish_uses_the_validated_root_promotion_boundary()
     {
         var content = File.ReadAllText(
@@ -355,6 +370,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Onboarding_creates_the_legacy_publish_path_symlink()
     {
         var content = File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "remote-runner-onboard.sh"));
@@ -365,6 +381,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Runner_project_publishes_the_agent_host_binary()
     {
         var content = File.ReadAllText(Path.Combine(RepoRoot(), "runner", "AgentRunner.csproj"));
@@ -373,6 +390,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Onboarding_places_restart_state_on_persistent_runner_storage()
     {
         var content = File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "remote-runner-onboard.sh"));
@@ -382,6 +400,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Agent_runner_sudoers_enumerates_the_complete_bounded_config_allowlist()
     {
         var content = File.ReadAllText(
@@ -405,6 +424,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Agent_runner_sudoers_limits_the_release_gate_window_to_runtime_cpu_quota_on_the_runner_units()
     {
         var content = File.ReadAllText(
@@ -425,6 +445,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Agent_runner_config_helper_owns_atomic_update_restart_audit_and_process_proof()
     {
         var helper = File.ReadAllText(
@@ -483,6 +504,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Agent_runner_release_helper_validates_and_boots_before_the_atomic_flip()
     {
         var helper = File.ReadAllText(
@@ -512,6 +534,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [SkippableFact]
+    [Trait("Category", "Guard")]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public void Agent_runner_cli_update_uses_fixed_packages_staging_probes_and_rollback()
     {
@@ -528,6 +551,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [SkippableFact]
+    [Trait("Category", "Guard")]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public void Review_guard_uses_the_installed_binary_and_the_active_process_state_directory()
     {
@@ -545,6 +569,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [SkippableFact]
+    [Trait("Category", "Guard")]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public void Review_state_directory_waits_for_the_active_daemon_to_exec()
     {
@@ -565,6 +590,7 @@ public sealed class RunnerServiceUnitTests
     /// without adopting a worker of the outgoing release.
     /// </summary>
     [SkippableFact]
+    [Trait("Category", "Guard")]
     public void Restart_review_drain_finishes_running_reviews_before_it_promotes()
     {
         PlatformGate.RequiresPosixShell();
@@ -603,6 +629,7 @@ public sealed class RunnerServiceUnitTests
     /// and otherwise prints the rollback command to the previous release.
     /// </summary>
     [SkippableFact]
+    [Trait("Category", "Guard")]
     public void Post_restart_completion_check_passes_on_an_acceptance_and_prints_the_rollback_otherwise()
     {
         PlatformGate.RequiresPosixShell();
@@ -671,18 +698,29 @@ public sealed class RunnerServiceUnitTests
         Assert.Contains("readonly completion_watch_seconds=600", helper, StringComparison.Ordinal);
         Assert.Contains("1:verify-completions)", helper, StringComparison.Ordinal);
         // Promotion runs the check itself, after it has recorded what to roll back to.
-        var restart = helper.LastIndexOf("  restart_release_services ", StringComparison.Ordinal);
-        var invocation = helper.LastIndexOf("systemctl show --property=InvocationID", StringComparison.Ordinal);
-        var record = helper.LastIndexOf("record_last_promotion \"$release_id\"", StringComparison.Ordinal);
-        var verify = helper.LastIndexOf("  verify_completions\n}", StringComparison.Ordinal);
-        Assert.True(restart > 0 && invocation > restart && record > invocation && verify > record,
+        var promotion = ShellFunction(helper, "promote_release");
+        var restart = promotion.IndexOf("  restart_release_services ", StringComparison.Ordinal);
+        var activation = promotion.IndexOf("  record_activation ", StringComparison.Ordinal);
+        var verify = promotion.IndexOf("  verify_completions\n}", StringComparison.Ordinal);
+        var recording = ShellFunction(helper, "record_activation");
+        var invocation = recording.IndexOf("systemctl show --property=InvocationID", StringComparison.Ordinal);
+        var record = recording.IndexOf("record_last_promotion \"$release_id\"", StringComparison.Ordinal);
+        Assert.True(restart > 0 && activation > restart && verify > activation && invocation > 0 && record > invocation,
             "promotion must restart, capture the new Coding invocation, record it, then verify");
         var sudoers = File.ReadAllText(
             Path.Combine(RepoRoot(), "deploy", "agent-host", "sudoers.d", "agent-runner"));
         Assert.Contains("/usr/local/sbin/agent-runner-deploy verify-completions,", sudoers, StringComparison.Ordinal);
     }
 
+    private static string ShellFunction(string script, string name)
+    {
+        var start = script.IndexOf($"\n{name}() {{\n", StringComparison.Ordinal);
+        Assert.True(start >= 0, $"{name} is missing");
+        return script[start..(script.IndexOf("\n}\n", start, StringComparison.Ordinal) + 3)];
+    }
+
     [Fact]
+    [Trait("Category", "Guard")]
     public void Host_hardening_installs_the_root_owned_dependency_validator_without_expanding_sudoers()
     {
         var migration = File.ReadAllText(
@@ -698,6 +736,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [SkippableTheory]
+    [Trait("Category", "Guard")]
     [InlineData("coding", "1", "agent-runner.service", "/etc/agent-runner/runner-coding.env")]
     [InlineData("coding", "6", "agent-runner.service", "/etc/agent-runner/runner-coding.env")]
     [InlineData("review", "1", "agent-runner-review.service", "/etc/agent-runner/runner-review.env")]
@@ -719,6 +758,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [SkippableTheory]
+    [Trait("Category", "Guard")]
     [InlineData("review", "RUNNER_MAX_PARALLELISM", "0", "must be an integer from 1 through 6")]
     [InlineData("review", "RUNNER_MAX_PARALLELISM", "7", "must be an integer from 1 through 6")]
     [InlineData("review", "RUNNER_MAX_PARALLELISM", "4x", "must be an integer from 1 through 6")]
@@ -739,6 +779,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [SkippableTheory]
+    [Trait("Category", "Guard")]
     [InlineData("coding", "12", "CPUQuota=1200%\nCPUWeight=100\nIOWeight=100\n")]
     [InlineData("review", "12", "CPUQuota=600%\nCPUWeight=30\nIOWeight=30\n")]
     [InlineData("review", "2", "CPUQuota=100%\nCPUWeight=30\nIOWeight=30\n")]
@@ -760,6 +801,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [SkippableFact]
+    [Trait("Category", "Guard")]
     public void Review_quota_is_derived_from_host_cores_and_declared_role_slots()
     {
         PlatformGate.RequiresPosixShell();
@@ -779,6 +821,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [SkippableFact]
+    [Trait("Category", "Guard")]
     public void Agent_host_profile_is_the_only_explicit_resource_override()
     {
         PlatformGate.RequiresPosixShell();
@@ -813,6 +856,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [SkippableFact]
+    [Trait("Category", "Guard")]
     public void Agent_host_adopts_and_replaces_legacy_resource_drop_in()
     {
         PlatformGate.RequiresPosixShell();
@@ -868,6 +912,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [SkippableFact]
+    [Trait("Category", "Guard")]
     public void Record_owned_profile_replaces_legacy_drop_in_without_adopting_its_values()
     {
         PlatformGate.RequiresPosixShell();
@@ -901,6 +946,7 @@ public sealed class RunnerServiceUnitTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Onboarding_embeds_generated_policy_in_the_managed_main_unit()
     {
         var content = File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "remote-runner-onboard.sh"));

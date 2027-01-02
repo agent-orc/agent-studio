@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { HttpClient } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
 import type { Subscription } from 'rxjs';
@@ -11,7 +12,7 @@ import { TaskService } from '../../../services/task.service';
 import { editorMemberMessage } from '../team-editor.model';
 import { SkillOutcomesComponent } from './skill-outcomes/skill-outcomes';
 import {
-  skillDetailPath, skillKindLabel, skillLibraryPath, skillRevisionProposalPath, skillUsageCardHref,
+  skillDetailPath, skillKindLabel, skillLibraryPath, skillReleaseLabel, skillRevisionProposalPath, skillUsageCardHref,
   type SkillLibraryDetail, type SkillLibraryEntry, type SkillRevisionProposal, type SkillVersionFindings,
 } from './skill-library.model';
 
@@ -25,7 +26,7 @@ import {
  */
 @Component({
   selector: 'app-skill-library',
-  imports: [DatePipe, LoadingSurfaceComponent, SkillOutcomesComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, LoadingSurfaceComponent, SkillOutcomesComponent, StatusIndicatorComponent],
   templateUrl: './skill-library.html',
   styleUrl: './skill-library.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -57,6 +58,14 @@ export class SkillLibraryComponent {
   private previewRequest: Subscription | null = null;
 
   protected readonly selected = computed(() => this.skills()?.find(entry => entry.package === this.selectedPackage()) ?? null);
+  protected readonly releases = computed(() => {
+    const current = this.detail()?.skill;
+    return new Map((this.skills() ?? []).map(entry => {
+      const status = current?.package === entry.package && current.version === entry.version
+        ? current.status ?? entry.status : entry.status;
+      return [entry.package, skillReleaseLabel(status)];
+    }));
+  });
   protected readonly errorCount = computed(() => this.skills()?.filter(entry => entry.error).length ?? 0);
   protected readonly kindLabel = skillKindLabel;
   protected readonly laneName = laneName;

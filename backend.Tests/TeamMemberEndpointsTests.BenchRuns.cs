@@ -25,7 +25,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpointsTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -96,6 +96,18 @@ public sealed partial class TeamMemberEndpointsTests
                     member.RoleId == "developer" ? [new RoleSkillDeclaration("area-best-practice", "studio/dotnet", "^1.0.0")] : [])));
         var request = new CreateBenchRunRequest(new(configuration["Bench:KitRepository"]!, "main", "v1", checksum),
             "static-web", variant, 100, 1);
+
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        var overrides = variant.Members.ToDictionary(pair => pair.Key, pair => pair.Value with
+        {
+            Skills = pair.Value.Skills.Select(skill => skill with { Required = true }).ToArray(),
+        });
+        using var invalid = await owner.PostAsJsonAsync("/api/bench/runs", request with
+        { Variant = variant with { Members = overrides } });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Contains("skills[0].required", await invalid.Content.ReadAsStringAsync());
+        Assert.Empty(store.List());
+        Assert.Equal(initialMembers, activationStore.Instances(workspace.Id).Count);
 
         await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         using var refused = await owner.PostAsJsonAsync("/api/bench/runs", request with
@@ -379,6 +391,7 @@ public sealed partial class TeamMemberEndpointsTests
             CapabilityProtocol.CurrentSchemaVersion, now, 180, 1,
             [new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"), new(TeamMemberLeaseProtocol.CardPlanningExecutor, "executor"),
                 new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt63MinimumVersion),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt63Astra), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1)]));
         services.GetRequiredService<QuotaService>().IngestHostReading(new HostQuotaReadingDto(CliTypes.Codex, new string('b', 64),
@@ -394,6 +407,9 @@ public sealed partial class TeamMemberEndpointsTests
             project.DisplayName, (cli, model) => CodexExecutionModelCatalogue.AcceptsTeamMemberModel(host, cli, model, now));
         Assert.True(route.Result.ShouldLaunch, route.Result.Reason);
         Assert.Null(await occurrences.ClaimAsync(new(runnerId, instance, RoutedProviderSupported: true), now, default));
+        var skipped = Assert.Single(scheduling.Receipts(workspace.Id), row => row.Key == admitted.Key);
+        Assert.Equal((TeamMemberOccurrenceStates.Admitted, "card-planning-not-supported"),
+            (skipped.State, Assert.Single(skipped.NoCalls).Reason));
         var lease = Assert.IsType<TeamMemberLeaseV1>(await occurrences.ClaimAsync(new(runnerId, instance,
             RoutedProviderSupported: true, CardPlanningSupported: true), now, default));
         Assert.True(lease.CardPlanning);
@@ -459,8 +475,11 @@ public sealed partial class TeamMemberEndpointsTests
             Project = project.Id, Title = "Forged plan card", PromptMarkdown = "Draft.", CreationSource = " " + cards[0].CreationSource,
         }));
     }
+}
 
-    private sealed class BenchGitHubTrap(BenchGitHubTrap? counter = null) : HttpMessageHandler
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected sealed class BenchGitHubTrap(BenchGitHubTrap? counter = null) : HttpMessageHandler
     {
         private int _requests;
         public int Requests => Volatile.Read(ref _requests);
@@ -471,7 +490,7 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
-    private sealed class BenchFakeProvisioner(string root) : IProjectRepositoryProvisioner
+    private protected sealed class BenchFakeProvisioner(string root) : IProjectRepositoryProvisioner
     {
         public Task<ProvisionedRepository> CreateAsync(CreateRepositoryRequest request, CancellationToken cancellationToken)
         {
@@ -494,10 +513,9 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
-    private sealed class BenchGreenBuild : IBuildCommandRunner
+    private protected sealed class BenchGreenBuild : IBuildCommandRunner
     {
         public Task<BuildCommandResult> RunAsync(string workingDir, string command, CancellationToken ct) =>
             Task.FromResult(new BuildCommandResult(0, ""));
     }
-
 }

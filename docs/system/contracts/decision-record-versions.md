@@ -19,6 +19,7 @@ and the data repository are unchanged.
 | `goal` | `<project>:<goal key>` | goal file revision |
 | `prompt` | template name, or `team-member-occurrence:<instance>` for the assembled team member instructions | effective prompt version, or SHA-256 of the instructions |
 | `skill` | qualified skill ID (for example `studio/design`) | `sha256:<hex>` of the delivered text, including declared delivery files. Legacy instructions catalog IDs retain their commit versions. |
+| `skill-session` | team member run ID (the session's `attemptId`) | `sha256:<hex>` of the kept receipt JSON |
 | `agent-doc`, `charter` | instructions catalog ID | commit the catalog resolves for the file |
 | `document` | document key or source reference | revision of the read source |
 | `model` | model | `<provider>:<model>:<thinking level>` |
@@ -33,6 +34,14 @@ Developer runs capture the selected skill bundle, with the semantic version in
 each skill entry's optional `number` field, and the pinned Developer role
 revision. The selected bundle content and run version set commit together.
 A repeated remote claim retains the first capture for that attempt.
+
+A team member run's session-kind skill selection (AGT-5768,
+[role-skills.md](role-skills.md#session-kind-skills)) keeps its whole receipt
+as the `skill-session` entry's content: `sessionId` (as `attemptId`),
+`sessionKind` (as `mode`), `roleId`, `roleRevision` and one entry per candidate
+with `skillId`, `version`, `contentDigest`, `tokenCount`, `reason` and
+`required`, whatever each candidate's reason. Only a non-empty selection adds
+the entry; a role without declarations keeps the run's version set unchanged.
 Model-backed team member sessions capture their delivered role skills the same
 way in the team member run's set (AGT-5256, see
 [role skills](role-skills.md#team-member-sessions)).
@@ -96,7 +105,10 @@ preferences.
   `skillDigests` (the delivered skill version entries), `platformRulesVersion`
   (the rendered rules hash or platform commit), `cli`, `model` and
   `thinkingLevel`. These references commit with the first version capture
-  and occupy less than 16 KB per attempt. A remote claim initially has a null
+  and occupy less than 16 KB per attempt. New captures retain the hash-verified
+  brief and rendered platform rules separately as version content for
+  [coding replay](change-comparisons.md#coding-skill-comparisons).
+  A remote claim initially has a null
   base; the fenced legacy runner launch renewal supplies `codingBaseCommit`
   from the prepared checkout. The first supplied base is retained.
 
@@ -119,3 +131,10 @@ Policy decisions name `prod-promotion-28-clean-days` as a policy decider.
 The Owner overrides through the existing expected-step-count override route.
 An independent `prod-promotion-hold` record with choices `hold` and
 `lift` persists the environment hold across candidates.
+
+For `deploy.release-beta`, the initial `beta-release-grounds` step carries
+`betaRelease` with the project, release id, version, source commit, artifact
+digests, card keys and the full checks as read when Studio asked. There is one
+record per project and release. A `release` choice, also one by an Owner override,
+lets Studio start one Production deploy of that release; its run names the record
+in `triggeredBy`.

@@ -216,8 +216,8 @@ public static class RegistryEndpoints
             ProjectRegistry projects, WorkspaceRegistry workspaces,
             AgentStudio.Projects.ProjectSettingsService projectSettings,
             ClientIdentityStore clients, WikiContentCache wikiContentCache, QualityStudioRegistrationReconciler qualityReconciler,
-            ILoggerFactory loggerFactory,
-            IConfiguration configuration, HttpContext context) =>
+            TaskRunnerService runners, TaskWatcherService watcher, ILoggerFactory loggerFactory,
+            ProjectServerCheckoutService serverCheckout, IConfiguration configuration, HttpContext context) => projects.CoordinateSettingsUpdate<IResult>(projId, () =>
         {
             if (body == null) return Results.BadRequest(new { error = "body required" });
             var previous = projects.FindById(projId);
@@ -269,41 +269,60 @@ public static class RegistryEndpoints
             try
             {
                 var result = projects.Update(projId, body, workspaces, out previous, human?.User);
-                if (body.RepositoryUrl != null || body.ClearRepositoryUrl == true
-                    || body.RepositoryPath != null || body.ClearRepositoryPath == true)
-                    clients.InvalidateRunnerProjectPreflights(projId);
-                if (body.WikiSourceBranch != null || body.ClearWikiSourceBranch == true
-                    || body.RepositoryPath != null || body.ClearRepositoryPath == true)
-                    wikiContentCache.Invalidate(projId);
-                if (!string.Equals(previous.DisplayName, result.DisplayName, StringComparison.Ordinal)
-                    || updateExecutionRunner)
+                try
                 {
-                    try
-                    {
+                    if (body.RepositoryUrl != null || body.ClearRepositoryUrl == true
+                        || body.RepositoryPath != null || body.ClearRepositoryPath == true)
+                        clients.InvalidateRunnerProjectPreflights(projId);
+                    if (!string.Equals(previous.DisplayName, result.DisplayName, StringComparison.Ordinal)
+                        || updateExecutionRunner)
                         projectSettings.RekeyProject(
                             previous.DisplayName,
                             result.DisplayName,
                             updateExecutionRunner,
                             executionRunner,
                             remoteExecutionEnabled: updateExecutionRunner ? true : null);
-                    }
-                    catch (ProjectPersistenceException ex)
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Preflight receipts are derived proof. A partial invalidation
+                    // is safe to rebuild, but the registry and settings identity
+                    // must still agree if either durable write fails.
+                    try { projects.RollbackUpdate(result, previous); }
+                    catch (Exception rollbackEx)
                     {
-                        try { projects.RollbackUpdate(result, previous); }
-                        catch (Exception rollbackEx)
-                        {
-                            loggerFactory.CreateLogger("ProjectUpdate").LogCritical(
-                                rollbackEx,
-                                "project-update-compensation-failed id={Id} after settings error={Error}",
-                                projId, ex.Message);
-                        }
-                        return Results.Problem(
-                            "Could not persist project settings; the project update was rolled back where possible.",
-                            statusCode: StatusCodes.Status500InternalServerError);
+                        loggerFactory.CreateLogger("ProjectUpdate").LogCritical(
+                            rollbackEx,
+                            "project-update-compensation-failed id={Id} after settings error={Error}",
+                            projId, ex.Message);
+                    }
+                    return Results.Problem(
+                        "Could not persist project update; the project update was rolled back where possible.",
+                        statusCode: StatusCodes.Status500InternalServerError);
+                }
+                // Before the refreshes below: if one fails, a retry sees an unchanged URL.
+                serverCheckout.RepositoryUrlSaved(RemoteProjectRepositoryResolver.ResolveRepositoryUrl(previous), result);
+                if (result.Archived != previous.Archived) qualityReconciler.Queue(result.Id);
+                // Repeated PUTs also reconcile runtime state. A retry can
+                // follow a successful persistence step and a failed refresh.
+                var refreshRequested = body.DisplayName != null || body.RepositoryPath != null
+                    || body.ClearRepositoryPath == true || body.RootPath != null || body.ClearRootPath == true
+                    || body.RepositorySubfolder != null || body.ClearRepositorySubfolder == true
+                    || body.Archived != null;
+                var savedMode = updateExecutionRunner ? projectSettings.Get(result.DisplayName).RunnerMode : null;
+                var pendingJobs = refreshRequested || updateExecutionRunner
+                    ? runners.RefreshProjectConfiguration(result, savedMode) : [];
+                if (refreshRequested) watcher.RefreshWikiWatching();
+                if (refreshRequested || body.WikiSourceBranch != null || body.ClearWikiSourceBranch == true)
+                {
+                    try { wikiContentCache.Invalidate(projId); }
+                    catch (Exception ex)
+                    {
+                        loggerFactory.CreateLogger("ProjectUpdate").LogWarning(ex,
+                            "project-update-wiki-refresh-failed id={Id}; the saved configuration remains active", projId);
                     }
                 }
-                if (result.Archived != previous.Archived) qualityReconciler.Queue(result.Id);
-                return Results.Ok(ProjectSummary.From(result));
+                return Results.Ok(ProjectSummary.From(result) with { ConfigurationAppliesAfterJobIds = pendingJobs });
             }
             catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
             catch (UnauthorizedAccessException) { return Results.Json(new { error = "owner-required" }, statusCode: StatusCodes.Status403Forbidden); }
@@ -313,7 +332,7 @@ public static class RegistryEndpoints
             {
                 return Results.Problem(ex.Message, statusCode: StatusCodes.Status500InternalServerError);
             }
-        });
+        }));
 
         app.MapGet("/api/projects/{projectName}/quality-studio", (
             string projectName, ProjectRegistry projects, AgentStudio.Projects.ProjectSettingsService settings,
@@ -444,13 +463,15 @@ public static class RegistryEndpoints
 
         app.MapPost(@"/api/projects/{projId:regex(^PROJ-\d{{3,}}$)}/urls",
             (string projId, CreateProjectUrlRequest body, ProjectRegistry projects, ClientIdentityStore clients,
-                HttpContext context) =>
+                ProjectServerCheckoutService serverCheckout, HttpContext context) =>
         {
             if (body == null) return Results.BadRequest(new { error = "body required" });
             try
             {
                 var actor = (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User;
+                var previousUrl = RemoteProjectRepositoryResolver.ResolveRepositoryUrl(projects.FindById(projId));
                 var updated = projects.AddUrl(projId, body.Label, body.Url, body.StartRule, actor);
+                serverCheckout.RepositoryUrlSaved(previousUrl, updated);
                 clients.InvalidateRunnerProjectPreflights(projId);
                 return Results.Ok(updated);
             }
@@ -461,13 +482,15 @@ public static class RegistryEndpoints
 
         app.MapPut(@"/api/projects/{projId:regex(^PROJ-\d{{3,}}$)}/urls/{urlId}",
             (string projId, string urlId, UpdateProjectUrlRequest body, ProjectRegistry projects, ClientIdentityStore clients,
-                HttpContext context) =>
+                ProjectServerCheckoutService serverCheckout, HttpContext context) =>
         {
             if (body == null) return Results.BadRequest(new { error = "body required" });
             try
             {
                 var actor = (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User;
+                var previousUrl = RemoteProjectRepositoryResolver.ResolveRepositoryUrl(projects.FindById(projId));
                 var updated = projects.UpdateUrl(projId, urlId, body.Label, body.Url, body.StartRule, actor);
+                serverCheckout.RepositoryUrlSaved(previousUrl, updated);
                 clients.InvalidateRunnerProjectPreflights(projId);
                 return Results.Ok(updated);
             }
@@ -720,6 +743,10 @@ public sealed record RegistryCreateProjectRequest
     /// <see cref="ProjectRecord.RootPath"/>).
     /// </summary>
     public string? RootPath { get; init; }
+    /// <summary>Folder inside the repository where the CLI starts, instead of an absolute <see cref="RootPath"/>.</summary>
+    public string? RepositorySubfolder { get; init; }
+    /// <summary>Integration branch; empty follows the default branch of the repository.</summary>
+    public string? IntegrationBranch { get; init; }
 }
 
 /// <summary>AGT-2180 — POST /api/projects/{id}/urls/test payload (quick setup validation).</summary>
@@ -755,6 +782,9 @@ public sealed record UpdateProjectRequest
     /// <summary>Absolute CLI working directory; see <see cref="ProjectRecord.RootPath"/>.</summary>
     public string? RootPath { get; init; }
     public bool? ClearRootPath { get; init; }
+    /// <summary>Folder inside the repository where the CLI starts; not together with <see cref="RootPath"/>.</summary>
+    public string? RepositorySubfolder { get; init; }
+    public bool? ClearRepositorySubfolder { get; init; }
     /// <summary>Browser/clone URL maintained as the well-known <c>repo</c> project URL.</summary>
     public string? RepositoryUrl { get; init; }
     public bool? ClearRepositoryUrl { get; init; }
@@ -808,6 +838,10 @@ public sealed record ProjectSummary
     public string StorageLocation { get; init; } = "";
     public string? RepositoryPath { get; init; }
     public string? RootPath { get; init; }
+    /// <summary><see cref="RootPath"/> relative to <see cref="RepositoryPath"/>; null for the repository itself.</summary>
+    public string? RepositorySubfolder { get; init; }
+    /// <summary>Local cards retaining their starting configuration after this update.</summary>
+    public IReadOnlyList<string> ConfigurationAppliesAfterJobIds { get; init; } = [];
     /// <summary>Well-known repository URL projected from <see cref="Urls"/>.</summary>
     public string? RepositoryUrl { get; init; }
     public string? WikiSourceBranch { get; init; }
@@ -831,6 +865,7 @@ public sealed record ProjectSummary
         StorageLocation = p.StorageLocation,
         RepositoryPath = p.RepositoryPath,
         RootPath = p.RootPath,
+        RepositorySubfolder = Registry.RepositorySubfolder.Of(p),
         RepositoryUrl = RemoteProjectRepositoryResolver.ResolveRepositoryUrl(p),
         Urls = [.. p.Urls.OrderBy(u => u.SortOrder)],
         OwnershipMappings = p.OwnershipMappings,

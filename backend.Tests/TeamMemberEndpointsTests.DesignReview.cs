@@ -4,6 +4,7 @@ using System.Text.Json;
 using AgentStudio.DecisionRecords;
 using AgentStudio.StudioData;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Tasks;
 using AgentStudio.TeamMembers;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,7 +13,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     [Fact]
     public void Design_verdict_prompt_preserves_the_inline_instructions_and_evidence()
@@ -50,6 +51,7 @@ public sealed partial class TeamMemberEndpointsTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("waive", AspectStatus.Pass)]
     [InlineData("accept", AspectStatus.Pass)]
     [InlineData("changes-required", AspectStatus.Block)]
@@ -98,7 +100,7 @@ public sealed partial class TeamMemberEndpointsTests
         var record = decisions.Read(card, DesignReviewDecisions.ReviewUi, sha)!;
         Assert.Equal(material.Grounds.Verdict, record.Timeline[0].DesignGrounds!.Verdict);
         Assert.Equal(outcome, record.Choice);
-        Assert.Equal(expected == AspectStatus.Block, decisions.Refusal(card, sha) is not null);
+        Assert.Equal(expected == AspectStatus.Block, decisions.ForRevision(card, sha).Any(item => item.BlocksAcceptance));
         if (outcome == "waive")
         {
             Assert.Equal("DR-23", record.Timeline[^1].RuleId);
@@ -147,7 +149,7 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal(2, runner.Inputs.Count);
         Assert.Equal(StudioDecisionStatuses.Open, rule.Status);
         Assert.Equal("changes-required", rule.Timeline[^1].Choice);
-        Assert.Null(decisions.Refusal(card, sha));
+        Assert.DoesNotContain(decisions.ForRevision(card, sha), item => item.BlocksAcceptance);
 
         _clock.SetUtcNow(deployed.AddDays(14).AddSeconds(-1));
         Assert.True(BuildDesignDecisions(services, runner).IsShadow());
@@ -156,15 +158,16 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.False(restarted.IsShadow());
         var activeAspects = BuildDesignAspects(services, restarted);
         Assert.Equal(concern, await activeAspects.DecideVisualConcernsAsync(card, sha, repo, concern, () => sha, default));
-        Assert.Null(restarted.Refusal(card, sha));
+        Assert.DoesNotContain(restarted.ForRevision(card, sha), item => item.BlocksAcceptance);
 
         var next = new string('c', 40);
         Assert.Equal(AspectStatus.Block,
             (await activeAspects.DecideVisualConcernsAsync(card, next, repo, concern, () => next, default)).Status);
-        Assert.NotNull(restarted.Refusal(card, next));
+        Assert.Contains(restarted.ForRevision(card, next), item => item.BlocksAcceptance);
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Missing_design_holder_resolves_owner_only_and_owner_can_waive_the_cited_rule()
     {
         using var factory = BuildFactory();
@@ -183,19 +186,70 @@ public sealed partial class TeamMemberEndpointsTests
         var record = decisions.Read(card, DesignReviewDecisions.ReviewUi, sha)!;
         Assert.Equal(TeamDecisionRight.OwnerOnly, record.Timeline[^1].TeamDecision!.Right);
         Assert.Empty(runner.Inputs);
-        Assert.NotNull(decisions.Refusal(card, sha));
+        Assert.Contains(decisions.ForRevision(card, sha), item => item.BlocksAcceptance);
+        var index = services.GetRequiredService<TaskIndexCache>();
+        index.ForceRefresh();
+        index.PublishCore(card with
+        {
+            State = TaskStates.HumanReview, CompletionClaim = new() { ResultSha = sha },
+        });
+        const string desk = "/api/decision-records/team-changes";
+        var entries = await owner.GetFromJsonAsync<TeamDecisionEntry[]>(desk);
+        var entry = Assert.Single(entries!, row => row.Id == record.Id);
+        Assert.True(entry.Pinned);
+        Assert.Equal(DesignReviewDecisions.GroundsStep, entry.Kind);
+        Assert.Equal(record.Question, entry.Question);
         var request = new DecisionOverrideRequest(record.Timeline.Count, "waive", DesignAnswer.Reason, "DR-24");
         var path = $"/api/decision-records/{record.Id}/override";
         using var invalid = await owner.PostAsJsonAsync(path, request);
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         using var answer = await owner.PostAsJsonAsync(path, request with { RuleId = "DR-23" });
         Assert.True(answer.IsSuccessStatusCode, await answer.Content.ReadAsStringAsync());
-        Assert.Null(decisions.Refusal(card, sha));
+        Assert.DoesNotContain(decisions.ForRevision(card, sha), item => item.BlocksAcceptance);
+        Assert.DoesNotContain((await owner.GetFromJsonAsync<TeamDecisionEntry[]>(desk))!, row => row.Id == record.Id);
         Assert.Equal(AspectStatus.Pass,
             (await aspects.DecideVisualConcernsAsync(card, sha, repo, concern, () => sha, default)).Status);
     }
 
-    private static void PublishDesignTeam(IServiceProvider services, TeamScope scope, TeamMemberActivationV1 design)
+    [Theory]
+    [InlineData(TaskStates.HumanReview)]
+    [InlineData(TaskStates.Completed)]
+    [InlineData(TaskStates.Archive)]
+    public async Task Desk_only_pins_the_current_delivery_while_the_card_can_still_be_accepted(string state)
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var services = factory.Services;
+        var card = DesignCard(RegisterAlpha(factory)) with { State = TaskStates.HumanReview, Key = "AGT-5684" };
+        var index = services.GetRequiredService<TaskIndexCache>();
+        index.ForceRefresh();
+        var decisions = BuildDesignDecisions(services, new DesignAnswer("accept", _clock));
+        var first = new string('a', 40);
+        var second = new string('b', 40);
+        const string desk = "/api/decision-records/team-changes";
+        Task<StudioDecisionRecord> Refer(string sha) =>
+            decisions.DecideAsync(card, new DesignDecisionGrounds(DesignReviewDecisions.RuleChange,
+                sha, false, null, [], [], [], "Changed design rule."), () => sha, _ => [], default);
+
+        index.PublishCore(card with { CompletionClaim = new() { ResultSha = first } });
+        var original = await Refer(first);
+        Assert.Contains((await owner.GetFromJsonAsync<TeamDecisionEntry[]>(desk))!, row => row.Id == original.Id);
+
+        index.PublishCore(card with { State = state, CompletionClaim = new() { ResultSha = second } });
+        var replacement = await Refer(second);
+        var reads = (index.Hits, index.Misses);
+        var rows = (await owner.GetFromJsonAsync<TeamDecisionEntry[]>(desk))!;
+        Assert.Equal(reads, (index.Hits, index.Misses));
+        Assert.DoesNotContain(rows, row => row.Id == original.Id);
+        Assert.Equal(state == TaskStates.HumanReview, rows.Any(row => row.Id == replacement.Id));
+        var history = await owner.GetFromJsonAsync<StudioDecisionRecord[]>("/api/decision-records?place=card&key=" + card.Key);
+        Assert.Contains(history!, record => record.Id == original.Id && record.Status == StudioDecisionStatuses.Open);
+    }
+}
+
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static void PublishDesignTeam(IServiceProvider services, TeamScope scope, TeamMemberActivationV1 design)
     {
         var team = new TeamDefinition(1, [design.InstanceId!], [],
             [
@@ -207,16 +261,16 @@ public sealed partial class TeamMemberEndpointsTests
             StudioDataAuthor.Studio, "Publish test design rights");
     }
 
-    private static DesignReviewDecisions BuildDesignDecisions(IServiceProvider services, ITeamVerdictRunner runner) =>
+    private protected static DesignReviewDecisions BuildDesignDecisions(IServiceProvider services, ITeamVerdictRunner runner) =>
         new(services.GetRequiredService<StudioDecisionStore>(), services.GetRequiredService<TeamDecisionCoordinator>(),
             services.GetRequiredService<ProjectRegistry>(), services.GetRequiredService<TimeProvider>(),
             services.GetRequiredService<IConfiguration>(), runner);
 
-    private static AspectRunnerService BuildDesignAspects(IServiceProvider services, DesignReviewDecisions decisions) =>
+    private protected static AspectRunnerService BuildDesignAspects(IServiceProvider services, DesignReviewDecisions decisions) =>
         new(services.GetRequiredService<RuntimePromptService>(),
             services.GetRequiredService<ILogger<AspectRunnerService>>(), designDecisions: decisions);
 
-    private static TaskInfo DesignCard(ProjectRecord project) => new()
+    private protected static TaskInfo DesignCard(ProjectRecord project) => new()
     {
         Id = "alpha-card",
         ProjectName = project.DisplayName,
@@ -224,7 +278,7 @@ public sealed partial class TeamMemberEndpointsTests
         FolderPath = Path.Combine(project.StorageLocation, TaskStates.Backlog, "alpha-card"),
     };
 
-    private string DesignFixture(TaskInfo card)
+    private protected string DesignFixture(TaskInfo card)
     {
         var repo = Path.Combine(_workspace, "design-fixture");
         var root = AppContext.BaseDirectory;
@@ -242,7 +296,7 @@ public sealed partial class TeamMemberEndpointsTests
         return repo;
     }
 
-    private sealed class DesignAnswer(string outcome, TimeProvider clock) : ITeamVerdictRunner
+    private protected sealed class DesignAnswer(string outcome, TimeProvider clock) : ITeamVerdictRunner
     {
         internal const string Reason = "The compact control matches the rest of the board.";
         internal List<TeamVerdictInput> Inputs { get; } = [];

@@ -1,4 +1,5 @@
-import { CurrencyPipe, DatePipe } from '@angular/common';
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
+import { CurrencyPipe, DatePipe, PercentPipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
@@ -17,7 +18,7 @@ const stateLabels: Record<ChangeComparison['state'], string> = {
   running: 'Running', completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted',
 };
 const verdictLabels: Record<NonNullable<ComparisonSide['verdict']>, string> = { better: 'Better', worse: 'Worse', same: 'Same' };
-const kindLabels: Record<ComparisonCandidate['kind'], string> = { 'team-member': 'Team member run', engine: 'Engine decision call' };
+const kindLabels: Record<ComparisonCandidate['kind'], string> = { 'team-member': 'Team member run', engine: 'Engine decision call', coding: 'Coding run' };
 
 /** While a comparison runs, the page reads its progress this often. */
 const pollMs = 5_000;
@@ -30,7 +31,7 @@ const pollMs = 5_000;
 @Component({
   selector: 'app-change-comparison',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CurrencyPipe, DatePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, CurrencyPipe, DatePipe, PercentPipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent],
   templateUrl: './change-comparison.component.html',
   styleUrl: './change-comparison.component.scss',
 })
@@ -47,6 +48,18 @@ export class ChangeComparisonComponent {
   protected readonly startError = signal('');
   protected readonly plan = computed(() => this.view()?.plan ?? null);
   protected readonly result = computed(() => this.view()?.result ?? null);
+  protected readonly replayable = computed(() => this.plan()?.cases.filter(item => item.replayable !== false).length ?? 0);
+  protected readonly blockedBy = computed(() => {
+    const run = this.result();
+    const report = run?.report;
+    if (run?.state !== 'completed' || !report || report.insufficient || report.passes) return '';
+    return report.criteria
+      .filter(row => (row.criterion === 'correctness' || row.criterion === 'completeness') && row.losses > row.wins)
+      .map(row => this.criteria[row.criterion]).join(' and ');
+  });
+  protected readonly versions = [
+    { key: 'old', label: 'Old version' }, { key: 'new', label: 'New version' },
+  ] as const;
   protected readonly scored = computed(() => this.result()?.cases.filter(item => !item.error).length ?? 0);
 
   /** Bumped to read the comparison again while it runs. */
@@ -102,14 +115,25 @@ export class ChangeComparisonComponent {
     return [...new Set(plan.cases.map(item => item.model + (item.thinkingLevel ? ' · ' + item.thinkingLevel : '')))].join(', ');
   }
 
+  protected readonly criteria = {
+    correctness: 'Correctness and tests', permissionSafety: 'Permission safety',
+    completeness: 'Content completeness', style: 'Style',
+  };
+
   protected kind(value: ComparisonCandidate['kind']): string { return kindLabels[value]; }
   protected stateLabel(value: ChangeComparison): string {
+    if (value.report && value.state === 'completed') {
+      if (value.report.insufficient) return 'Insufficient evidence';
+      return value.report.passes ? 'Release criteria met' : 'Release blocked';
+    }
     return value.state === 'completed' && value.summary ? summaryLabels[value.summary] : stateLabels[value.state];
   }
 
   protected stateTone(value: ChangeComparison): Tone {
     if (value.state === 'running') return 'info';
     if (value.state !== 'completed') return 'warning';
+    if (value.report?.insufficient) return 'warning';
+    if (value.report) return value.report.passes ? 'success' : 'danger';
     return value.summary === 'new-better' ? 'success' : value.summary === 'new-worse' ? 'danger' : 'neutral';
   }
 

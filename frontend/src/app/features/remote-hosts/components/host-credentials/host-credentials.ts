@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, model, signal, untracked } from '@angular/core';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { RemoteHostDetailSummaryComponent } from '../remote-host-detail-summary/remote-host-detail-summary';
@@ -60,7 +60,36 @@ export class HostCredentialsComponent {
   readonly host = input.required<RemoteHost>();
   readonly now = input(Date.now());
 
-  readonly expanded = signal(false);
+  /** The host card owns the disclosure, so a link can open this section like every other one. */
+  readonly expanded = model(false);
+  /** Opening the section reads the current credentials, whoever opened it. */
+  private readonly loadOnOpen = effect(() => {
+    if (this.expanded()) untracked(() => this.credentials.load());
+  });
+  readonly codexEntries = computed(() => (this.host().capabilityHealth ?? [])
+    .filter(item => item.category === 'codex-sign-in' && item.isFresh)
+    .map(item => {
+      const signedIn = item.credentialHealth === 'valid'
+        || (item.credentialHealth == null && (item.signal === 'ok' || item.signal === 'busy'));
+      const inUse = item.signal === 'busy' || (item.placesInUse ?? 0) > 0;
+      const count = item.placesInUse != null && item.placeLimit != null
+        ? `${item.placesInUse} of ${item.placeLimit} in use` : null;
+      const status = !signedIn ? 'Sign-in required' : inUse ? 'In use' : 'Signed in';
+      return {
+        id: Number(item.identity), signedIn, inUse, count,
+        label: count ?? status, showWarning: count != null && !signedIn,
+      };
+    })
+    .sort((left, right) => left.id - right.id));
+  readonly codexSummary = computed(() => {
+    const entries = this.codexEntries();
+    const signedIn = entries.filter(entry => entry.signedIn).length;
+    const summary = `Codex: ${signedIn} of ${entries.length} signed in`;
+    if (entries.some(entry => entry.count != null)) return summary;
+    return `${summary}, ${entries.filter(entry => entry.inUse).length} in use`;
+  });
+  readonly canSignIn = computed(() => this.credentials.view()?.role === 'owner');
+
   readonly unavailable = computed(() => this.credentials.state() === 'unavailable');
   private readonly hostAliases = computed(() => credentialHostAliases(this.host()));
   readonly rows = computed(() => this.credentials.view()?.rows
@@ -68,7 +97,13 @@ export class HostCredentialsComponent {
   readonly accountNotices = computed(() => this.credentials.view()?.accountNotices
     ?.filter(notice => this.hostAliases().has(notice.hostId.toLowerCase()))
     .map(notice => ({ ...notice, label: credentialAccountNoticeLabel(notice) })) ?? []);
-  readonly summary = computed(() => credentialSummary(this.rows(), this.credentials.state()));
+  readonly summary = computed(() => {
+    const entries = this.codexEntries().length;
+    if (entries && !this.rows().length && this.credentials.state() === 'ready') {
+      return this.codexSummary();
+    }
+    return credentialSummary(this.rows(), this.credentials.state());
+  });
   private readonly openRows = signal<ReadonlySet<string>>(new Set());
   readonly presented = computed(() => this.rows().map(row => ({
     row,
@@ -91,7 +126,6 @@ export class HostCredentialsComponent {
 
   toggleSection(): void {
     this.expanded.update(open => !open);
-    if (this.expanded()) this.credentials.load();
   }
 
   isOpen(row: CredentialViewRow): boolean {
@@ -125,6 +159,14 @@ export class HostCredentialsComponent {
     if (action.method === 'R3') this.codexSignIn.open(target);
     else if (action.method === 'R2') this.claudeSignIn.open({ ...target, mode: 'native' });
     else if (action.method === 'R1') this.claudeSignIn.open({ ...target, mode: 'environment' });
+  }
+
+  signInEntry(entryId: number): void {
+    const host = this.host();
+    const badge = providerAuthBadgesForHost(host, this.now()).find(item => item.provider === 'codex');
+    this.codexSignIn.open({ hostId: badge?.hostId || host.capacityHostId || host.id, runnerId: host.clientId || host.id,
+      hostName: host.name, aliases: [host.id, host.clientId, host.name], sshTarget: host.address,
+      baselineAdvertisedAt: badge?.advertisedAt ?? null, codexEntryId: entryId });
   }
 
   formatTime(value: string | null): string {

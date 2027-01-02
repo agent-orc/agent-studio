@@ -7,15 +7,7 @@ const PROJECT = 'fixture';
 const WATCH_PATH = 'C:/fixtures/task-header-live-status';
 const JOB_ID = 'task-header-live-status';
 const RESULTS_DIR = process.env.JOB_RESULTS_DIR ?? '';
-const LEGACY_FLOATING_STATUS_CSS = `
-  .task-live.task-live--detail {
-    margin: 0 var(--studio-spacing-4) var(--studio-spacing-3) !important;
-    padding: var(--studio-spacing-3) var(--studio-spacing-4) !important;
-    border: 1px solid color-mix(in srgb, var(--studio-accent-4) 34%, var(--studio-border)) !important;
-    border-radius: 10px !important;
-    background: color-mix(in srgb, var(--studio-accent-4) 9%, var(--studio-bg-elevated)) !important;
-  }
-`;
+
 
 function pipelineStep() {
   return {
@@ -87,6 +79,32 @@ async function installRoutes(page: Page, detail = taskDetail()): Promise<void> {
     // A more specific route may already have completed this request.
   }));
   await stubMockedStudioSession(page);
+  await page.route('**/api/workspaces/*/quota/admission**', route => route.fulfill({ json: {
+    workspace: { status: 'ok', codingAllowed: true, hostingAllowed: true }, projects: [],
+  } }));
+  await page.route('**/api/v1/management/credential-inventory**', route => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/operator/coding-capacity**', route => route.fulfill({ json: { projects: [] } }));
+  await page.route('**/api/deploy/run-hosts**', route => route.fulfill({ json: [] }));
+  await page.route('**/api/product-state**', route => route.fulfill({ json: { paths: [], cards: [], documents: [] } }));
+  await page.route('**/api/**/milestones**', route => route.fulfill({ json: {
+    milestones: [], days: [], summary: { unreadCount: 0, openCourseCorrections: [], teamMemberDecisions: 0,
+      ownerDecisions: 0, codeChangeByArea: [] },
+  } }));
+  await page.route('**/api/tasks/*/core**', route => route.fulfill({ json: {
+    ...detail.info, state: 'ready', lane: detail.info.state, projectId: PROJECT, coreVersion: '1',
+    pins: { cliType: detail.info.cliType, model: detail.info.model }, actions: { canMove: true },
+    blocking: { dependencies: [] }, runtime: { location: 'none' }, runtimeVersion: '1',
+    statusSummary: { state: 'ready', text: '', originalBytes: 0, hash: null },
+    prompt: { state: 'ready', text: detail.promptMarkdown, originalBytes: 0, hash: 'prompt' },
+    timeline: { state: 'ready', events: [] },
+  } }));
+  await page.route('**/api/tasks/*/details/**', route => {
+    const url = new URL(route.request().url());
+    const resource = url.pathname.split('/').at(-1);
+    const data = resource === 'documents' ? { name: url.searchParams.get('name'), markdown: '' } : {};
+    return route.fulfill({ json: { id: detail.info.id, taskKey: detail.info.taskKey, coreVersion: '1', projectId: PROJECT,
+      attemptId: null, resource, version: '1', state: 'ready', data, reason: null } });
+  });
   await page.route('**/api/v1/studio/auth/status', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -146,7 +164,7 @@ async function installRoutes(page: Page, detail = taskDetail()): Promise<void> {
       { name: PROJECT, path: WATCH_PATH, rootPath: WATCH_PATH, repositoryPath: WATCH_PATH },
     ]),
   }));
-  await page.route(/\/api\/(?:workspaces|v1\/workspaces(?:\?|$))/, route => route.fulfill({
+  await page.route(/\/api\/(?:v1\/)?workspaces(?:\?|$)/, route => route.fulfill({
     status: 200,
     contentType: 'application/json',
     body: '[]',
@@ -272,7 +290,7 @@ test.describe('Task-header live status', () => {
     await expect.poll(() => modeCalls).toBe(1);
   });
 
-  test('queued CURRENT and NEXT rows share the banner, tab, and pane grid', async ({ page }) => {
+  test('queued Current and Next rows align with the Overview panels', async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem(
         'taskboard.panesVisible',
@@ -292,7 +310,7 @@ test.describe('Task-header live status', () => {
       .toContainText('Queued for runner · position 3');
     await expect(status.getByTestId('task-live-next')).toContainText('Loop check');
     await expect(status.getByTestId('task-live-detail-inline')).toContainText('Last activity');
-    await expect(taskSurface.getByTestId('prompt-tab-overview')).toBeVisible();
+    await expect(taskSurface.getByTestId('task-pane-tab-overview')).toBeVisible();
 
     const chrome = await status.evaluate((element) => {
       const style = getComputedStyle(element);
@@ -303,58 +321,28 @@ test.describe('Task-header live status', () => {
         borderRightWidth: style.borderRightWidth,
       };
     });
-    expect(chrome).toEqual({
-      backgroundColor: 'rgba(0, 0, 0, 0)',
-      borderRadius: '0px',
-      borderLeftWidth: '0px',
-      borderRightWidth: '0px',
-    });
+    expect(chrome.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+    expect(chrome).toMatchObject({ borderLeftWidth: '1px', borderRightWidth: '1px' });
+    expect(parseFloat(chrome.borderRadius)).toBeGreaterThan(0);
 
-    const bannerEdge = await banner.evaluate((element) => {
-      const box = element.getBoundingClientRect();
-      return { x: box.x, width: box.width };
-    });
-    const edges = await Promise.all([
-      page.getByTestId('studio-viewbar').boundingBox(),
+    const [bar, tabs, live, outcome] = await Promise.all([
+      taskSurface.getByTestId('task-header').boundingBox(),
+      taskSurface.getByRole('tablist', { name: 'Task panes' }).boundingBox(),
       status.boundingBox(),
-      taskSurface.getByTestId('pane-prompt-header').boundingBox(),
+      taskSurface.getByTestId('pane-prompt').boundingBox(),
     ]);
-    for (const edge of edges) expect(edge).not.toBeNull();
-    for (const edge of edges) {
-      expect(Math.abs(bannerEdge.x - edge!.x)).toBeLessThanOrEqual(1);
-      expect(Math.abs(
-        (bannerEdge.x + bannerEdge.width) - (edge!.x + edge!.width),
-      )).toBeLessThanOrEqual(1);
-    }
+    expect(bar && tabs && tabs.y >= bar.y + bar.height).toBeTruthy();
+    expect(live && tabs && live.y >= tabs.y + tabs.height).toBeTruthy();
+    expect(live && outcome && Math.abs(live.x - outcome.x)).toBeLessThanOrEqual(1);
+    expect(live && outcome && Math.abs(live.width - outcome.width)).toBeLessThanOrEqual(1);
 
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
       await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
       if (RESULTS_DIR) {
-        const legacyStyle = await page.addStyleTag({ content: LEGACY_FLOATING_STATUS_CSS });
-        const legacyChrome = await status.evaluate((element) => {
-          const style = getComputedStyle(element);
-          return {
-            backgroundColor: style.backgroundColor,
-            borderRadius: style.borderRadius,
-            borderLeftWidth: style.borderLeftWidth,
-            borderRightWidth: style.borderRightWidth,
-          };
-        });
-        expect(legacyChrome.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
-        expect(legacyChrome).toMatchObject({
-          borderRadius: '10px',
-          borderLeftWidth: '1px',
-          borderRightWidth: '1px',
-        });
         await page.screenshot({
-          path: path.join(RESULTS_DIR, `agt-2637--before--${theme}--mocked.png`),
-          fullPage: false,
-        });
-        await legacyStyle.evaluate(element => element.remove());
-        await page.screenshot({
-          path: path.join(RESULTS_DIR, `agt-2637--after--${theme}--mocked.png`),
+          path: path.join(RESULTS_DIR, `overview-live-${theme}--mocked.png`),
           fullPage: false,
         });
       }

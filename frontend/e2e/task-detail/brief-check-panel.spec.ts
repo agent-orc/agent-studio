@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../fixtures/dev-backend';
 import { api } from '../helpers/api';
+import { openPane } from '../helpers/task-panes';
 import { setTheme } from '../helpers/theme';
 
 test.setTimeout(180_000);
@@ -114,9 +115,10 @@ test('brief check findings show on the board card and in the detail, and run any
     await screenshot(page, 'brief-check-board-card', card);
 
     await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath.path)}`);
+    await openPane(page, 'brief', 30_000);
     const panel = page.getByTestId('brief-check-panel');
     await expect(panel).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId('brief-check-state')).toContainText('Brief check: 3 findings');
+    await expect(page.getByTestId('brief-check-state')).toContainText('Has gaps');
     const findings = page.getByTestId('brief-check-findings').locator('li');
     await expect(findings).toHaveCount(3);
     await expect(findings.first()).toContainText('Checklist item 3');

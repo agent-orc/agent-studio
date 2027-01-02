@@ -175,7 +175,7 @@ Each entry uses the same fields:
 - **Signal raised:** `loop.remote-claim.environment-preparation-per-task.exhausted` with measured count, window and attempt; candidate actions: retry on another host, prepare repair, ask. Re-entry is blocked pending a model or Human Operator decision. When no model is available, the occurrence stays held for the operator.
 - **Breaker test:** [`backend.Tests/Architecture/RemoteClaimFailureBudgetTest.cs`](../../../backend.Tests/Architecture/RemoteClaimFailureBudgetTest.cs)
 - **Last fired:** Not yet observed in production.
-- **Notes:** An explicit operator requeue starts a new attempt chain; a changed cause fingerprint starts a new count. The failed claim and host identity remain evidence.
+- **Notes:** An explicit operator requeue starts a new attempt chain; a changed cause fingerprint starts a new count. The failed claim and host identity remain evidence. Failures of several different cards on one host pause that host and spend no card budget; see [Pause of a host after failed preparations](../../operations/remote-hosts.md#pause-of-a-host-after-failed-preparations).
 
 ## Candidates (LLM-proposed, human-reviewed)
 
@@ -190,8 +190,8 @@ These loops collect facts and admit bounded work. They do not re-enter card reco
 - **Kind:** Tick
 - **Where:** `runner/PostMergeHostScheduler.cs`, `RunForHostAsync` and `TickAsync`.
 - **Re-entry trigger:** One-minute coding-host poll discovers registered post-merge projects and observes their fetched integration branches before and during sequential test execution.
-- **Budget:** `PostMergeHostScheduler.DefaultWindowMinutes = 30` (overridden by project look-ahead minutes); `NightlyRunsPerDay = 1` terminal nightly receipt per UTC date, with admission retries only from 02:15 to 06:15 UTC. Window and nightly execution deadlines are three and twelve hours; external requests and Git steps have separate two- and five-minute limits.
-- **Signal raised:** `pendingWindow.starved` on `/api/develop-states` with fetched tip, opening time, observation time and admission reason; shown on project Operations. This is an observation poll, not a card recovery loop: starvation raises attention without bypassing occupied-slot or load admission. Nightly terminal evidence closes same-day re-entry.
+- **Budget:** `PostMergeHostScheduler.DefaultWindowMinutes = 30` (overridden by project look-ahead minutes); one green or red nightly result per UTC start date. Routine admission runs from 02:15 until 06:15 UTC. [Overdue admission](post-merge-api.md#nightly-admission-and-testing-status) has priority from 02:15 through day end with a maximum of two starts. Window and nightly execution deadlines are three and twelve hours; external requests and Git steps have separate two- and five-minute limits.
+- **Signal raised:** `pendingWindow.starved` on `/api/develop-states` with fetched tip, opening time, observation time and admission reason; shown on project Operations. This is an observation poll, not a card recovery loop: starvation raises attention without bypassing occupied-slot or load admission. A green or red nightly receipt closes same-day re-entry.
 - **Breaker test:** `backend.Tests/Architecture/PostMergeWindowBudgetTests.cs`; real fake-host execution and restart coverage in `runner.Tests/PostMergeHostSchedulerTests.cs`.
 - **Last fired:** Not yet deployed; AGT-3967 fake-host busy-window reproduction.
 - **Notes:** Project discovery and state use the existing Runner principal. Per-project exceptions are logged and do not skip other projects. Host drain closes new admission; shutdown cancels the poll. Durable run fencing and checkout locks remain in force, including for legacy manual timers.

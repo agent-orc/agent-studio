@@ -165,6 +165,8 @@ public static class TeamMemberAutonomy
         if (descriptor.Id == QuotaStewardRole.Id)
             return descriptor.Operations.Where(op => allowed.Contains(op)
                 || op == QuotaStewardRole.Apply && autonomy != Observe).ToList();
+        if (descriptor.Id == InstallationMeasurements.OperationsRole)
+            return descriptor.Operations.Where(op => allowed.Contains(op) || op == OperatorOperationIds.ToolUseRead).ToList();
         return descriptor.Operations.Where(allowed.Contains).ToList();
     }
 }
@@ -221,7 +223,7 @@ public static class TeamMemberDescriptorDigest
 public static partial class TeamMemberDescriptorValidator
 {
     public const int MaxCharterLength = 600;
-    public const int MaxTokensPerWeek = 1_200_000;
+    public const int MaxTokensPerWeek = 5_000_000;
 
     private static readonly string[] Aspects =
     [
@@ -232,7 +234,6 @@ public static partial class TeamMemberDescriptorValidator
     private static readonly string[] Autonomies = [TeamMemberAutonomy.Observe, TeamMemberAutonomy.Propose, TeamMemberAutonomy.Decide];
     private static readonly string[] RiskAppetites = ["low", "medium", "high"];
     private static readonly string[] ThinkingLevels = ["low", "medium", "high", "xhigh"];
-    private static readonly string[] Weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
     [GeneratedRegex("^[0-9]{4}\\.(1[0-2]|[1-9])\\.[1-9][0-9]*$")] public static partial Regex RevisionPattern();
     [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)+$")] private static partial Regex DottedName();
@@ -241,9 +242,11 @@ public static partial class TeamMemberDescriptorValidator
     [GeneratedRegex("^P[1-9][0-9]?[DM]$")] private static partial Regex Period();
     [GeneratedRegex("^([01][0-9]|2[0-3]):[0-5][0-9]$")] private static partial Regex LocalTime();
     [GeneratedRegex("^[a-z][a-z0-9-]*-v[0-9]+$")] private static partial Regex Template();
-    [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*([<>]=?[0-9]+[hdm]?)?:(100|[1-9]?[0-9])$")] private static partial Regex Floor();
+    [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*([<>]=?[0-9]+[hdm%]?)?:(100|[1-9]?[0-9])$")] private static partial Regex Floor();
 
-    public static IReadOnlyList<string> Validate(TeamMemberDescriptorV1 d)
+    public static IReadOnlyList<string> Validate(TeamMemberDescriptorV1 d) => Validate(d, fromPolicy: false);
+
+    internal static IReadOnlyList<string> Validate(TeamMemberDescriptorV1 d, bool fromPolicy)
     {
         var errors = new List<string>();
         void Check(bool ok, string message) { if (!ok) errors.Add(message); }
@@ -268,13 +271,14 @@ public static partial class TeamMemberDescriptorValidator
         Check(d.MaxPerPlace is null or >= 1, "maxPerPlace must be a positive integer.");
         Check(d.ProjectPlacementScope is null || d.ProjectPlacementScope == "destination" && d.AllowsPlace(TeamMemberPlaces.Project),
             "projectPlacementScope must be destination and requires the project place.");
-        RoleSkillValidator.Validate(d.Skills, errors);
+        RoleSkillValidator.Validate(d.Skills, errors, fromPolicy);
         ValidateScope(d.Scope, errors);
         ValidateAttributes(d.Kind, d.Attributes, errors);
         Check(d.Operations is { Count: > 0 } && d.Operations.Distinct().Count() == d.Operations.Count
               && d.Operations.All(op => TeamMemberAutonomy.AllOperations.Contains(op)
                   || (d.Id == CardStewardRole.Id && op == CardStewardRole.Object)
                   || (d.Id == SteeringPolicy.Id && SteeringPolicy.Operations.Contains(op))
+                  || (d.Id == InstallationMeasurements.OperationsRole && op == OperatorOperationIds.ToolUseRead)
                   || (d.Id == ReleaseManagerRole.Id && (op == ReleaseManagerRole.StartDeploy || op == OperatorOperationIds.DeployRecord))
                   || (d.Id == QuotaStewardRole.Id && QuotaStewardRole.Operations.Contains(op))
                   || (d.Kind == TeamMemberKinds.Dispatcher && AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(op))), "operations must be distinct catalogued team member operations.");
@@ -366,8 +370,10 @@ public static partial class TeamMemberDescriptorValidator
         if (c is null) { errors.Add("cadence is required."); return; }
         if (c.Report is null || !Days().IsMatch(c.Report)) errors.Add("cadence.report must be a day duration such as P1D.");
         if (c.Window is null || !Days().IsMatch(c.Window)) errors.Add("cadence.window must be a day duration such as P7D.");
-        if (c.Days is not null && (c.Days.Count == 0 || c.Days.Distinct().Count() != c.Days.Count || !c.Days.All(Weekdays.Contains)))
+        if (c.Days is not null && (c.Days.Count == 0 || c.Days.Distinct().Count() != c.Days.Count))
             errors.Add("cadence.days must name distinct weekdays.");
+        if (c.Report is not null && Days().IsMatch(c.Report) && TeamMemberReportRhythm.UnreachableDays(c) is { Count: > 0 } unreachable)
+            errors.Add($"cadence.days must name lowercase weekdays that cadence.report {c.Report} reaches; never reached: {string.Join(", ", unreachable)}.");
         if (c.DueAtLocal is not null && !LocalTime().IsMatch(c.DueAtLocal)) errors.Add("cadence.dueAtLocal must be HH:mm.");
         if (c.Investigation is not null && !Days().IsMatch(c.Investigation)) errors.Add("cadence.investigation must be a day duration.");
         if (c.MinGap is not null && !Gap().IsMatch(c.MinGap)) errors.Add("cadence.minGap must be a positive ISO 8601 time duration such as PT30M.");

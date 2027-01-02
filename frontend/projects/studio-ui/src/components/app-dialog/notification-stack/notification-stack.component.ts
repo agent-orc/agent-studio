@@ -123,14 +123,15 @@ const DOCK_BELOW = [
  * view docks the toast at the top. Null when neither bar renders.
  */
 export function toolbarDockTop(root: ParentNode, viewportHeight: number): number | null {
-  const bar = root.querySelector('[data-testid="task-header"], [data-testid="studio-tabbar"]')?.getBoundingClientRect();
+  const bar = (root.querySelector('[data-testid="task-header"]')
+    ?? root.querySelector('[data-testid="studio-tabbar"]'))?.getBoundingClientRect();
   if (!bar || bar.height === 0) return null;
   const barBottom = Math.max(bar.bottom, 0);
   let bottom = barBottom;
   for (const selector of DOCK_BELOW) {
     const box = root.querySelector(selector)?.getBoundingClientRect();
     // A surface scrolled away, or one that leaves no room for the toast below it, is not chased.
-    if (box && box.height > 0 && box.top >= barBottom - 1 && box.bottom < viewportHeight - DOCK_TOAST_ROOM_PX)
+    if (box && box.height > 0 && box.bottom >= barBottom && box.bottom < viewportHeight - DOCK_TOAST_ROOM_PX)
       bottom = Math.max(bottom, box.bottom);
   }
   return Math.round(bottom + DOCK_GAP_PX);

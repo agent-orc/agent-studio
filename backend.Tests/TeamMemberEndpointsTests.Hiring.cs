@@ -12,7 +12,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -159,8 +159,11 @@ public sealed partial class TeamMemberEndpointsTests
             return (await response.Content.ReadFromJsonAsync<T>())!;
         }
     }
+}
 
-    private sealed class HiringProvider : HttpMessageHandler
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected sealed class HiringProvider : HttpMessageHandler
     {
         internal int Calls { get; private set; }
 

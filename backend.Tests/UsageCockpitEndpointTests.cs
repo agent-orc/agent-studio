@@ -412,7 +412,8 @@ public sealed class UsageCockpitEndpointTests : IDisposable
             new AgentMessageQuery(Kind: "token-usage", Since: now.Date.AddDays(-3))).Count);
 
         var first = await client.GetByteArrayAsync("/api/usage/cockpit");
-        Assert.Equal("fa07247bef6b7bbe4af139633892364313f9812c9e8557aac74bcf66acba8fa9",
+        // The serialized cost includes the TokenEconomy 0.6.0 pricing version.
+        Assert.Equal("2c750c3b3c0e1dd554d786f9a92dc48b37dfa1880f5f634d8a29c13182187f9e",
             Convert.ToHexStringLower(SHA256.HashData(first)));
         var output = Environment.GetEnvironmentVariable("COCKPIT_MEASUREMENT_DIR");
         var measurements = new List<string>();

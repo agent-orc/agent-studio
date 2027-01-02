@@ -2,7 +2,7 @@
 
 Owner: Design team member
 
-Version: 1 (2026-12-14, AGT-5040)
+Version: 2 (2026-12-29, AGT-5669)
 
 This file is the one place where the Studio design rules live (owner decision
 of 13 December 2026, E7 and E8). Every rule has an id, a kind, a statement, an
@@ -107,10 +107,10 @@ DR-18 (R7), DR-19 (R8) and DR-6 (R9).
 ### DR-6: One name and one tone per lane, from one source
 
 - Kind: hard
-- Statement: A workflow lane's display name, role sentence, glyph, tone and
+- Statement: A workflow lane's display name, role sentence, icon, tone and
   help topic live only in `frontend/src/app/models/lane-presentation.ts` and
   the `--studio-lane-*` tokens. Surfaces call `laneName()`, `laneSentence()`,
-  `laneGlyph()` and `laneTone()`, bind `[attr.data-lane-tone]` and include the
+  `laneIcon()` and `laneTone()`, bind `[attr.data-lane-tone]` and include the
   `lane-tone.vars` mixin instead of writing a per-lane label or colour rule.
 - Example: `{{ laneName(state) }}` instead of the literal `Human review`.
 - Check: `lint:structure` (`frontend/scripts/check-lane-strings.mjs`)
@@ -399,6 +399,23 @@ Each soft rule says why it cannot be checked statically.
 - Why soft: the wording of such notes is free text.
 - Source: Increment 3 review (I-30).
 
+### DR-29: Content sits on panels
+
+- Kind: soft
+- Statement: Tables, lists and charts sit on a panel. The canvas carries only the page head, tabs, filters and panels. Full-surface views such as the board, a map or a chat are exempt. A table reaches the panel edges. Panels on one page share their outer left and right edges. Pages in one area share a left edge. Controls and pictures stay inside their panel. A picture takes at most 40 percent of the panel area when the panel also holds text.
+- Example: a results table runs from border to border inside its panel.
+  The chart panel below it follows the same edges at both viewport widths.
+- Check: `visual-review`
+- Why soft: the rendered backgrounds, panel bounds and image sizes depend on
+  layout and data. Visual review also judges the table edges and exceptions.
+- Browser check: `npm --prefix frontend run e2e:mocked -- e2e/system/panel-layout.spec.ts`
+  measures the main pages at 1280 and 390 CSS pixels. It compares controls
+  and pictures with their panel bounds, picture area with panel area and
+  page offsets within each navigation area. It lists existing findings in
+  `frontend/e2e/system/panel-layout-baseline.json` by page, width and element.
+  Remove resolved entries when the layout improves. New findings fail the spec.
+- Source: Owner design review, 28 December 2026.
+
 ## Machine-readable rules
 
 ```design-rules
@@ -430,6 +447,7 @@ Each soft rule says why it cannot be checked statically.
   { "id": "DR-25", "kind": "soft", "statement": "Drag and drop animate only opacity, transform and hover shadow; never brightness.", "check": "visual-review" },
   { "id": "DR-26", "kind": "soft", "statement": "Mounting a panel runs no analysis; the empty state names the action.", "check": "visual-review" },
   { "id": "DR-27", "kind": "soft", "statement": "One accent for the active item and one tab pattern across pages.", "check": "visual-review" },
-  { "id": "DR-28", "kind": "soft", "statement": "Product screens show no prototype notes.", "check": "visual-review" }
+  { "id": "DR-28", "kind": "soft", "statement": "Product screens show no prototype notes.", "check": "visual-review" },
+  { "id": "DR-29", "kind": "soft", "statement": "Tables, lists and charts sit on a panel. The canvas carries only the page head, tabs, filters and panels. Full-surface views such as the board, a map or a chat are exempt. A table reaches the panel edges. Panels on one page share their outer left and right edges. Pages in one area share a left edge. Controls and pictures stay inside their panel. A picture takes at most 40 percent of the panel area when the panel also holds text.", "check": "visual-review" }
 ]
 ```

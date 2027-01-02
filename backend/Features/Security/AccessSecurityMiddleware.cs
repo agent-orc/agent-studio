@@ -28,11 +28,13 @@ public sealed class AccessSecurityMiddleware
     public const string OperatorPolicyItem = "AccessSecurity.OperatorPolicy";
     /// <summary>The id of the Owner approval a T2 operator request runs under (SM-5).</summary>
     public const string OperatorApprovalItem = "AccessSecurity.OperatorApproval";
+    /// <summary>The parameter digest of a write whose session holds an unspent step-up confirmation.</summary>
+    internal const string RequestDigestItem = "AccessSecurity.RequestDigest";
+    /// <summary>The bounded request content used to show and replay a waiting confirmation in memory.</summary>
+    internal const string ConfirmationContentItem = "AccessSecurity.ConfirmationContent";
     private const string ParameterDigestItem = "AccessSecurity.ParameterDigest";
     private const string TaskResolutionItem = "AccessSecurity.TaskResolution";
     private const string AuditTargetItem = "AccessSecurity.AuditTarget";
-    /// <summary>Bodies above this size are digested by length only, without buffering them.</summary>
-    private const long MaxDigestedBodyBytes = 16L * 1024 * 1024;
     private const string SkipTaskResolutionItem = "AccessSecurity.SkipTaskResolution";
 
     private readonly RequestDelegate _next;
@@ -88,7 +90,7 @@ public sealed class AccessSecurityMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        var path = NormalizePath(context.Request.Path.Value);
+        var path = ParameterDigest.NormalizePath(context.Request.Path.Value);
         // Handle the exclusive credential before local, anonymous, cookie and proxy paths.
         if (context.Request.Headers.Authorization.Any(header => AccessSecurityStore.IsUsageReaderBearer(ReadBearer(header))))
         {
@@ -157,6 +159,7 @@ public sealed class AccessSecurityMiddleware
                 if (_store.AuthenticateRunner(localBearer) is { } localRunner)
                     context.Items[RunnerPrincipalItem] = localRunner;
             }
+            await AttachStepUpDigestAsync(context, path, AccessSecurityEndpoints.ReadSessionToken(context));
             await _next(context);
             return;
         }
@@ -266,7 +269,7 @@ public sealed class AccessSecurityMiddleware
                     && _store.AuthenticateServiceAccount(operatorBearer, recordOperatorUse: false) is { Origin: ServiceAccountOrigins.ApiToken } batchToken
                         ? batchToken : null);
             using var scope = principal is null ? null : OperatorActorScope.Enter(ScopeActor(principal));
-            var digest = await ParameterDigestAsync(context.Request, path);
+            var digest = await ParameterDigest.OfAsync(context.Request, path);
             var failed = false;
             try { await _next(context); }
             catch { failed = true; throw; }
@@ -285,6 +288,11 @@ public sealed class AccessSecurityMiddleware
                                ? null
                                : context.Request.Cookies[AccessSecurityStore.InsecureSessionCookieName]);
         var human = _store.AuthenticateSession(sessionToken);
+        if (human is not null)
+        {
+            await AttachStepUpDigestAsync(context, path, sessionToken);
+            human = AccessSecurityEndpoints.WithRequestDigest(context, human);
+        }
         var bearer = presentedBearer;
         if (await HandleTaskServerModelRoutingAsync(context, path)) return;
         var certificateAuthority = StudioHostIdentity.PresentedAuthority(context);
@@ -346,7 +354,7 @@ public sealed class AccessSecurityMiddleware
             _store.RecordOperatorSessionUse(bearer, context.Connection.RemoteIpAddress?.ToString());
         context.Items[ServiceAccountPrincipalItem] = serviceAccount;
         context.Items["ClientId"] = serviceAccount.ActorId;
-        var parameterDigest = await ParameterDigestAsync(context.Request, path);
+        var parameterDigest = await ParameterDigest.OfAsync(context.Request, path);
         context.Items[ParameterDigestItem] = parameterDigest;
         var breakGlass = serviceAccount.Operator is { } emergencyActor
             ? _store.ActiveBreakGlassWindow(emergencyActor.SessionId) : null;
@@ -383,6 +391,28 @@ public sealed class AccessSecurityMiddleware
                     AuditTarget(context, path), parameterDigest.Value, status);
             // SM-5: the result of a request an approval admitted is recorded against that approval.
             if (context.Items[OperatorApprovalItem] is string approvalId) _store.RecordOperatorApprovalResult(approvalId, status);
+        }
+    }
+
+    /// <summary>
+    /// With a pending step-up, attach the write's digest for comparison and, for
+    /// small API requests, the exact content the Owner may need to confirm elsewhere.
+    /// </summary>
+    private async Task AttachStepUpDigestAsync(HttpContext context, string path, string? sessionToken)
+    {
+        if (IsSafe(context.Request.Method, path) || !_store.HoldsStepUp(sessionToken)) return;
+        var digest = await ParameterDigest.OfAsync(context.Request, path);
+        if (!digest.Complete) return;
+        context.Items[RequestDigestItem] = digest.Value;
+        var request = context.Request;
+        if (request.Path.StartsWithSegments("/api") && (request.Body.CanSeek && request.Body.Length <= 65536
+            || request.ContentLength is null or 0 && !request.Headers.ContainsKey("Transfer-Encoding") && !request.Body.CanSeek))
+        {
+            using var reader = new StreamReader(request.Body, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            var body = request.Body.CanSeek ? await reader.ReadToEndAsync(context.RequestAborted) : string.Empty;
+            if (request.Body.CanSeek) request.Body.Position = 0;
+            context.Items[ConfirmationContentItem] = new StepUpPurposeRequest(null, request.Method,
+                request.Path.ToUriComponent(), request.QueryString.Value, body);
         }
     }
 
@@ -472,6 +502,7 @@ public sealed class AccessSecurityMiddleware
         // The instance deploy record API authenticates its own deploy reporter
         // token (AGT-3879); no session or other credential reaches it.
         if (AgentStudio.Deploy.InstanceDeployEndpoints.IsReportRoute(context.Request.Method, path)
+            || AgentStudio.Deploy.QuickMasterEndpoints.IsQuickRoute(context.Request.Method, path)
             || AgentStudio.Deploy.ProdPromotionEndpoints.IsReporterRoute(context.Request.Method, path))
         {
             await _next(context);
@@ -548,10 +579,10 @@ public sealed class AccessSecurityMiddleware
             return;
         }
         var requiredRunnerScope = RequiredRunnerScope(context.Request.Method, path)
-            ?? (originalPath is null ? null : RequiredRunnerScope(context.Request.Method, NormalizePath(originalPath)));
+            ?? (originalPath is null ? null : RequiredRunnerScope(context.Request.Method, ParameterDigest.NormalizePath(originalPath)));
         if (requiredRunnerScope is not null
             && (human is null || !(humanTaskInputRead || IsHumanSessionRead(context.Request.Method, path)
-                || originalPath is not null && IsHumanSessionRead(context.Request.Method, NormalizePath(originalPath)))))
+                || originalPath is not null && IsHumanSessionRead(context.Request.Method, ParameterDigest.NormalizePath(originalPath)))))
         {
             if (runner is null) { await Reject(context, 401, "runner-authentication-required", "A Runner service credential is required."); return; }
             if (!runner.Scopes.Contains(requiredRunnerScope)) { await Reject(context, 403, "runner-scope-denied", $"Runner credential lacks '{requiredRunnerScope}'."); return; }
@@ -562,14 +593,15 @@ public sealed class AccessSecurityMiddleware
                 return;
             }
             if ((IsRunnerTaskFileRead(context.Request.Method, path) || IsRunnerTaskAttachmentRead(context.Request.Method, path))
-                && !RunnerOwnsTaskInput(path, runner.RunnerId))
+                && !RunnerOwnsTaskInput(path, runner.RunnerId)
+                && !RunnerReviewsPicture(context, path, runner))
             {
                 await Reject(context, 403, "runner-task-denied",
-                    "A Runner may read prompt.md and the card's attachments only while it holds that task's live lease.");
+                    "A card input requires a live coding lease or a named picture under a live review claim.");
                 return;
             }
             // SM-9: a card is read only by the runner that holds its lease.
-            if (RunnerCardReadKey(context.Request.Method, originalPath is null ? path : NormalizePath(originalPath)) is { } cardKey
+            if (RunnerCardReadKey(context.Request.Method, originalPath is null ? path : ParameterDigest.NormalizePath(originalPath)) is { } cardKey
                 && !RunnerHoldsLease(cardKey, runner.RunnerId))
             {
                 await Reject(context, 403, "runner-card-not-leased", "A runner may read a card only while it holds that card's lease.");
@@ -705,9 +737,10 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
-        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
-        context.Items[SkipTaskResolutionItem] = WorkspaceBindingsDecide(subject, bindings);
+        // A group can change while the request body supplies the target. Take
+        // the authorization snapshot only once the address is known.
         var target = await TargetAsync(context, path, required, safeMethod);
+        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
         var decision = PermissionEvaluator.Evaluate(required.Permission, subject, bindings, target, SameProject);
         var projected = PermissionEvaluator.Project(required.Permission, subject, bindings, target, SameProject);
         if (await RejectedByRoleRequirement(context, projected.LegacyRole)) return;
@@ -725,7 +758,11 @@ public sealed class AccessSecurityMiddleware
             && required.Permission is not (IamPermissions.EnvironmentProductionDeployApprove
                 or IamPermissions.ProjectCardsReview)
             && !(required.Permission == IamPermissions.MagazineRead
-                && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null))
+                && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null)
+            // AGT-5446: a viewer registers the own phone; the route changes nothing else.
+            && endpoint.Metadata.GetMetadata<AgentStudio.Operator.OwnPhoneRoute>() is null
+            // AGT-5599: the own last visit of the journal.
+            && endpoint.Metadata.GetMetadata<AgentStudio.Journal.OwnJournalVisitRoute>() is null)
         {
             await Reject(context, 403, "role-denied", "Viewer role is read-only.");
             return;
@@ -766,7 +803,7 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
-        context.Items[HumanPrincipalItem] = new HumanPrincipal(ProjectedUser(human.User, projected, subject, bindings), human.Session);
+        context.Items[HumanPrincipalItem] = human with { User = ProjectedUser(human.User, projected, subject, bindings) };
         context.Items[RequestAccessItem] = new RequestAccess(subject, bindings, required.Permission, SameProject, projected.Role);
         await _next(context);
         if (productRole
@@ -837,8 +874,8 @@ public sealed class AccessSecurityMiddleware
             await Reject(context, 403, "permission-undeclared", "This route declares no permission.");
             return false;
         }
-        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
         var target = await TargetAsync(context, path, required, safeMethod: true);
+        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
         var decision = PermissionEvaluator.Evaluate(required.Permission, subject, bindings, target, SameProject);
         var projected = PermissionEvaluator.Project(required.Permission, subject, bindings, target, SameProject);
         if (await RejectedByRoleRequirement(context, projected.LegacyRole)) return false;
@@ -847,7 +884,7 @@ public sealed class AccessSecurityMiddleware
             await RejectPermission(context, decision, required.Permission);
             return false;
         }
-        context.Items[HumanPrincipalItem] = new HumanPrincipal(ProjectedUser(human.User, projected, subject, bindings), human.Session);
+        context.Items[HumanPrincipalItem] = human with { User = ProjectedUser(human.User, projected, subject, bindings) };
         context.Items[RequestAccessItem] = new RequestAccess(subject, bindings, required.Permission, SameProject, projected.Role);
         return true;
     }
@@ -1074,7 +1111,8 @@ public sealed class AccessSecurityMiddleware
         if (teamDelegation is not null)
             bindingPermission = target.Projects.Count > 0 ? IamPermissions.ProjectRead : IamPermissions.WorkspaceRead;
         // A workspace operator API token may report observations on the two deploy-record
-        // writes. It gains no permission to change reserve settings or perform a deploy.
+        // writes, ask about a new Studio version and turn its hold on. It gains no permission to
+        // change reserve settings or perform a deploy.
         var tokenReport = required.OperatorTokenReport && account.Origin == ServiceAccountOrigins.ApiToken
             && target.Scope == ProjectRouteScope.WorkspaceWide;
         var workspaceTeamMemberApproval = awaitsOwner && operation?.Id == OperatorOperationIds.TeamMemberChangeRequest;
@@ -1293,8 +1331,7 @@ public sealed class AccessSecurityMiddleware
         string decoded;
         try { decoded = Uri.UnescapeDataString(header); }
         catch (UriFormatException) { decoded = header; }
-        decoded = CredentialRedactor.Redact(decoded.Trim());
-        return decoded.Length <= 500 ? decoded : decoded[..500];
+        return OperatorApprovalParameters.LimitReason(CredentialRedactor.Redact(decoded.Trim()));
     }
 
     /// <summary>Access administration and the versioned Task Server plane: no bearer principal reaches them.</summary>
@@ -1331,43 +1368,7 @@ public sealed class AccessSecurityMiddleware
         return scope is null ? task : task is null ? scope : scope + "/" + task;
     }
 
-    /// <summary>
-    /// <c>sha256:</c> over the method, path, query, and body of a bearer
-    /// request. The body stays readable for the handler; a body above
-    /// <see cref="MaxDigestedBodyBytes"/> contributes only its length.
-    /// </summary>
-    /// <summary>A request's parameter digest; <see cref="Complete"/> is false when the body was too large to digest in full.</summary>
-    private sealed record ParameterDigest(string Value, bool Complete);
-
-    private static async Task<ParameterDigest> ParameterDigestAsync(HttpRequest request, string path)
-    {
-        var complete = true;
-        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
-        hash.AppendData(System.Text.Encoding.UTF8.GetBytes($"{request.Method.ToUpperInvariant()}\n{path}\n{request.QueryString.Value}\n"));
-        if (request.ContentLength is > MaxDigestedBodyBytes)
-        {
-            hash.AppendData(System.Text.Encoding.UTF8.GetBytes($"body-length:{request.ContentLength}"));
-            complete = false;
-        }
-        else if (request.ContentLength is > 0 || request.Headers.TransferEncoding.Count > 0
-            || request.HttpContext.GetEndpoint()?.Metadata.GetMetadata<DecisionDeskActionEndpoints.Command>() is not null)
-        {
-            request.EnableBuffering();
-            var buffer = new byte[81920];
-            int read;
-            long total = 0;
-            while ((read = await request.Body.ReadAsync(buffer, request.HttpContext.RequestAborted)) > 0 && total <= MaxDigestedBodyBytes)
-            {
-                hash.AppendData(buffer, 0, read);
-                total += read;
-            }
-            complete = read == 0;
-            request.Body.Position = 0;
-        }
-        return new ParameterDigest("sha256:" + Convert.ToHexStringLower(hash.GetHashAndReset()), complete);
-    }
-
-    private static StudioUser ProjectedUser(
+    internal static StudioUser ProjectedUser(
         StudioUser user, ProjectedAccess projected, IamSubject subject, IReadOnlyList<RoleBinding> bindings)
         => user with
         {
@@ -1494,6 +1495,7 @@ public sealed class AccessSecurityMiddleware
 
     private static bool IsSelfServiceAuth(string path)
         => path is "/api/auth/logout" or "/api/auth/change-password" or "/api/auth/session" or "/api/auth/step-up"
+           || path.StartsWith("/api/auth/confirming-devices", StringComparison.Ordinal)
            || path.StartsWith("/api/auth/sessions", StringComparison.Ordinal)
            || path.StartsWith("/api/auth/totp/", StringComparison.Ordinal)
            || path.StartsWith("/api/auth/passkeys/", StringComparison.Ordinal);
@@ -1539,6 +1541,7 @@ public sealed class AccessSecurityMiddleware
         if (HttpMethods.IsPost(method) && path.Equals("/api/v1/one-shot-jobs/claim", StringComparison.OrdinalIgnoreCase))
             return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && (path.Equals("/api/v1/one-shot-jobs/complete", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/v1/one-shot-jobs/capacity", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/v1/one-shot-jobs/usage", StringComparison.OrdinalIgnoreCase)))
             return RunnerScopes.Completion;
         // Keep the versioned client surface explicit. A service credential must
@@ -1630,7 +1633,10 @@ public sealed class AccessSecurityMiddleware
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/orchestrator-decisions/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/team-members/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/model-calls/invocations", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
-        if (HttpMethods.IsPost(method) && path.Equals(AgentStudio.TaskServer.Contracts.TeamMemberHistoryOperation.RunnerPath, StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+        if (HttpMethods.IsPost(method) &&
+            (path.Equals(AgentStudio.TaskServer.Contracts.TeamMemberHistoryOperation.RunnerPath, StringComparison.OrdinalIgnoreCase) ||
+             path.Equals(AgentStudio.TaskServer.Contracts.TeamMemberToolUseOperation.RunnerPath, StringComparison.OrdinalIgnoreCase)))
+            return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/team-members/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/logs", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Logs;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/events", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
@@ -1654,6 +1660,8 @@ public sealed class AccessSecurityMiddleware
             || path.StartsWith("/api/runner/post-merge/projects/", StringComparison.OrdinalIgnoreCase))
             return HttpMethods.IsGet(method) || path.EndsWith("/claim", StringComparison.OrdinalIgnoreCase) ? RunnerScopes.Claim
                 : path.EndsWith("/grant", StringComparison.OrdinalIgnoreCase) ? RunnerScopes.Lease : RunnerScopes.Completion;
+        if (path.StartsWith("/api/runner/code-quality/projects/", StringComparison.OrdinalIgnoreCase))
+            return HttpMethods.IsGet(method) ? RunnerScopes.Claim : RunnerScopes.Completion;
         return GateRunnerScope(method, path);
     }
 
@@ -1815,14 +1823,36 @@ public sealed class AccessSecurityMiddleware
             : null;
     }
 
+    private bool RunnerReviewsPicture(HttpContext context, string path, RunnerPrincipal runner)
+    {
+        if (_scanner is null || !IsRunnerTaskAttachmentRead(context.Request.Method, path)
+            || context.Request.RouteValues["jobId"] is not string key
+            || context.Request.RouteValues["fileName"] is not string name
+            || context.Request.Query.ContainsKey("project") || context.Request.Query.ContainsKey("watchPath"))
+            return false;
+        var authority = context.RequestServices.GetService<AgentStudio.Review.AttemptAuthorityService>();
+        var task = _scanner.FindJob(key);
+        if (task is null || authority is null) return false;
+        var project = _projects?.FindByIdOrDisplayName(task.ProjectName);
+        if (!RunnerProjectBinding.Allows(runner, project?.Id ?? task.ProjectName, _projects)) return false;
+        var active = authority.ListActiveReviewAttempts().Any(review =>
+            review.Lease?.ExecutorId == runner.RunnerId
+            && (review.TaskKey == task.TaskKey || review.TaskKey == task.Id && key == task.Id));
+        if (!active || AgentStudio.Review.LocalVisualScreenshotEvidence.ReadDesign(task.FolderPath)?.Names(name) != true)
+            return false;
+        var (file, _) = _scanner.ResolveAttachment(key, name);
+        try
+        {
+            return file is not null && new FileInfo(file).Length <= VisualReviewEvidence.MaximumImageBytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private bool RunnerHoldsLease(string taskKey, string runnerId)
         => _leases?.Peek(taskKey).Lease is { } lease && string.Equals(lease.RunnerId, runnerId, StringComparison.Ordinal);
-
-    private static string NormalizePath(string? value)
-    {
-        var path = string.IsNullOrWhiteSpace(value) ? "/" : value;
-        return path.Length > 1 ? path.TrimEnd('/') : path;
-    }
 
     private static bool IsDeployApprovalRequest(string path, string method)
         => HttpMethods.IsPost(method)
@@ -1918,6 +1948,7 @@ public sealed class AccessSecurityMiddleware
             // These existing collections filter projects in their handlers.
             if (path.Equals("/api/runner/status", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/orchestrator-feed", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("/api/runner/orchestrator-feed/entry", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/token-summary-aggregate", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/token-summary-aggregate/cached", StringComparison.OrdinalIgnoreCase))
                 return ProjectRouteAddress.DeferredToHandler;
@@ -2026,7 +2057,12 @@ public sealed class AccessSecurityMiddleware
             // scoped account may act only on a task whose project it belongs to. If
             // that project cannot be resolved (unknown id or unavailable
             // scanner), only a workspace binding can reach the handler's 404.
-            if (context.Items[SkipTaskResolutionItem] is true)
+            if (context.Items[HumanPrincipalItem] is HumanPrincipal human)
+            {
+                var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
+                if (WorkspaceBindingsDecide(subject, bindings)) return ProjectRouteAddress.WorkspaceWide;
+            }
+            else if (context.Items[SkipTaskResolutionItem] is true)
                 return ProjectRouteAddress.WorkspaceWide;
             var identity = Uri.UnescapeDataString(taskId);
             if (_taskIndex is null && endpoint is null)
@@ -2046,12 +2082,19 @@ public sealed class AccessSecurityMiddleware
         var tail = segments.Length - chatIndex - 1;
         if (tail == 0) return true;
         if (tail == 1 && segments[chatIndex + 1].Equals("recipient", StringComparison.OrdinalIgnoreCase)) return true;
+        // AGT-5103 second opinions: `/opinions`, `/opinions/preview`, `/opinions/ask` and
+        // `/opinions/{decisionId}/override`.
+        if (segments[chatIndex + 1].Equals("opinions", StringComparison.OrdinalIgnoreCase))
+            return tail is 1 or 2
+                || tail == 3 && segments[chatIndex + 3].Equals("override", StringComparison.OrdinalIgnoreCase);
         // CH-6 follow-up queue: `/follow-ups`, `/follow-ups/{id}` and
         // `/follow-ups/{id}/send-now`.
         if (segments[chatIndex + 1].Equals("follow-ups", StringComparison.OrdinalIgnoreCase))
             return tail is 1 or 2
                 || tail == 3 && segments[chatIndex + 3].Equals("send-now", StringComparison.OrdinalIgnoreCase);
-        if (!segments[chatIndex + 1].Equals("turns", StringComparison.OrdinalIgnoreCase)) return false;
+        // CH-1 turns and AGT-5519 lookups share the form `/x`, `/x/{id}/events` and `/x/{id}/stop`.
+        if (!segments[chatIndex + 1].Equals("turns", StringComparison.OrdinalIgnoreCase)
+            && !segments[chatIndex + 1].Equals("lookups", StringComparison.OrdinalIgnoreCase)) return false;
         return tail == 1
             || tail == 3 && (segments[chatIndex + 3].Equals("events", StringComparison.OrdinalIgnoreCase)
                 || segments[chatIndex + 3].Equals("stop", StringComparison.OrdinalIgnoreCase));

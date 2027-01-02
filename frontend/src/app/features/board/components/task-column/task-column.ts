@@ -31,7 +31,6 @@ import { AuthService } from '../../../../services/auth.service';
 import { TaskCardComponent } from '../task-card/task-card.component';
 import { DecisionBacklogHintComponent } from '../decision-backlog-hint/decision-backlog-hint.component';
 import { projectIdentity } from '../../../../services/project-identity.util';
-import { cliTypeIcon } from '../../../../services/format.util';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { groupReviewJobs, type LaneCardGroup } from '../review-grouping.util';
 import { groupEscalatedJobs } from '../escalation-grouping.util';
@@ -50,14 +49,18 @@ import { LaneCardWindow } from './lane-card-window';
 import { LaneCardWindowComponent } from '../lane-card-window/lane-card-window.component';
 import { AcceptanceReadinessStore } from '../../../acceptance-readiness';
 import { AcceptanceReadinessBarComponent } from '../../../acceptance-readiness/lazy';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 /** ASS-1727: Archive pagination and typed-filter debounce. */
 const ARCHIVE_SEARCH_DEBOUNCE_MS = 300;
 
 @Component({
   selector: 'app-task-column, app-job-column',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   imports: [StatusIndicatorComponent,
     TaskCardComponent,
+    IconComponent,
     LaneCardWindowComponent,
     LaneGroupHeadComponent,
     DecisionBacklogHintComponent,
@@ -80,7 +83,7 @@ export class TaskColumnComponent implements OnInit, OnChanges, OnDestroy {
   private readonly stalls = inject(OrchestratorFeedStore);
   private readonly readiness = inject(AcceptanceReadinessStore);
   readonly title = input.required<string>();
-  readonly icon = input<string>('');
+  readonly icon = input<IconName>('circle');
   readonly state = input.required<string>();
   readonly jobs = input.required<TaskInfo[]>();
   readonly total = input<number>();
@@ -330,11 +333,6 @@ export class TaskColumnComponent implements OnInit, OnChanges, OnDestroy {
     return { running, needsInput, error, activeCli };
   });
 
-  cliIconFor(cli: string): string {
-    if (cli === 'claude' || cli === 'codex' || cli === 'gemini') return cliTypeIcon(cli);
-    return '🤖';
-  }
-
   railTooltip(): string {
     const i = this.indicators();
     const lines: string[] = [];
@@ -369,7 +367,7 @@ export class TaskColumnComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   /**
-   * Name, tone, glyph, and help topic for this column's lane, from the one
+   * Name, tone, and help topic for this column's lane, from the one
    * catalogue (AGT-2715), so a board header can never be worded or tinted
    * differently from the detail header chip. Virtual sub-lanes collapse to
    * their parent's entry; a null docTopic hides the info trigger.

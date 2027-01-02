@@ -4,9 +4,9 @@ import { expect, test } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
 
 // The demo stack has no admitted provider sign-in. Replay the session API
-// contract here; the backend fake app-server integration test exercises RPC.
+// contract here; ChatSessionRuntimeTests exercises the CLI sessions (TM-12).
 for (const theme of ['light', 'dark'] as const) {
-  test(`shows steering inside the running turn in ${theme}`, async ({ page }) => {
+  test(`hands a queued message to the running session turn in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 960 });
     const turnId = 'running-session';
     const at = new Date().toISOString();
@@ -21,15 +21,18 @@ for (const theme of ['light', 'dark'] as const) {
     await page.route('**/api/runner/**/orchestrator-chat', route => route.fulfill({ json: {
       turns: [
         { id: 'question', role: 'user', ts: at, text: 'Review the release plan.' },
-        ...(completed ? [{
-          id: 'reply', role: 'orchestrator', ts: new Date(Date.parse(at) + 1000).toISOString(),
-          text: 'The migration risks are documented.',
-          steeringMessages: [{ id: item.id, at, text }],
-        }] : []),
+        // TM-12: the message the CLI read is stored as a user turn before the answer that covers it.
+        ...(completed ? [
+          { id: 'steered', role: 'user', ts: new Date(Date.parse(at) + 500).toISOString(), text },
+          {
+            id: 'reply', role: 'orchestrator', ts: new Date(Date.parse(at) + 1000).toISOString(),
+            text: 'The migration risks are documented.',
+          },
+        ] : []),
       ],
     } }));
     await page.route('**/api/runner/**/orchestrator-chat/follow-ups', route => route.fulfill({ json: {
-      contextKey: context(route.request().url()), runningTurnId: completed ? null : turnId,
+      contextKey: context(route.request().url()), runningTurnId: completed ? null : turnId, steer: !completed,
       items: completed ? [] : steered ? [later] : [item, later],
     } }));
     await page.route('**/api/runner/**/orchestrator-chat/follow-ups/steer-1/send-now', route => {
@@ -43,8 +46,8 @@ for (const theme of ['light', 'dark'] as const) {
       const contextKey = context(url);
       const after = Number(new URL(url).searchParams.get('after') ?? 0);
       const events = [
-        { type: 'step.started', seq: 1, stepId: 'read', kind: 'command', label: 'Read release checklist' },
-        ...(steered ? [{ type: 'steering.message', seq: 2, stepId: item.id, label: 'Steering message', text }] : []),
+        { type: 'turn.session', seq: 1, kind: 'session', status: 'steer', label: 'Steer available' },
+        { type: 'step.started', seq: 2, stepId: 'read', kind: 'command', label: 'Read release checklist' },
       ].map(event => ({ ...event, contextKey, turnId, at }));
       return route.fulfill({ json: {
         contextKey, turnId, status: 'running', lastSeq: events.length, droppedEvents: 0,
@@ -58,8 +61,7 @@ for (const theme of ['light', 'dark'] as const) {
     const conversation = sheet.getByTestId('conversation-view');
     await expect(conversation).toContainText('Review the release plan.');
     await sheet.getByTestId('chat-queue-item').filter({ hasText: text }).getByTestId('chat-queue-send-now').click();
-    await expect(conversation).toContainText('Steering message');
-    await expect(conversation).toContainText(text);
+    // Send now took only the chosen message into the running turn; the other one stays queued.
     await expect(sheet.getByTestId('chat-queue-item')).toHaveCount(1);
     await expect(sheet.getByTestId('chat-queue-item')).toContainText(later.request.text);
     await expect(conversation).toContainText('Review the release plan.');
@@ -68,7 +70,7 @@ for (const theme of ['light', 'dark'] as const) {
     mkdirSync(results, { recursive: true });
     await sheet.screenshot({ path: resolve(results, `session-steering-${theme}.png`) });
     await page.setViewportSize({ width: 390, height: 900 });
-    await expect(conversation).toContainText(text);
+    await expect(sheet.getByTestId('chat-queue-item')).toContainText(later.request.text);
     expect(await conversation.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     await sheet.screenshot({ path: resolve(results, `session-steering-phone-${theme}.png`) });
 

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Time.Testing;
 
 using AgentStudio.Runner;
 using AgentStudio.DecisionRecords;
+using AgentStudio.Tasks;
 
 using Xunit;
 
@@ -311,9 +312,10 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(TaskStates.Ready)]
-    [InlineData(TaskStates.Progress)]
-    public async Task RunnableLanes_ReachTheRunner_InsteadOfTheAdmissionQueue(string lane)
+    [InlineData(TaskStates.Ready, null)]
+    [InlineData(TaskStates.Progress, null)]
+    [InlineData(TaskStates.Ready, "high")]
+    public async Task RunnableLanes_ReachTheRunner_InsteadOfTheAdmissionQueue(string lane, string? level)
     {
         // The admission must stay out of the way of the ordinary local path. To
         // prove the follow-up got past it without spawning a CLI on the test
@@ -329,6 +331,7 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
 
         var response = await harness.Service.ContinueJobAsync(
             "runnable", "Carry on.", _watchPath,
+            thinkingLevelOverride: level,
             reason: "Retry after the other task completes.",
             triggeredBy: "desktop-client");
 
@@ -337,6 +340,7 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
         var saved = ReadIntent(Path.Combine(_watchPath, TaskStates.Ready, "runnable"));
         Assert.NotNull(saved);
         Assert.Equal("operator desktop-client", saved!.TriggeredBy);
+        Assert.Equal(level is not null, saved.UseCardRoute);
         Assert.Equal("Retry after the other task completes.", saved.TriggerReason);
     }
 
@@ -551,6 +555,85 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
     }
 
     [Fact]
+    public void Restart_retries_failed_receipt_deletion_after_discard_without_replaying_the_round()
+    {
+        const string slug = "receipt-delete-retry";
+        WriteJob(slug, TaskStates.Ready);
+        var harness = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        DeliveryFailureEvidence.Write(folder, "first failure");
+        var prompt = DeliveryFailureEvidence.Append(folder, "Repair the test.");
+        Assert.NotNull(harness.Mutations.SavePendingIntent(
+            slug, ContinueModes.Continue, prompt, "gate", null, _watchPath));
+        DeliveryFailureEvidence.RecordGate(folder,
+            new(AgentStudio.Gates.BuildTestGateVerdict.Ok, 0, 10, "", "green", true, false));
+
+        // A directory at the receipt location makes File.Delete fail even as root.
+        var receipt = Path.Combine(folder, DeliveryFailureEvidence.RelativePath);
+        File.Move(receipt, receipt + ".held");
+        Directory.CreateDirectory(receipt);
+        Assert.True(harness.Mutations.DiscardPendingIntent(folder));
+        var restarted = Build();
+        Assert.Contains(restarted.Transitions.ReconcilePendingIntents().Failures,
+            item => item.Contains("gate-receipt-cleanup-failed", StringComparison.Ordinal));
+        Assert.Null(ReadIntent(folder));
+
+        Directory.Delete(receipt);
+        File.Move(receipt + ".held", receipt);
+        Assert.Empty(restarted.Transitions.ReconcilePendingIntents().Failures);
+        Assert.False(File.Exists(receipt));
+        DeliveryFailureEvidence.Write(folder, "new failure");
+        Assert.Empty(restarted.Transitions.ReconcilePendingIntents().Failures);
+        Assert.Equal("new failure", DeliveryFailureEvidence.Read(folder));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{")]
+    public void Passing_gate_retains_receipt_until_an_unreadable_round_is_resolved(string content)
+    {
+        const string slug = "unreadable-round";
+        WriteJob(slug, TaskStates.Ready);
+        var harness = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        DeliveryFailureEvidence.Write(folder, "retain this");
+        var pending = Path.Combine(folder, "pending-intent.json");
+        File.WriteAllText(pending, content);
+        DeliveryFailureEvidence.RecordGate(folder,
+            new(AgentStudio.Gates.BuildTestGateVerdict.Ok, 0, 10, "", "green", true, false));
+        Assert.Equal("retain this", DeliveryFailureEvidence.Read(folder));
+
+        File.Delete(pending);
+        Assert.Empty(harness.Transitions.ReconcilePendingIntents().Failures);
+        Assert.Null(DeliveryFailureEvidence.Read(folder));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Passing_gate_defers_cleanup_across_reservation_and_rollback_until_discard(bool newFailure)
+    {
+        const string slug = "receipt-delivery";
+        WriteJob(slug, TaskStates.Ready);
+        var harness = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        DeliveryFailureEvidence.Write(folder, "first failure");
+        var prompt = DeliveryFailureEvidence.Append(folder, "Fix the failing test.");
+        Assert.NotNull(harness.Mutations.SavePendingIntent(
+            slug, ContinueModes.Continue, prompt, "gate", null, _watchPath));
+        Assert.NotNull(harness.Mutations.ReadAndStashPendingIntent(folder));
+        DeliveryFailureEvidence.RecordGate(folder,
+            new(AgentStudio.Gates.BuildTestGateVerdict.Ok, 0, 10, "", "green", true, false));
+        Assert.Equal("first failure", DeliveryFailureEvidence.Read(folder));
+        harness.Mutations.RollbackStashedPendingIntent(folder);
+        Assert.Equal("first failure", DeliveryFailureEvidence.Read(folder));
+
+        if (newFailure) DeliveryFailureEvidence.Write(folder, "second failure");
+        Assert.True(harness.Mutations.DiscardPendingIntent(folder));
+        Assert.Equal(newFailure ? "second failure" : null, DeliveryFailureEvidence.Read(folder));
+    }
+
+    [Fact]
     public void NewPickup_PreservesUnresolvedReservation_AndLatestQueuedSave()
     {
         const string slug = "reservation-owner";
@@ -692,12 +775,47 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
         Assert.Equal("intent A", ReadIntent(folder)!.Prompt);
     }
 
+    [Fact]
+    public async Task Failed_round_publication_leaves_the_card_in_review_and_retry_publishes_the_route_with_the_prompt()
+    {
+        const string slug = "route-retry";
+        WriteJob(slug, TaskStates.HumanReview);
+        var folder = Path.Combine(_watchPath, TaskStates.HumanReview, slug);
+        QuotaFallbackMarker.Write(folder, new QuotaFallbackRecord { CliType = CliTypes.Claude });
+        var writer = new FailingPendingIntentWriter { Fail = true };
+        var harness = Build(fileWriter: writer);
+        Task<ContinueJobResponse> Continue() => harness.Service.ContinueJobAsync(slug, "Check the round.", _watchPath,
+            cliTypeOverride: CliTypes.Codex, modelOverride: ModelIds.Gpt62Sol, thinkingLevelOverride: "high");
+
+        var failure = await Assert.ThrowsAsync<TaskOperationException>(Continue);
+        Assert.Equal(500, failure.Status);
+        var published = Build().Scanner.FindJob(slug, _watchPath)!;
+        Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"),
+            (published.CliType, published.Model, published.ThinkingLevel));
+        Assert.NotNull(published.NextRoundRouteSetAt);
+        Assert.Null(ReadIntent(folder));
+        Assert.NotNull(QuotaFallbackMarker.TryRead(folder));
+        Assert.False(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, slug)));
+
+        writer.Fail = false;
+        Assert.Equal("queued", (await Continue()).Status);
+        var ready = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        Assert.Null(QuotaFallbackMarker.TryRead(ready));
+        var recovered = Build().Scanner.FindJob(slug, _watchPath)!;
+        Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"),
+            (recovered.CliType, recovered.Model, recovered.ThinkingLevel));
+        Assert.NotNull(recovered.NextRoundRouteSetAt);
+        Assert.True(recovered.PendingIntent?.UseCardRoute);
+        Assert.Equal("Check the round.", recovered.PendingIntent!.Prompt);
+    }
+
     private sealed class FailingPendingIntentWriter : IAtomicJsonFileWriter
     {
         public bool Fail { get; set; }
         public void Write(string path, string content)
         {
-            if (Fail) throw new IOException("Injected pending-intent publication failure.");
+            if (Fail && Path.GetFileName(path) == "pending-intent.json")
+                throw new IOException("Injected pending-intent publication failure.");
             new AtomicJsonFileWriter().ReplaceExisting(path, content);
         }
     }
@@ -1367,7 +1485,7 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
         var field = typeof(TaskRunnerService).GetField(
             "_runners", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         var runners = (System.Collections.Concurrent.ConcurrentDictionary<string, ProjectRunner>)field.GetValue(service)!;
-        return runners[ProjectName];
+        return runners.Values.Single(runner => runner.ProjectName == ProjectName);
     }
 
     /// <summary>

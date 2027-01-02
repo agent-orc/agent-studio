@@ -1,3 +1,4 @@
+using AgentStudio.Tests;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -947,15 +948,17 @@ public sealed class DeployHostCommandTests
         finally { File.Delete(tokenFile); }
     }
 
-    [Fact]
+    [SkippableFact]
     [Trait("Category", "MachineBound")]
     public async Task RealServer_Claim_Deploy_HealthCheck_AndReport_LocalContainer()
     {
-        Assert.True(OperatingSystem.IsLinux(), "The CI container job requires Linux.");
+        PlatformGate.LinuxOnly("the deploy step starts a local Linux container");
+        Skip.If(DockerServerVersion().Length == 0, "Missing requirement: a Docker daemon this user can reach.");
         var image = Docker("image", "inspect", "caddy:2-alpine", "--format", "{{index .RepoDigests 0}}").Trim();
         if (string.IsNullOrWhiteSpace(image))
         {
-            Assert.NotEmpty(Docker("pull", "caddy:2-alpine"));
+            Skip.If(Docker("pull", "caddy:2-alpine").Length == 0,
+                "Missing requirement: the image caddy:2-alpine, present locally or reachable in its registry.");
             image = Docker("image", "inspect", "caddy:2-alpine", "--format", "{{index .RepoDigests 0}}").Trim();
         }
         Assert.Matches("@sha256:[0-9a-f]{64}$", image);
@@ -1100,6 +1103,12 @@ public sealed class DeployHostCommandTests
 
     private static string Git(string directory, params string[] args) => Command("git", directory, args);
     private static string Docker(params string[] args) => Command("docker", null, args);
+
+    private static string DockerServerVersion()
+    {
+        try { return Docker("version", "--format", "{{.Server.Version}}").Trim(); }
+        catch (System.ComponentModel.Win32Exception) { return string.Empty; } // no docker executable
+    }
 
     private static string Command(string executable, string? directory, params string[] args)
     {

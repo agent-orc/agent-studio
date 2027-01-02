@@ -49,7 +49,7 @@ public sealed class DossierPagePolicyTests
     [Fact]
     public void The_map_names_the_decided_kinds_and_every_kind_starts_as_a_draft()
     {
-        Assert.Equal(["plan", "decision", "research", "guide", "story"], DossierKinds.KindIds);
+        Assert.Equal(["plan", "decision", "research", "guide", "story", "goal"], DossierKinds.KindIds);
         Assert.Equal(["draft", "proposed", "in-delivery", "current", "archived"], DossierKinds.Map.Columns.Select(column => column.Id));
         Assert.All(DossierKinds.Map.Kinds, kind => Assert.Equal("draft", kind.States[0].State));
         Assert.Equal(["draft", "open", "decided", "superseded"], DossierKinds.StatesOf("decision"));

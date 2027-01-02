@@ -1,7 +1,6 @@
 @use '../../../../../styles/mixins' as m;
 
 :host { display: block; }
-.par__icon { margin-right: var(--studio-compat-space-2); }
 .par__pill {
   font-size: var(--studio-compat-type-18);
   padding: var(--studio-compat-space-6) var(--studio-spacing-2);

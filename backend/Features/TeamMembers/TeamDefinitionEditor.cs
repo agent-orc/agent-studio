@@ -14,12 +14,13 @@ internal sealed record TeamEditorOperation(string Id, string Title, bool OwnerOn
 internal sealed record TeamEditorState(TeamScope Scope, string Owner, TeamDefinition Definition, string? Version,
     IReadOnlyList<TeamEditorMember> Members, IReadOnlyList<TeamEditorRole> Roles,
     IReadOnlyList<TeamEditorOperation> Operations, IReadOnlyList<string> WorkspaceMembers,
-    TeamMemberNamingStrategy? InstallationNamingStrategy = null);
+    TeamMemberNamingStrategy? InstallationNamingStrategy = null, bool SavesPresentation = false);
 internal sealed record TeamEditorDraft(TeamDefinition Definition, string? BaseVersion, string? Reason = null);
 internal sealed record TeamEditorCheck(IReadOnlyList<TeamDefinitionIssue> Issues);
 internal sealed record TeamEditorPublication(string? Version, IReadOnlyList<TeamDefinitionIssue> Issues);
 
-internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMemberActivationStore activations, TeamChangeLog changes)
+internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMemberActivationStore activations, TeamChangeLog changes,
+    IConfiguration configuration)
 {
     private static readonly TeamDefinition EmptyTeam = new(1, [], [], []);
     private static readonly TeamEditorOperation[] Operations = OperatorOperationCatalog.Operations
@@ -48,7 +49,7 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
                 : 0)).OrderBy(role => role.Title, StringComparer.Ordinal).ToArray();
         return new(scope, owner, Definition(snapshot, scope) ?? EmptyTeam, Version(snapshot, scope),
             members, roles, Operations, scope.ProjectId is null ? [] : Definition(snapshot, scope.Workspace)?.Members ?? [],
-            InstallationNaming(snapshot));
+            InstallationNaming(snapshot), WritesPresentation);
     }
 
     // AGT-4985: the editor shows the installation default as the preselected strategy.
@@ -147,10 +148,18 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
             && snapshot.Files.GetValueOrDefault(origin) == change.PreviousTemplateOrigin) return;
         if (change.AfterVersion != version)
             throw new SecurityOperationException(409, "team-version-changed", "A later team version is active.");
+        if (content is not null && !WritesPresentation && TeamPresentationPolicy.Adds(Definition(snapshot, scope), TeamDefinition.Parse(content)))
+            throw new SecurityOperationException(409, "presentation-off", PresentationOff);
         data.Write(snapshot.CommitSha, new Dictionary<string, string?>
             { [scope.Path] = content, [origin] = change.PreviousTemplateOrigin },
             Author(actor), $"Restore team for {scope.ProjectId ?? scope.WorkspaceId}");
     }
+
+    private const string PresentationOff =
+        "This installation does not write look and voice yet. The operator turns on " + TeamPresentationPolicy.WriteSetting + ".";
+
+    // Off by default: a Studio version without these fields refuses a team file that has them.
+    internal bool WritesPresentation => configuration.GetValue(TeamPresentationPolicy.WriteSetting, false);
 
     internal static StudioDataAuthor Author(TeamActor actor) => actor.Human is { } owner
         ? StudioDataAuthor.For(owner.User)
@@ -159,17 +168,29 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
     internal IReadOnlyList<TeamDefinitionIssue> Issues(TeamScope scope, TeamDefinition definition, StudioDataSnapshot snapshot,
         IReadOnlyList<TeamMemberActivationV1>? planned = null)
     {
+        var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId).Values
+            .Concat(planned ?? []).ToDictionary(member => member.InstanceId!, StringComparer.Ordinal);
+        var issues = CollectIssues(scope, definition, snapshot, members);
+        issues.AddRange(TeamPresentationPolicy.MissingPortraits(scope.WorkspaceId, definition, snapshot.Files));
+        if (!WritesPresentation && TeamPresentationPolicy.Adds(Definition(snapshot, scope), definition))
+            issues.Add(new("error", "presentation-off", PresentationOff));
+        return issues
+            .Select(issue => TeamDefinitionValidator.Named(issue, members)).ToArray();
+    }
+
+    private static List<TeamDefinitionIssue> CollectIssues(TeamScope scope, TeamDefinition definition, StudioDataSnapshot snapshot,
+        Dictionary<string, TeamMemberActivationV1> members)
+    {
         var issues = TeamDefinitionValidator.CheckStructure(scope, definition).ToList();
         if (definition.Members.Any(string.IsNullOrWhiteSpace) || definition.Relations.Any(relation => relation is null)
             || definition.Rights.Any(right => right is null)) return issues;
-        var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId).Values
-            .Concat(planned ?? []).ToDictionary(member => member.InstanceId!, StringComparer.Ordinal);
         var workspace = scope.ProjectId is null ? definition : Definition(snapshot, scope.Workspace);
         issues.AddRange(TeamDefinitionValidator.CheckMembers(definition, members, workspace).Issues);
         if (!definition.Rights.Any(right => right.DecisionKind is OperatorOperationIds.DesignRuleChange or OperatorOperationIds.DesignReviewUi))
             foreach (var id in definition.Members.Distinct(StringComparer.Ordinal))
-                if (members.GetValueOrDefault(id)?.RoleId == "design-lead")
-                    issues.Add(new("warning", "design-rights-missing", $"Add design decision rights for {id}.", id));
+                if (members.GetValueOrDefault(id) is { RoleId: "design-lead" } member)
+                    issues.Add(new("warning", "design-rights-missing",
+                        $"{NameWithRole(member)} has no rights for design decisions yet.", id));
         if (scope.ProjectId is not null) return issues;
 
         foreach (var (path, content) in snapshot.Files)
@@ -180,6 +201,15 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
                 .Select(issue => issue with { Message = $"Project {project}: {issue.Message}" }));
         }
         return issues;
+    }
+
+    /// <summary>"Alex (design lead)"; a display name that already says the role stays alone.</summary>
+    private static string NameWithRole(TeamMemberActivationV1 member)
+    {
+        var role = member.Descriptor.Title;
+        var name = member.DisplayName ?? role;
+        return name.Contains(role, StringComparison.OrdinalIgnoreCase) ? name
+            : $"{name} ({char.ToLowerInvariant(role[0])}{role[1..]})";
     }
 
     internal static TeamDefinition? Definition(StudioDataSnapshot snapshot, TeamScope scope) =>

@@ -48,8 +48,18 @@ public static class OperatorDecisionTypes
     public const string CapacityUnderused = "capacity.underused";
     /// <summary>AGT-5229: an escalated or parked card has held a Ready card through a dependency for over 24 hours.</summary>
     public const string ChainHeadHolding = "chain-head.holding-ready";
+    /// <summary>AGT-5389: a finished card whose missing explicit release holds back open cards.</summary>
+    public const string ReleasePending = "release.pending";
+    /// <summary>AGT-5466: the dated rights of a workspace's team end within three days.</summary>
+    public const string TeamRightsEnding = "team-rights.ending";
+    /// <summary>AGT-5391: members of a workspace's team stand still, because their permission ended or their sessions fail.</summary>
+    public const string TeamStandstill = "team-standstill";
+    /// <summary>AGT-5480: machines whose provider sign-in is invalid; only the Owner can sign in again.</summary>
+    public const string ProviderSignInRequired = "provider.sign-in-required";
     public const string OverlapStarved = "dispatch.overlap-starved";
     public const string DeployCompleted = "deploy.completed";
+    /// <summary>AGT-5639: a page of Studio went over its speed limit with a deploy.</summary>
+    public const string PageTooSlow = "page-speed.over-limit";
     public const string WardenHandoff = "operations-warden.handoff";
     public const string WatcherHeartbeat = "watcher.heartbeat";
 
@@ -59,7 +69,7 @@ public static class OperatorDecisionTypes
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
         QuotaResetHeadroom, QuotaNearLimit, IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
         PostMergeRedIncident, ServerCheckoutBehind, ServerCheckoutDamaged,
-        CapacityUnderused, ChainHeadHolding, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
+        CapacityUnderused, ChainHeadHolding, ReleasePending, ProviderSignInRequired, TeamRightsEnding, TeamStandstill, OverlapStarved, DeployCompleted, PageTooSlow, WardenHandoff, WatcherHeartbeat,
     ];
 
     /// <summary>The type a fact key names: every key starts with its type and a <c>|</c>.</summary>
@@ -118,7 +128,9 @@ public static class OperatorOperations
         OperatorDecisionTypes.GateHostUnreachable => [StallsInspect, BatchTriage],
         OperatorDecisionTypes.AuditAlert => [OwnerDecide],
         OperatorDecisionTypes.OperatorApprovalPending => [OwnerDecide],
+        OperatorDecisionTypes.ProviderSignInRequired => [OwnerDecide],
         OperatorDecisionTypes.ElevationRateEnded => [OwnerDecide],
+        OperatorDecisionTypes.TeamRightsEnding or OperatorDecisionTypes.TeamStandstill => [OwnerDecide],
         OperatorDecisionTypes.HostModelUnavailable => [CapacityRead, RoutingChange],
         OperatorDecisionTypes.HostDiskPressure or OperatorDecisionTypes.WardenHandoff => [StallsInspect],
         OperatorDecisionTypes.ReviewHostDrift => [StallsInspect],
@@ -130,9 +142,13 @@ public static class OperatorOperations
         OperatorDecisionTypes.PostMergeRunsMissing => [OwnerDecide],
         // Revert, fix forward or strict are the owner's answers; the repair card is the evidence (RT-1).
         OperatorDecisionTypes.PostMergeRedIncident => [OwnerDecide, CardInspect],
+        // No operator operation repairs a slow page; the owner decides what follows (AGT-5639).
+        OperatorDecisionTypes.PageTooSlow => [OwnerDecide],
         OperatorDecisionTypes.CapacityUnderused => [CapacityRead, CardInspect],
         // Studio does not act on the head (AGT-5229); the owner takes the step the head needs.
         OperatorDecisionTypes.ChainHeadHolding => [CardInspect, CapacityRead],
+        // The release stays with a person who holds the release permission; no operator token has it (AGT-5389).
+        OperatorDecisionTypes.ReleasePending => [CardInspect, OwnerDecide],
         OperatorDecisionTypes.OverlapStarved => [RunAnyway, CardInspect],
         OperatorDecisionTypes.DeployCompleted => [CardInspect],
         OperatorDecisionTypes.WatcherHeartbeat => [WatcherStatus],
@@ -161,13 +177,21 @@ public sealed record OperatorDecisionFact(
     IReadOnlyList<OperatorOwnerOption>? OwnerOptions = null)
 {
     public string? BatchId { get; init; }
+    /// <summary>AGT-5405: a text for the reader that does not come from <see cref="Reason"/>, such as the short version of a finished card.</summary>
+    internal string? PlainReason { get; init; }
     internal string? DecisionId { get; init; }
     internal string? DecisionSource { get; init; }
     internal IReadOnlyList<StudioDecisionOption>? DecisionOptions { get; init; }
     internal bool RequiresPersonalApproval { get; init; }
+    /// <summary>AGT-5592: when the answer comes too late, and what happens then. Set by a source that knows a date.</summary>
+    internal DecisionDue? Due { get; init; }
     public AcceptanceCandidate? AcceptanceCandidate { get; init; }
     /// <summary>AGT-5229: the kind of step a held chain head needs (<see cref="ChainHeadStepCategories"/>).</summary>
     public string? StepCategory { get; init; }
+    /// <summary>AGT-5389: the cards a pending release holds back.</summary>
+    public PendingRelease? PendingRelease { get; init; }
+    /// <summary>AGT-5391: which members of a team stand still, and why.</summary>
+    public AgentStudio.TeamMembers.TeamStandstill? TeamStandstill { get; init; }
 }
 
 /// <summary>

@@ -1427,6 +1427,14 @@
         overflow: hidden;
         white-space: nowrap;
         text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
+      }
+      /* Aligned with the label behind the 12px icon and its gap. */
+      .task-card__compact-note {
+        margin: 0 0 var(--studio-spacing-1);
+        padding-inline-start: var(--studio-spacing-4);
+        color: var(--studio-fg-muted);
+        font-size: var(--studio-font-size-sm);
       }
 
       .task-card__meta { margin-bottom: var(--studio-spacing-0); }
@@ -1445,14 +1453,11 @@
 
 .task-card__summary {
   margin: 0 0 var(--studio-spacing-1);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
   overflow-wrap: anywhere;
   color: var(--studio-fg-strong);
   font-size: var(--studio-font-size-sm);
   line-height: 1.4;
+  small { color: var(--studio-fg-dim); }
 }
 
 .task-card[data-document-highlight='dimmed']:not(:hover, :focus-within) { opacity: 0.45; }

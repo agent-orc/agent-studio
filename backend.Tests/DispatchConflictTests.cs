@@ -27,7 +27,7 @@ public sealed class DispatchConflictTests : IDisposable
             new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
         return new GitService(NullLogger<GitService>.Instance, scanner, config);
     }
-    [Fact]
+    [SkippableFact]
     [Trait("Category", "MachineBound")]
     public void Historical_backfill_recovers_the_Dossier_sync_cards_from_real_git_objects()
     {
@@ -41,6 +41,9 @@ public sealed class DispatchConflictTests : IDisposable
             File.ReadAllText(Path.Combine(fixtures, "sync-commits-2026-11-17.json")))!;
         Assert.Equal(21, expected.Length);
         Assert.Equal(expected, anchors.Keys.Order());
+        var missing = anchors.FirstOrDefault(anchor => !HasCommitWithParent(repo, anchor.Value));
+        Skip.If(missing.Key is not null,
+            $"Missing requirement: Git history with the November 2026 sync commits (no commit {missing.Value} for {missing.Key} in this clone).");
         var service = Service();
         // One surviving sync commit per card, including commits off the integration branch.
         // Git's ^! range includes only the named commit. Card attribution comes from its subject.
@@ -342,6 +345,16 @@ public sealed class DispatchConflictTests : IDisposable
         Git("add", ".");
         Git("-c", "core.hooksPath=/dev/null", "commit", "-qm", subject, "--date", date);
     }
+    // The backfill diffs each commit against its first parent, so both must be present.
+    private static bool HasCommitWithParent(string repo, string sha)
+    {
+        using var process = Process.Start(new ProcessStartInfo("git", ["-C", repo, "cat-file", "-e", sha + "^1^{tree}"])
+            { UseShellExecute = false, RedirectStandardError = true })!;
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode == 0;
+    }
+
     private string Git(params string[] args)
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = Repo, UseShellExecute = false,

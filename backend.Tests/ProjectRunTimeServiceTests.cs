@@ -42,6 +42,7 @@ public sealed class ProjectRunTimeServiceTests : IDisposable
             System(T0.AddSeconds(1), "[runner] Started codex CLI (PID 4), model=gpt-5.5-codex, thinking=high"),
             Line(RunTimeBreakdownTests.CodexStarted(T0.AddMinutes(1), "c1", "bash -lc 'scripts/agent-check.sh build'")),
             Line(RunTimeBreakdownTests.CodexCompleted(T0.AddMinutes(11), "c1", "bash -lc 'scripts/agent-check.sh build'", 124)),
+            System(T0.AddMinutes(20), "[runner] worker-envelope attempt=run_1 method=process-tree cpuSeconds=202.62 memoryPeakBytes=12345678"),
             System(T0.AddMinutes(20).AddSeconds(1), "[runner] CLI exited 0; launchFailed=False typedOutcome=SuccessfulCompletion recovery=TerminateHonestly"));
         var task = scanner.ScanAllJobsWithArchive().Single(t => t.Key == "AGT-1");
 
@@ -62,17 +63,23 @@ public sealed class ProjectRunTimeServiceTests : IDisposable
 
         var attempts = service.BuildTask("Demo", "AGT-1")!.Attempts;
         Assert.Equal("run_1", Assert.Single(attempts).AttemptId);
+        Assert.Equal("process-tree", attempts[0].MeasurementMethod);
+        var row = Assert.Single(report.WorkerResources);
+        Assert.Equal("runner-01", row.Host);
+        Assert.Equal(202.62, row.Cpu.P50Seconds);
+        Assert.Equal(12345678, row.P50MemoryPeakBytes);
     }
 
     [Fact]
     public void ReviewSettlement_QueueDecoratorRecordsTheReview()
     {
-        var (watch, _, store, recorder, _) = Setup();
+        var (watch, _, store, recorder, service) = Setup();
         SeedTask(watch, TaskStates.AutoReview, "AGT-2");
         var inner = new CapturingQueue();
         var queue = new RunTimeReviewQueue(inner, recorder);
         var report = RunTimeBreakdownTests.Report("Pass",
-            RunTimeBreakdownTests.Command("v", "verification", "tool", "sh", ["-lc", "dotnet test x"], T0, T0.AddMinutes(7), 0));
+            RunTimeBreakdownTests.Command("v", "verification", "tool", "sh", ["-lc", "dotnet test x"], T0, T0.AddMinutes(7), 0))
+            with { WorkerResources = new(75.5, 78901234, "cgroup") };
 
         queue.Enqueue(new RemoteReviewEvidenceProjectionRequest("rev_1", "AGT-2", null!, report, "e.json", "sha", T0, T0));
         recorder.DrainForTests();
@@ -81,6 +88,10 @@ public sealed class ProjectRunTimeServiceTests : IDisposable
         var stored = Assert.Single(store.Read(null, T0.AddDays(1)));
         Assert.Equal(RunTimeAttemptKinds.Review, stored.Kind);
         Assert.Equal(7 * 60, stored.Categories[RunTimeCategories.Tests]);
+        Assert.Equal("cgroup", stored.MeasurementMethod);
+        var row = Assert.Single(service.Build("Demo", "7d", T0.AddDays(1))!.WorkerResources);
+        Assert.Equal(75.5, row.Cpu.P90Seconds);
+        Assert.Equal(78901234, row.P90MemoryPeakBytes);
     }
 
     [Fact]
@@ -144,6 +155,7 @@ public sealed class ProjectRunTimeServiceTests : IDisposable
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public void Report_SevenDaysOfAFullStoreAnswersUnderTwoSeconds()
     {
         var (watch, _, store, _, service) = Setup();

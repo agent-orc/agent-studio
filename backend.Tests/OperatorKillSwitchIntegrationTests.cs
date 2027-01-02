@@ -361,7 +361,7 @@ public sealed class OperatorKillSwitchIntegrationTests(ITestOutputHelper output)
         }));
         File.WriteAllText(Path.Combine(card, "prompt.md"), "Fixture card.");
         var operationsHandler = _operations.GetTestServer().CreateHandler();
-        var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        var factory = new TestHostFactory { SharedStateRoot = Path.Combine(_workspace, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -403,8 +403,7 @@ public sealed class OperatorKillSwitchIntegrationTests(ITestOutputHelper output)
 
     private async Task<HttpClient> OwnerClientAsync(WebApplicationFactory<Program> factory)
     {
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
-        { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        var client = factory.CreateStepUpClient(arrangeAccess: true);
         client.DefaultRequestHeaders.Add("Origin", "https://studio.test");
         var response = await client.PostAsJsonAsync("/api/auth/login", new
         {

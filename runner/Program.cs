@@ -77,6 +77,24 @@ if (args is ["deploy-loop", ..])
     return 0;
 }
 
+// AGT-5350: the Studio outage watch on a second host, and the service report of the Studio host.
+if (args is ["studio-watch", ..])
+{
+    using var watchStop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; watchStop.Cancel(); };
+    using var watchSigterm = OperatingSystem.IsWindows() ? null
+        : PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; watchStop.Cancel(); });
+    return await StudioWatchCommand.RunAsync(args[1..], Console.Error, watchStop.Token);
+}
+
+if (args is ["host-services-report"])
+{
+    using var reportStop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; reportStop.Cancel(); };
+    try { return await HostServiceReportCommand.RunAsync(Console.Error, reportStop.Token); }
+    catch (OperationCanceledException) when (reportStop.IsCancellationRequested) { return 130; }
+}
+
 // AGT-3005: every process this host starts, daemon or detached worker, inherits
 // the build-server fence, so no dotnet invocation it spawns can leave a reusable
 // MSBuild node or MSBuild server behind after its run.
@@ -130,6 +148,11 @@ if (args is ["coverage-run", ..])
         Console.Error.WriteLine("coverage-run cancelled");
         return 130;
     }
+}
+
+if (args is ["code-quality-measure", ..])
+{
+    return await CodeQualityMeasureCommand.RunAsync(args[1..], Console.Out, Console.Error);
 }
 
 if (args is ["post-merge-run", ..])
@@ -239,7 +262,25 @@ if (podSlot is not null)
         Environment.SetEnvironmentVariable(key, value);
 }
 
-var (options, taskKey, once, help) = RunnerOptions.Parse(args);
+RunnerOptions options;
+string? taskKey;
+bool once;
+bool help;
+try
+{
+    (options, taskKey, once, help) = RunnerOptions.Parse(args);
+}
+catch (ArgumentException ex) when (ex.ParamName == ProviderProcessAdmission.CodexLimitSetting)
+{
+    Console.Error.WriteLine(ex.Message);
+    return 2;
+}
+if (!help)
+{
+    var signIns = ProviderProcessAdmission.ForHost(log: Log);
+    signIns.MigrateLegacyCodexHome();
+    signIns.SeparateCodexCredentials();
+}
 
 void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] [agent-host] {message}");
 
@@ -258,17 +299,31 @@ void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss
 // the sweep lock until the probe finishes and links credentials from a later
 // first login (AGT-3216).
 var authProbeContexts = new ProviderAuthProbeContexts(
-    provider => TaskCleanContextStore.Acquire(provider, ProviderAuthProbe.CleanContextIdentity, runnerManaged: true),
+    provider =>
+    {
+        var sourceHome = provider == "codex" ? ProviderProcessAdmission.ForHost().EntryOne : null;
+        return TaskCleanContextStore.Acquire(provider, ProviderAuthProbe.CleanContextIdentity, runnerManaged: true,
+            sourceHome: sourceHome is not null && File.Exists(Path.Combine(sourceHome, "auth.json")) ? sourceHome : null);
+    },
     Log);
 using var client = new TaskServerClient(options);
 using var shutdown = new CancellationTokenSource();
+
+CodexPoolProbe.UseStatusLauncher((binary, home, ct) => ProcessRunner.RunAsync(binary, ["login", "status"],
+    environment: new Dictionary<string, string?> { ["CODEX_HOME"] = home }, ct: ct));
 
 ProviderAuthProbe.Shared.UseLauncher(
     async (fileName, arguments, ct) =>
     {
         var invocation = ProviderAuthProbe.LowPriorityInvocation(fileName, arguments);
         var provider = RunnerCapabilityProbe.Provider(fileName);
+        var pool = provider == "codex" ? ProviderProcessAdmission.ForHost(log: Log) : null;
+        using var statusPlace = pool?.TryCodexProbe(1);
+        if (pool is not null && statusPlace is null && File.Exists(Path.Combine(pool.EntryOne, "auth.json")))
+            return new ProcessResult(1, "", "Codex status probe deferred because all places are in use.");
         using var context = authProbeContexts.Acquire(provider);
+        if (provider == "codex" && context is null)
+            return new ProcessResult(1, "", "Codex auth.json symbolic link unavailable for status probe.");
         var environment = context?.Environment.ToDictionary(kv => kv.Key, kv => (string?)kv.Value)
             ?? new Dictionary<string, string?>();
         // A device sign-in probes its unverified Claude token in this child only (AGT-3225).
@@ -292,9 +347,12 @@ ProviderAuthProbe.Shared.UseRealRequest(
     async (fileName, statusArguments, ct) =>
     {
         var provider = RunnerCapabilityProbe.Provider(fileName);
+        using var probePlace = provider == "codex" ? ProviderProcessAdmission.ForHost(log: Log).TryCodexProbe(1) : null;
+        if (provider == "codex" && probePlace is null)
+            return new ProcessResult(1, "", "Codex request probe deferred because no sign-in place is available.");
         using var context = authProbeContexts.Acquire(provider);
         if (context is null)
-            return new ProcessResult(1, "", "probe isolation unavailable");
+            return new ProcessResult(1, "", "provider probe clean context or credential link unavailable");
         var selection = CliSelection.Resolve(options, new RunSpecDto(CliType: provider));
         if (!string.Equals(selection.FileName, fileName, StringComparison.Ordinal))
             return new ProcessResult(1, "", "configured CLI mismatch");
@@ -330,7 +388,7 @@ ProviderAuthProbe.Shared.UseRealRequest(
                         CleanContextKey: ProviderAuthProbe.CleanContextIdentity),
                     worker,
                     (_, _) => { },
-                    stopToken: deadline);
+                    stopToken: deadline, borrowedCleanContext: context);
             },
             ct);
     },
@@ -355,7 +413,13 @@ string? ModelProbeCredentialGeneration(string provider)
            ?? environmentCredentialGeneration;
 }
 RunnerModelAcceptanceProbe.Shared.Configure(
-    (provider, model, ct) => ModelAcceptanceProbeProcess.RunAsync(options, authProbeContexts, provider, model, ct),
+    async (provider, model, ct) =>
+    {
+        using var place = provider == "codex" ? ProviderProcessAdmission.ForHost(log: Log).TryCodexProbe(1) : null;
+        if (provider == "codex" && place is null)
+            return new ProcessResult(1, "", "Codex model probe deferred because no sign-in place is available.");
+        return await ModelAcceptanceProbeProcess.RunAsync(options, authProbeContexts, provider, model, ct);
+    },
     ModelProbeCredentialGeneration,
     quotaRefused: (provider, result, retry) =>
     {
@@ -640,7 +704,7 @@ static void PrintUsage()
         agent-host - standalone remote task host (RM-5)
 
         Usage:
-          agent-host <TASK-KEY> [options]
+          agent-host <TASK-KEY> [options]   (one-shot run of a card already in Progress)
           agent-host --task <TASK-KEY> [options]
           agent-host --poll [options]
           agent-host --request-enrollment <installation-url> --name <name> --purpose coding|review|deploy [--project <id>]...
@@ -696,10 +760,17 @@ static void PrintUsage()
           --state-dir <path>      Durable slot/process state  (RUNNER_STATE_DIR)
           RUNNER_CLAIM_MAX_LOAD_PER_CORE                      Bootstrap load/core threshold (default 1.5);
                                                               a central value in Studio wins
+          --post-merge-max-load-per-core <n>
+                                  Load/core up to which an after-merge check
+                                  starts here, 0.1 to 4.0, default 0.5
+                                             (RUNNER_POST_MERGE_MAX_LOAD_PER_CORE)
+          --post-merge-dedicated  Set this host aside for after-merge checks
+                                             (RUNNER_POST_MERGE_DEDICATED)
           RUNNER_LOAD_GATE_SUSTAINED_SECONDS                  High-load window (default 120)
           --cli-type <type>       Default provider            (RUNNER_CLI_TYPE, claude|codex)
           --claude-cli <bin>      Claude card binary           (RUNNER_CLAUDE_CLI_BIN)
           --codex-cli <bin>       Codex card/chat binary       (RUNNER_CODEX_CLI_BIN)
+          RUNNER_CODEX_RUNS_PER_SIGN_IN                        Heavy Codex runs per sign-in (1 to 6, default 3)
           --auth-token-file <p>   Protected credential file  (RUNNER_AUTH_TOKEN_FILE)
           --host-certificate-file <p>
                                   Private host identity PEM (RUNNER_HOST_CERTIFICATE_FILE)

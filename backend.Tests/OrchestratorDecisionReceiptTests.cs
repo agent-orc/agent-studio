@@ -56,7 +56,8 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
     [InlineData("other-account", 25, "ready", 0)]
     [InlineData("stale-instance", 25, "ready", 0)]
     [InlineData("stale-model", 25, "ready", 181)]
-    [InlineData("stale-subscription", 25, "ready", 601)]
+    [InlineData("stale-subscription", 25, "ready", 2701)]
+    [InlineData("stale-subscription", 75, "ready", 601)]
     [InlineData("changed-credential", 25, "ready", 0)]
     public async Task Decision_claim_endpoint_leaves_a_job_pending_without_current_host_admission(
         string scenario, double used, string acceptance, int elapsedSeconds)
@@ -88,7 +89,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
 
     [Theory]
     [InlineData(SelectionRules.QuotaCap, 99, "ready")]
-    [InlineData(SelectionRules.Capacity, 25, "unavailable")]
+    [InlineData(SelectionRules.HostCapability, 25, "unavailable")]
     [InlineData(SelectionRules.Capacity, 25, "ready")]
     [InlineData(SelectionRules.OperatorSwitch, 25, "ready")]
     public async Task Decision_claim_persists_the_equivalent_and_uses_no_transport_alternate_after_it(
@@ -99,9 +100,9 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
             out var runner);
         var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
-        var input = ShadowWithAlternate("orch_equivalent");
+        var input = ShadowWithAlternate("orch_equivalent", "gpt-6.2-sol");
         store.FreezeInputs(input);
-        var request = Request("orch_equivalent", 1, "gpt-6-sol") with
+        var request = Request("orch_equivalent", 1, input.Grounds.ModelRoute.Model) with
         {
             GroundsDigest = DecisionGroundsPolicy.Freeze(input.Grounds).ContentDigest,
         };
@@ -113,7 +114,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         if (rule == SelectionRules.Capacity && acceptance == "ready")
         {
             var health = factory.Services.GetRequiredService<ProviderRoutingHealth>();
-            for (var failure = 0; failure < 5; failure++) health.Observe("codex", providerFailure: true);
+            for (var failure = 0; failure < 5; failure++) health.Observe("codex", ProviderCallCauses.ProviderUnavailable);
         }
         if (rule == SelectionRules.OperatorSwitch)
             factory.Services.GetRequiredService<CliFallbackPreferenceService>().Set("codex", true, At.AddDays(1));
@@ -129,7 +130,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         Assert.Equal(SelectionOutcome.Fallback, reloaded.Admission.Outcome);
         Assert.Equal(rule, reloaded.Admission.Rule);
         Assert.NotNull(reloaded.Admission.LedgerId);
-        Assert.Equal(("codex", "gpt-6-sol", "medium"), (reloaded.Cli, reloaded.Model, reloaded.ThinkingLevel));
+        Assert.Equal(("codex", "gpt-6.2-sol", "medium"), (reloaded.Cli, reloaded.Model, reloaded.ThinkingLevel));
         Assert.Equal(reloaded.Admission, store.CreateJob(request).Admission);
 
         using var response = await http.PostAsJsonAsync("/api/runner/orchestrator-decisions/complete",
@@ -145,6 +146,41 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         Assert.Equal(input.Grounds.ModelRoute, receipt.Grounds.ModelRoute);
     }
 
+    [Theory]
+    [InlineData(ProviderCallCauses.InvalidAnswer, null, true, ProviderCallCauses.InvalidAnswer, false)]
+    [InlineData(ProviderCallCauses.OutputLimitReached, "One-shot output reached the token limit.", true, ProviderCallCauses.OutputLimitReached, false)]
+    [InlineData(ProviderCallCauses.TimedOut, "decision call exceeded 540 s", false, ProviderCallCauses.TimedOut, true)]
+    [InlineData(null, "connection reset", true, ProviderCallCauses.NoConnection, true)]
+    [InlineData(null, "transport failed", true, ProviderCallCauses.Unknown, false)]
+    public async Task Decision_completion_records_the_cause_and_reports_only_an_outage(
+        string? reported, string? error, bool transportFailure, string recorded, bool outage)
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(At));
+        using var factory = RoutingFactory(clock);
+        using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
+            out var runner);
+        var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
+        store.FreezeInputs(Shadow("orch_cause"));
+        store.CreateJob(Request("orch_cause", 1, "gpt-6-sol"));
+        ReportDecisionQuota(factory.Services, "codex", At, 25);
+        AdvertiseDecisionModels(factory.Services, At, runner, "instance-a", ("codex", "gpt-6-sol", "ready"));
+        var work = Assert.IsType<OrchestratorDecisionJobWork>((await ClaimDecisionAsync(http, runner, "instance-a",
+            DecisionLogin("codex"))).Work);
+        // Four earlier outages: one more opens the circuit.
+        var health = factory.Services.GetRequiredService<ProviderRoutingHealth>();
+        for (var call = 0; call < 4; call++) health.Observe("codex", ProviderCallCauses.ProviderUnavailable);
+
+        using var response = await http.PostAsJsonAsync("/api/runner/orchestrator-decisions/complete",
+            new OrchestratorDecisionJobCompletion(work.JobId, work.ClaimToken, runner, false, null, null,
+                [], At, At.AddSeconds(1), error, transportFailure, reported), DecisionGroundsPolicy.Json);
+        response.EnsureSuccessStatusCode();
+
+        var executed = Assert.Single(factory.Services.GetRequiredService<ModelSelectionLedger>().Query().Events,
+            entry => entry.Kind == "executed");
+        Assert.Equal((outage, recorded), (executed.ProviderFailure, executed.Cause));
+        Assert.Equal(outage, health.UnavailableReason("codex") is not null);
+    }
+
     [Fact]
     public async Task Reclaiming_an_equivalent_on_the_primary_route_does_not_reopen_the_configured_alternate()
     {
@@ -153,10 +189,10 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
             out var runner);
         var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
-        var input = ShadowWithAlternate("orch_reclaim_equivalent");
+        var input = ShadowWithAlternate("orch_reclaim_equivalent", "gpt-6.2-sol");
         var occurrence = input.Grounds.OccurrenceId;
         store.FreezeInputs(input);
-        var job = store.CreateJob(Request(occurrence, 1, "gpt-6-sol") with
+        var job = store.CreateJob(Request(occurrence, 1, input.Grounds.ModelRoute.Model) with
         {
             GroundsDigest = DecisionGroundsPolicy.Freeze(input.Grounds).ContentDigest,
         });
@@ -204,9 +240,9 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
             out var runner);
         var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
-        var input = ShadowWithAlternate("orch_budget");
+        var input = ShadowWithAlternate("orch_budget", "gpt-6.2-sol");
         store.FreezeInputs(input);
-        var job = store.CreateJob(Request("orch_budget", 1, "gpt-6-sol"));
+        var job = store.CreateJob(Request("orch_budget", 1, input.Grounds.ModelRoute.Model));
         Assert.Equal(DecisionJobStatuses.Pending, job.Status);
         ReportDecisionQuota(factory.Services, "codex", At, 99);
         ReportDecisionQuota(factory.Services, "claude", At, 25);
@@ -450,7 +486,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
-            id = card, title = "Active decision", state = TaskStates.Progress,
+            id = card, key = card, title = "Active decision", state = TaskStates.Progress,
             order = 1, agent = "codex", kind = TaskKinds.Task,
         }));
         File.WriteAllText(Path.Combine(folder, "prompt.md"), "Build and verify.");
@@ -753,7 +789,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         };
         File.WriteAllText(Path.Combine(cardFolder, "task.json"), JsonSerializer.Serialize(new
         {
-            id = card, title = "Shadow decision", state = TaskStates.Progress,
+            id = card, key = card, title = "Shadow decision", state = TaskStates.Progress,
             order = 1, agent = "codex", kind = TaskKinds.Task,
             tokenSummary = new
             {
@@ -1206,6 +1242,8 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
                     ["Runner:RunLiveness:Enabled"] = "false",
                     ["Runner:ReviewInfrastructureRetry:Enabled"] = "false",
                     ["DeliveryChain:Guarded"] = "false",
+                    // The direct start needs the card in Progress; no boot sweep requeues it.
+                    ["Supervisor:StuckResumeWindowMinutes"] = "0",
                     ["Orchestration:Transitions:CodingCompletion"] = "Monolith",
                 }));
         });
@@ -1546,7 +1584,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
                 .. providers.SelectMany(cli => new AdvertisedCapabilityDto[]
                 {
                     new(CapabilityProtocol.CliExecution(cli), "cli",
-                        Version: cli == "claude" ? ClaudeCliRelease.MinimumVersionForModel(ClaudeCliRelease.Opus55) : null),
+                        Version: cli == "claude" ? ClaudeCliRelease.MinimumVersionForModel(ClaudeCliRelease.Opus55) : CodexCliRelease.Gpt62MinimumVersion),
                     new(CapabilityProtocol.ProviderAuthentication(cli), "provider-auth", CredentialGeneration: cli + "-login"),
                 }),
                 .. models.Select(model => new AdvertisedCapabilityDto(
@@ -1620,12 +1658,12 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         => new(DecisionGroundsPolicyTests.Input() with { OccurrenceId = occurrence },
             DecisionActionKinds.Prepare, "review-subject", "settled");
 
-    private static DecisionShadowInputV1 ShadowWithAlternate(string occurrence)
+    private static DecisionShadowInputV1 ShadowWithAlternate(string occurrence, string primary = "gpt-6-sol")
     {
         var input = Shadow(occurrence);
         return input with { Grounds = input.Grounds with { ModelRoute = input.Grounds.ModelRoute with
         {
-            AlternateCli = "claude", AlternateModel = "claude-opus-5-5", AlternateThinkingLevel = "low",
+            Model = primary, AlternateCli = "claude", AlternateModel = "claude-opus-5-5", AlternateThinkingLevel = "low",
         } } };
     }
 

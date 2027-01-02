@@ -84,6 +84,7 @@ public sealed class GitHubProjectRepositoryProvisioner(
     IAtomicJsonFileWriter filesWriter, ILogger<GitHubProjectRepositoryProvisioner> logger)
     : IProjectRepositoryProvisioner
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private const string ClientName = "github-project-provisioning";
     private const string AttemptMarker = "agent-studio-provisioning-attempt";
     private static readonly Uri Api = new("https://api.github.com/");
@@ -342,7 +343,7 @@ public sealed class GitHubProjectRepositoryProvisioner(
     }
 
     private string RepositoryRoot() => configuration["ProjectOnboarding:RepositoryRoot"] is { } root
-        && !string.IsNullOrWhiteSpace(root) ? root : LocalStateRoot.Combine("AgentStudio", "repositories");
+        && !string.IsNullOrWhiteSpace(root) ? root : _localState.Combine("AgentStudio", "repositories");
 
     private string CheckoutPath(CreateRepositoryRequest request) => Path.Combine(RepositoryRoot(), request.Owner, request.Name);
 

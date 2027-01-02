@@ -31,9 +31,13 @@ canonical layout:
       historical-integration-verification-v2.json
     test-runs/
       PROJ-023.json
+    workspace-skills/
+      <workspaceId>/<namespace>/<name>/<version>/
     move-follow-ups/
       <sequence>-<id>.json
       failed/
+    failure-fingerprints/
+      events.sqlite
   projects/
     PROJ-023/
       tasks/
@@ -93,6 +97,10 @@ is not read again. A log that only grew reads the appended bytes, after the
 last 64 bytes before the old position are compared. A shrunk, replaced, or
 same-length rewritten log is read again. The `BoundedFileRead.LedgerBytes`
 window and its warning are unchanged. The cache never writes the logs.
+Background readers that need one fact per card keep it with the length, write
+time and creation time of the ledger and read the ledger again only when one of
+them changed (AGT-5681, [derived results per
+log](../../operations/api-memory.md#derived-results-per-log-agt-5681)).
 
 ### Integration worktree (AGT-2832)
 
@@ -138,6 +146,12 @@ that reduces the project count, the current file is copied byte-for-byte to
 `project-registry-shrink-quarantined` classification records both counts and
 paths.
 
+Workspace skill packages (AGT-5259) live under
+`<TaskRepository>/.metadata/workspace-skills/<workspaceId>/<namespace>/<name>/<version>/`
+with `package/`, `manifest.json` and an optional `retired.json`. A version is
+immutable and written only through the workspace skill routes; see
+[workspace skill packages](workspace-skill-packages.md).
+
 Per-project task counters move out of the sidecar `.task-counter.json` and onto the project record (`NextTaskKeySeq`). Display-keys like `ATP-130` are formatted as `<ShortCode>-<seq>` (e.g. `ATP` for the historic "Agent Task Processor" / `ASS` for the historic "Agent Software Studio" short code + sequence `130`; existing short codes are not auto-renamed by the agent-orchestrator rebrand because they are persisted on every existing card).
 
 Projects created through `POST /api/projects` use `<TaskRepository>/projects/PROJ-NNN/tasks/` as their watched task-store root. The product repository remains a separate `RepositoryPath` and never receives a new `.orchestrator/jobs` store. Legacy projects can retain their existing storage location until a controlled migration.
@@ -152,6 +166,140 @@ Git ancestry, so moving or completing a card cannot rewrite test evidence.
 Normal writers use `POST /api/projects/{project}/test-runs` and
 `PUT /api/projects/{project}/test-runs/{runId}`.
 
+### Tool-use evidence and findings
+
+The installation state tree holds `tool-use-digest/yyyy-MM-dd.jsonl` and
+`tool-use-findings/<workspace-id>.json` side by side. Digest version 2 adds
+`checksByFamily`, `failedChecksByFamily` and `checkSecondsByFamily`. Older rows
+still load and the run-time backfill can rebuild their family counts.
+The finding file is an atomically replaced array keyed by project scope and
+finding ID. A missing file starts an empty ledger. A malformed file stops
+the update. The ledger contains identifiers, timestamps and numerical
+measurements only. In `earlierFixes`, a fix with state `missing-baseline` has
+null `before` and `after`. Existing measured comparisons retain both values.
+See [Finding publication and measurement](../domains/runner.md#tool-use-evidence-and-reads).
+
+### Tool-use outlier events
+
+The installation's `tool-use-digest/outliers/` directory holds the UTC
+deployment instant in `deployed.json` and daily `yyyy-MM-dd.json` arrays of
+[`tool-use.outlier` events](../domains/runner.md#tool-use-outlier-alarms).
+Each event identifies the project by watch path, which Studio resolves to a
+permitted project id before admission. `pending.json` holds the evaluation
+time and digest until evaluation completes. If a day file stays unwritable,
+the next intent also carries the unpublished events in `deferred`, preserving
+their original measurements. Older intents without this field have an empty
+backlog. Recovery verifies the digest append and checks the evaluation
+reference on both UTC days in the rolling window before publication. The separate
+UTC day files of digests keep their original format. Existing installations
+start calibration at the first startup of the upgraded store.
+
+### Full check history (AGT-5667)
+
+Studio keeps `<local state>/agentstudio/instances/<installation>/full-checks/history.sqlite`
+beside the gate ledger. The installation key follows `BatchGateStorageRoot.ForInstance`.
+SQLite uses WAL and foreign keys. A single transaction inserts one immutable
+`checks` row per registry project id and source run id, the new identities in
+`tests` and one `observations` row per check and test. A replay of that pair
+keeps the first complete transaction. The end-time index orders checks, and
+the observation key and reverse index support both directions of lookup.
+The check JSON holds the tested commit, UTC interval, trigger, completion
+flag, stage times and per-suite counts. The run id links to the original
+receipt, which owns the verdict. An empty history covers installations with
+older receipts. Existing commit-bound test runs keep their original format.
+
+Each identity uses the suite, class and case name. The frontend class is the
+spec file and the case name includes its enclosing suites. Shards share an
+identity. A failure takes precedence over a later passing attempt. Each
+observation holds a numeric outcome (0 passed, 1 failed, 2 skipped), nullable
+milliseconds and an optional failure message. The credential redactor runs
+before the 2,000-character limit. The gate ledger retention sweep also prunes
+history. It uses UTC check end times, expires passed and skipped details after
+90 days, and expires the snapshot, failed observations and unreferenced
+identities after 365 days. The scheduled Task Server retention pass removes
+claimed gate command report attachments after 90 days and keeps the receipt
+digest for replay.
+
+#### Full check receipt extensions
+
+The optional `reports` map on `POST
+/api/runner/post-merge/projects/{project}/runs` uses exact verdict commands as
+keys, including sharded invocations. Each value carries a suite and a base64
+gzip payload of test cases. The map is valid on terminal green, red and
+inconclusive receipts. Its keys must match verdict commands and each suite name
+must contain 1 to 128 characters with at least one non-space character. Invalid
+metadata returns 400 before custody or receipt changes. The runner journals the
+observations for receipt retries. Studio stores the original receipt without the
+attachment and indexes reports after accepting the terminal receipt. If indexing
+fails after receipt acceptance, Studio returns 503 and the runner retries the
+same receipt. The project and run id make a replay idempotent. Claimed batch and
+promotion hosts relay the same payload in the optional `report` field of gate
+command evidence. Bridge workers carry it in process evidence as `caseReport`.
+The gate ledger supplies the run id for batch, full base and pre-main checks.
+Targeted checks, individual card reviews, cached verdicts and skipped runs
+create no history.
+
+A fresh promotion suite may attach `check` to the existing runner-authorized
+`PUT /api/runner/release-suite-verdicts`. It includes `runId`, `startedAtUtc`,
+`finished` and `stages` with `name`, `durationMs`, optional `suite` and optional
+base64 gzip `report` (TRX or frontend Vitest JSON). The run id has 1 to 80 ASCII
+letters, digits, underscores or hyphens. The start must be present and at or
+before the end. The list permits up to 256 stages. Each stage needs a nonblank
+name up to 256 characters and a nonnegative duration. A report requires a
+nonblank suite up to 128 characters. Invalid metadata returns 400 before
+publication. The existing candidate, digest and release-scope checks apply.
+Studio forwards the verdict fields to Task Server and consumes the attachment
+after that write succeeds. A 200 response returns the accepted verdict. A 202
+response carries the same body when only the verdict write succeeded. The
+promotion script retries once with the identical body and run id on 202 and logs
+a warning if history is still unavailable. Reusing a verdict skips collection.
+Older workers can omit all these additions. A missing or unreadable report
+yields suite status `no result` and supplies no verdict. A reported suite uses
+`reported`.
+
+#### Project test history reads
+
+History GET operations use `ProjectRead` under
+`/api/projects/{project}/test-runs`. Project resolution follows the existing
+test-run reader. Lists return `items`, `total`, `page`, `pageSize`. The query
+defaults are `page=1&pageSize=50`. Page numbers range from 1 to 10,000,000 and
+sizes from 1 to 200. Invalid input returns 400. Test ids must be positive
+integers. Unknown projects, run ids and test ids return 404. A valid page past
+the end has an empty list.
+
+| Relative GET path | Result |
+| --- | --- |
+| `/checks` | Newest first by finish time. Each summary has `check`, `suiteCount`, `total`, `redCount` and `missingSuites` (suites without a result). The check carries `runId`, `commit`, `trigger`, `startedAtUtc`, `finishedAtUtc` and `finished`. Its `stages` list is empty on this route. `finished` measures execution through the planned commands, independently of pass or failure. |
+| `/checks/{runId}` | Use `check.runId`. Returns the check with `stages` (name and duration in ms), `stageCount`, `stagePage`, `suites` with status, total, passed, failed and skipped and `measuredMs` (sum of measured test durations, null when unavailable), and `redTests` with test id, suite, class, name, duration and message. `page` selects failures, `suitePage` selects suites and `stagePage` selects stages independently. All default to 1. All three use `pageSize`. |
+| `/tests` | Sorted by suite, class and name. Each row has `testId`, `suite`, `className`, `name`, `totalMs`, `typicalMs` and `redCount`. The page adds `timingFromUtc` and `timingToUtc`, the inclusive UTC bounds from 90 days before the read through the read time. Both timings use only measured durations from checks that finished in this window. `totalMs` is their sum, or zero when none exist. `typicalMs` is their arithmetic mean, or null with fewer than five measurements. `redCount` counts all retained failures (up to 365 days). `failedOnly=true` restricts the list to tests with a retained failure. The default is false. Optional `search` matches a substring of class and name (ASCII case insensitive), `suite` is an exact suite name. Empty filters select all. `sort=total`, `sort=typical` or `sort=red` ranks the filtered population by the chosen number descending before paging. Missing and other sort values use name order. |
+| `/tests/{testId}/history` | Use the project-scoped integer `testId` from statistics or a failed case. One observation per retained check, newest first, with `runId`, `finishedAtUtc`, `outcome`, `durationMs` and `message`. Outcomes are `passed`, `failed`, `skipped`, `not run`, `no result` for missing suite evidence, or `expired` when ordinary observations have aged out. Missing measurements are null. |
+| `/checks/{runId}/cards` | Use the project check id. Returns an array of card `key` and `title`. Includes verified integration acceptances and attributed commits after the preceding check through the selected finish time. Without a predecessor this interval is empty. |
+| `/findings` | Returns `items`, the distinct `suites` and the caller's `canWrite` and `canMute` flags. Each retained red identity has `testId`, `suite`, `className`, `name`, qualified `test`, `redCount`, last failure `runId`, `lastRed`, `message`, up to 16 `recent` outcomes oldest first, `takenBy`, `cause`, `card`, `cardTitle`, `mutedUntil`, `judgment` and `open`. Unset annotations and expiry are null. The history strip uses passed, failed, skipped and no observation. |
+
+#### Full check findings
+
+`POST /api/projects/{project}/test-runs/findings/{testId}` requires
+`ProjectCardsWrite` in the resolved project. Use the positive project test id from
+a finding. A JSON body with `action` of `take` claims it for the authenticated actor,
+`cause` stores the trimmed `cause` (1 to 2,000 characters), and `card` creates
+a backlog bug once. The result is the saved `takenBy`, `cause` and internal `card`
+id. A competing claim or refused card creation returns 409. Invalid input
+returns 400, insufficient rights 403 and an unknown project or missing red
+observation 404. The findings table in `history.sqlite` follows the existing test
+identity and its retention. Older histories start with empty annotations. A
+stable project and test slug recovers the card on a repeated create.
+
+The list returns the owning card key for task links and for the existing owner-only
+`POST /api/projects/{project}/test-quarantines/start` operation. Use the qualified
+`test`, `card`, `suiteId`, failing `runId`, `kind=report-only`, an
+`incidentFingerprint` of up to 64 characters and optional `reason` up to 280
+characters. Quarantine requires a card in this project, keeps the test running
+and expires seven days after the server starts it. The list reads the active
+quarantine and its UTC expiry from the same authority. The API returns the
+created quarantine, rejects invalid names and missing cards with 400 and
+reports a policy conflict with 409. Unknown projects return 404.
+
+
 `<TaskRepository>/.metadata/move-follow-ups/` holds lane-move work that runs
 after the move answers (AGT-5318): the provenance anchor of the move and the
 branch reclaim of an archive move. The move request writes one JSON file per
@@ -163,6 +311,37 @@ that fails eight times, or a file that is unreadable or names an unknown kind,
 moves to `failed/` for diagnosis. The files are runtime
 state: workspace commits exclude the directory. Without a configured
 `TaskRepository` the move runs this work in the request, as before.
+
+`<TaskRepository>/.metadata/failure-fingerprints/events.sqlite` holds the gate
+and review failures of the last 30 days when no standalone Task Server is
+configured (AGT-5420). The table `failure_fingerprint_events(report_key,
+fingerprint, seen_at, executor, card_key, source)` equals the Task Server's.
+The file is runtime state: workspace commits exclude the directory, and a
+deleted file only loses the history. Writers use
+`POST /api/v1/failure-fingerprints`; see
+[the API](../domains/tasks.md#without-a-standalone-task-server).
+
+`<TaskRepository>/.metadata/morning-rounds/` holds the texts and the daily values
+of the morning round, `<TaskRepository>/.metadata/morning-round-choices/` the
+widgets the Owner chose; see [Morning rounds](#morning-rounds-agt-5543) and
+[Morning round board](#morning-round-board-agt-5603).
+
+`<TaskRepository>/.metadata/speech/` holds spoken sounds and their monthly
+budget; see [Speech](#speech-agt-5606). `<TaskRepository>/.metadata/daily-update/`
+holds the episodes to listen to; see [Daily update](#daily-update-agt-5594).
+
+`<TaskRepository>/.metadata/journal-visits/<person>.json` holds when a person last
+opened the [journal](../../operations/journal.md) (AGT-5599): `At`, and `Since` for
+the visit before. `<person>` is the SHA-256 of the user id, or `local` in a local
+installation. The file is runtime state: workspace commits exclude the directory,
+and a deleted or damaged file only loses the line "New since your last visit" once.
+
+Under `<TaskRepository>/.metadata/migrations/`, `result-document-backfill-v1.json`
+and `cli-output-log-rotation-v1.json` record completed historical passes. Each
+holds a JSON array of absolute watch paths sorted by ordinal comparison. The
+backend publishes each file by atomic replacement after the pass succeeds.
+A missing, unreadable or different list triggers an idempotent retry. A restart
+with the same list skips the inventory. Log retention still runs on each boot.
 
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round
@@ -180,6 +359,483 @@ for all six verification classes. Task rows remain limited to
 evidence and is never overwritten. Related `task.json.integrationRecords[]`
 rows are append-only and use stable versioned ids, so an interrupted or repeated
 sweep cannot duplicate card bookkeeping.
+
+### Code quality measurement (AGT-5781)
+
+Studio keeps one JSON file per measurement at
+`<local state>/agentstudio/instances/<installation>/code-quality/<project>/<commit>.json`
+beside the full check history, using the same `BatchGateStorageRoot.ForInstance`
+installation key. A sibling `latest.json` pointer file in the same project
+directory names the current commit so `latest`, `files`, `dependencies` and
+`findings` answer without listing the directory or touching Git. Writes go
+through `DurableFile`, the atomic temp-file-and-rename helper used by every
+other durable state writer. A retention sweep runs at most once a day, deletes
+measurement files older than 365 days and never deletes the file the pointer
+names. Posting the same commit a second time keeps the first record; the
+pointer does not move and no second file is written.
+
+The record contains `project`, `recordedAtUtc` and `measurement`. New records
+also store `fileCount` beside the measurement. Summary reads skip the file
+table and use this count. Older records supply the count through their files.
+The [measurement schema](../../app/schemas/code-quality-measurement.schema.json)
+accepts versions 1 and 2. Version 2 adds the current and base feature graphs.
+Version 1 keeps the original rings and cuts. Studio reconstructs current links
+from stored product files and their `uses` lists. The base graph is unavailable
+in version 1. Reading or replaying a record requires no migration.
+
+The sibling `pending` file holds the reserved commit and UTC start time.
+If publication stops after the commit record is written, the next save,
+due check or retention sweep publishes the original record and clears the
+marker. Retention protects both `latest.json` and its target.
+
+The runner measures a commit after a finished full check of develop completes
+on the check's own host, under `nice`, never inside the Studio server process.
+`GET /api/runner/code-quality/projects/{project}/next?tipCommit={sha}` tells
+the runner whether to measure: it answers due only when the tip commit has no
+record yet and the project's latest measurement, if any, is at least 12
+hours old; older trend states and a missing base never count against this
+limit. The base commit is the last successful production deployment, or the
+deployment before it when the measured commit is itself that deployment;
+without any successful deployment the base is null, statuses read unchanged
+and findings have both flags set to false. `POST /api/runner/code-quality/projects/{project}/measurements`
+accepts the measurement body from an enrolled host bound to that project,
+validates commit shapes and file and finding counts and path safety before
+writing. Each trend point accepts a missing or null `commit` for older measurements.
+A supplied commit must contain 40 hexadecimal digits. A malformed commit
+or null point returns 400 before the server stores a record. Validation includes linked files, test references and both paths
+of each changed-together pair. The server returns 204 on a new record or
+200 `{"replay":true}` when the commit was already stored. The due check atomically reserves one tip per
+project. An unfinished reservation expires after 12 hours. A conflicting
+upload returns 409 during the reservation or within 12 hours of a save.
+A runner not bound to the named project is
+refused with 403. Both routes require `RunnerService`.
+
+#### Scheduled coverage
+
+The enrolled host uses `/api/runner/code-quality/projects/{project}/coverage`
+with its service credential. Both operations require `RunnerService` and an
+enrolled principal bound to the resolved project. Studio returns 403 for a
+missing or mismatched principal after authentication, 404 for an unknown
+project and 400 for invalid input. The GET requires `runner.claim` and POST
+requires `runner.completion`.
+
+- `GET ?tipCommit={sha}` accepts a full 40-digit Git SHA and returns
+  `baseCommit` and `baseLabel` using the production deployment rule above.
+  Both are null without a deploy. This lookup reserves no measurement.
+- `POST` takes `commit`, `measuredAtUtc`, `baseCommit`, `baseLabel`,
+  `incompleteSuites` (empty for a complete run) and `files`. The optional
+  `scheduledSuites` lists the project's release suite IDs in run order,
+  including incomplete suites. Both lists accept up to 1,000 nonblank IDs of
+  up to 256 characters each. Invalid lists or an incomplete ID outside a
+  supplied schedule return 400. Older runners may omit the schedule or send
+  null. Each product file
+  supplies its unique repository-relative `path`, `part`, `feature`, 60-day
+  `repairs`, `isNew` and nullable `counts`. Counts give `covered` and `total`
+  for `lines`, `branches`, `methods` and, with a base, `changedLines`.
+  Missing evidence gives null counts. Studio validates paths, counts and
+  commit shapes and returns 204 after publishing the snapshot. The sibling
+  `coverage/<UTC ticks>-<commit>.json` file is written atomically. Replaying a
+  run preserves the first payload. A later attempt has its own timestamp.
+  The daily measurement sweep also removes coverage older than 365 days and
+  keeps the newest run. Existing measurement files need no migration.
+
+#### Code quality reads
+
+Read GET operations use `ProjectRead` under
+`/api/projects/{project}/code-quality`.
+
+| Relative GET path | Result |
+| --- | --- |
+| `/latest` | Returns the schema version, commit, base commit and label, repository state, run info, per-part metrics, changed-together pairs, points-to-trouble scores, commit history summary, trend, file count, `rings` and `baseRings` with `linksToCut`. `findingCount` counts current findings. Each entry of `findingCounts` gives `rule`, `current` (including new), `new` and `fixed`. A supported measurement without a production deploy returns 200 with `measured:true`, null `baseCommit` and `baseLabel`, empty `baseRings` and zero new and fixed counts. A known project with no measurement or no supported code returns 200 with `measured:false` and a `reason`. |
+| `/files` | Column-based and paged: one array per column (`path`, `part`, `feature`, `isTestFile`, `lines`, `branches`, `longestMethodLines`, `mostBranchesInMethod`, `deepestNesting`, `duplicateLines`, `changes`, `repairs`, `status`, `uses` (target paths per source file), `usedByCount` (incoming files), `directTestCount` (test files naming the file)) instead of one object per file, so repeated part and feature names compress well and a reader only pays for the columns it asks for. |
+| `/coverage` | Returns `measured`, `state` (unmeasured, complete or incomplete), `measurementCommit`, `recordedAtUtc`, `coverageCommit`, `measuredAtUtc`, `baseCommit`, `baseLabel`, `scheduledSuites` (the measured run's ordered suite IDs, empty for snapshots without a schedule), `incompleteSuites`, `summary`, `parts`, `changedFiles` with open lines, `openBranchesByFeature` and `files`. Returns 200 with a null summary and empty lists before the first upload. |
+| `/dependencies` | Returns the commit, base commit and label, `rings`, `baseRings`, and the full directed graph in `features` and `links`. Each node has `part` and `feature`. Each link names the source `part` and `fromFeature`, the target `toPart` and `toFeature`, and the number of distinct importing product files in `fileCount`. `baseFeatures` and `baseLinks` use the same format. They are null when no base graph is available. Empty arrays describe a measured graph with no nodes or links. |
+| `/findings?state=new\|fixed\|all` | Paged rule findings and the measured `commit`. Earlier responses omit this field. A reader comparing pages against `/latest` must discard the result and reload when commits differ. The rule names are `too-complex`, `file-too-long`, `no-direct-test`. `state` defaults to `all`; `new` and `fixed` compare against the base. |
+
+`/files` and `/findings` use the same `page`/`pageSize` convention as test history
+(`page=1&pageSize=50` default, page 1 to 10,000,000, size 1 to 200). None of
+these reads starts a Git process; a failed or aborted measurement never
+changes the result of the full check it followed.
+
+### Morning rounds (AGT-5543)
+
+`<TaskRepository>/.metadata/morning-rounds/<workspace id>/<project id>/<yyyy-MM-dd>.json`
+holds what the team members wrote for the round of one project and one day in
+the time zone of the workspace. The files are runtime state: workspace commits
+exclude the directory. A round is kept for 90 days, its own day included. An
+older round is no longer served, and the next write of any project deletes its
+file, at most two days later than the local expiry. A file that is not valid
+JSON or has another `schemaVersion` is reported and never replaced.
+
+```json
+{
+  "schemaVersion": 1, "workspaceId": "ws-default", "projectId": "PROJ-001", "date": "2026-12-28",
+  "members": [
+    { "roleId": "cost-controller", "instanceId": null, "state": "not-staffed", "changedAtUtc": "2026-12-28T06:00:00Z", "reason": null, "text": null },
+    { "roleId": "quality-lead", "instanceId": "quality-lead-agt", "state": "written", "changedAtUtc": "2026-12-28T06:05:00Z", "reason": null, "text": { } }
+  ]
+}
+```
+
+The state of a member is `written` (with `text`), `running`, `failed` (with
+`reason`) or `not-staffed` (without `instanceId`). A written text stands for the
+day: a later run, failure or vacancy does not remove it, and the same member may
+only replace it with another checked text.
+
+`objections` beside `members` says what asking for objections led to:
+`{state, reason}` with the state `raised`, `none`, `skipped` or `failed`. It is
+absent while nobody was asked and in a round from before AGT-5547. See
+[Objections](#objections-agt-5547).
+
+`text` is a `RoundTextV1`:
+
+| Field | Content |
+|---|---|
+| `schemaVersion` | `1` |
+| `instanceId`, `roleId`, `date`, `occurrenceKey` | Who wrote it, for which day, in which session |
+| `writtenAtUtc`, `factsDigest`, `facts` | Set by Studio when it stores the text: the time, the SHA-256 digest of all facts of the session, and each used fact as `{id, kind, ref, value, form}` with its value at that time |
+| `greeting`, `bubble`, `say` | At most 120, 110 and 160 characters |
+| `mark`, `sources` | How certain `say` and `details` are, and where they come from |
+| `details` | At most 4 texts of 240 characters |
+| `questions` | 2 to 4 of `{question, answer, mark, sources}`; at most 160 and 400 characters |
+| `decisionNotes` | At most 10 of `{subjectKey, optionId, consequence}`; at most 240 characters |
+| `objection` | What the member objects to in the text of a colleague: `{toInstanceId, text, sources, facts}` or null; at most 240 characters. Studio sets `facts`, because an objection is written after the text and a figure can have another value then |
+| `report` | Optional: `{title, parts: {happened, reason, next, unknown}}`; at most 90 characters for the title and 500 for each part |
+| `spoken` | Optional: 1 to 4 texts for the voice; at most 120 characters for the first and 300 for the others |
+
+A mark is `proven`, `derived` or `unknown`. A source is `{kind, ref}` with kind
+`card`, `goal`, `deploy`, `report` or `figure`. The reference of a card is its
+key. The file holds no field for a card title or lane; the page reads both live.
+A text from before AGT-5544 has no `report` and no `spoken`; both are absent
+then and the text stays valid. A session of a member always has to send them.
+
+A number in a text is a placeholder `{f:<fact id>}`. It counts with the length of
+its value. The only digits written out are a date, a time or a version of the
+facts (`form` is `date`, `time` or `version`) and the key of a card among the
+facts. A date may be written as `2026-11-02`, `2 November 2026` or
+`November 2, 2026`, with a short month and without the year. A version or
+key that is only digits needs a placeholder; a version may also carry a `v`.
+
+`RoundTextValidator` checks every text before `MorningRoundStore` stores it. A
+refusal has a code, a field and a message, and a refused text is not stored:
+
+| Code | Refused |
+|---|---|
+| `unsupported-version` | `schemaVersion` is not 1 |
+| `invalid-id` | A missing identifier, or one with `<` or `>` |
+| `missing-text` | An empty text or list entry |
+| `text-too-long` | A text over its limit |
+| `wrong-count` | Too many or too few details, questions, decision notes or spoken texts |
+| `markup` | `<` or `>` in a text |
+| `typed-number` | Any other digit |
+| `malformed-placeholder` | A brace that is not part of `{f:<fact id>}` |
+| `unknown-fact` | A placeholder for a fact the session did not have |
+| `fact-without-value` | A placeholder for a card, or for a fact without a value |
+| `unknown-mark` | A mark other than the three |
+| `missing-source` | A `proven` or `derived` text, or an objection, without a source |
+| `unknown-source` | A source that is not among the facts of the session |
+| `self-objection` | An objection to the member's own text |
+| `unknown-member` | An objection to somebody without a text in this round |
+
+`GET /api/projects/{projectName}/morning-round?date=yyyy-MM-dd` returns
+`{projectId, date, members, objections?}` with the entries above. Without `date` it
+returns the newest round. When no round is stored, `date` is null and `members`
+is empty. The route needs the Owner role (`workspace.administer`); any other
+signed-in person gets 403. An unknown project answers 404 `not-found`, another date format 400
+`invalid-date`, and an unreadable file 500 `round-unreadable`. No route takes a
+text; the sessions of the members write them inside Studio.
+
+### Runs of the morning round (AGT-5544)
+
+Two files beside the rounds of a project hold its settings and its runs. They
+are data of the Studio server and never part of `project.yml`:
+
+- `settings.json`: `{schemaVersion, settings: {enabled, days, start, changedAtUtc}}`.
+  Without the file the round is off, with the days `working` and the start `07:00`.
+- `runs.json`: `{schemaVersion, runs: [...]}` with the runs of the last 35 local
+  days, newest first. A run has its id, local day, start, end, starter and
+  members. A member has its start time, state, tokens, reason, skills and the
+  values of its own facts, which later rounds compare themselves with. The
+  optional `objectionSessions` and `objections` hold the step after the texts.
+
+A switched-on round starts at `start` in the time zone of the workspace, on
+Saturday and Sunday only when `days` is `all`. When the clock skips that hour,
+it starts at the first time after the gap. Each day has one run of the schedule.
+A round that is switched on or changed after its start time runs for the first
+time on the next chosen day. One run at a time is open per project; the daily run
+waits for a run that a person started.
+
+The session of a member is a team member session with the wake cause
+`round.daily` or `round.manual`. The chief of staff starts when the others are
+finished, at the latest 20 minutes after them. A session that no host takes
+within 20 minutes of its start time ends with the reason `no-host`. The morning round uses the weekly token
+budget of each member across all projects. Texts, objections and the second look
+charge the workspace pool and the member's tokens from the same receipt. They
+consume no weekly session slots. Before starting a scheduled text Studio checks
+for 13,500 tokens. A member with fewer tokens is absent with reason
+`weekly-budget-used-up` ("Weekly budget used up"). The others continue.
+
+Studio reads the grounds inside the backend and gives every fact an id. The
+instructions come from two skills, `morning-round` and the one of the role:
+`.agents/skills/<name>/SKILL.md` of the project when it is a regular file of at
+most 6,000 characters with numbered rules, else
+`prompts/runtime/morning-round/<name>.md`. A member with look and voice also gets
+its [style note](team-definition.md#look-and-voice). Texts are written in
+`Cards:ReaderLanguage`, and in German when it is not set. A refused answer goes
+back to the session once. A second refusal stores the member as `failed` with
+`round-text-refused`, or `response-schema-invalid` for a wrong format. A failed
+run never removes a text of the day.
+
+#### Objections (AGT-5547)
+
+When the texts of a run with the chief of staff are finished, each member that
+wrote one starts one more short session. It reads its own figure and goals and
+the main sentence, mark and sources of every other text of the day. It answers
+`{"objection": {"toInstanceId", "text", "sources"}}` or `{"objection": null}`.
+An objection needs a source among the facts of the session and another member
+with a text; a refused answer goes back once, and a second refusal ends the
+session with `round-objection-refused`. The objection is stored in `objection`
+of the text of its author. No session changes the words of a text.
+
+When every answer is null, the quality lead looks once more for the weakest
+proof. The round then stores one of these states:
+
+| `state` | Meaning |
+|---|---|
+| `raised` | A text of the day has an objection |
+| `none` | All members answered, or the second look did, and nobody objects |
+| `skipped` | Nobody was asked. `reason` is `round-time-over` or `round-switched-off`. Older runs can also carry `over-limit` |
+| `failed` | Nobody objected, but a member could not answer. `reason` is the one of the last failed session |
+
+Each objection and the second look need 3,500 remaining weekly tokens at
+admission. Studio checks each author independently. No session starts later than 34
+minutes after the start of the run, so a round of 07:00 is ready by 07:40. The run
+stays open until then. A run without the chief of staff, or a day with a single
+text, asks nobody. A new text of a member ends the objections to its old one. A
+member keeps its own objection until it is asked again.
+
+#### Weekly balances and confirmation (AGT-5774)
+
+`memberBudgets` lists `{instanceId, roleId, tokensLeft}` for each staffed member in
+settings and each selected member in a plan. The balance uses the member's saved weekly
+allowance minus this week's usage, floored at zero. The plan's `tokensLeft`
+sums those balances. In a plan and an `over-limit` response, each selected member's
+`memberBudgets` entry also includes `estimatedTokens`. A report needs 13,500 tokens.
+When the chief of staff participates and at least two members would have reports
+today, each selected author needs another 3,500 for a possible objection. A report
+already on file from another current member counts. When objections are possible,
+the selected quality lead also needs 3,500 for a second look if nobody objects,
+for a total of 20,500. The plan's `estimatedTokens` sums the individual estimates.
+`requiresConfirmation` is true if any individual balance falls short, even when
+the sum covers the run. These
+fields replace `tokenLimit` and `tokensUsedToday` in clients that displayed them.
+
+The week starts on Monday at 00:00 UTC. A manual start rechecks the balances.
+A shortfall returns 409 before storing a run. The Owner can confirm once with
+`allowOverLimit: true`, using
+`scope: "members"` and the returned `instanceIds` to keep the selection fixed.
+The saved run and its session keys carry that approval through retries. A
+scheduled run always checks each balance. Actual usage counts even after
+confirmation, and workspace admission checks still apply.
+
+The routes below need the Owner role (`workspace.administer`). An unknown
+project answers 404 `not-found` and an unreadable file 500 `round-unreadable`.
+
+| Route under `/api/projects/{projectName}/morning-round` | Answer |
+|---|---|
+| `GET /settings` | `{enabled, days, start, memberBudgets, nextRunUtc}` |
+| `PUT /settings` with `{enabled, days, start}` | The settings as above; 400 `invalid-settings` when a field is missing or unknown. Switching off ends the sessions that have not started with `round-switched-off` |
+| `POST /runs/plan` with `{scope, instanceIds?}` | `{instanceIds, estimatedTokens, tokensLeft, memberBudgets, requiresConfirmation}`; it starts nothing. The estimate includes possible objections as described under weekly balances |
+| `POST /runs` with `{scope, instanceIds?, allowOverLimit?}` | 202 `{runId}` |
+| `GET /runs?limit=20` | The runs, newest first; `limit` is 1 to 100. `tokens` counts all sessions. `objectionSessions` lists those after the texts like `members`, with `step` (`objection` or `proof`) and the state `waiting`, `running`, `objected`, `none` or `failed`; `objections` is their result. Both are absent in a run that asked nobody |
+| `GET /skills` | The seven skills, the shared one first. `changedAtUtc` and `changedBy` are null when Studio has no Git history of the file |
+
+`scope` is `all`, `members` with `instanceIds`, or `changed`: the members with a
+fact that is new, gone or has another value than in their last text, and the
+chief of staff when another member is among them. `POST /runs` refuses with 409
+`over-limit` (with the current plan), `run-active` (with
+`runId`), `switched-off` or `nothing-to-run`. Both `POST` routes answer 400
+`invalid-scope` or `unknown-member`, and 503 `studio-starting` while the cards
+are not loaded after a start.
+
+### Morning round board (AGT-5603)
+
+`GET /api/projects/{projectName}/morning-round/board` returns `{date, members}`
+with one member per role, in the order of the page. A member has three key
+figures, a comparison, all widgets of the role with their chart data, and the
+chosen widget ids `overview` and `report`. Studio computes every figure from
+stored facts (`backend/Features/MorningRound/Board/`); a member never writes one.
+The records are in `RoundBoardContract.cs`, the widgets in `RoundWidgetCatalog.cs`.
+
+- A widget nobody measures has `state` `not-measured`, `chart` null and a `reason`
+  in plain words. A failing source does this to its own widgets only.
+- The comparison is today, yesterday and last week; for the release manager it is
+  the last three deploys. A value that is not stored is "–".
+- `judgement` says whether a value or its change is good for the project.
+- Every source is kept for 60 seconds. The answer waits at most
+  `MorningRound:SourceBudgetMs` (1500) for them. A slower source shows its last
+  reading, or that it is still being read, and comes with a later answer.
+
+`<TaskRepository>/.metadata/morning-rounds/<workspace id>/<project id>/figures/<yyyy-MM-dd>.json`
+keeps the values of a local day that no other store has a history of. The first
+read of the day writes them. The end of a round, when every role has a text, has
+failed or is not staffed, replaces them, except the open questions, which belong to
+the person who asks. A stopping Studio waits up to five seconds for that write;
+without it the day keeps its earlier values. A file is kept for 35 days. A missing or unreadable day
+counts as not stored.
+
+```json
+{
+  "schemaVersion": 1, "date": "2026-12-28",
+  "values": { "goals.on-course": 5, "goals.watch": 1, "questions.due": 1, "questions.open": 3, "quota.expected": 93.5, "systems.running": 2 },
+  "expiredQuotas": [{ "subscription": "claude", "resetUtc": "2026-12-24T06:00:00Z", "unusedPercent": 12.5 }]
+}
+```
+
+`expiredQuotas` goes from day to day, up to eight resets per subscription,
+because the quota readings themselves are kept for two weeks.
+
+`PUT /api/projects/{projectName}/morning-round/board/{roleId}/choice` with
+`{"overview": "test-grid", "report": ["test-grid", "open-bugs"]}` stores the
+widgets of one role and returns them. The choices of a project are in
+`<TaskRepository>/.metadata/morning-round-choices/<workspace id>/<project id>.json`
+as `{schemaVersion, roles}`. This is a setting, so workspace commits keep it.
+Without a choice the overview shows the first widget and the report the first
+three, for the quality lead four.
+
+Both routes need the Owner role (`workspace.administer`). The choice is refused with:
+
+| Status and code | Refused |
+|---|---|
+| 404 `not-found` | An unknown project or role |
+| 400 `choice-incomplete` | No widget for the overview, or an empty report |
+| 400 `unknown-widget` | An id that is not a widget of the role |
+| 400 `duplicate-widget` | A widget twice in the report |
+| 400 `too-many-widgets` | More than four widgets for the report |
+| 500 `choice-not-stored` | The file could not be read or written; the earlier choice stays |
+
+### Speech (AGT-5606)
+
+`<TaskRepository>/.metadata/speech/` holds the texts Studio had spoken by a
+Gemini voice. The files are runtime state: workspace commits exclude the
+directory.
+
+| File | Content |
+|---|---|
+| `sounds/<id>.wav` | The sound: WAV, 16 bit. The id is the SHA-256 hash of text, voice, style and model, so the same text is never spoken twice |
+| `sounds/<id>.json` | `{schemaVersion, id, model, voice, seconds, levels, createdAtUtc, keepUntilUtc}`. Written after the WAV file; a sound without it does not count |
+| `budget.json` | `{schemaVersion, monthlyLimitUsd, month, usedUsd}` for the whole workspace. An unreadable file stops every request and is never replaced |
+
+`levels` are twelve loudness values per second from 0 to 100, where 100 is full
+scale and 0 is 50 decibels below it or less.
+
+`SpeechService` (`backend/Features/Speech/`) turns a text, a voice and a style
+into sound and does not know the morning round. It reads the key
+`secret://workspace/gemini-api-key`, sends one request at a time and names the
+model `gemini-3.8-flash-tts`. When that model refuses for quota it uses
+`gemini-3.8-flash-lite-tts`, then waits for the minute limit. A sound gets at
+most three requests. The caller says how long it needs the sound; after that the
+sound is deleted. A sound of a round stays while the round is among the last
+seven local days, at most two days longer.
+
+The amount used is a calculation from Google's list price, not a bill: one token
+per four characters of text and style, and 25 tokens per second of sound. The
+price of the day applies; Google doubles it on 1 January 2027. The month is the
+calendar month in UTC. The limit is checked before each request, so the last
+sound may pass it.
+
+A stored round text wakes `RoundSpeechWorker`, and so does a read that answers `preparing`. It speaks what is missing of the
+newest round of every project with the setting on: the `spoken` texts, or for a
+text without them the main sentence and the details in up to four parts, a fifth
+sentence joined to the last part. Every `{f:<fact id>}` is replaced by its stored
+value, and signs such as "%" and card keys are written out. A failure is logged
+and leaves the round as it is. A sound whose three requests failed is tried again
+after a restart or when the Owner switches the setting on.
+
+The voice, the speed and the length of a member come from its
+[`presentation`](team-definition.md#look-and-voice) in the team file:
+`speech.voice`, `speech.rate` and `answerLength.round`. Without them the member has
+the voice of its role, `rate` 1 and `fixedParts` null. A new voice needs new
+sounds; a new speed or length does not.
+
+| Route | Answer |
+|---|---|
+| `GET /api/projects/{projectName}/morning-round/speech` | `{state, members: [{instanceId, roleId, voice, rate, fixedParts, parts: [{text, seconds, levels, url}]}]}` for the newest round. `text` is the text as it was spoken. A part appears when its sound is stored |
+| `GET` and `PUT /api/projects/{projectName}/morning-round/speech/setting` | `{enabled, canEdit}`; the write takes `{enabled}`. The project setting "Read the morning round aloud", off by default and stored in `project-settings.json` as `readMorningRoundAloud`. Everyone who reads the project reads it |
+| `GET /api/workspace/speech` | `{keyStored, month, monthlyLimitUsd, usedUsd, calculated}` with `calculated` always true. `keyStored` is false too while a refused key pauses |
+| `PUT /api/workspace/speech/limit` | Takes `{monthlyLimitUsd}`, 0 to 1000, 5 by default; answers like the route above. Another amount is 400 `invalid-limit` |
+| `POST /api/workspace/speech/sample` | Takes `{voice, style?}`, speaks one fixed sentence and answers `{url, seconds, text}`, where `text` is that sentence. It needs the key, not the project setting, and counts against the limit. 400 `unknown-voice` or `invalid-style`, 409 `no-key` or `limit`, 502 `speech-failed` |
+| `GET /api/workspace/speech/sounds/{id}` | The `url` of a part or a sample: `audio/wav`, range requests, private cache |
+
+The state is the first of these that holds:
+
+| State | Meaning |
+|---|---|
+| `off` | The setting is off. `members` is empty |
+| `limit` | The monthly limit is reached, until the next month or a higher limit. Stored parts stay playable |
+| `ready` | Every part has its sound |
+| `no-key` | No key is stored, or Google refused it within the last hour |
+| `preparing` | Parts are still to be spoken |
+| `ready` | Some parts have their sound and the others failed |
+| `none` | There is no text of the last seven days, or no part could be spoken |
+
+All routes except the read of the setting need the Owner role
+(`workspace.administer`). The writes and the sample also refuse a service
+account with 403 `owner-required`. An unknown project answers 404 `not-found`,
+an unreadable budget 500 `speech-unreadable`. The audit records changes as
+`project.morning-round-speech.set` and `workspace.speech-limit.set`.
+
+### Daily update (AGT-5594)
+
+`<TaskRepository>/.metadata/daily-update/` holds the update that the team writes
+once a day, one for the whole installation. The files are runtime state:
+workspace commits exclude the directory.
+
+| File | Content |
+|---|---|
+| `<yyyy-MM-dd>.json` | `{schemaVersion, date, writtenAtUtc, language, projects, episodes: [{kind, chapters: [{kind, title, roleId, name, sentences: [{text, sources: [{kind, ref, value}]}], question?: {occurrenceId}}]}]}`. The day is a local day of the workspace time zone. Written once and never changed; kept for seven days |
+| `settings.json` | `{schemaVersion, time}`: when the update is written, 06:45 while the file is missing |
+
+`DailyUpdateWorker` looks every minute whether the time has come; a server that
+was off writes as soon as it runs. `EpisodeWriter` builds the text without a
+model from facts Studio has: `operator/now`, the attention brief, the operator
+brief, the finished steps of goals and the last version. The language is
+the reader language of the workspace, German while none is set. There are two
+kinds of episodes:
+
+- `update`: at most four chapters and 400 words, namely the situation, what
+  happened, the most important question and what runs without the person. A day
+  without news has no second chapter and asks two questions instead.
+- `decisions`: the five most important questions with their choices, one
+  chapter each. It is missing while no question waits. A question without a
+  project appears in neither episode.
+
+Every sentence with a number names its sources, and the script writes numbers in
+digits. `EpisodeNumbers` compares them with the source values before the day is
+stored and removes a sentence that says another number.
+
+`SpeechService` speaks each chapter with the voice of its member, stores it
+as described under [Speech](#speech-agt-5606) and counts it against the same
+monthly limit. The project setting "Daily update to listen to" is stored in
+`project-settings.json` as `dailyUpdateAloud`; a missing value means off. The
+update covers the projects that are switched on, and sound is made and played
+only while all of them stay on. While no project is on, it covers every project
+that is not archived and stays text. Only the newest day is still spoken.
+
+| Route | Answer |
+|---|---|
+| `GET /api/operator/daily-update/episodes` | `{episodes: [{id, kind, date, writtenAt, seconds, questions, chapters, speakers: [{role, name}], sound}], next}` of the last seven days, the newest first. `seconds` is null while a chapter has no sound. `sound` is one of the states of [Speech](#speech-agt-5606) |
+| `GET /api/operator/daily-update/episodes/{id}` | `{episode, chapters: [{kind, title, speaker, text, seconds, soundUrl, occurrenceId}]}`. The id is `<date>-update` or `<date>-decisions` |
+| `GET /api/operator/daily-update/episodes/{id}/chapters/{chapter}/sound` | The sound of a chapter, counted from 0: `audio/wav`, range requests, private cache |
+| `GET` and `PUT /api/operator/daily-update/settings` | `{time, timeZone, canEdit}`; the write takes `{time}` as `HH:mm`. Another text is 400 `invalid-time` |
+| `GET` and `PUT /api/projects/{projectName}/daily-update/setting` | `{enabled, canEdit}`; the write takes `{enabled}` |
+
+The reads need `project.read`, and an episode is answered only to a person who
+may read every project in it; for everyone else it is 404 `not-found`, as if it
+did not exist. The writes need the Owner, signed in as a person, else 403
+`owner-required`. The audit records them as `workspace.daily-update-time.set`
+and `project.daily-update-aloud.set`. Stored files that cannot be read answer
+500 `daily-update-unreadable`.
 
 ## Operational Boundary
 
@@ -227,6 +883,14 @@ Each visible state is a folder, and each job is a subfolder inside one state:
 
 The review lanes are explicit (ADR-0025): `4-auto-review` is the durable compatibility key for the visible Post Processing lane, `5-human-review` is the lane for operator approval of accepted work, and `5e-escalated` is the lane for operator decisions the orchestrator could not resolve. The pre-ADR-0025 numbered lanes (`4-review`, `5-completed`, `6-archive`) are migrated automatically on backend boot.
 
+The optional `task.json.nextRoundRouteSetAt` UTC timestamp belongs to the CLI,
+model and thinking level saved by a whole-card route edit or an explicit
+continue request. Its presence marks that route for the next round. It travels
+with the card across lane moves. Missing or null keeps legacy continuation.
+A later route edit supersedes the choice. Session capture on the selected
+route fulfils it through existing session evidence, without another card write.
+See [coding route precedence](../domains/runner.md#coding-route-precedence).
+
 Each job folder uses this structure:
 
 ```
@@ -246,6 +910,8 @@ Each job folder uses this structure:
   .metadata/        # Application-owned sidecars (pipeline-execution.json, files.json, ...)
                     # Optional: .metadata/prompts.jsonl (raw step-call prompts)
                     # Optional: .metadata/spawned-tasks.jsonl (task-spawner dedup ledger, AGT-2028)
+  .gate-failure-clear-pending
+                    # Optional: a passing gate requested cleanup after follow-up delivery
   attachments/      # Input files supplied with the task
   intake/
     enriched-context.md
@@ -260,11 +926,22 @@ Each job folder uses this structure:
                     # Optional previous 10 MiB tail; ignored by workspace Git
 ```
 
+A failed gate writes `gate-failure.md` in the `attachments` folder. A passing gate
+clears that receipt unless a queued or claimed follow-up references it. In that
+case the card keeps the cleanup marker through lane moves and claim rollback.
+After the worker acknowledges the follow-up prompt or Studio drops the round,
+Studio deletes the receipt and marker once the last reference is gone. If cleanup
+fails after the round was consumed, the marker stays with the card.
+Startup reconciliation retries under the same lock as the intent writers.
+An unreadable round retains the receipt. A new failure cancels cleanup of the
+previous receipt before replacing it.
+
 All backend writers route durable CLI text through `CliOutputLogFile`. The
 active `cli-output.log` and its single `.1` rotation are each limited to 10 MiB.
 Rotation is line-aware and leaves a visible `[cli-output-rotated]` marker in the
-active file. At startup, `CliOutputLogMaintenanceService` applies the same cap
-to oversized legacy logs and adds `**/logs/cli-output.log.1` to the central task
+active file. On its first pass over a workspace, `CliOutputLogMaintenanceService` applies the
+same cap to oversized legacy logs. It records the watched roots in the migration receipt.
+Every boot checks for `**/logs/cli-output.log.1` and adds it to the central task
 repository's `.gitignore`. The workspace evidence committer independently
 excludes that rotation path, including when a legacy rotation was once tracked.
 
@@ -292,10 +969,11 @@ excludes that rotation path, including when a legacy rotation was once tracked.
 
 - `agent` - CLI ownership marker. New tasks must use a supported CLI value (`claude`, `codex`, `copilot`, `gemini`) and should keep `agent` aligned with `cliType`. Do not use `agent: "human"` as a parking mechanism; park visible non-running work by choosing a lane such as `0-backlog` or `5-human-review`. On creation, the API materializes `agent`, `cliType`, and `model` from the owner client's defaults when not explicitly provided, so new jobs carry concrete values rather than the old misleading `agent: "human" / cliType: null / model: null` triple. When a request explicitly selects `cliType`, an omitted or incompatible `model` is normalized to that CLI's catalog default; later `cliType` and `model` mutations apply the same compatibility rule so persisted tasks do not mix a CLI with another vendor's model. See `AgentTypes` in `src/AgentTaskboard.Shared/Models/CliTypes.cs`.
 - `taskType` - structural classification, one of `bug`, `feature`, or `chore` (default for legacy and technical work). Drives the small chip rendered on the kanban card and the type filter pill in the header. Legacy `user-story` values on disk are silently normalised to `feature` on read; no bulk re-write is performed.
+- `improvement` - optional object (AGT-5422): `lossKey`, `targetMinutesPerCard`, `startMinutesPerCard`, `startDay` and, once the check after the deploy closed, `effect` (`liveSince`, `beforeMinutesPerCard`, `afterMinutesPerCard`, `outcome`, `targetReached`, `reason`). See [improvements](../../operations/improvements.md#improvement-of-a-card).
 - `tags` - string array of workspace tag ids. The label and colour for each id come from `<workspace>/tags.json` served by `GET /api/tags`. The registry seeds seven default tags on first read (`ui-ux`, `performance`, `quality`, `architecture`, `security`, `docs`, `observability`), each carrying a `description` field that surfaces in tooltips and the filter dropdown. On boot, missing seed ids are merged into an existing registry by id; user-customised rows are never overwritten. Unknown ids on a job (registry entries that were soft-deleted) render as a faint ghost chip on the card.
 - `references` stores structured cross-references by stable key, for example `{ "dependsOn": ["CAR-3"] }`, written through `PUT /api/tasks/{id}/references`. **`dependsOn` is the scheduler-bearing waits-on relation.** A Ready card waits until each predecessor completes or its current delivery is contained in the successor's target branch. A newer pending delivery closes the edge again. Concept and research predecessors require completion by default; `{ "key": "CAR-3", "requiresCompletion": true }` selects that rule for another edge. `{ "key": "CAR-3", "releaseGate": true }` additionally requires a terminal predecessor with `"released": true`. Legacy string entries remain valid. Resolution is cross-project and archive-inclusive. Unknown task keys are allowed with a warning and hold the card; cycles are reported and hold the card. The derived `waitsOn.items` response names each edge's `fulfilled`, `requiresCompletion`, and `fulfillmentRule` alongside its target and release status, so the board can explain the active rule. Only `references` is persisted.
 - `operatorPark` - an operator park (AGT-4782): `{ "reason", "parkedAt", "parkedBy" }`, written by `POST /api/tasks/{id}/park` and removed by `POST /api/tasks/{id}/unpark`. While present, the remote claim scan and the local pickup skip the card in its lane; absent means not parked. An unreadable value holds the card until it is unparked. See [Operator park](../domains/tasks.md#operator-park).
-- `released` - explicit content approval for release-gated dependents. It defaults to `false` when absent and is written through `PUT /api/tasks/{id}/release` with `{ "released": true|false }`. Terminal lane movement never sets it implicitly; an operator or a dedicated release step must do so. The operator path is the detail-view References section, which offers the decision on the target card and inline on each waiting dependent (AGT-2709); every write appends one `task_released` timeline event carrying the deciding actor and the release-gated dependents it moves.
+- `released` - explicit content approval for release-gated dependents. It defaults to `false` when absent and is written through `PUT /api/tasks/{id}/release` with `{ "released": true|false }`. Terminal lane movement never sets it implicitly; an operator, a dedicated release step or, where the Owner switched it on, the [green deploy rule](../domains/tasks.md#release-after-a-green-deploy-agt-5469) must do so. The operator path is the detail-view References section, which offers the decision on the target card and inline on each waiting dependent (AGT-2709); every write appends one `task_released` timeline event carrying the deciding actor, the delivery it was decided on and the release-gated dependents it moves; a release by the green deploy rule also carries `policy`, `commit` and `check`.
 - `commits[].supersededBySha` - exact replacement object created by a conflict-free platform rebase. The original commit remains as readable history but is excluded from integration completeness, while a new `commits[]` entry carries the replacement SHA and inherits the original producer attribution. This is independent from `supersededByAttempt`, which records a later authored delivery generation.
 - `integrationRecords` - append-only application bookkeeping for historical
   integration verification. Each row carries a stable id, one of
@@ -382,6 +1060,31 @@ review prompt inventories. `GET /api/tasks/{id}/runs` projects the authoritative
 current epoch plus the operator-requeue timeline boundaries as
 `reviewAttemptEpoch` and newest-first `reviewAttemptCycles`; the Task Detail Runs
 modal renders that projection beside the CLI run history.
+
+### Coding session route evidence
+
+The coding claim saves the optional `routeOrigin` on the attempt authority's
+run record in the same write as the fence and `admittedRoute`. Its `cardRoute`
+captures the card's `cliType`, `model` and `thinkingLevel` at admission.
+`isFallback` records whether this launch used a replacement. The start event in
+`logs/session-events.jsonl` carries the same fields for local and remote runs.
+
+The remote completion handler validates the task and attempt identifiers,
+then copies the server's admission evidence into the corresponding
+`session-continuation-ledger.jsonl` row. It ignores any worker-supplied origin.
+Studio publishes the complete row by atomic replacement before acknowledging
+completion. A storage failure returns HTTP 503. Repeating the fenced completion
+with the same key publishes a missing row or keeps the row already saved for
+the attempt. Local launches read the captured session event. Missing
+`routeOrigin` keeps the legacy session eligible for routing. The next round
+uses the live card, including later edits.
+See [coding route precedence](../domains/runner.md#coding-route-precedence).
+
+When the selected coding route differs from the card at launch, the start
+event in `logs/session-events.jsonl` records `routeChange`. The same optional
+string appears in `runs[].routeChange` from `GET /api/tasks/{id}/runs` and
+gives the effective provider, model, thinking level and reason. A missing or
+null value omits the row in run details. Earlier records need no migration.
 
 ### parked-blocker.json (optional)
 

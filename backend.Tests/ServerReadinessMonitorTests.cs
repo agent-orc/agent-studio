@@ -43,6 +43,32 @@ public sealed class ServerReadinessMonitorTests
     }
 
     [Fact]
+    public async Task A_slow_collection_serializes_rechecks_and_a_cancelled_waiter_never_collects()
+    {
+        var first = new TaskCompletionSource<ServerReadinessFacts>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        using var monitor = new ServerReadinessMonitor(
+            _ => ++calls == 1 ? first.Task : Task.FromResult(Facts()),
+            _clock, NullLogger<ServerReadinessMonitor>.Instance);
+        var slow = monitor.RefreshAsync(CancellationToken.None);
+        _clock.Advance(ServerReadinessMonitor.Interval + TimeSpan.FromMinutes(1));
+        using var cancel = new CancellationTokenSource();
+        var interrupted = monitor.RefreshAsync(cancel.Token);
+        var next = monitor.RefreshAsync(CancellationToken.None);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => interrupted);
+        Assert.Equal(1, calls);
+        Assert.Same(ServerReadinessReport.Pending, monitor.Latest);
+
+        first.SetResult(Facts());
+        await slow;
+        var latest = await next.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(2, calls);
+        Assert.Same(latest, monitor.Latest);
+    }
+
+    [Fact]
     public async Task The_background_loop_collects_after_start_and_then_every_interval()
     {
         var collected = new SemaphoreSlim(0);

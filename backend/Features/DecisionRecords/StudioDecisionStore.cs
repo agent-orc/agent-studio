@@ -98,6 +98,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         using var writing = Writing();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
+        if (step.TeamDecision is { } team && TeamFlowFinished(connection, transaction, id, team.Flow)) return false;
         if (linkedCard is not null)
         {
             using var card = Command(connection, transaction, """
@@ -145,12 +146,20 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         using var open = Command(connection, transaction, """
-            SELECT sequence FROM (
-                SELECT sequence, body FROM decision_steps WHERE id = $id ORDER BY sequence DESC LIMIT 1
+            SELECT id, sequence FROM (
+                SELECT id, sequence, body FROM decision_steps
+                WHERE id = (SELECT id FROM decisions WHERE id = $id)
+                ORDER BY sequence DESC LIMIT 1
             ) WHERE json_extract(body, '$.status') = 'open'
             """, ("$id", id));
-        if (open.ExecuteScalar() is long sequence)
-            AddStep(connection, transaction, id, "resolve:" + sequence.ToString(CultureInfo.InvariantCulture), step, owner);
+        long sequence;
+        using (var reader = open.ExecuteReader())
+        {
+            if (!reader.Read()) return;
+            id = reader.GetString(0);
+            sequence = reader.GetInt64(1);
+        }
+        AddStep(connection, transaction, id, "resolve:" + sequence.ToString(CultureInfo.InvariantCulture), step, owner);
         transaction.Commit();
     }
 
@@ -191,6 +200,12 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
             EXISTS (SELECT 1 FROM json_each(d.places, '$.cardKeys') WHERE value = $key COLLATE NOCASE)
             AND substr(d.source, 1, length($excludedSourcePrefix)) != $excludedSourcePrefix
             """, key, excludedSourcePrefix: excludedSourcePrefix);
+
+    internal IReadOnlyList<StudioDecisionRecord> OpenDesignDecisions() =>
+        ReadWhere("""
+            d.source LIKE $key AND (SELECT json_extract(s.body, '$.status') FROM decision_steps s
+                WHERE s.id = d.id ORDER BY sequence DESC LIMIT 1) = 'open'
+            """, "design.%");
 
     internal IReadOnlyList<StudioDecisionRecord> PendingCardAcceptances() =>
         ReadWhere("""
@@ -259,15 +274,24 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
     {
         if (_path is null) throw new InvalidOperationException("Decision records require the installation task repository.");
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        var connection = PooledSqliteConnection.Open(new SqliteConnectionStringBuilder
         {
             DataSource = _path,
             ForeignKeys = true,
         }.ToString());
         try
         {
-            connection.Open();
             using var schema = Command(connection, null, """
+                CREATE TABLE IF NOT EXISTS skill_packages (
+                    skill TEXT NOT NULL, version TEXT NOT NULL,
+                    package TEXT NOT NULL, initial TEXT NOT NULL,
+                    PRIMARY KEY(skill, version)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS skill_releases (
+                    workspace TEXT NOT NULL, skill TEXT NOT NULL, version TEXT NOT NULL,
+                    status TEXT NOT NULL, role TEXT NOT NULL, reason TEXT NOT NULL,
+                    PRIMARY KEY(workspace, skill, version)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS skill_delivery_events (
                     attempt_id TEXT NOT NULL, task_key TEXT NOT NULL, project_id TEXT NOT NULL,
                     mode TEXT NOT NULL, role_id TEXT NOT NULL, skill_id TEXT NOT NULL,
@@ -326,6 +350,9 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 CREATE TABLE IF NOT EXISTS change_watch_done (
                     decision TEXT NOT NULL, kind TEXT NOT NULL, team TEXT NOT NULL, outcome TEXT NOT NULL,
                     PRIMARY KEY(decision, kind, team)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS sub_app_reviews (
+                    occurrence TEXT PRIMARY KEY, app TEXT NOT NULL, day TEXT NOT NULL, body TEXT NOT NULL
                 ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS change_claims (
                     kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,

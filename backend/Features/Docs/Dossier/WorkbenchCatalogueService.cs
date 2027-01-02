@@ -43,6 +43,8 @@ public sealed class WorkbenchCatalogueService
     // AGT-4761: a draft is a current Dossier that has not been proposed yet.
     private static readonly HashSet<string> CurrentStatuses = new(StringComparer.Ordinal)
         { "draft", "active", "decision-pending", "decided" };
+    /// <summary>True for a current document, false for history.</summary>
+    internal static bool IsCurrent(WorkbenchListItem item) => CurrentStatuses.Contains(item.Status);
     private static readonly HashSet<string> AllowedStatuses = new(StringComparer.Ordinal)
         { "draft", "active", "decision-pending", "decided", "documented", "archived" };
     private static readonly string[] AllowedPhaseNames = ["informational", "shaping", "testing", "decision-ready"];
@@ -1113,8 +1115,20 @@ public sealed class WorkbenchCatalogueService
             || !decision.TryGetProperty("outcome", out var outcome)
             || outcome.GetString() != "record-only"
             || !decision.TryGetProperty("responses", out var responses)) return [];
-        return responses.Deserialize<List<WorkbenchDecisionResponse>>(
+        var recorded = responses.Deserialize<List<WorkbenchDecisionResponse>>(
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+        // A receipt written before AGT-5557 has one time for all of its answers.
+        if (recorded.TrueForAll(response => response.AnsweredAt is null))
+            recorded = recorded.ConvertAll(response => !response.IsAnswered ? response
+                : response with { AnsweredAt = OptionalString(decision, "confirmedAt") });
+        // A receipt written before AGT-5555 names one person and time for all of its comments.
+        return recorded.ConvertAll(response =>
+            string.IsNullOrWhiteSpace(response.Comment) || response.CommentEntries is { Count: > 0 } ? response
+                : response with
+                {
+                    CommentEntries = [new(response.Comment.Trim(), OptionalString(decision, "confirmedBy") ?? "",
+                        OptionalString(decision, "confirmedAt") ?? "")],
+                });
     }
 
     private static bool ChangeTouchesPath(string changedPath, string targetPath)
@@ -1683,6 +1697,12 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     public IReadOnlyList<DocumentDecisionEntry>? DecisionEntries { get; init; }
     public string? DecisionRevision { get; init; }
     public List<WorkbenchDecisionResponse> RecordedResponses { get; init; } = [];
+    /// <summary>
+    /// The responsible member of the goal, for the confirmed answers that stand only in the page and so have
+    /// no entry with a progress (AGT-5557). Only the document detail sets it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlannedBy { get; init; }
     public WorkbenchDocumentationProjection? Documentation { get; init; }
     public WorkbenchReviewProjection? Review { get; init; }
     /// <summary>
@@ -1691,7 +1711,7 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     /// </summary>
     public string[] Findings { get; init; } = [];
     public bool ReviewDue { get; init; }
-    /// <summary>Document kind (plan, decision, research, guide, story) from <see cref="DossierKinds"/>; null when unset or unknown.</summary>
+    /// <summary>Document kind (plan, decision, research, guide, story, goal) from <see cref="DossierKinds"/>; null when unset or unknown.</summary>
     public string? Kind { get; init; }
     public string? KindLabel => DocumentLifecycleMap.KindLabel(Kind);
     /// <summary>The stored state in the kind's vocabulary; null for an invalid descriptor.</summary>

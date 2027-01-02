@@ -15,7 +15,8 @@ public sealed record SkillSidecarV1(
     IReadOnlyList<string> DeliveryFiles,
     [DisallowNull] [property: DisallowNull] string? GeneratedFrom = null,
     [DisallowNull] [property: DisallowNull] IReadOnlyList<SkillRequirementV1>? Requires = null,
-    [DisallowNull] [property: DisallowNull] IReadOnlyList<string>? ConflictsWith = null)
+    [DisallowNull] [property: DisallowNull] IReadOnlyList<string>? ConflictsWith = null,
+    [DisallowNull] [property: DisallowNull] string? Replaces = null)
 {
     /// <summary>The declared requirements. An absent field declares none.</summary>
     [JsonIgnore] public IReadOnlyList<SkillRequirementV1> RequiredSkills => Requires ?? [];
@@ -27,7 +28,9 @@ public sealed record SkillSidecarV1(
 /// <summary>A skill this package requires, with a version range in the role declaration grammar.</summary>
 public sealed record SkillRequirementV1(string Id, string Version);
 
-public sealed record SkillTriggersV1(IReadOnlyList<SkillPathSelectorV1> AnyOf, IReadOnlyList<string> Modes);
+public sealed record SkillTriggersV1(IReadOnlyList<SkillPathSelectorV1> AnyOf, IReadOnlyList<string> Modes,
+    [DisallowNull] [property: DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? Sessions = null);
 public sealed record SkillPathSelectorV1(IReadOnlyList<string> Paths);
 
 public static class SkillSidecarValidator
@@ -53,7 +56,7 @@ public static class SkillSidecarValidator
     public static IReadOnlyList<string> Validate(SkillSidecarV1 sidecar)
     {
         var errors = new List<string>();
-        if (sidecar.SchemaVersion != 1) errors.Add("schemaVersion must be 1.");
+        if (sidecar.SchemaVersion is not (1 or 2)) errors.Add("schemaVersion must be 1 or 2.");
         if (!RoleSkillValidator.IsId(sidecar.Id)) errors.Add("id must be a lowercase namespace/name.");
         if (!RoleSkillValidator.IsVersion(sidecar.Version)) errors.Add("version must be a semantic version.");
         if (!RoleSkillValidator.IsKind(sidecar.Kind)) errors.Add("kind is not a supported skill kind.");
@@ -66,7 +69,7 @@ public static class SkillSidecarValidator
             || !AreDistinct(sidecar.DeliveryFiles))
             errors.Add("deliveryFiles must contain distinct package-relative file paths.");
 
-        ValidateTriggers(sidecar.Triggers, errors);
+        ValidateTriggers(sidecar.Triggers, sidecar.SchemaVersion, errors);
         ValidateRelations(sidecar, errors);
         return errors;
     }
@@ -91,16 +94,28 @@ public static class SkillSidecarValidator
             errors.Add("conflictsWith must contain distinct lowercase namespace/name ids.");
         else if (conflicts.Any(id => id == sidecar.Id || required.Contains(id)))
             errors.Add("conflictsWith must not name the skill itself or a required skill.");
+
+        if (sidecar.Replaces is { } replaced && (!RoleSkillValidator.IsId(replaced) || replaced == sidecar.Id
+            || conflicts.Contains(replaced, StringComparer.Ordinal)))
+            errors.Add("replaces must name another qualified skill id that the package does not conflict with.");
     }
 
-    private static void ValidateTriggers(SkillTriggersV1? triggers, List<string> errors)
+    private static void ValidateTriggers(SkillTriggersV1? triggers, int schemaVersion, List<string> errors)
     {
-        if (triggers?.Modes is not { Count: > 0 } modes || !AreDistinct(modes)
+        var sessions = triggers?.Sessions;
+        if (sessions is not null && schemaVersion != 2)
+            errors.Add("triggers.sessions requires schemaVersion 2.");
+        if (sessions is not null && (!AreDistinct(sessions)
+            || sessions.Any(kind => kind is not ("report" or "investigation" or "alarm" or "trigger" or "manual"))))
+            errors.Add("triggers.sessions must list distinct supported session kinds.");
+
+        var hasSessions = schemaVersion == 2 && sessions is { Count: > 0 };
+        if (triggers?.Modes is not { } modes || (!hasSessions && modes.Count == 0) || !AreDistinct(modes)
             || modes.Any(mode => mode is not ("coding" or "planning" or "research" or "concept")))
-            errors.Add("triggers.modes must list at least one distinct supported mode.");
-        if (triggers?.AnyOf is not { Count: > 0 } selectors)
+            errors.Add("triggers.modes must list distinct supported modes and may be empty only with session triggers.");
+        if (triggers?.AnyOf is not { } selectors || (!hasSessions && selectors.Count == 0))
         {
-            errors.Add("triggers.anyOf must contain at least one path selector.");
+            errors.Add("triggers.anyOf must contain path selectors and may be empty only with session triggers.");
             return;
         }
 
@@ -115,6 +130,9 @@ public static class SkillSidecarValidator
 
     private static bool AreDistinct(IReadOnlyList<string> values) =>
         values.Distinct(StringComparer.Ordinal).Count() == values.Count;
+
+    /// <summary>A contained package-relative file path: no root, drive, backslash, empty, <c>.</c> or <c>..</c> segment.</summary>
+    internal static bool IsPackagePath(string? path) => IsRelativePath(path, glob: false);
 
     private static bool IsRelativePath(string? path, bool glob)
     {

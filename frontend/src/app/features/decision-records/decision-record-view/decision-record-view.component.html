@@ -16,6 +16,25 @@
       </dl>
     </header>
 
+    <ng-template #answer>
+      <app-decision-override-form [record]="value" [allowed]="!!showOverride()" [(saving)]="saving"
+        (updated)="record.set($event)" (reload)="reload()" />
+    </ng-template>
+
+    @if (design(); as grounds) {
+      <section aria-labelledby="design-grounds">
+        <h2 id="design-grounds">Design review</h2>
+        @if (grounds.verdict) { <p>{{ grounds.verdict }}</p> }
+        @for (rule of grounds.rules; track rule.id) { <p><strong>{{ rule.id }}</strong> {{ rule.statement }}</p> }
+        @if (grounds.diff) {
+          <details>
+            <summary>Review the rule changes</summary>
+            <pre>{{ grounds.diff }}</pre>
+          </details>
+        }
+      </section>
+    }
+    @if (design()) { <ng-container *ngTemplateOutlet="answer" /> }
     @if (teamChange(); as change) {
       <section aria-labelledby="team-change">
         <h2 id="team-change">Team change</h2>
@@ -39,13 +58,13 @@
         </dl>
         @if (context()?.canOverride && value.status === 'open') {
           <button type="button" class="btn btn--primary" [appPendingButton]="saving()"
-            [disabled]="saving() || verification()" (click)="approveHire()">Approve hire</button>
+            [disabled]="saving() || !!verification()" (click)="approveHire()">Approve hire</button>
           @if (approvalError()) { <p role="alert">{{ approvalError() }}</p> }
-          @if (verification()) { <app-owner-step-up [disabled]="saving()" (verified)="verification.set(false)" /> }
+          @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="saving()" (verified)="verification.set(null); approvalError.set('')" /> }
         }
       </section>
     }
-    @if (revertProposal(); as proposal) { <app-revert-proposal [recordId]="value.id" [proposal]="proposal" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="record.set($event)" /> } @if (team(); as flow) { <app-team-decision-flow [flow]="flow" /> }
+    @if (presentation(); as proposal) { <section aria-labelledby="presentation-proposal"><h2 id="presentation-proposal">Proposed look and voice</h2><app-member-presentation-approval [recordId]="value.id" [args]="proposal.args" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="reload()" /></section> } @if (revertProposal(); as proposal) { <app-revert-proposal [recordId]="value.id" [proposal]="proposal" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="record.set($event)" /> } @if (team(); as flow) { <app-team-decision-flow [flow]="flow" [workspaceId]="context()?.workspace" [project]="value.project" /> }
     <div class="decision-evidence">
       <section aria-labelledby="decision-flow">
         <h2 id="decision-flow">Decision flow</h2>
@@ -59,7 +78,7 @@
                 @if (step.reasons ?? (step.kind ? null : value.reasons); as reasons) { <p class="prose">{{ reasons }}</p> } @if (step.expectedEffect || step.verdict) { <app-change-watch-step [expected]="step.expectedEffect" [verdict]="step.verdict" /> }
                 @for (person of (step.deciders ?? ($last ? value.deciders : [])); track $index) {
                   <div class="decider">
-                    <span>{{ person.identity }} · {{ person.kind === 'team-member' ? 'Team member' : (person.kind | titlecase) }} · {{ choice(value, person.verdict) }}
+                    <span>@if (person.kind === 'team-member') { <app-member-button [id]="person.identity" [name]="person.identity" [workspaceId]="context()?.workspace" [project]="value.project">{{ person.identity }}</app-member-button> } @else { {{ person.identity }} } · {{ person.kind === 'team-member' ? 'Team member' : (person.kind | titlecase) }} · {{ choice(value, person.verdict) }}
                       @if (person.model) { · {{ person.model }} }
                       @if (person.thinkingLevel) { · {{ person.thinkingLevel }} }
                       @if (person.shadow) { · Shadow }
@@ -206,42 +225,7 @@
       @if (contextError()) { <p role="status">Some decision links and actions could not be loaded.</p> }
     </section>
 
-    @if (showOverride() || saved()) {
-      <section aria-labelledby="decision-override">
-        <h2 id="decision-override">Owner override</h2>
-        @if (saved()) { <p role="status">Override saved.</p> }
-        @if (showOverride()) {
-          <form (submit)="$event.preventDefault(); saveOverride()">
-            <p class="muted">The deciding team members receive your reason in a Lesson note.</p>
-            @if (!teamChange()) {
-              <div class="field"><label for="decision-override-choice">New outcome</label>
-                @if (value.options.length) {
-                  <select id="decision-override-choice" required [value]="replacement()" [disabled]="saving()" (change)="replacement.set($any($event.target).value)">
-                    <option value="">Choose an outcome</option>
-                    @for (option of alternatives(); track option.id) {
-                      <option [value]="option.id">{{ option.label }}</option>
-                    }
-                  </select>
-                } @else {
-                  <input id="decision-override-choice" required maxlength="300" [value]="replacement()" [disabled]="saving()" (input)="replacement.set($any($event.target).value)">
-                }
-              </div>
-            }
-            <label>Reason
-              <textarea required maxlength="1600" rows="3" [value]="reason()" [disabled]="saving()" (input)="reason.set($any($event.target).value)"></textarea>
-            </label>
-            @if (saveError()) {
-              <p role="alert">{{ saveError() }}</p>
-              <button type="button" class="btn" (click)="reload()">Reload decision</button>
-            }
-            <button type="submit" class="btn" [class.btn--primary]="!teamChange()" [class.btn--danger]="teamChange()"
-              [appPendingButton]="saving()" pendingLabel="Saving override…"
-              [disabled]="saving() || !reason().trim() || (!teamChange() && (!replacement().trim() || replacement().trim() === value.choice))">
-              {{ teamChange() ? 'Undo change' : 'Save override' }}</button>
-          </form>
-        }
-      </section>
-    }
+    @if (!design()) { <ng-container *ngTemplateOutlet="answer" /> }
   } @else if (error()) {
     <p role="alert">{{ error() }}</p>
   } @else {

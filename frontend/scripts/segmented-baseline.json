@@ -1,5 +1,23 @@
 {
   "documented": {
+    "src/app/features/orchestrator/components/orchestrator-chat-model-source/orchestrator-chat-model-source.component.html": {
+      "reason": "AGT-5437: the Artifact switch is one on/off toggle for the messages of a conversation, not a choice between options.",
+      "controls": [
+        "testid:orch-chat-artifact-switch:pressed"
+      ]
+    },
+    "src/app/features/mobile/pages/now/now.html": {
+      "reason": "AGT-5398: the day bars are chart marks. A tap shows the number of that day and a second tap hides it; they are not a compact preference.",
+      "controls": [
+        "testid:mobile-now-day:pressed"
+      ]
+    },
+    "src/app/features/mobile/pages/decide/decide-options/decide-options.html": {
+      "reason": "Each answer is a card with a label, its consequences and the recommendation. A question can also take several answers.",
+      "controls": [
+        "testid:'decide-option-' + option.id:checked"
+      ]
+    },
     "src/app/components/dossier-slice-link/dossier-slice-link.html": {
       "reason": "A card's document chip toggles a board-wide highlight, including other chips for the same document. The chip is separate from task navigation.",
       "controls": [
@@ -29,6 +47,7 @@
       "reason": "The project auto-mode and dock controls are independent toggles. They do not form a single-choice group.",
       "controls": [
         "testid:studio-titlebar-auto-toggle:class",
+        "testid:orch-side-sheet-toggle:pressed",
         "testid:orch-side-sheet-toggle:pressed"
       ]
     },
@@ -273,6 +292,18 @@
       "reason": "AGT-5027: the preview list is a wrapping list of chips, one per delivered file, link or session entry, and a session entry carries its own remove button beside its chip.",
       "controls": [
         "testid:concept-preview-option:pressed"
+      ]
+    },
+    "src/app/features/mobile/pages/read/components/read-questions/read-questions.html": {
+      "reason": "Decision options are full-width rows with an explanation, and a question can allow several answers. A segmented control fits neither.",
+      "controls": [
+        "testid:read-option:checked"
+      ]
+    },
+    "src/app/features/mobile/kit/mobile-line-chart/mobile-line-chart.html": {
+      "reason": "AGT-5590: the buttons are the weeks of a line chart, invisible tap areas over the plot that show the value of one week. A segmented control has no place for them.",
+      "controls": [
+        "testid:line-chart-week:pressed"
       ]
     }
   }

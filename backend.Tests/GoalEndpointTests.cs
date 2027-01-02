@@ -7,6 +7,7 @@ using AgentStudio.Goals;
 using AgentStudio.Security;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Operator;
+using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -191,12 +192,61 @@ public sealed class GoalEndpointTests : IDisposable
         Assert.Equal("waiting-for-owner", item.GetProperty("computedState").GetString());
         Assert.Equal(0, item.GetProperty("problemCount").GetInt32());
 
+        // AGT-5397: the team view names the question only for a person who may read the decision.
+        var goals = factory.Services.GetRequiredService<GoalService>().List("Project")!.Items;
+        foreach (var (mayRead, question) in new[] { (true, "Which host serves Stage?"), (false, null) })
+        {
+            var standing = factory.Services.GetRequiredService<GoalStateService>().Standings("Project", goals, _ => mayRead)[key];
+            Assert.Equal(("waiting-for-owner", DateTime.UnixEpoch), (standing.State, standing.SinceUtc));
+            var wait = Assert.Single(standing.Waits);
+            Assert.Equal(question, wait.Title);
+            Assert.Equal(mayRead ? [decision] : [], wait.Keys);
+        }
+
         using var health = await client.PutAsJsonAsync($"/api/projects/Project/goals/{key}", new { health = "at-risk" });
         Assert.Equal(HttpStatusCode.BadRequest, health.StatusCode);
         var refusal = (await health.Content.ReadFromJsonAsync<GoalWriteResult>())!;
         Assert.Equal(("validation", "health is computed"), (refusal.ErrorCode, refusal.Error));
         using var unknown = await client.GetAsync("/api/projects/Project/goals/AGT-G404/status");
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_open_wait_is_named_by_its_decision_record_and_cards_or_by_its_card_in_review()
+    {
+        string key;
+        using (var first = Factory())
+        {
+            var goals = first.Services.GetRequiredService<GoalService>();
+            var created = goals.Create("Project", new CreateGoalRequest { Type = "outcome", Title = "Costs fall", Owner = "product-manager" });
+            Assert.True(created.Success, created.Error);
+            key = created.Goal!.Key;
+            var moved = goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Start." });
+            Assert.True(moved.Success, moved.Error);
+        }
+        var folder = Path.Combine(_root, ".orchestrator", "jobs", TaskStates.HumanReview, "review-card");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id = "review-card", key = "AGT-31", title = "Check the bill", state = TaskStates.HumanReview, order = 1, goal = new { key },
+        }));
+
+        using var factory = Factory();
+        var decision = factory.Services.GetRequiredService<StudioDecisionStore>().Create("goal-wait", "Project", "Which plan is cheaper?", [],
+            new StudioDecisionPlaces { GoalKeys = [key], CardKeys = ["AGT-12", "AGT-13"] },
+            new StudioDecisionStep("model-requested", DateTime.UnixEpoch, StudioDecisionStatuses.Open, null, null, []))!;
+        var items = factory.Services.GetRequiredService<GoalService>().List("Project")!.Items;
+        var states = factory.Services.GetRequiredService<GoalStateService>();
+
+        var waits = states.Standings("Project", items, _ => true)[key].Waits;
+        Assert.Equal(["Which plan is cheaper?", "Check the bill"], waits.Select(wait => wait.Title));
+        Assert.Equal([decision, "AGT-12", "AGT-13"], waits[0].Keys);
+        Assert.Equal(["AGT-31"], waits[1].Keys);
+
+        // A decision the person may not read gives away neither its id nor its cards.
+        var hidden = states.Standings("Project", items, _ => false)[key].Waits;
+        Assert.Equal([null, "Check the bill"], hidden.Select(wait => wait.Title));
+        Assert.Empty(hidden[0].Keys);
     }
 
     [Fact]
@@ -233,6 +283,33 @@ public sealed class GoalEndpointTests : IDisposable
         Assert.Equal(DateTimeOffset.Parse(breachedAt, CultureInfo.InvariantCulture), problem.GetProperty("since").GetDateTimeOffset());
         var list = await client.GetFromJsonAsync<JsonElement>("/api/projects/Project/goals");
         Assert.All(list.GetProperty("items").EnumerateArray(), item => Assert.Equal(1, item.GetProperty("problemCount").GetInt32()));
+    }
+
+    [Fact]
+    public async Task A_start_without_a_responsible_member_is_refused_with_409_until_the_Owner_chooses_one()
+    {
+        using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        using var created = await client.PostAsJsonAsync("/api/projects/Project/goals", new
+        {
+            type = "outcome", title = "Costs fall", owner = "cost-controller",
+        });
+        var goal = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal");
+        var url = $"/api/projects/Project/goals/{goal.GetProperty("key").GetString()}";
+        var responsible = goal.GetProperty("responsible");
+        Assert.Equal((false, "cost-controller"), (responsible.GetProperty("filled").GetBoolean(), responsible.GetProperty("role").GetString()));
+
+        using var refused = await client.PostAsJsonAsync(url + "/move", new { to = "active", reason = "Start." });
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("responsible-missing", (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+
+        using var chosen = await client.PutAsJsonAsync(url, new { owner = "@pat", expectedRevision = goal.GetProperty("revision").GetString() });
+        Assert.Equal(HttpStatusCode.OK, chosen.StatusCode);
+        var read = (await client.GetFromJsonAsync<JsonElement>(url)).GetProperty("responsible");
+        Assert.Equal((true, "@pat", "Pat", "product-manager"), (read.GetProperty("filled").GetBoolean(), read.GetProperty("handle").GetString(),
+            read.GetProperty("name").GetString(), read.GetProperty("role").GetString()));
+        using var started = await client.PostAsJsonAsync(url + "/move", new { to = "active", reason = "Start." });
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
     }
 
     [Theory]
@@ -304,6 +381,18 @@ public sealed class GoalEndpointTests : IDisposable
         var final = (await ownerClient.GetFromJsonAsync<GoalView>(url))!;
         Assert.Equal((destination, null, "End pause."), (final.State, final.PausedUntil, final.LastStateChange!.Reason));
         Assert.Equal(destination == "active" ? "on-track" : null, final.Health);
+
+        // AGT-5558: only the Owner brings an archived Outcome back; a dropped one stays.
+        var back = new MoveGoalRequest { To = "active", Reason = "More to do." };
+        if (destination == "active")
+        {
+            using var achieved = await operatorClient.PostAsJsonAsync(move, new { to = "achieved", reason = "Done." });
+            Assert.True(achieved.IsSuccessStatusCode, await achieved.Content.ReadAsStringAsync());
+            await Refused(operatorClient, back);
+            await Refused(tokenClient, back);
+        }
+        using var returned = await ownerClient.PostAsJsonAsync(move, back);
+        Assert.Equal(destination == "active" ? HttpStatusCode.OK : HttpStatusCode.Conflict, returned.StatusCode);
 
         HttpClient NewClient() => factory.CreateClient(new WebApplicationFactoryClientOptions
             { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
@@ -640,7 +729,14 @@ public sealed class GoalEndpointTests : IDisposable
 
     private WebApplicationFactory<Program> Factory(string profile = SecurityProfiles.Local)
     {
-        var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        // The Outcomes these tests start belong to the role product-manager; this member fills it.
+        GoalServiceTests.WriteMembers(Path.Combine(_root, ".metadata", "team-members"), DefaultWorkspace.Id,
+            GoalServiceTests.Activation("product-manager") with
+            {
+                InstanceId = "product-instance", Name = "Pat", DisplayName = "Pat", Handle = "@pat",
+                Place = new TeamMemberPlace(TeamMemberPlaces.Workspace, DefaultWorkspace.Id),
+            });
+        var factory = new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

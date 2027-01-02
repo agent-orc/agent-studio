@@ -62,7 +62,7 @@ const json = (route: Route, body: unknown) =>
 async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/operator/attention', route => json(route, attention));
   // The Needs you count also reads Dossiers, backups and credentials; keep them quiet.
-  await page.route('**/api/workbenches', route => json(route, { items: [] }));
+  await page.route('**/api/workbenches*', route => json(route, { items: [] }));
   await page.route('**/api/operator/backups', route => json(route, {
     state: 'ok', stale: false, generatedAt: quarantined.detectedAtUtc, warnings: [], backups: [], offHost: {},
   }));
@@ -86,7 +86,7 @@ test('an unreadable batch record raises one attention item and the batch panel l
   await installRoutes(page);
   await page.goto('/');
   await dismissDevErrorDialog(page);
-  await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1', { timeout: 30_000 });
+  await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Other decisions 1 Notices/, { timeout: 30_000 });
 
   for (const viewport of VIEWPORTS) {
     await page.setViewportSize(viewport);

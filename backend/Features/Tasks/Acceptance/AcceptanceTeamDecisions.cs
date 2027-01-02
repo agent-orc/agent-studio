@@ -14,6 +14,7 @@ public sealed class AcceptanceTeamDecisions
     internal const string Kind = OperatorOperationIds.CardAcceptance;
     internal const string Accept = "accept";
     internal const string Reject = "reject";
+    internal const string MissingVerdictAction = "team-verdict-missing";
     private static readonly string[] Outcomes = [Accept, Reject];
     private readonly TaskScannerService scanner;
     private readonly TaskIntegrationStatusService integration;
@@ -104,7 +105,8 @@ public sealed class AcceptanceTeamDecisions
     internal async Task DecideAsync(TaskInfo card, ProjectRecord project, TeamResolution resolution,
         string holdReason, CancellationToken ct)
     {
-        var revision = Revision(card);
+        var delivery = ReadDelivery(card);
+        var revision = Revision(card, delivery);
         var source = $"{Kind}:{project.Id}:{card.Key ?? card.Id}:{revision}";
         var id = records.FindId(source);
         if (id is null)
@@ -118,7 +120,7 @@ public sealed class AcceptanceTeamDecisions
             var grounds = new StudioAcceptanceGrounds(revision, card.EnteredLaneAt,
                 resolution.Right.Mode != TeamDecisionRight.Act, card.Id, card.WatchPath,
                 holdReason, plan, resolution.TeamVersion,
-                Evidence(card, evidence, holdReason, transitions.ReadDocsOnlyEvidence(card)));
+                Evidence(card, evidence, holdReason, transitions.ReadDocsOnlyEvidence(card), delivery));
             id = records.Create(source, project.Id, $"Should held card {card.Key ?? card.Id} be accepted?",
                 [new(Accept, "Accept the delivery"), new(Reject, "Request another round")],
                 new StudioDecisionPlaces { CardKeys = [card.Key ?? card.Id] },
@@ -129,11 +131,15 @@ public sealed class AcceptanceTeamDecisions
         if (Settled(record)) return;
         var saved = record.Timeline[0].AcceptanceGrounds!;
         var request = new TeamDecisionRequest(id, new(project.WorkspaceId, project.Id), saved.Plan.MemberId,
-            Kind, card.Key ?? card.Id, saved.Revision, saved.Plan.Outcomes, saved, saved.Shadow);
+            Kind, card.Key ?? card.Id, saved.Revision, saved.Plan.Outcomes, saved, saved.Shadow)
+        {
+            Retry = new(MemberNames(project, saved.Plan)),
+        };
         await coordinator.DecideAsync(request, () => (saved.Plan, saved.TeamVersion), runner,
             () => Refresh(card.Id, card.WatchPath) is { } live ? Revision(live) : null,
             effect: null, ct).ConfigureAwait(false);
         record = records.Read(id)!;
+        RecordMissingVerdicts(record);
         await ApplyAsync(record, project, resolution.Right, ct).ConfigureAwait(false);
     }
 
@@ -158,10 +164,17 @@ public sealed class AcceptanceTeamDecisions
             new WatchPathEntry { Name = card.ProjectName, Path = card.WatchPath }, card.State, bypassMemo: true);
     }
 
-    private string Revision(TaskInfo card) => AcceptanceReadinessService.GenerationFence(
+    private string Revision(TaskInfo card, ReviewDelivery? delivery = null)
+    {
         // Legacy cards have no durable lane stamp. Activity timestamps can
         // change when the decision writes its own timeline or completion claim.
-        card with { EnteredLaneAt = card.RecordedLaneEntryAt ?? DateTime.UnixEpoch }, authority);
+        var generation = AcceptanceReadinessService.GenerationFence(
+            card with { EnteredLaneAt = card.RecordedLaneEntryAt ?? DateTime.UnixEpoch }, authority);
+        // A plan can be revised in place without publishing a new run or changing lanes.
+        delivery ??= ReadDelivery(card);
+        return CanonicalFields.Sha256Hex(generation, delivery.Brief, delivery.ResultStatus,
+            delivery.Deliverable, delivery.ResultEvidence);
+    }
 
     private async Task ApplyAsync(StudioDecisionRecord record, ProjectRecord project, TeamDecisionRight right, CancellationToken ct)
     {
@@ -319,13 +332,41 @@ public sealed class AcceptanceTeamDecisions
         return timeline.Append(card.FolderPath, new TimelineEvent
         {
             Ts = Now(), Kind = TimelineEventKinds.AcceptanceRailActed, Actor = TimelineActors.System,
-            Summary = VerdictReasons(record) + "\n" + record.Timeline.Last(step => step.TeamDecision?.Role == TeamDecisionCoordinator.Outcome).Reasons,
+            Summary = (VerdictReasons(record) + "\n" + record.Timeline.Last(step => step.TeamDecision?.Role == TeamDecisionCoordinator.Outcome).Reasons).Trim(),
             Details = new() { ["action"] = "team-verdicts", ["decisionId"] = record.Id,
                 ["mode"] = record.Timeline[0].AcceptanceGrounds!.Shadow ? "shadow" : "act" },
         }, row => row.Kind == TimelineEventKinds.AcceptanceRailActed
             && row.Details?.GetValueOrDefault("decisionId") == record.Id
             && row.Details?.GetValueOrDefault("action") == "team-verdicts");
     }
+
+    // One row names every missing verdict. A later pass adds a row only for a member or reason not named before;
+    // the time of the latest question is kept on the decision record.
+    private void RecordMissingVerdicts(StudioDecisionRecord record)
+    {
+        if (Settled(record) || record.Timeline.Any(step => step.TeamDecision?.Role == TeamDecisionCoordinator.Outcome)) return;
+        var given = Verdicts(record).Select(step => step.TeamDecision!.Role).ToArray();
+        var missing = record.Timeline.Where(step => step.TeamDecision is { Missing: not null } team
+            && !given.Contains(team.UnavailableRole)).ToArray();
+        if (missing.Length == 0) return;
+        var grounds = record.Timeline[0].AcceptanceGrounds!;
+        if (Refresh(grounds.TaskId, grounds.WatchPath) is not { } card || Revision(card) != grounds.Revision) return;
+        var keys = missing.Select(step => $"{step.TeamDecision!.MemberId}@{step.TeamDecision.Missing!.SinceUtc:O}").ToArray();
+        timeline.Append(card.FolderPath, new TimelineEvent
+        {
+            Ts = Now(), Kind = TimelineEventKinds.AcceptanceRailActed, Actor = TimelineActors.System,
+            Summary = string.Join("\n", missing.Select(step => step.Reasons)),
+            Details = new() { ["action"] = MissingVerdictAction, ["decisionId"] = record.Id, ["missing"] = string.Join(';', keys) },
+        }, row => row.Kind == TimelineEventKinds.AcceptanceRailActed
+            && row.Details?.GetValueOrDefault("decisionId") == record.Id
+            && row.Details?.GetValueOrDefault("action") == MissingVerdictAction
+            && keys.All((row.Details?.GetValueOrDefault("missing") ?? "").Split(';').Contains));
+    }
+
+    private Dictionary<string, string> MemberNames(ProjectRecord project, StudioTeamDecisionPlan plan) =>
+        new[] { plan.MemberId, plan.SecondOpinionGiver }.OfType<string>().Distinct(StringComparer.Ordinal)
+            .ToDictionary(id => id, id => activations.FindInstance(project.WorkspaceId, id) is { } member
+                ? member.Name ?? member.DisplayName ?? id : id, StringComparer.Ordinal);
 
     private static bool Settled(StudioDecisionRecord record) =>
         record.Timeline.Any(step => step.Kind is "acceptance-applied" or "acceptance-human-outcome" or "acceptance-superseded");
@@ -336,28 +377,36 @@ public sealed class AcceptanceTeamDecisions
     private static string VerdictReasons(StudioDecisionRecord record) => string.Join("\n",
         Verdicts(record).Select(step => $"{step.TeamDecision!.MemberId}: {step.Choice}. {step.Reasons}"));
 
-    // AGT-5228: both reviewers see whether docs-only evidence stands in for build and test evidence.
-    internal static string Evidence(TaskInfo card, AcceptanceReadinessItem readiness, string holdReason,
-        DocsOnlyAcceptanceEvidence? docsOnly)
+    private sealed record ReviewDelivery(string? Brief, string? ResultStatus, string? Deliverable, string? ResultEvidence);
+
+    private static ReviewDelivery ReadDelivery(TaskInfo card)
     {
         var deliverable = NamedDeliverableReader.Read(card).Path;
         var resultEvidence = deliverable?.StartsWith("results/", StringComparison.Ordinal) == true
             && deliverable != "results/status.md"
             && Path.GetExtension(deliverable).ToLowerInvariant() is ".txt" or ".md" or ".html" or ".json"
             ? ReadText(card, deliverable) : null;
-        return JsonSerializer.Serialize(new
+        return new(ReadText(card, "prompt.md"), ReadText(card, "results/status.md"), deliverable, resultEvidence);
+    }
+
+    // AGT-5228: both reviewers see whether docs-only evidence stands in for build and test evidence.
+    internal static string Evidence(TaskInfo card, AcceptanceReadinessItem readiness, string holdReason,
+        DocsOnlyAcceptanceEvidence? docsOnly)
+        => Evidence(card, readiness, holdReason, docsOnly, ReadDelivery(card));
+
+    private static string Evidence(TaskInfo card, AcceptanceReadinessItem readiness, string holdReason,
+        DocsOnlyAcceptanceEvidence? docsOnly, ReviewDelivery delivery)
+        => JsonSerializer.Serialize(new
         {
             card.Title, card.Summary, card.Kind, card.Mode, card.TaskType,
-            Brief = ReadText(card, "prompt.md"),
-            ResultStatus = ReadText(card, "results/status.md"),
+            delivery.Brief, delivery.ResultStatus,
             card.Commits, Readiness = readiness, HoldReason = holdReason,
-            Deliverable = deliverable, ResultEvidence = resultEvidence,
+            delivery.Deliverable, delivery.ResultEvidence,
             AcceptanceEvidence = docsOnly is null ? null : new
             {
                 docsOnly.EvidenceClass, docsOnly.Satisfied, docsOnly.Reason, docsOnly.ReviewId, docsOnly.IntegrationSha,
             },
         }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-    }
 
     private static string? ReadText(TaskInfo card, string relative)
     {

@@ -10,6 +10,10 @@ public sealed record RunSkillAdmissionFailure(string Code, string Detail, IReadO
 public static class RunSkillPolicy
 {
     public const int DefaultBudget = 6000;
+
+    /// <summary>Same-session turns one run may use to read skills its diff calls for.</summary>
+    public const int MaxExtensions = 3;
+
     private const int OptionalSkillSizeLimit = 5000;
 
     public static bool Matches(RunSkillPackage package, string mode, IEnumerable<string> paths)
@@ -130,7 +134,8 @@ public static class RunSkillPolicy
 
     /// <summary>
     /// Checks <paramref name="candidates"/> applied over the selection's
-    /// receipt: a required budget omission fails with
+    /// receipt: a required pinned skill whose kept text is missing fails with
+    /// <c>skill-pin-missing</c>, a required budget omission with
     /// <c>skill-context-overflow</c>, a delivered skill whose requirement is
     /// not delivered with <c>skill-dependency-missing</c>, and two delivered
     /// skills that conflict with <c>skill-conflict</c>.
@@ -139,6 +144,14 @@ public static class RunSkillPolicy
     {
         var entries = candidates.ToArray();
         var optionalIds = OptionalSkillIds(selection);
+        // A project pin names exact text; a required skill never falls back to the package text.
+        var pinMissing = entries.Where(candidate => !optionalIds.Contains(candidate.SkillId)
+            && candidate.Reason == RunSkillSelection.SourceMissing
+            && selection.PinnedSkillIds.Contains(candidate.SkillId, StringComparer.Ordinal)).ToArray();
+        if (pinMissing.Length > 0)
+            return new(RunSkillSelection.PinMissing,
+                "The version store no longer keeps the text of a required pinned Developer skill.", pinMissing);
+
         var overflow = entries.Where(candidate => candidate.Reason == RunSkillSelection.OmittedBudget
             && !optionalIds.Contains(candidate.SkillId)).ToArray();
         if (overflow.Length > 0)
@@ -186,7 +199,32 @@ public static class RunSkillPolicy
             if (skill.GetProperty("kind").GetString() is "task-procedure" or "project-knowledge")
                 ids.Add(skill.GetProperty("id").GetString()!);
         }
+        // A replacement takes the class of the declaration it fills.
+        foreach (var package in selection.Packages)
+        {
+            if (package.Replaces is { } replaced && ids.Contains(replaced)) ids.Add(package.SkillId);
+        }
         return ids;
+    }
+
+    /// <summary>
+    /// The number of the next extension, from 1, or null when the run has used all of them.
+    /// Revision 1 is the launch selection and each completed extension adds one revision.
+    /// </summary>
+    public static int? NextExtension(RunSkillSelection selection) =>
+        selection.Receipt.Revision <= MaxExtensions ? selection.Receipt.Revision : null;
+
+    /// <summary>
+    /// The reason a card shows for a failed delivery check. It names the skills the diff
+    /// calls for that the run did not receive; optional omissions are not among them.
+    /// </summary>
+    public static string DeliveryFailure(string reason, IEnumerable<RunSkillCandidate> entries,
+        RunSkillAdmissionFailure? failure = null)
+    {
+        var missing = entries.Where(entry => entry.Reason == RunSkillSelection.Extension
+                || failure?.Skills.Any(skill => skill.SkillId == entry.SkillId) == true)
+            .Select(entry => entry.SkillId).Order(StringComparer.Ordinal).ToArray();
+        return missing.Length == 0 ? reason : $"{reason} (missing skills: {string.Join(", ", missing)})";
     }
 
     public static IReadOnlyList<RunSkillCandidate> Delivery(

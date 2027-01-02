@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { api } from '../helpers/api';
 import { PROJECT, openCard, plantConcept, servePrototypes, type Planted } from '../helpers/concept-card';
-import { getJob } from '../helpers/jobs';
+import { createJob, getJob } from '../helpers/jobs';
 import { setTheme, type Theme } from '../helpers/theme';
 
 // AGT-5018 (owner decisions E3, E4) and UI-1 (UI-D1 to UI-D3): a finished concept card
@@ -69,7 +69,8 @@ test('report and rail share one decision state; confirmed decisions approve the 
   await capture(page, 'concept-review-marked-light-1440');
   await windowRow.locator('[data-option-id="window-30"] input').check();
   await expect(report.locator('[data-option-id="window-30"] input')).toBeChecked();
-  await expect(windowRow).toHaveAttribute('data-status', 'open');
+  // The chosen recommendation is an own answer now, still unconfirmed.
+  await expect(windowRow).toHaveAttribute('data-status', 'marked');
 
   // The decision desk lists it under Concept review, not under Escalated.
   await captureDesk(page, concept, 'light', VIEWPORTS[0]);
@@ -109,6 +110,73 @@ test('report and rail share one decision state; confirmed decisions approve the 
     { method: 'POST', body: JSON.stringify({ itemIndexes: [] }) });
   expect(again.created.map(card => card.taskKey ?? card.jobId)).toEqual([cardKey]);
   expect((await boardTitles()).filter(title => title === 'Store the export retention window')).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test('an option names the cards it starts; confirming moves them to Ready and a changed answer takes them back', async ({ page }) => {
+  const errors = collectConsoleErrors(page);
+  const watchPath = (await api<{ name: string; path: string }[]>('/api/watch-paths')).find(item => item.name === PROJECT)!.path;
+  const suffix = Date.now().toString(36);
+  const plant = async (name: string, title: string, targetState: string) => {
+    const { id } = await createJob({ id: `e2e-option-card-${name}-${suffix}`, title, watchPath, targetState,
+      requiresIntegration: false, fixture: false, promptMarkdown: `# ${title}\n\nDeliver it with one test.` });
+    const keyOf = async () => (await getJob(id, watchPath) as { key?: string | null }).key ?? null;
+    await expect.poll(keyOf, { timeout: 30_000 }).not.toBeNull();
+    return { id, key: (await keyOf())! };
+  };
+  const purge = await plant('purge', 'Purge exports after 30 days', '0-backlog');
+  const receipt = await plant('receipt', 'Show the retention window in settings', '1-preparation');
+  const short = await plant('short', 'Purge exports after 7 days', '0-backlog');
+  const concept = await plantConcept('option-cards', {}, {
+    'window-30': [purge.key, receipt.key, 'NONE-999999'], 'window-7': [short.key] });
+
+  await page.setViewportSize(VIEWPORTS[0]);
+  await openCard(page, concept, 'light');
+  const row = page.locator('[data-testid="dossier-rail-item"][data-question-id="window"]');
+  const starts = row.locator('[data-testid="dossier-rail-starts"][data-option-id="window-30"]');
+  await expect(starts).toContainText(`Starts: ${purge.key} Purge exports after 30 days`);
+  await expect(starts).toContainText('No such card');
+  await expect(row.locator('[data-testid="dossier-rail-starts"][data-option-id="window-7"]')).toContainText(short.key);
+  for (const theme of THEMES) for (const viewport of VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await setTheme(page, theme);
+    await row.scrollIntoViewIfNeeded();
+    await expectWorkspaceLayout(page, viewport.width);
+    await capture(page, `option-cards-starts-${theme}-${viewport.width}`);
+  }
+
+  await page.setViewportSize(VIEWPORTS[0]);
+  await row.getByTestId('dossier-rail-note').fill('Tell support before the first purge.');
+  await confirm(page, 'window');
+  const result = row.getByTestId('dossier-rail-card-result');
+  await expect(result.locator('[data-status="started"]')).toHaveCount(2);
+  await expect(result.locator('[data-status="refused"]')).toContainText('This project has no card with this key.');
+  for (const card of [purge, receipt]) {
+    const moved = await getJob(card.id, watchPath);
+    expect(moved.state).toBe('2-ready');
+    expect(readFileSync(join(moved.folderPath, 'prompt.md'), 'utf8')).toMatch(/## Owner decision[\s\S]*> Tell support before the first purge\./);
+  }
+  expect((await getJob(short.id, watchPath)).state).toBe('0-backlog');
+  const captureResult = async (width: number) => {
+    for (const theme of THEMES) {
+      await setTheme(page, theme);
+      await result.scrollIntoViewIfNeeded();
+      await expectWorkspaceLayout(page, width);
+      await capture(page, `option-cards-result-${theme}-${width}`);
+    }
+  };
+  await captureResult(VIEWPORTS[0].width);
+
+  // The phone layout mounts its own rail. A changed answer there takes back the waiting cards.
+  await page.setViewportSize(VIEWPORTS[1]);
+  await row.getByTestId('dossier-rail-toggle').click();
+  await row.locator('[data-testid="dossier-rail-option"][data-option-id="window-7"] input').check();
+  await confirm(page, 'window');
+  await expect(result.locator('[data-status="started"]')).toContainText(short.key);
+  await expect(result.locator('[data-status="returned"]')).toHaveCount(2);
+  for (const [card, lane] of [[short, '2-ready'], [purge, '1-preparation'], [receipt, '1-preparation']] as const)
+    expect((await getJob(card.id, watchPath)).state).toBe(lane);
+  await captureResult(VIEWPORTS[1].width);
   expect(errors).toEqual([]);
 });
 
@@ -237,7 +305,7 @@ async function confirm(page: Page, questionId: string): Promise<void> {
   const answer = await confirmed;
   expect(answer.status(), await answer.text()).toBe(200);
   await expect(row).toHaveAttribute('data-status', 'confirmed', { timeout: 30_000 });
-  await expect(row.getByTestId('dossier-rail-provenance')).toContainText('Confirmed by Owner');
+  await expect(row.getByTestId('dossier-rail-choice')).toBeVisible();
 }
 
 async function captureDesk(page: Page, concept: Planted, theme: Theme,

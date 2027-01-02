@@ -1,4 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TeamMembers;
 using System.Text.Json;
 
 namespace AgentStudio.DecisionRecords;
@@ -18,6 +19,8 @@ public sealed record StudioDecisionVersion(string Kind, string Id, string Versio
 }
 public sealed record StudioDecisionDecider(string Kind, string Identity, string Verdict, DateTime AtUtc, bool Shadow = false)
 {
+    /// <summary>AGT-5592: the verdict of an answer in the decider's own words. The step has no choice; its reasons are the answer.</summary>
+    internal const string OwnAnswer = "own-answer";
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Model { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -68,6 +71,9 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     string? Reasons, IReadOnlyList<StudioDecisionDecider> Deciders, string? Sensitivity = null,
     string? OverrideReference = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Override { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioDecisionReceiptEvidence? OrchestratorEvidence { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioBriefHoldEvidence? BriefHold { get; init; }
@@ -79,6 +85,8 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     public DesignDecisionGrounds? DesignGrounds { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public AgentStudio.Deploy.ProdPromotionRequest? ProdPromotion { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.Deploy.BetaReleaseGrounds? BetaRelease { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioAcceptanceGrounds? AcceptanceGrounds { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -143,10 +151,19 @@ public sealed record StudioTeamDecisionStep(string Flow, string Role, string Dec
     /// <summary>The role of a check that ended with a model or transport error.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? UnavailableRole { get; init; }
+    /// <summary>Why a retried decision still lacks this member's verdict (AGT-5471).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioMissingVerdict? Missing { get; init; }
     /// <summary>The member a check, proposal or dispute step was asked of.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? MemberId { get; init; }
 }
+
+/// <summary>
+/// A verdict that could not be given yet. <c>SinceUtc</c> is the first pass with this reason;
+/// <c>FailedAttempts</c> leaves out refusals for capacity or quota.
+/// </summary>
+public sealed record StudioMissingVerdict(string Reason, DateTime SinceUtc, int FailedAttempts);
 
 /// <summary>The rights and relations a team decision uses until it ends, read once from the team file.</summary>
 public sealed record StudioTeamDecisionPlan(string MemberId, string Right, string? SecondOpinionGiver,
@@ -217,7 +234,24 @@ public sealed record StudioDecisionRecord(string Id, string? Project, string Que
             _ => 0,
         }).First());
 
-    internal StudioDecisionStep EffectiveStep => Timeline.Last(step => !step.IsAdvisory);
+    internal bool EscalatedToOwner() =>
+        (Timeline[0].DesignGrounds is { Shadow: false } || Timeline[0].ProdPromotion is not null
+            || Timeline[0].BetaRelease is not null)
+        && Timeline[^1] is { TeamDecision.Role: TeamDecisionCoordinator.Outcome, Choice: null };
+
+    internal StudioDecisionStep EffectiveStep
+    {
+        get
+        {
+            var last = Timeline.Last(step => !step.IsAdvisory);
+            // One member's verdict is not the result while the other member's is missing.
+            return last is { Status: StudioDecisionStatuses.Open, Choice: not null, TeamDecision: { } given }
+                ? Timeline.LastOrDefault(step => step.TeamDecision is { Missing: not null } missing && missing.Flow == given.Flow
+                    && !Timeline.Any(other => other.TeamDecision?.Flow == missing.Flow
+                        && other.TeamDecision.Role == missing.UnavailableRole)) ?? last
+                : last;
+        }
+    }
 
     public string Status => EffectiveStep.Status;
     public string? Choice => EffectiveStep.Choice;

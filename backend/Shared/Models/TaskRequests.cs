@@ -185,7 +185,15 @@ public enum MoveJobStatus
     IntegrationFailed,
     /// <summary>An operator move would take a member of an active batch out of Auto Review (AGT-3719).</summary>
     ActiveBatchMember,
-    MagazinePublicationRefused
+    MagazinePublicationRefused,
+    DesignDecisionRequired
+}
+
+public sealed record TaskDesignDecision(string Id, string Kind, string Question, string? Choice, bool BlocksAcceptance)
+{
+    public string Message => BlocksAcceptance
+        ? $"Design decision {Id} ({Kind}) must be resolved before acceptance."
+        : $"Design decision {Id} ({Kind}) was resolved with {Choice}.";
 }
 
 public record OperatorReissueInstructions
@@ -209,7 +217,13 @@ public record MoveJobOutcome(MoveJobStatus Status, string? Message = null, strin
     public AgentStudio.Shared.ActiveBatchMembership? ActiveBatch { get; init; }
     /// <summary>The exact content evidence that refused completion, including concern provenance.</summary>
     public AgentStudio.Shared.CompletionContentFacts? ContentReview { get; init; }
+    public TaskDesignDecision? DesignDecision { get; init; }
     public string? UncoveredPublication { get; init; }
+    /// <summary>
+    /// What a successful move could not do, in one sentence for the person who
+    /// moved the card (AGT-5487). Null for an ordinary move.
+    /// </summary>
+    public string? Notice { get; init; }
     /// <summary>
     /// AGT-5318: the lane-entry instant the move wrote, under the lane lock.
     /// Orders the provenance anchors of one card that are written after the answer.
@@ -358,6 +372,7 @@ public record CreateTaskRequest
     /// </summary>
     public string WatchPath { get; init; } = "";
     public string? Summary { get; init; }
+    public string? ShortVersion { get; init; }
     public string? PromptMarkdown { get; init; }
     public AgentStudio.TaskServer.Contracts.MagazineDeliverableRequest? MagazineDeliverable { get; init; }
     /// <summary>
@@ -366,6 +381,8 @@ public record CreateTaskRequest
     /// slice; omit it when the whole task body must be delivered together.
     /// </summary>
     public TaskAcceptanceScope? AcceptanceScope { get; init; }
+    /// <summary>AGT-5422: optional loss and target; the server adds the start values.</summary>
+    public SetImprovementRequest? Improvement { get; init; }
     public string? Model { get; init; }
     public string? ThinkingLevel { get; init; }
     /// <summary>
@@ -552,6 +569,8 @@ public record DecideCardRequest
 
     public string? OptionId { get; init; }
     public string? Rationale { get; init; }
+    /// <summary>AGT-5592: <see cref="Rationale"/> is the answer in the decider's own words and <see cref="OptionId"/> stays empty.</summary>
+    public bool OwnAnswer { get; init; }
 }
 
 /// <summary>
@@ -849,6 +868,7 @@ public record SetJobRouteRequest
 /// <summary>Body for <c>POST /api/tasks/{id}/prompt/append</c> (AGT-4746): one Markdown section.</summary>
 public sealed record AppendPromptSectionRequest(string? Section);
 
+public sealed record SetShortVersionRequest([property: System.Text.Json.Serialization.JsonRequired] string? ShortVersion);
 public sealed record SetJobSummaryRequest(string? Summary);
 /// <summary>
 /// Body for <c>PUT /api/tasks/{id}/exclusive</c> (AGT-5029): <c>true</c> with a
@@ -856,6 +876,11 @@ public sealed record SetJobSummaryRequest(string? Summary);
 /// clears the mark.
 /// </summary>
 public sealed record SetExclusiveMarkRequest(bool? Exclusive, string? Reason);
+/// <summary>
+/// Body for <c>PUT /api/tasks/{id}/quick</c> (AGT-5565): <c>beta</c> or
+/// <c>master</c> marks the card as a quick change, <c>null</c> removes the mark.
+/// </summary>
+public sealed record SetQuickMarkRequest([property: System.Text.Json.Serialization.JsonRequired] string? Target);
 /// <summary>AGT-4782: why an operator takes a card out of dispatch; one line.</summary>
 public sealed record OperatorParkRequest(string? Reason);
 

@@ -1,0 +1,69 @@
+@use '../../../../../styles/mixins' as m;
+
+:host { display: contents; }
+
+.quick-change {
+  @include m.deck-panel(var(--studio-spacing-4));
+
+  display: grid;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+  color: var(--studio-fg-strong);
+}
+
+.quick-change__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+}
+
+.quick-change__time { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
+.quick-change__text { margin: var(--studio-spacing-0); font-size: var(--studio-compat-type-7); overflow-wrap: anywhere; }
+
+a.quick-change__text { justify-self: start; color: var(--studio-accent); }
+
+.quick-change__pictures {
+  display: flex;
+  gap: var(--studio-spacing-3);
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-0);
+  overflow-x: auto;
+  list-style: none;
+}
+
+// A narrow picture keeps the room its caption needs; the row scrolls instead.
+.quick-change__pictures > li { flex: none; max-width: 280px; }
+
+.quick-change__picture {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  color: inherit;
+  text-decoration: none;
+}
+
+a.quick-change__text:focus-visible,
+.quick-change__picture:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+
+.quick-change__picture img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: 160px;
+  object-fit: cover;
+  object-position: top;
+  background: var(--studio-bg-editor);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-5);
+}
+
+.quick-change__caption { display: flex; justify-content: space-between; gap: var(--studio-spacing-2); font-size: var(--studio-font-size-sm); }
+.quick-change__caption .quick-change__time { flex: none; }
+.quick-change__name { overflow-wrap: anywhere; }
+
+@media (width < 600px) {
+  .quick-change { padding: var(--studio-spacing-3); }
+  // A desktop and a phone picture fit side by side.
+  .quick-change__picture img { height: 140px; }
+}

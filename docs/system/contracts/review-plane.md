@@ -35,9 +35,28 @@ and the Task Server validates and records the resulting intent and receipt.
 | `POST /api/v1/reviews/attempts/{attemptId}/verify-receipts/lookup` | Read green verification receipts for the attempt's tree (AGT-4753, below). Runner scope `runner.claim`. |
 | `POST /api/v1/reviews/attempts/{attemptId}/verify-receipts` | Publish the attempt's executed verification results (AGT-4753, below). Runner scope `runner.completion`. |
 | `GET /api/v1/reviews/attempts/{attemptId}` | Read the current attempt state. |
+| `GET /api/v1/runs/{runId}/artifacts` | List the pictures of the card for the review of this run (AGT-5419, below). Runner scope `runner.artifacts`. |
+| `GET /api/v1/runs/{runId}/artifacts/{artifactId}/content` | Read one listed picture (AGT-5419, below). Runner scope `runner.artifacts`. |
 | `POST /api/v1/runners/{runnerId}/review-package-claims` | Claim a queued shadow review package (AGT-3400 S4). |
 | `POST /api/v1/review-packages/attempts/{attemptId}/lease/renew` | Extend a package attempt lease. |
 | `POST /api/v1/review-packages/attempts/{attemptId}/report` | Report per-member verdicts and attributed findings of a package attempt. |
+
+AGT-5792: `POST /api/v1/reviews/attempts/{attemptId}/lease/renew` accepts
+optional non-negative integer `codexSteps`. It counts local Codex aspects
+waiting for a sign-in or running under one, including parallel aspects.
+The optional integer `codexWaitingSteps` counts the waiting subset in the
+same observation. It requires `codexSteps` and ranges from zero to that total.
+Admission reserves the total so waiting reviews keep priority over new cards.
+Both card views subtract the waiting count when showing places in use.
+Older servers ignore the extra field. When a host omits it or sends null,
+Studio counts the full total as occupied.
+A `codexSteps` total of zero releases review reservations during tools and other
+provider calls. An absent or null total preserves the plan-based estimate of one
+place on a review with a Codex agent. Invalid counts fail before renewal. The monolith
+records both counts with the fenced lease. A duplicate renewal preserves the
+last accepted counts. A new lease starts with unknown activity. The standalone
+Task Server accepts both fields and has no coding sign-in gate. The response
+remains `ReviewLeaseDto`.
 
 Every attempt write carries `AttemptId`, `Fence`, `AuthorityEpoch`, and `IdempotencyKey`
 (`AttemptWriteReference`). The attempt authority (`AttemptAuthorityService` in
@@ -45,6 +64,55 @@ the monolith; `review_attempts` in the standalone store) is the single writer;
 a request whose fence or epoch does not match the current record fails closed
 (`StaleFence`, `AuthorityEpochMismatch`, `Superseded`) rather than silently
 applying.
+
+## Pictures for the visual review (AGT-5419)
+
+The monolith answers `GET /api/v1/runs/{runId}/artifacts` with an `ArtifactDto`
+array of the `.png`, `.jpg`, `.jpeg` and `.webp` files under `results/` of the
+run's card, sorted by `name`. `runId` is the `sourceRunId` of the review
+subject. If the card has pictures written since the run was created, the list
+has only those; otherwise it has all pictures of the card, and `[]` when there
+are none. `name` is the path from the card folder, `artifactId` and
+`idempotencyKey` are the first 32 characters of the lower-case hex SHA-256 of
+`name`, and `fence` is the last fence of the run. Links are not listed.
+`GET /api/v1/runs/{runId}/artifacts/{artifactId}/content` answers with an
+`ArtifactContentDto` for a listed id.
+
+| Refusal | When |
+|---|---|
+| 404 `run-not-found` | The run or its card is unknown. |
+| 403 `runner-project-denied` | The runner credential is not bound to the project of the card. |
+| 403 `review-lease-required` | The runner does not hold a valid lease on a review attempt of this run. |
+| 404 `artifact-not-found` | The id is not in the list. |
+| 413 `artifact-too-large` | The picture is above 2 MiB. The list still names it with its size. |
+
+For visual review the runner adds `?includeEarlier=true` to both GET requests.
+The list then includes earlier pictures still in the card folder and the content
+route accepts their listed IDs. Only the value `true` (case insensitive)
+enables this option. The list adds `fromReviewedRun` to each picture, true when
+its last write time is at or after the requested run's creation time. The
+`runId` remains the review subject used to fetch content. Both requests use
+the same access checks, error responses and transfer limit as the default list.
+The monolith also lists the regular file `results/picture-pairs.json` with
+`application/json` when this option is enabled and the reviewed run wrote
+the file. The same content route accepts its listed ID. The list excludes
+links and files above 256 KiB. If the file grows beyond the limit before a
+read, it no longer qualifies and the route returns 404. The runner reads the
+file as an ordering hint only and falls back to the existing screenshot order
+when it cannot read or validate the file.
+Older clients can omit the query and receive the default selection above.
+Older responses can omit the flag. The runner groups those pictures by run ID
+and treats a list without run IDs as one delivery. The
+[visual review selection rule](../domains/review.md#screenshot-backed-visual-review)
+defines attachment order and omissions.
+
+The standalone Task Server serves the same two addresses from its run ledger,
+with every artifact of the run instead of only pictures.
+
+When a frontend change has no readable after screenshot, the runner reports a
+concern. Its classification is `visual-evidence-transfer-failed`, with the HTTP
+status in the summary, if the server did not hand over the pictures, and
+`missing-visual-evidence` if the card delivered none.
 
 ## Empty claims and checkout-read recovery
 
@@ -76,6 +144,38 @@ every standalone Task Server answer, omit it. Executors need not read it; the
 empty answer's `message` repeats `detail`, so the runner's empty-claim log
 names the idle or loaded hosts. The rules are in
 [review.md](../domains/review.md#review-host-placement-d19-a-agt-3069).
+
+## Start memory in the claim answer (AGT-5431)
+
+The monolith answers a review claim with status `empty` and reason
+`host-start-memory` while runs that the executor's machine just received
+reserve the memory of the next one. `message` names the figures and the next
+check. The executor keeps polling as for every other empty answer. See
+[pipeline.md](../domains/pipeline.md#host-capacity-memory-for-run-starts-agt-5431).
+
+## Empty claims in the review queue (AGT-5431)
+
+`GET /api/runner/auto-review-queue` of the monolith lists the latest empty
+claim answer of each registered review executor as `lastEmptyReviewClaims`,
+newest first:
+
+| Field | Meaning |
+|---|---|
+| `executorId`, `instanceId` | The executor and the instance that polled. |
+| `reason` | The `reason` of the claim answer (`ReviewClaimEmptyReasons`), or `unspecified` when the answer had none. |
+| `admissionReason` | The `admissionReason` of the claim answer: the capability key that pauses the executor. Null for every other refusal, `host-start-memory` included. |
+| `observedAt` | UTC time of the answer. |
+| `detail` | The `message` of the claim answer, for every reason. Null when the answer had none. Added by AGT-5431; the field is additive. |
+
+`detail` is text for operators and its wording can change; read `reason` to
+branch. For `host-start-memory` it names the figures and the next check, and
+`studio-op why` prints it for a review that waits in Auto Review.
+
+The list holds answers of the last two minutes that are not older than the
+current wait for a claim. It is empty when no ReviewAttempt is pending. An
+entry disappears when its executor claims a review or registers a new
+instance. The list is kept in memory, so it is empty after a server restart
+until the executors poll again.
 
 ## Package subjects (AGT-3400 S4)
 
@@ -151,6 +251,17 @@ stores the policy-normalized concept report for orchestration.
 
 ## Two-phase report hand-off (AGT-2762)
 
+**Worker resources.** The single-attempt report accepts an optional
+`workerResources` object with `cpuSeconds` (number), `memoryPeakBytes`
+(integer) and `method` (`cgroup` or `process-tree`). An unavailable counter
+is null. The runner omits the object when both are unknown. Older senders
+can omit it and older receivers ignore the extra property. Task Server
+hashes the serialized request, and the monolith includes the field in its
+canonical submitted-report hash. The runner saves the measurement in the
+review slot before releasing the cgroup and reuses it on submission retries,
+including a reduced artifact report. Omitting a null object preserves the
+serialized form of earlier reports.
+
 `POST .../report` used to settle the attempt authority and project the
 evidence (task-folder grade markdown, aspect files, command logs, workspace
 evidence commit, timeline entries) into the task folder in the same request.
@@ -188,7 +299,8 @@ The file-backed endpoint has these durable and asynchronous parts:
    replaces it, and the reconciler releases it once the attempt is terminal.
    Only an accepted report owns the journal; another key is then answered by
    the authority and leaves the journal untouched. A different payload under
-   the accepted key returns `409 idempotency-conflict`, including a replay that
+   the accepted key, compared as received (`ReceivedReportSha256`), returns
+   `409 idempotency-conflict`, including a replay that
    raced past the endpoint's replay check. The journaled
    delivery decision carries the outcome the authority settles (for example
    `Pass`), never the raw report spelling; a journal whose delivery outcome
@@ -273,6 +385,9 @@ The file-backed endpoint has these durable and asynchronous parts:
    keeps the schedule. Any other exception is a defect and becomes the typed
    repair `review-evidence-projection-failed` at once, without retries. Failure
    count, next attempt time, completion, and repair reason are journaled.
+   A failed handoff of red integration-branch tests (AGT-5621) uses the same
+   retries and ends as `review-red-branch-report-exhausted`; see
+   [review.md](../domains/review.md).
    A projection over 30s logs `remote-review-evidence-projection-slow`.
    While the `ReviewReport` transition selects Engine, the worker writes only
    the grade markdown and artifact files (with the same retry schedule) and
@@ -420,12 +535,59 @@ writes the hits to `review-verify-receipts.json` in the worker directory. The
 worker recomputes each key and reuses a receipt only on an exact match. It
 records the command as reused, without executing it, with
 `VerifyReusedFromAttemptId` and `VerifyReceipt` (source attempt, executor,
-host and original duration). The command's span has zero length. A
-`--no-build` test that runs keeps its preceding build running. Preparation is
-skipped only when every pending tool step is reused. Model aspects always run.
+host and original duration). The command's span has zero length.
+
+**Build outputs.** The planner copies the verification command's kind to the
+optional `ReviewCommandDto.verifyKind` string (`Build`, `Test` or `Lint`). Older
+workers can ignore this scheduling field. It is omitted
+when absent and excluded from the version-one library digest. For older plans
+the worker reads the aspect and baseline mode and retains the legacy
+`dotnet build` and `--no-build` checks.
+
+A green receipt supplies a result. A test that executes also needs its build
+outputs in the checkout. The worker runs its preceding builds in plan order,
+including builds those steps depend on. Valid `dependsOn` marks exclude
+independent builds. Missing or invalid marks keep the earlier builds. A
+literal `dotnet test` builds its own outputs unless it has `--no-build`.
+The worker records each replayed candidate build as executed in the current
+attempt. A fully reused tool plan skips all of these builds and preparation.
+Agent aspects always run.
+
+After preparation, each fresh merge-base checkout, clean repeat and target
+merge runs the same prerequisites before the test. The report records their
+step IDs, exits and checkout roles. A failing merge-base build stops that
+comparison as `BaselineUnavailable` and names the build, base and dependent
+test. The worker caches a measured comparison under the test and its planned
+build inputs only after the test runs.
+
 Before the report, the daemon publishes every executed candidate tool result
 with an exit code below 124 and no signal. Lookup and publish failures cost
 only reuse.
+
+**Provider cause.** An agent command's evidence may carry `providerCause`, how its
+model call ended. The values are listed for `cause` in the
+[model selection API](model-selection-api.md). The runner decides it from the
+provider's own frames. It selects whether the provider circuit counts the command
+and never changes a verdict. Without the field, exit code zero reads as `completed`
+and any other exit code as `unknown`.
+
+**Skipped preparation.** A `Pass` report normally carries candidate evidence
+for every preparation step of the plan. That evidence may be missing only when
+the report has no preparation evidence at all, every required tool step has
+candidate verification evidence, and every reported tool step names the attempt
+it was reused from (`VerifyReusedFromAttemptId`). Agent aspects do not count as
+tool steps and still need their own evidence. One executed tool step, or
+evidence for only some of the preparation steps, makes the report invalid
+(`ReviewLibraryStepPolicy.MissingPreparationStep`). The executor does not treat
+a dependency directory that the skipped preparation would have created as lost.
+A directory that was there when the preparation was skipped and is missing
+when an aspect fails still ends as `ReviewInfra/DependencyDirectoryMissing`.
+
+**Refusal.** Evidence that does not match the leased plan is refused with
+`409 review-step-digest-mismatch`. `detail` names the first step that failed:
+`{ "stepId", "field" }` when its evidence differs (for example
+`libraryStep.digest`), or `{ "stepId", "phase" }` when the evidence is missing
+(`verification` or `preparation`). It repeats no other content of the report.
 
 **Report.** `ReviewReportRequest.VerifyReuse` (stored with the settlement)
 lists each reused command with its source and original duration
@@ -444,7 +606,11 @@ The endpoint answers `200` with the stored settlement summary and
 `EvidenceProjection: "duplicate"` without repeating integration or review.
 If evidence is still pending, it requeues the journaled projection; the queue
 coalesces the attempt in memory. A replay with a different canonical payload
-returns `idempotency-conflict`, and a settled report without recoverable journal
+returns `idempotency-conflict`. The comparison covers the report as received,
+before the server normalizes verdicts, measurements and summary, so a changed
+summary conflicts too. The journal keeps that hash as `ReceivedReportSha256`;
+an entry written before the field existed compares the normalized
+`SubmittedReportSha256` it holds. A settled report without recoverable journal
 or evidence returns `review-settlement-repair-required`. The runner
 treats `Duplicate` exactly like a fresh acceptance: the review slot is freed.
 
@@ -672,7 +838,12 @@ the one tested.
 The monolith persists these fields in `logs/review-verification.json` before
 integration, mapping `TreeHash` to `TestedTreeSha`. Reuse requires the current
 pre-merge integration tip to equal `IntegrationTipSha` and the merged tree to
-equal `TestedTreeSha`. A moved tip, changed tree, missing proof, replay, or
+equal `TestedTreeSha`. `deferredBuildCommands` lists the commands from the
+plan's `suiteSelection.omittedBuilds` rows (`command`, `reason`,
+`runsAtIntegration`) whose `runsAtIntegration` is true. A non-empty list never
+permits reuse, because the review did not run those builds. Both fields are
+optional: a plan without `omittedBuilds` ran every selected build, and an older
+record without `deferredBuildCommands` keeps the rules above. A moved tip, changed tree, missing proof, replay, or
 conflict resolution keeps the full local gate. Merge-base equality alone never
 permits reuse. See
 [task integration and the worktree/merge workflow](../../concepts/task-integration-and-merge-workflow.md#integration-gate-reuse-of-the-remote-review-verdict-agt-2839).

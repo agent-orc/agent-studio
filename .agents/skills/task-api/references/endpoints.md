@@ -113,6 +113,7 @@ Create a job. Body:
   "agent": "codex",
   "cliType": "codex",
   "watchPath": "C:\\Projects\\agent-taskboard-workspace\\projects\\agent-taskboard",
+  "shortVersion": "People can see what changed before they open the full card.",
   "summary": "Optional plain-text summary for people.",
   "promptMarkdown": "..."
 }
@@ -140,6 +141,16 @@ Move a job to another lane. Body:
 ```
 
 Returns `200` (empty body). 404 if slug not found at the resolved watchPath.
+
+### `PUT /api/tasks/{jobId}/short-version?watchPath=...`
+
+Send `{ "shortVersion": "…" }` to replace the first text readers see. The same
+optional string works on create and each batch entry. Use at most 280 characters
+and three short sentences. The field is required on update. Invalid text returns 400 with `invalid-short-version`.
+Null or blank clears the manual text. The response includes `shortVersion`,
+`shortVersionGenerated: false` and `revision`. Read the text and generation flag
+from the card's `info` on detail or from a board row. An omitted field on an
+older card lets Studio show the first sentence of the summary.
 
 ### `PUT /api/tasks/{jobId}/summary?watchPath=...`
 
@@ -274,7 +285,14 @@ released, not the dependent waiting for it.
 Terminal completion never sets this flag, so a gated dependent stays blocked
 (`waits for release: <key>` on its card) until this call lands. Each call
 appends one `task_released` timeline event attributed to the request's
-`X-Client-Id`, together with the release-gated dependents it moves.
+`X-Client-Id`, together with the release-gated dependents it moves and the
+`delivery` it was decided on.
+
+Where the Owner switched on **Release finished cards after a green deploy**, the
+server sets the same flag itself once the delivery runs in production and the
+full check of the deployed commit is green. That row carries the actor
+`policy:green-deploy-release`, `commit` and `check`. A withdrawal by a person
+holds until a new delivery is live.
 
 `404` when the job id / watchPath pair does not resolve.
 
@@ -460,7 +478,7 @@ Settings > Access. It reaches the operator surface:
 
 | Need | Routes |
 |---|---|
-| Board, cards, decisions | `GET /api/tasks/grouped`, `GET /api/tasks/{id}`, `GET /api/runner/{project}/pending-decisions`, `GET /api/projects/{project}/review-decisions-pending`, `GET /api/watcher/*`, `GET /api/runner/orchestrator-feed` |
+| Board, cards, decisions | `GET /api/tasks/grouped`, `GET /api/tasks/{id}`, `GET /api/runner/{project}/pending-decisions`, `GET /api/projects/{project}/review-decisions-pending`, `GET /api/watcher/*`, `GET /api/runner/orchestrator-feed` (shortened texts, `ETag`), `GET /api/runner/orchestrator-feed/entry` (one full entry) |
 | Batch gate | `GET /api/projects/{project}/batch-gate/state`, `/report`, `/queue-stalls`; `POST .../batch-gate/members/{key}/eject`, `POST .../batch-gate/close-now` |
 | Continue and steer | `POST /api/tasks/{id}/continue` (`mode`: `continue` or `steer`) |
 | Lane moves and acceptance | `POST /api/tasks/{id}/move`, `POST /api/tasks/batch-move` |

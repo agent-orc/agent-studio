@@ -1,5 +1,5 @@
-@if (teamMemberId() === 'catalog' && selectedWorkspaces()[0]; as workspace) { <app-team-template-catalog [workspaceId]="workspace.id" [workspaceName]="workspace.displayName" (back)="open(null)" (openTeam)="open($event ? 'editor:' + $event : 'editor')" />
-} @else if (teamMemberId() === 'skills' && selectedWorkspaces()[0]; as workspace) { <app-skill-library [workspaceId]="workspace.id" [workspaceName]="workspace.displayName" (back)="open(null)" />
+@if (teamMemberId() === 'catalog' && selectedWorkspaces()[0]; as workspace) { <app-team-template-catalog [workspaceId]="workspace.id" [workspaceName]="workspace.displayName" (back)="showPage('manage')" (openTeam)="open($event ? 'editor:' + $event : 'editor')" />
+} @else if (teamMemberId() === 'skills' && selectedWorkspaces()[0]; as workspace) { <app-skill-library [workspaceId]="workspace.id" [workspaceName]="workspace.displayName" (back)="showPage('manage')" />
 } @else if (scopePage(); as page) {
   @if (scopeLabel(); as label) {
     @if (page === 'evaluation') { <app-team-evaluation [scope]="evaluationScope()" [scopeLabel]="label" (back)="open(null)" (openEvaluation)="open($event ? 'evaluation:' + $event : 'evaluation')" /> } @else { <app-team-editor [scope]="editorScope()" [scopeLabel]="label" (back)="open(null)" /> }
@@ -10,36 +10,30 @@
 @if (installationRole(); as role) {
   <app-installation-team [selected]="role" (selectRole)="openInstallationRole($event)" (back)="open(null)" />
 } @else {
-<ng-template #verification>
-  @if (showVerification()) { <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" /> }
+<ng-template #verificationControls>
+  @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="!!busy()" (verified)="verificationCompleted()" /> }
 </ng-template>
   @if (teamMemberId() && !workspaceGoals()) {
   <header class="team-header" [class.team-header--goals]="goalsProject()">
     <div>
-      <button type="button" class="team-link" (click)="open(null)">← Team</button>
+      <button type="button" class="team-link" (click)="teamMemberId() === 'roles' ? showPage('manage') : open(null)">← Team</button>
       <h1>{{ pageTitle() }}</h1>
       @if (teamMemberId() === 'magazine') {
         @if (selectedWorkspaces()[0]; as workspace) { <p>{{ workspace.displayName }}</p> }
       }
       @if (!departments() && current(); as person) {
+        @if (stop(); as stopped) {
+          <p class="team-member-state"><sui-status-indicator tone="neutral" [compact]="true" [wrap]="true" testId="team-member-state"
+            [label]="stopped.since ? stopped.label + ' since ' + (stopped.since | date:'mediumDate') : stopped.label" /></p>
+        }
         <p>{{ person.activation?.handle ?? person.id }}@if (!person.activation?.name && teamMemberPlace(person.activation); as place) { · {{ place }} }</p>
       }
     </div>
-    <div class="team-actions">
-      @if (!departments() && current(); as person) {
-        <button type="button" (click)="ask()" data-testid="team-member-ask">Ask</button>
-        @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired') { <button type="button" [disabled]="!!busy()" (click)="change(person, 'run-now')">Run now</button> }
-        @if (person.activation?.state !== 'retired') {
-          @if (person.activation?.state === 'paused') { <button type="button" [disabled]="!!busy()" (click)="change(person, 'resume')">Resume</button> }
-          @else if (person.activation?.state === 'inactive' && person.activation?.place?.kind === 'project' && person.activation?.roleId !== 'steering') {
-            <ng-container *ngTemplateOutlet="verification" />
-            <button type="button" [disabled]="!!busy()" (click)="change(person, 'activate')">Reactivate</button>
-          } @else { <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'pause')">Pause</button> }
-          <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'deactivate')">Deactivate</button>
-          <button type="button" [disabled]="!!busy() || !person.activation" (click)="pendingRetire.set(person)" data-testid="team-member-retire">Retire</button>
-        }
-      }
-    </div>
+    @if (!departments() && current(); as person) {
+      <app-team-member-controls [person]="person" [workspaceId]="workspaceId()" [busy]="!!busy()" [error]="controlError()" [verification]="verificationControls"
+        (asked)="ask()" (changed)="change(person, $event)" (retired)="pendingRetire.set(person)" (runRequested)="controlError.set('')"
+        (runFailed)="actionFailed($event, 'Run now failed. Try again.', 'run ' + (person.activation?.name ?? person.title) + ' now', controlError)" />
+    }
     @if (memoryEndpoint(); as endpoint) { <app-team-member-profile [endpoint]="endpoint" [refresh]="current()?.activation" /> }
   </header>
   }
@@ -52,7 +46,7 @@
     <app-change-preview class="team-change-preview" [request]="pending.request" [confirmLabel]="pending.label"
       [busy]="!!busy()" (confirmed)="pending.save($event)" (cancelled)="pendingChange.set(null)" />
   }
-  @if (!departments() && teamMemberId() !== 'magazine' && loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
+  @if (!departments() && teamMemberId() !== 'magazine' && teamMemberId() && loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
   @if (!departments() && teamMemberId() !== 'magazine' && error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }
   @if (departments()) {
     <app-departments-view [workspaces]="workspaces()" />
@@ -68,51 +62,33 @@
     } @else if (requestedWorkspaceId() && workspaces().length) {
       <p class="team-message">This workspace is unavailable.</p>
     }
-  } @else if (!teamMemberId()) {
-    <ng-template #roles>
+  } @else if (teamMemberId() === 'roles') {
+    @if (loadedWorkspace() === workspaceId() && workspaceId()) {
       <app-agent-role-catalogue [roles]="agentRoles()" [entries]="entries()" [projects]="guardianProjects()"
-        [owner]="installationOwner()" [busy]="!!busy()" [verification]="verification" [preview]="currentSteeringPreview()"
+        [owner]="installationOwner()" [busy]="!!busy()" [verification]="verificationControls" [preview]="steering.current()"
         (activated)="change($event, 'activate')" (researchRequested)="researchTeamMember.set($event)"
-        (projectCreated)="createProjectTeamMember($event)" (steeringPreviewed)="previewSteering()"
-        (steeringConfirmed)="confirmSteering()" (closed)="overview.selectTab('chart')" />
-    </ng-template>
-    <app-team-overview #overview [workspaces]="workspaces()" [workspaceId]="workspaceId()" [ready]="loadedWorkspace() === workspaceId() && !!workspaceId()"
-      [owner]="installationOwner()" [cards]="cards()" [roleCount]="agentRoles().length" [roles]="roles"
-      [modelCategories]="modelCategories()" [verification]="verification" [busy]="!!busy()" [refresh]="overviewRefresh()"
-      (workspaceChanged)="changeWorkspace($event)" (openView)="open($event)" (saved)="load()"
-      (failed)="actionFailed($event, 'Model settings could not be saved.')" />
-    <section class="team-administration" aria-labelledby="team-administration">
-      <h2 id="team-administration">Team administration</h2>
-      <div class="team-actions">
-        @if (overview.tab() !== 'roles') { <ng-container *ngTemplateOutlet="verification" /> }
-        <button type="button" [appPendingButton]="busy() === 'Renew team grants'" [disabled]="!!busy() || !workspaceId()"
-          (click)="action('renew-grants', 'Renew team grants')">Renew team grants</button>
-        <button type="button" [appPendingButton]="busy() === 'Stop all team members'" [disabled]="!!busy() || !workspaceId()"
-          (click)="stopAll()" data-testid="team-stop-all">Stop all team members</button>
-      </div>
-    </section>
-    @if (installationOwner()) {
-      <section class="team-group">
-        <h2>Installation team members</h2>
-        <div class="team-actions">
-          <button type="button" (click)="open('installation')">Open installation roster</button>
-        </div>
-      </section>
+        (projectCreated)="createProjectTeamMember($event)" (steeringPreviewed)="steering.load()"
+        (steeringConfirmed)="steering.confirm()" />
     }
-    <app-assignment-panel />
-    @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" [compact]="true" /> }
-    <app-team-scope-navigation [projects]="guardianProjects()" [editAllowed]="installationOwner() && !!workspaceId()"
-      (openView)="open($event)" />
-    <section class="team-pool" aria-label="Weekly team member pool">
-      <div><span>Used</span><strong data-testid="team-used">{{ totals().used | number }}</strong></div>
-      <div><span>Allocated</span><strong data-testid="team-allocated">{{ totals().allocated | number }}</strong></div>
-      <div><span>Unallocated</span><strong data-testid="team-unallocated">{{ totals().unallocated | number }}</strong></div>
-      <div><span>Workspace pool limit</span><strong data-testid="team-pool">{{ totals().pool | number }}</strong></div>
-    </section>
-    @if (installationOwner() && workspaceId()) {
-      <app-team-monthly-reviews class="team-group" [workspaceId]="workspaceId()" [members]="reviewMembers()"
-        [verification]="verification" (changed)="load()" />
-    }
+  } @else if (!teamMemberId()) {
+    <app-team-overview [workspaces]="workspaces()" [workspaceId]="workspaceId()" [ready]="loadedWorkspace() === workspaceId() && !!workspaceId()"
+      [page]="pageTab()" [owner]="installationOwner()" [cards]="cards()"
+      [modelCategories]="modelCategories()" [verification]="verificationControls" [busy]="!!busy()" [refresh]="overviewRefresh()"
+      [rights]="rights()" [standstill]="standstill()" (continueRights)="continueRights()" (workspaceChanged)="changeWorkspace($event)" (pageChanged)="showPage($event)" (openView)="open($event)" (saved)="load()"
+      (failed)="actionFailed($event.failure, 'Model settings could not be saved.', 'change the settings of ' + $event.member)">
+      @if (pageTab() === 'work' && workspaceId()) {
+        <app-team-work [workspaceId]="workspaceId()" [portraits]="portraits()" [refresh]="overviewRefresh()" [duration]="rights().duration" [busy]="!!busy()"
+          [renewing]="manage.pending() === 'renew'" [verifying]="manage.verifying()" [renewal]="manage.renewal()" (renew)="manage.run('renew')" />
+      }
+      @if (pageTab() === 'manage' && selectedWorkspaces()[0]; as workspace) {
+        <app-team-manage [workspace]="workspace" [owner]="installationOwner()" [ready]="loadedWorkspace() === workspaceId()"
+          [memberCount]="servingCount()" [roleCount]="agentRoles().length" [rights]="rights()" [chosenDuration]="manage.chosenDuration()"
+          [totals]="totals()" [read]="teamRead()" [members]="reviewMembers()" [busy]="!!busy()"
+          [pending]="manage.pending()" [verifying]="manage.verifying()" [renewal]="manage.renewal()" [refresh]="overviewRefresh()"
+          (openView)="openManaged($event)" (run)="manage.run($event)" (durationChosen)="manage.saveDuration($event)" (changed)="load()" />
+      }
+    </app-team-overview>
+    @if (pageTab() !== 'work' || !workspaceId()) { <app-first-load kind="list" label="team" [read]="teamRead()" /> }
   } @else if (current(); as person) {
     <app-related-layout [projects]="relationProjects()" [focus]="'team-member:' + (person.activation?.instanceId ?? person.id)">
     @if (person.activation?.roleId === 'fleet-operator') {
@@ -134,7 +110,7 @@
     </nav>
     @switch (sections.selected()) {
       @case ('notes') {
-        @if (noteEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="notes" [preferenceId]="workspaceId() + ':' + (current()?.activation?.instanceId ?? '')" [copyProjects]="copyProjects()" [copyBusy]="!!busy()" [verification]="verification" (copyRequested)="copyTeamMember($event)" /> }
+        @if (noteEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="notes" [preferenceId]="workspaceId() + ':' + (current()?.activation?.instanceId ?? '')" [copyProjects]="copyProjects()" [copyBusy]="!!busy()" [verification]="verificationControls" (copyRequested)="copyTeamMember($event)" /> }
       }
       @case ('decisions') {
         @if (memoryEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" [instanceId]="current()?.activation?.instanceId ?? undefined" section="decisions" /> }
@@ -186,7 +162,7 @@
           </div>
           } @else if (item.promotedTaskKey) { <small>Promoted to {{ item.promotedTaskKey }}</small> }</article>
       } @empty { <p class="team-message">No proposals yet.</p> }</div> }
-      @case ('budget') { <section class="team-pool"><div><span>Used this week</span><strong>{{ currentCard()?.used ?? 0 | number }}</strong></div><div><span>Allowance</span><strong>{{ currentCard()?.allowance ?? 0 | number }}</strong></div><div><span>Team pool</span><strong>{{ totals().pool | number }}</strong></div></section> }
+      @case ('budget') { <app-team-pool [read]="teamRead()" [figures]="memberFigures()" /> }
       @case ('sheet') {
         @if (person.kind === 'dispatcher') {
           <app-dispatch-review [workspaces]="selectedWorkspaces()" [teamMember]="person" />
@@ -196,8 +172,8 @@
             @if (sheet(); as record) { <div><strong>{{ record.rank }}</strong><p>{{ record.eligibility }} · Experience {{ record.experience | number:'1.1-1' }}</p></div> }</div>
           @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.activation) {
             <app-team-member-settings [person]="person" [workspaceId]="workspaceId()" [modelCategories]="modelCategories()"
-              [disabled]="!!busy()" [verification]="verification" (saved)="load(); loadSheet(workspaceId(), person.id)"
-              (failed)="actionFailed($event, 'Attributes could not be saved.')" />
+              [disabled]="!!busy()" [verification]="verificationControls" (saved)="load(); loadSheet(workspaceId(), person.id)"
+              (failed)="actionFailed($event.failure, 'Attributes could not be saved.', 'change the settings of ' + $event.member)" />
           }
           @if (sheet(); as record) {
             @if (record.value; as value) {
@@ -221,7 +197,7 @@
                 <dt>Punctuality</dt><dd>@if (stats.punctuality.percent === null) { too few decisions } @else { {{ stats.punctuality.percent }}% } ({{ stats.punctuality.numerator }} / {{ stats.punctuality.denominator }} reports due)</dd>
                 <dt>Calibration</dt><dd>{{ stats.calibration ?? 'No adjustments' }}</dd><dt>Misses</dt><dd>{{ stats.misses }} recorded</dd></dl>
             </ng-template>
-            <h3>Derived record</h3><div class="team-sheet-windows">@for (window of record.windows; track window.window) {
+            <app-team-member-sessions [sessions]="record.sessions ?? []" /><h3>Derived record</h3><div class="team-sheet-windows">@for (window of record.windows; track window.window) {
               <article class="team-sheet-window"><h4>{{ window.window }}</h4>
                 <ng-container *ngTemplateOutlet="statsBody.template; context: { $implicit: window }" />
               </article>
@@ -243,8 +219,10 @@
           <app-team-member-name-form [name]="instance.name ?? instance.displayName ?? person.title"
             [busy]="!!busy()" (renamed)="renameTeamMember(instance, $event)" />
         }
-        @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.adoptableRevision) { <ng-container *ngTemplateOutlet="verification" /><button type="button" [disabled]="!!busy()" (click)="reviewChange(person, 'adopt')">Adopt revision {{ person.adoptableRevision }}</button> }
-        <h2>Revision history</h2><ul>@for (event of person.activation?.history ?? []; track $index) { <li>{{ event.at | date:'medium' }} · {{ event.action }} · {{ event.descriptorRevision }}</li> }</ul>
+        @let adoptable = (person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' ? person.adoptableRevision : null;
+        <app-team-member-role-update [revision]="adoptable" [fields]="person.needsOwner" [history]="person.activation?.history ?? []">
+          @if (adoptable) { <ng-container *ngTemplateOutlet="verificationControls" /><button type="button" [disabled]="!!busy()" (click)="reviewChange(person, 'adopt')">Adopt revision {{ adoptable }}</button> }
+        </app-team-member-role-update>
         <app-team-member-instructions [teamMemberId]="person.activation?.roleId ?? person.id" /></section> }
       @case ('history') { <div class="team-list">@for (event of person.activation?.history ?? []; track $index) { <div class="team-row"><span>{{ event.at | date:'medium' }}</span><strong>{{ event.action }}</strong><span>{{ event.state }}</span></div> } @empty { <p class="team-message">No history yet.</p> }</div> }
     }

@@ -1,4 +1,6 @@
 using AgentStudio.DecisionRecords;
+using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -43,6 +45,8 @@ public sealed record TeamMemberOccurrenceReceipt(
     public string? DescriptorDigest { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<StudioDecisionSource>? HistoryReadSources { get; init; }
+    [JsonIgnore]
+    internal int ToolUseReads => HistoryReadSources?.Count(source => source.Kind == TeamMemberToolUseDigest.Source) ?? 0;
     public string? Model { get; init; }
     public string? ActualModel { get; init; }
     public string? CliType { get; init; }
@@ -50,6 +54,9 @@ public sealed record TeamMemberOccurrenceReceipt(
     public TeamMemberRouteEvidence? ModelRouting { get; init; }
     public string? SessionId { get; init; }
     public DateTime? FinishedAtUtc { get; init; }
+    /// <summary>The answers of this session that had a wrong format, oldest first (AGT-5408).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TeamMemberRefusedAnswer>? RefusedAnswers { get; init; }
     public double? CostUsd { get; init; }
     public string PriceStatus { get; init; } = "unknown";
     public int ActivationRevision { get; init; }
@@ -71,14 +78,39 @@ public sealed record TeamMemberOccurrenceReceipt(
 internal sealed record FleetDiagnosisPublication(TeamMemberReportRecordV1 Report, TeamMemberGroundsV1 Grounds,
     IReadOnlyList<TeamMemberItemDraftV1> Drafts);
 
+internal sealed record PendingSkillFindings(string SessionId, string OccurrenceKey, string TeamMemberId,
+    string RoleId, DateTime ClaimedAtUtc, IReadOnlyList<TeamMemberItemDraftV1> Drafts);
+
 public sealed record TeamMemberNoCallAttempt(DateTime AtUtc, string Reason);
 
-internal sealed record TeamMemberReportPublication(TeamMemberActivationV1 Activation, TeamMemberOccurrenceResponseV1 Response);
+internal sealed record TeamMemberReportPublication(TeamMemberActivationV1 Activation, TeamMemberOccurrenceResponseV1 Response)
+{
+    /// <summary>AGT-5424: draft cards the Improvement scout's rules refused; the report names them.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ImprovementRefusedDraft>? RefusedDrafts { get; init; }
+
+    /// <summary>AGT-5544: the checked text of a morning round session.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.MorningRound.RoundTextV1? Round { get; init; }
+
+    /// <summary>AGT-5547: the checked objection of a morning round session; null when the member has none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.MorningRound.RoundObjection? RoundObjection { get; init; }
+}
 
 public sealed record TeamMemberBudgetWeek(DateTime StartUtc, DateTime EndUtc, long PoolTokens,
-    long UsedTokens, int UsedSessions, IReadOnlyDictionary<string, TeamMemberBudgetTeamMember> TeamMembers);
+    long UsedTokens, int UsedSessions, IReadOnlyDictionary<string, TeamMemberBudgetTeamMember> TeamMembers)
+{
+    /// <summary>Goal sessions count towards workspace tokens and have their own weekly breakdown.</summary>
+    public IReadOnlyList<TeamMemberBudgetGoal> Goals { get; init; } = [];
+}
+public sealed record TeamMemberBudgetGoal(string InstanceId, string TeamMemberId, string Project, string Key,
+    int Sessions, long Tokens);
 public sealed record TeamMemberBudgetTeamMember(long AllowanceTokens, int AllowanceSessions,
-    long UsedTokens, int UsedSessions);
+    long UsedTokens, int UsedSessions)
+{
+    internal long TokensLeft => Math.Max(0, AllowanceTokens - UsedTokens);
+}
 
 /// <summary>Typed facts assembled by the Watcher. The policy never asks a model.</summary>
 public sealed record TeamMemberAdmissionFacts(string QuotaStatus, bool MeterComplete,
@@ -92,6 +124,7 @@ public sealed record TeamMemberAdmissionFacts(string QuotaStatus, bool MeterComp
 /// </summary>
 public sealed partial class TeamMemberSchedulingService
 {
+    internal const long DefaultWeeklyPool = 6_000_000;
     /// <summary>Owner "Run now" trigger; it needs no descriptor opt-in and its window ends at the request.</summary>
     public const string ManualRunTrigger = "manual.run";
 
@@ -101,9 +134,14 @@ public sealed partial class TeamMemberSchedulingService
     {
         public IReadOnlyDictionary<string, IReadOnlyList<TeamMemberTrigger>> Unread { get; init; }
             = new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>();
+        /// <summary>Accepted "Run now" requests by instance id, kept until a sweep plans them (AGT-5409).</summary>
+        public IReadOnlyDictionary<string, TeamMemberTrigger> RunRequests { get; init; }
+            = new Dictionary<string, TeamMemberTrigger>();
         public IReadOnlyDictionary<string, LogChain> Logs { get; init; } = new Dictionary<string, LogChain>();
         public IReadOnlyList<InstallationAssignment> Assignments { get; init; } = [];
         public IReadOnlyList<PendingAssignment> AssignmentDrafts { get; init; } = [];
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<PendingSkillFindings>? SkillFindings { get; init; }
     }
 
     internal T AssignmentLedger<T>(Func<AssignmentLedgerState, (AssignmentLedgerState Next, T Result)> operation)
@@ -297,7 +335,8 @@ public sealed partial class TeamMemberSchedulingService
         long? workspaceLimit, IReadOnlyList<TeamMemberActivationV1> activations,
         IReadOnlyDictionary<string, IReadOnlyList<TeamMemberTrigger>> triggers,
         Func<TeamMemberActivationV1, TeamMemberAdmissionFacts> facts,
-        TimeZoneInfo? timeZone = null, bool retryWaitingOnly = false)
+        TimeZoneInfo? timeZone = null, bool retryWaitingOnly = false, IReadOnlySet<string>? formerLeadSessions = null,
+        bool roundsOnly = false)
     {
         lock (_gate)
         {
@@ -305,19 +344,30 @@ public sealed partial class TeamMemberSchedulingService
             var receipts = state.Receipts.ToList();
             var original = state;
             var changed = new List<TeamMemberOccurrenceReceipt>();
+            var requests = retryWaitingOnly || roundsOnly ? [] : DueRunRequests(state, now);
             for (var n = 0; !retryWaitingOnly && n < receipts.Count; n++)
             {
                 var claimed = receipts[n];
+                if (roundsOnly && !RoundOccurrence.IsRound(claimed.WakeCause)) continue;
+                if (roundsOnly && claimed.State == TeamMemberOccurrenceStates.Waiting && RoundOccurrence.StartsBefore(claimed) <= now)
+                {
+                    receipts[n] = EndUnclaimed(claimed, now);
+                    changed.Add(receipts[n]);
+                    continue;
+                }
+                if (EndsForLeadChange(claimed, formerLeadSessions))
+                {
+                    receipts[n] = EndUnstarted(claimed, TeamMemberClaimSkip.GoalLeadChanged,
+                        TeamMemberClaimSkip.GoalLeadChanged, now);
+                    state = AppendRunEvent(state, receipts[n], TeamMemberClaimSkip.LogKind, now,
+                        reason: TeamMemberClaimSkip.GoalLeadChanged);
+                    changed.Add(receipts[n]);
+                    continue;
+                }
                 if (claimed.State == TeamMemberOccurrenceStates.Admitted &&
                     !CanClaimBefore(claimed, now))
                 {
-                    receipts[n] = claimed with { State = TeamMemberOccurrenceStates.Failed,
-                        Reason = "runner-lease-unclaimed",
-                        ReservedTokens = 0,
-                        UsageMetered = claimed.ReservedTokens > 0 ? null : claimed.UsageMetered,
-                        NoCalls = [.. claimed.NoCalls,
-                            new TeamMemberNoCallAttempt(now, "runner-lease-unclaimed")],
-                        LastNoCallAtUtc = now };
+                    receipts[n] = EndUnclaimed(claimed, now);
                     if (claimed.Reason == "dispatch.recut.text" && claimed.TriggerKinds.Count != 0)
                         state = AppendRunEvent(state, receipts[n], "run-end", now);
                     changed.Add(receipts[n]);
@@ -332,29 +382,47 @@ public sealed partial class TeamMemberSchedulingService
                 state = AppendRunEvent(state, receipts[n], "run-end", now);
                 changed.Add(receipts[n]);
             }
-            foreach (var activation in activations.Where(a => a.State is TeamMemberStates.Active or TeamMemberStates.Shadow))
+            // A host that asks for work takes a round session first: only that one has to start within minutes.
+            foreach (var activation in activations.Where(a => a.State is TeamMemberStates.Active or TeamMemberStates.Shadow)
+                         .OrderBy(a => !retryWaitingOnly || !receipts.Any(r => RoundOccurrence.IsRound(r.WakeCause) && IsWaitingForSlot(r, now) && Owns(a, r))))
             {
                 if (CardStewardRole.Is(activation) || ChroniclerRole.Is(activation) || activation.Hiring is { Onboarded: false }) continue;
                 var instanceTriggers = triggers.GetValueOrDefault(activation.InstanceId ?? activation.TeamMemberId)
                     ?? triggers.GetValueOrDefault(activation.TeamMemberId) ?? [];
+                if (requests.TryGetValue(activation.InstanceId ?? activation.TeamMemberId, out var request))
+                    instanceTriggers = [.. instanceTriggers, request];
                 if (FleetOperatorPolicy.Is(activation))
                 {
+                    if (roundsOnly) continue;
                     SweepFleet(activation, workspaceId, now, workspaceLimit, activations,
                         instanceTriggers, facts, state, receipts, changed, retryWaitingOnly);
                     continue;
                 }
                 var zone = timeZone ?? TimeZoneInfo.Utc;
                 var history = receipts.Where(r => Owns(activation, r)).ToArray();
-                if (!retryWaitingOnly)
+                if (!retryWaitingOnly && !roundsOnly)
                     state = StoreUnread(state, activation, instanceTriggers, history, now);
-                var due = (retryWaitingOnly ? [] : Due(workspaceId, activation, now, instanceTriggers, history, zone))
-                    .Concat(WaitingWakes(activation, history, now, retryWaitingOnly))
+                var due = (roundsOnly ? RoundWakes(workspaceId, activation, instanceTriggers, now)
+                    : (retryWaitingOnly ? [] : Due(workspaceId, activation, now, instanceTriggers, history, zone, receipts))
+                        .Concat(WaitingWakes(activation, history, now, retryWaitingOnly, instanceTriggers)))
                     .DistinctBy(item => item.Key)
-                    .OrderBy(item => item.Cause != AlarmWake).ThenBy(item => item.At).ToArray();
+                    .OrderBy(item => !RoundOccurrence.IsRound(item.Cause)).ThenBy(item => item.Cause != AlarmWake).ThenBy(item => item.At).ToArray();
+                // A member can run only one session at a time. Leave later crossings in the event
+                // journal so a burst while the host is busy does not create a queue of waiting calls.
+                var offeredAlarm = false;
                 foreach (var (windowEnd, cause, refs, key) in due)
                 {
-                    var legacyKey = Key(workspaceId, activation.TeamMemberId, windowEnd, activation.DescriptorRevision);
-                    var existing = receipts.FindIndex(r => r.Key == key || cause != AlarmWake && r.Key == legacyKey);
+                    if (cause == AlarmWake && refs.Any(IsToolUseAlarm))
+                    {
+                        if (offeredAlarm || !MonolithTransitionAdapter.MayAdmitToolUseAlarm(history.Count(row =>
+                            row.CreatedAtUtc >= WeekStart(now) && row.WakeCause == AlarmWake &&
+                            row.TriggerKinds.Contains(ToolUseOutlierPolicy.EventType) && UsesSession(row))))
+                            continue;
+                        offeredAlarm = true;
+                    }
+                    var legacyKey = Key(workspaceId, activation.TeamMemberId, windowEnd, activation.ScheduleRevision());
+                    var existing = receipts.FindIndex(r => r.Key == key || cause != AlarmWake && !GoalOccurrence.IsGoal(cause)
+                        && !RoundOccurrence.IsRound(cause) && r.Key == legacyKey);
                     if (existing >= 0 && receipts[existing].State != TeamMemberOccurrenceStates.Waiting) continue;
                     var floors = instanceTriggers
                         .Where(t => refs.Contains(t.Ref) && t.Floor >= 70)
@@ -373,14 +441,17 @@ public sealed partial class TeamMemberSchedulingService
                             && mergedFloors.Count == current.FactFloors.Count
                             && mergedFloors.All(pair => current.FactFloors.GetValueOrDefault(pair.Key) == pair.Value)
                             ? current : current with { TriggerRefs = joined, FactFloors = mergedFloors, TriggerKinds = triggerKinds, WakeCause = cause };
-                        updated = updated with { ActivationRevision = activation.ActivationRevision };
+                        updated = activation.Current(updated) with { ActivationRevision = activation.ActivationRevision };
                         var retryBudget = BudgetLocked(state with { Receipts = receipts }, now, workspaceLimit, activations);
                         var retryAdmission = Available(facts(activation), receipts, now);
                         var retryReason = Refusal(activation, retryBudget.TeamMembers.GetValueOrDefault(activation.InstanceId ?? activation.TeamMemberId),
-                            retryBudget, state.MaxOpenPerWorkspace, receipts, now, retryAdmission);
+                            retryBudget, state.MaxOpenPerWorkspace, receipts, now, retryAdmission,
+                            GoalAdmission(cause, GoalOccurrence.Target(current), zone), RoundOccurrence.Target(current));
                         if (retryReason is null)
                             updated = updated with { State = TeamMemberOccurrenceStates.Admitted, Reason = null,
                                 HostId = retryAdmission.IdleHostIds.First(), CreatedAtUtc = now };
+                        else if (retryReason == RoundOccurrence.WeeklyBudgetUsedUp)
+                            updated = EndUnstarted(updated, retryReason, retryReason, now);
                         else if (retryWaitingOnly)
                             continue;
                         else
@@ -399,7 +470,9 @@ public sealed partial class TeamMemberSchedulingService
                     var allowance = budget.TeamMembers.GetValueOrDefault(activation.InstanceId ?? activation.TeamMemberId);
                     var admission = Available(facts(activation), receipts, now);
                     var reason = Refusal(activation, allowance, budget, state.MaxOpenPerWorkspace,
-                        receipts, now, admission);
+                        receipts, now, admission, GoalAdmission(cause,
+                            refs.FirstOrDefault(value => value.StartsWith("goal:", StringComparison.Ordinal)), zone),
+                        RoundOccurrence.IsRound(cause) ? RoundReference.Parse(refs.FirstOrDefault()) : null);
                     var host = reason is null ? admission.IdleHostIds.FirstOrDefault() : null;
                     var receipt = new TeamMemberOccurrenceReceipt(key, workspaceId, activation.TeamMemberId,
                         activation.RoleId ?? activation.Descriptor.Id, activation.DescriptorRevision,
@@ -417,10 +490,13 @@ public sealed partial class TeamMemberSchedulingService
                             .Where(t => refs.Contains(t.Ref)).Select(t => (DateTime?)t.At)
                             .Min() ?? windowEnd,
                     };
+                    if (reason == RoundOccurrence.WeeklyBudgetUsedUp)
+                        receipt = EndUnstarted(receipt, reason, reason, now);
                     receipts.Add(receipt);
                     changed.Add(receipt);
                 }
             }
+            state = SettleRunRequests(state, workspaceId, now, requests, activations, triggers, receipts, changed);
             if (changed.Count > 0 || state != original) Save(workspaceId, state with { Receipts = receipts });
             return changed;
         }
@@ -445,8 +521,8 @@ public sealed partial class TeamMemberSchedulingService
                 || !strong && now < window && !manual
                 || refs.Length == 0)
                 continue;
-            var key = Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, window, activation.DescriptorRevision);
-            var legacyKey = Key(workspaceId, activation.TeamMemberId, window, activation.DescriptorRevision);
+            var key = Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, window, activation.ScheduleRevision());
+            var legacyKey = Key(workspaceId, activation.TeamMemberId, window, activation.ScheduleRevision());
             var index = receipts.FindIndex(r => r.Key == key || r.Key == legacyKey);
             var previous = index >= 0 ? receipts[index] : null;
             key = previous?.Key ?? key;
@@ -505,12 +581,12 @@ public sealed partial class TeamMemberSchedulingService
         => receipt.SessionMinutes ?? (IsInvestigation(receipt) ? 15 : 5);
 
     private static bool CanClaimBefore(TeamMemberOccurrenceReceipt receipt, DateTime now)
-        => receipt.CreatedAtUtc.AddMinutes(30) > now
+        => (RoundOccurrence.IsRound(receipt.WakeCause) ? RoundOccurrence.StartsBefore(receipt) : receipt.CreatedAtUtc.AddMinutes(30)) > now
            && (receipt.RoleId != FleetOperatorPolicy.RoleId || receipt.CreatedAtUtc.Date == now.Date);
 
     internal static bool IsWaitingForSlot(TeamMemberOccurrenceReceipt receipt, DateTime now)
         => receipt.State == TeamMemberOccurrenceStates.Waiting && receipt.WindowEndUtc <= now
-            && receipt.WindowEndUtc.AddDays(7) > now
+            && (RoundOccurrence.IsRound(receipt.WakeCause) ? RoundOccurrence.StartsBefore(receipt) : receipt.WindowEndUtc.AddDays(7)) > now
             && receipt.Reason is "runner-slot-unavailable" or "team-member-occurrence-open"
                 or "workspace-occurrences-full" or "ready-card-waiting";
 
@@ -568,6 +644,8 @@ public sealed partial class TeamMemberSchedulingService
             if (groundsReceipt is not null && groundsReceipt.Key != key) return null;
             var input = groundsReceipt ?? current;
             var claimed = current with { State = TeamMemberOccurrenceStates.Claimed,
+                DescriptorRevision = input.DescriptorRevision, DescriptorDigest = input.DescriptorDigest,
+                ActivationRevision = input.ActivationRevision,
                 UnreadEvents = input.UnreadEvents, TriggerRefs = input.TriggerRefs,
                 TriggerKinds = input.TriggerKinds, FactFloors = input.FactFloors,
                 ClaimToken = Guid.NewGuid().ToString("N"), ClaimedAtUtc = now,
@@ -578,6 +656,26 @@ public sealed partial class TeamMemberSchedulingService
                 readSources: readSources, omittedSources: omittedSources);
             Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? claimed : r).ToArray() });
             return claimed;
+        }
+    }
+
+    internal void FailOversizedSession(TeamMemberOccurrenceReceipt receipt, DateTime now)
+    {
+        lock (_gate)
+        {
+            var state = Load(receipt.WorkspaceId);
+            var current = state.Receipts.FirstOrDefault(row => row.Key == receipt.Key);
+            if (current != receipt || current.State != TeamMemberOccurrenceStates.Admitted) return;
+            const string reason = "session-instructions-too-long";
+            var failed = current with
+            {
+                State = TeamMemberOccurrenceStates.Failed, Reason = reason,
+                FinishedAtUtc = now, ReservedTokens = 0, HostId = null, LastNoCallAtUtc = now,
+                NoCalls = [.. current.NoCalls, new(now, reason)],
+            };
+            state = AppendRunEvent(state, failed, "run-end", now, reason: failed.Reason);
+            Save(receipt.WorkspaceId, state with
+                { Receipts = state.Receipts.Select(row => row.Key == receipt.Key ? failed : row).ToArray() });
         }
     }
 
@@ -708,16 +806,19 @@ public sealed partial class TeamMemberSchedulingService
         }
     }
 
-    internal bool RecordHistorySource(string workspaceId, string key, string claimToken, StudioDecisionSource source, DateTime now)
+    internal bool RecordReadSource(string workspaceId, string key, string claimToken, StudioDecisionSource source, DateTime now)
     {
         lock (_gate)
         {
             var state = Load(workspaceId);
             var current = state.Receipts.SingleOrDefault(r => r.Key == key);
-            if (current?.State != TeamMemberOccurrenceStates.Claimed || current.ClaimToken != claimToken)
+            if (current is null || !IsActiveClaim(current, now) || current.ClaimToken != claimToken)
                 return false;
             var sources = current.HistoryReadSources ?? [];
-            if (sources.Contains(source)) return true;
+            var toolUse = source.Kind == TeamMemberToolUseDigest.Source;
+            // A repeated read still uses a turn, even when both result digests are identical.
+            if (toolUse && current.ToolUseReads >= TeamMemberToolUseOperation.MaxReads) return false;
+            if (!toolUse && sources.Contains(source)) return true;
             state = AppendRunEvent(state, current, "context-read", now, readSources: [source]);
             Save(workspaceId, state with
             {
@@ -741,22 +842,63 @@ public sealed partial class TeamMemberSchedulingService
         }
     }
 
+    internal void StageSkillFindings(string workspaceId, PendingSkillFindings findings)
+    {
+        lock (_gate)
+        {
+            var state = Load(workspaceId);
+            if (state.SkillFindings?.Any(row => row.SessionId == findings.SessionId) == true) return;
+            Save(workspaceId, state with { SkillFindings = [.. state.SkillFindings ?? [], findings] });
+        }
+    }
+
+    internal IReadOnlyList<PendingSkillFindings> PendingSkillFindingsFor(string workspaceId)
+    {
+        lock (_gate) return Load(workspaceId).SkillFindings ?? [];
+    }
+
+    internal void MarkSkillFindingsPublished(string workspaceId, string sessionId)
+    {
+        lock (_gate)
+        {
+            var state = Load(workspaceId);
+            if (state.SkillFindings is not { } pending) return;
+            var remaining = pending.Where(row => row.SessionId != sessionId).ToArray();
+            if (remaining.Length == pending.Count) return;
+            Save(workspaceId, state with { SkillFindings = remaining.Length == 0 ? null : remaining });
+        }
+    }
+
     private static bool Owns(TeamMemberActivationV1 activation, TeamMemberOccurrenceReceipt receipt)
         => activation.InstanceId is { } id ? receipt.InstanceId == id : receipt.TeamMemberId == activation.TeamMemberId;
 
+    private sealed record GoalSession(string Cause, string Target, TimeZoneInfo Zone);
+
+    private static GoalSession? GoalAdmission(string cause, string? target, TimeZoneInfo zone)
+        => GoalOccurrence.IsGoal(cause) && target is not null ? new(cause, target, zone) : null;
+
     private static string? Refusal(TeamMemberActivationV1 activation, TeamMemberBudgetTeamMember? allowance,
         TeamMemberBudgetWeek budget, int maxOpen, IReadOnlyList<TeamMemberOccurrenceReceipt> receipts,
-        DateTime now, TeamMemberAdmissionFacts facts)
+        DateTime now, TeamMemberAdmissionFacts facts, GoalSession? goal = null, RoundReference? round = null)
     {
         if (!facts.GrantLive) return "grant-not-live";
         if (!facts.MeterComplete) return "workspace-meter-unavailable";
         if (facts.QuotaStatus != WorkspaceQuotaPolicy.Ok) return "workspace-quota-warning";
-        if (budget.TeamMembers.Values.Sum(x => x.AllowanceTokens) > budget.PoolTokens)
+        if (round is null && budget.TeamMembers.Values.Sum(x => x.AllowanceTokens) > budget.PoolTokens)
             return "allowances-exceed-pool";
-        if (allowance is null || allowance.UsedTokens >= allowance.AllowanceTokens
+        if (round is not null)
+        {
+            if (!round.OverLimit && (allowance is null || allowance.TokensLeft < RoundOccurrence.ExpectedTokens(round)))
+                return RoundOccurrence.WeeklyBudgetUsedUp;
+        }
+        else if (goal is not null)
+        {
+            if (GoalOccurrence.Limit(goal.Cause, goal.Target, receipts, now, goal.Zone) is { } limit) return limit;
+        }
+        else if (allowance is null || allowance.UsedTokens >= allowance.AllowanceTokens
             || allowance.UsedSessions >= allowance.AllowanceSessions) return "team-member-allowance-exhausted";
         if (budget.UsedTokens >= budget.PoolTokens) return "team-member-pool-exhausted";
-        if (budget.UsedSessions >= budget.TeamMembers.Values.Sum(x => x.AllowanceSessions))
+        if (round is null && budget.UsedSessions >= budget.TeamMembers.Values.Sum(x => x.AllowanceSessions))
             return "team-member-pool-sessions-exhausted";
         var open = receipts.Where(r => r.State is TeamMemberOccurrenceStates.Admitted or TeamMemberOccurrenceStates.Claimed
             && (r.ReservedTokens > 0 || r.CreatedAtUtc.AddMinutes(activation.Allowance.MinutesPerSession) > now)).ToList();
@@ -767,28 +909,44 @@ public sealed partial class TeamMemberSchedulingService
         return null;
     }
 
+    /// <summary>A configured workspace limit provides a tenth of its tokens to the team.</summary>
+    internal static long DefaultPool(long? workspaceLimit)
+        => workspaceLimit is { } limit ? Math.Max(0, limit / 10) : DefaultWeeklyPool;
+
     private static TeamMemberBudgetWeek BudgetLocked(State state, DateTime now, long? workspaceLimit,
         IReadOnlyList<TeamMemberActivationV1> activations)
     {
         var start = WeekStart(now);
         var end = start.AddDays(7);
         var week = state.Receipts.Where(r => r.CreatedAtUtc >= start && r.CreatedAtUtc < end).ToList();
-        var pool = state.PoolOverride ?? (workspaceLimit is { } limit
-            ? Math.Max(0, limit / 10) : 1_200_000);
+        var pool = state.PoolOverride ?? DefaultPool(workspaceLimit);
+        var members = week.Where(r => !GoalOccurrence.IsGoal(r.WakeCause)).ToList();
         var byTeamMember = activations.ToDictionary(a => a.InstanceId ?? a.TeamMemberId, a =>
         {
-            var rows = week.Where(r => Owns(a, r)).ToList();
+            var rows = members.Where(r => Owns(a, r)).ToList();
             return new TeamMemberBudgetTeamMember(a.State is TeamMemberStates.Inactive or TeamMemberStates.Retired ? 0 : a.Allowance.TokensPerWeek,
                 a.State is TeamMemberStates.Inactive or TeamMemberStates.Retired ? 0 : a.Allowance.SessionsPerWeek + (a.Allowance.InvestigationsPerWeek ?? 0),
                 rows.Sum(r => r.BudgetTokens), rows.Count(UsesSession));
         }, StringComparer.Ordinal);
-        return new(start, end, pool, week.Sum(r => r.BudgetTokens), week.Count(UsesSession), byTeamMember);
+        var goals = week.Where(r => GoalOccurrence.IsGoal(r.WakeCause))
+            .Select(r => (Row: r, Goal: GoalOccurrence.Target(r) is { } target ? GoalOccurrence.ParseReference(target) : null))
+            .Where(pair => pair.Goal is not null)
+            .GroupBy(pair => (pair.Row.InstanceId, pair.Row.TeamMemberId, pair.Goal!.Value.Project, pair.Goal.Value.Key))
+            .Select(group => new TeamMemberBudgetGoal(group.Key.InstanceId, group.Key.TeamMemberId, group.Key.Project,
+                group.Key.Key, group.Count(pair => UsesSession(pair.Row)), group.Sum(pair => pair.Row.BudgetTokens)))
+            .OrderBy(goal => goal.InstanceId, StringComparer.Ordinal).ThenBy(goal => goal.Project, StringComparer.Ordinal)
+            .ThenBy(goal => goal.Key, StringComparer.Ordinal).ToArray();
+        return new(start, end, pool, week.Sum(r => r.BudgetTokens), members.Count(UsesSession), byTeamMember)
+            { Goals = goals };
     }
 
     internal static DateTime WeekStart(DateTime now) => now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
 
-    private static bool UsesSession(TeamMemberOccurrenceReceipt receipt)
-        => receipt.State != TeamMemberOccurrenceStates.Waiting &&
+    // The round only spends tokens. A failed call with no usage takes no weekly session either.
+    internal static bool UsesSession(TeamMemberOccurrenceReceipt receipt)
+        => !RoundOccurrence.IsRound(receipt.WakeCause) && receipt.State != TeamMemberOccurrenceStates.Waiting &&
+           !(receipt.State == TeamMemberOccurrenceStates.Failed && receipt.InputTokens == 0 && receipt.OutputTokens == 0
+             && receipt.BudgetTokens == 0) &&
            (receipt.RoleId != FleetOperatorPolicy.RoleId || receipt.ReservedTokens > 0 || receipt.ClaimedAtUtc is not null);
 
     private static IEnumerable<string> TriggerKinds(IReadOnlyList<TeamMemberTrigger> triggers, IReadOnlyList<string> refs)

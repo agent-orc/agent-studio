@@ -248,8 +248,8 @@ public static class TaskCleanContextStore
 
     /// <summary>
     /// Acquire or adopt the task's durable home. Existing task state and the
-    /// copied base config are never reseeded; only a shared credential link
-    /// that is missing or dangling while its source exists is linked again, so
+    /// copied base config are never reseeded. Codex rebinds legacy credentials.
+    /// Missing and dangling links are repaired when the source exists, so
     /// a login made after the home was created reaches it (AGT-3216). A valid
     /// marker is required before an on-disk directory can be reused,
     /// preventing accidental cross-task adoption.
@@ -261,13 +261,20 @@ public static class TaskCleanContextStore
         string? rootOverride = null,
         DateTimeOffset? nowUtc = null,
         TimeSpan? retention = null,
-        bool runnerManaged = false)
+        bool runnerManaged = false,
+        string? sourceHome = null)
     {
         var recipe = ResolveRecipe(cliType);
         var omitNativeClaude = runnerManaged && recipe.CliType == "claude";
         var nativeCredentials = recipe.LinkedSeedFiles;
         var normalizedTaskIdentity = NormalizeTaskIdentity(taskIdentity);
         var resolvedUserHome = userHome ?? ResolveUserHome();
+        if (sourceHome is not null)
+        {
+            if (recipe.CliType != "codex") throw new ArgumentException("A selected sign-in home is supported for Codex.", nameof(sourceHome));
+            if (!File.Exists(Path.Combine(sourceHome, "auth.json"))) throw new FileNotFoundException("Selected Codex sign-in is unavailable.");
+            recipe = recipe with { SourceDirectoryName = Path.GetFullPath(sourceHome) };
+        }
         var root = ResolveRoot(resolvedUserHome, rootOverride);
         var home = ResolveTaskHome(root, recipe.CliType, normalizedTaskIdentity);
         var taskIdentityHash = Hash(normalizedTaskIdentity);
@@ -310,8 +317,8 @@ public static class TaskCleanContextStore
                         if (omitNativeClaude)
                             foreach (var credential in nativeCredentials)
                                 File.Delete(Path.Combine(home, credential));
-                        WriteMarker(home, existing! with { LastUsedAtUtc = now });
                         var relinked = RelinkSharedCredentials(recipe, resolvedUserHome, home);
+                        WriteMarker(home, existing! with { LastUsedAtUtc = now });
                         return BuildLease(recipe, root, home, taskIdentityHash, reused: true, resolvedUserHome, relinked);
                     }
 
@@ -380,7 +387,7 @@ public static class TaskCleanContextStore
     /// <summary>
     /// Rebind every marker-owned consumer after the CLI atomically replaces its
     /// native auth file. The caller must keep all provider workers drained for
-    /// the entire call; hard links alone do not follow a renamed inode.
+    /// the entire call while legacy bindings are being replaced.
     /// </summary>
     public static int RebindProviderCredential(
         string cliType,
@@ -414,7 +421,7 @@ public static class TaskCleanContextStore
                 var temporary = destination + ".rebind-" + Guid.NewGuid().ToString("N");
                 try
                 {
-                    LinkOrCopy(source, temporary);
+                    LinkCredential(recipe, source, temporary);
                     File.Move(temporary, destination, overwrite: true);
                     rebound++;
                 }
@@ -797,7 +804,7 @@ public static class TaskCleanContextStore
                 var destination = Path.Combine(home, relativePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                 var method = shared
-                    ? LinkOrCopy(source, destination)
+                    ? LinkCredential(recipe, source, destination)
                     : Copy(source, destination);
                 seeded.Add(new CleanContextSeededFile(
                     relativePath,
@@ -811,8 +818,8 @@ public static class TaskCleanContextStore
 
     /// <summary>
     /// Link each shared credential whose destination is missing or a dangling
-    /// symbolic link while the source exists. A present destination, including
-    /// a hard link that a native refresh detached, is left to
+    /// symbolic link while the source exists. Codex also replaces old bindings on reuse.
+    /// A present Claude destination, including a detached hard link, is left to
     /// <see cref="RebindProviderCredential"/>, which needs drained workers.
     /// </summary>
     private static IReadOnlyList<CleanContextSeededFile> RelinkSharedCredentials(
@@ -825,9 +832,21 @@ public static class TaskCleanContextStore
         foreach (var relativePath in recipe.LinkedSeedFiles)
         {
             var source = Path.Combine(sourceRoot, relativePath);
-            if (!File.Exists(source)) continue;
             var destination = Path.Combine(home, relativePath);
+            if (!File.Exists(source))
+            {
+                // A legacy copy or hard link can outlive a native sign-out.
+                if (recipe.CliType == "codex") File.Delete(destination);
+                continue;
+            }
             var info = new FileInfo(destination);
+            if (recipe.CliType == "codex")
+            {
+                if (info.LinkTarget == Path.GetFullPath(source)) continue;
+                BindCodexCredential(sourceRoot, home);
+                relinked.Add(new(relativePath, source, destination, CleanContextSeedMethod.SymbolicLink, true));
+                continue;
+            }
             if (info.LinkTarget is not null)
             {
                 if (info.ResolveLinkTarget(returnFinalTarget: true) is { Exists: true }) continue;
@@ -848,6 +867,40 @@ public static class TaskCleanContextStore
         }
 
         return relinked;
+    }
+
+    private static CleanContextSeedMethod LinkCredential(CleanContextRecipe recipe, string source, string destination)
+    {
+        if (recipe.CliType != "codex") return LinkOrCopy(source, destination);
+        CreateCodexLink(source, destination);
+        return CleanContextSeedMethod.SymbolicLink;
+    }
+
+    private static void CreateCodexLink(string source, string destination)
+    {
+        try { File.CreateSymbolicLink(destination, Path.GetFullPath(source)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            throw new IOException($"Cannot create the Codex auth.json symbolic link at '{destination}'.", ex);
+        }
+    }
+
+    /// <summary>Atomically rebind a task home while the selected source is leased.</summary>
+    public static void BindCodexCredential(string sourceHome, string taskHome)
+    {
+        var source = Path.Combine(sourceHome, "auth.json");
+        var destination = Path.Combine(taskHome, "auth.json");
+        var temporary = destination + ".rebind-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            CreateCodexLink(source, temporary);
+            try { File.Move(temporary, destination, overwrite: true); }
+            finally { File.Delete(temporary); }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            throw new IOException($"Cannot bind the Codex auth.json symbolic link at '{destination}'.", ex);
+        }
     }
 
     private static CleanContextSeedMethod Copy(string source, string destination)
@@ -881,7 +934,7 @@ public static class TaskCleanContextStore
         }
     }
 
-    private static void CreateHardLink(string source, string destination)
+    internal static void CreateHardLink(string source, string destination)
     {
         if (OperatingSystem.IsWindows())
         {

@@ -11,6 +11,8 @@ import {
   USER_VISIBLE_LANE_SORT_STRATEGIES,
   laneSortStrategyMeta,
 } from '../../../../services/lane-sort.util';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 type AutoPushStrategy = 'never' | 'on-completed' | 'always-immediate';
 
@@ -18,7 +20,7 @@ type AutoPushStrategy = 'never' | 'on-completed' | 'always-immediate';
 interface WorkflowLaneRow {
   state: string;
   label: string;
-  icon: string;
+  icon: IconName;
   role: string;
 }
 
@@ -59,7 +61,7 @@ interface TransitionRow {
 @Component({
   selector: 'app-project-workflow-section',
   standalone: true,
-  imports: [FormsModule, TooltipDirective, StatusIndicatorComponent],
+  imports: [IconComponent, FormsModule, TooltipDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-workflow-section.html',
   styleUrl: './project-workflow-section.scss',
@@ -202,10 +204,10 @@ export class ProjectWorkflowSectionComponent implements OnInit {
       next: (cat) => this.pipelineCatalogue.set(cat.steps ?? []),
       error: () => { /* gate count just stays at zero */ },
     });
-    this.jobService.getAllProjectSettings().subscribe({
-      next: (all) => {
-        this.pipelineOverrides.set(all[project]?.pipelineSteps ?? {});
-        this.integrationBranch.set(all[project]?.integrationBranch?.trim() || null);
+    this.jobService.getProjectSettings(project).subscribe({
+      next: (settings) => {
+        this.pipelineOverrides.set(settings?.pipelineSteps ?? {});
+        this.integrationBranch.set(settings?.integrationBranch?.trim() || null);
       },
       error: () => { /* keep empty overrides */ },
     });

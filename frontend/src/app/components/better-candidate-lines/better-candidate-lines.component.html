@@ -5,12 +5,12 @@
        target="_blank"
        rel="noopener noreferrer"
        [attr.aria-label]="description(candidate)"
-       [title]="description(candidate)"
+       [appTooltip]="description(candidate)"
        [attr.data-testid]="'better-candidate-' + candidate.model"
        (click)="$event.stopPropagation()">
       @if (prefix()) { <span class="better-candidates__label">{{ prefix() }}:</span> }
       <strong>{{ route(candidate) }}</strong>
-      <span [title]="candidate.benchmarkName">{{ candidate.benchmarkType }}</span>
+      <span [appTooltip]="candidate.benchmarkName">{{ candidate.benchmarkType }}</span>
       <span class="better-candidates__metric">{{ score(candidate.scoreDelta) }}</span>
       <span class="better-candidates__metric">{{ cost(candidate.costDeltaUsd) }}</span>
       <span class="better-candidates__metric"

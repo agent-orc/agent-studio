@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { catchError, distinctUntilChanged, forkJoin, from, map, mergeMap, of, scan, startWith, switchMap, type ObservedValueOf } from 'rxjs';
+import { catchError, distinctUntilChanged, forkJoin, from, interval, map, mergeMap, of, scan, startWith, switchMap, type ObservedValueOf } from 'rxjs';
 import { openDecisionCards } from '../../../models/decision-card-presentation';
 import type { ProjectEnvironments } from '../../../models/project-overview.model';
 import { isTerminalTaskState, TaskState, type RegistryWorkspaceListItem } from '../../../models/task.model';
@@ -11,7 +11,6 @@ import { RECENT_COMPLETED_DAYS, projectWorkTable, sum, type ProjectWorkRow, type
 import { ProjectLookupService } from '../../../services/project-lookup.service';
 import { TaskService } from '../../../services/task.service';
 import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
-import { WorkProjectTableComponent } from '../work-project-table/work-project-table';
 
 const PROJECTS_PER_WORKSPACE = 5;
 
@@ -22,7 +21,7 @@ interface PortfolioMetrics {
 
 @Component({
   selector: 'app-work-projects',
-  imports: [DecimalPipe, DisclosureMarkerComponent, StatusIndicatorComponent, WorkProjectTableComponent],
+  imports: [DecimalPipe, DisclosureMarkerComponent, StatusIndicatorComponent],
   templateUrl: './work-projects.html',
   styleUrl: './work-projects.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -41,16 +40,20 @@ export class WorkProjectsComponent {
     return id ? this.workspaces().filter(workspace => workspace.id === id) : this.workspaces();
   });
   protected readonly query = signal('');
-  protected readonly showLanes = signal(false);
   protected readonly recentDays = RECENT_COMPLETED_DAYS;
   private readonly expanded = signal<ReadonlySet<string>>(new Set());
 
-  private readonly all = computed(() => projectWorkTable(
-    this.scope.grouped(),
-    this.lookup.allProjects().filter(project => !project.archived && this.scope.includes(project.displayName))
-      .map(project => project.displayName),
-    Date.now(),
-  ));
+  private readonly minute = toSignal(interval(60_000));
+  private readonly all = computed(() => {
+    // Age the window on idle boards and use the event time between ticks.
+    this.minute();
+    return projectWorkTable(
+      this.scope.grouped(),
+      this.lookup.allProjects().filter(project => !project.archived && this.scope.includes(project.displayName))
+        .map(project => project.displayName),
+      Date.now(),
+    );
+  });
   protected readonly projectCount = computed(() => this.all().rows.length);
   protected readonly openCount = computed(() => this.all().totals.open);
   protected readonly completedCount = computed(() => this.all().totals.completedRecent);

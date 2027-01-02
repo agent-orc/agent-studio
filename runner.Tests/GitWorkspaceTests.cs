@@ -6,7 +6,7 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
-public sealed class GitWorkspaceTests : IDisposable
+public sealed partial class GitWorkspaceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "agent-runner-git-" + Guid.NewGuid().ToString("N"));
     private readonly string _origin;
@@ -16,6 +16,41 @@ public sealed class GitWorkspaceTests : IDisposable
     {
         _origin = Path.Combine(_root, "origin.git");
         _workDir = Path.Combine(_root, "runner");
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Lost_worker_inspection_keeps_work_named_with_a_line_break()
+    {
+        PlatformGate.LinuxOnly("Linux allows a newline as a file name");
+        await SeedOriginAsync();
+        var workspace = CreateWorkspace();
+        await workspace.PrepareAsync(CancellationToken.None);
+        Assert.True((await workspace.InspectUndeliveredWorkAsync(CancellationToken.None))!.IsClean);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "\n"), "unsaved work");
+
+        var work = await workspace.InspectUndeliveredWorkAsync(CancellationToken.None);
+
+        Assert.NotNull(work);
+        Assert.False(work.IsClean);
+        Assert.Equal(1, work.ChangedFiles);
+    }
+
+    [Fact]
+    public async Task Handoff_records_the_full_submodule_path_with_spaces_and_umlauts()
+    {
+        await SeedOriginAsync();
+        var workspace = CreateWorkspace();
+        await workspace.PrepareAsync(CancellationToken.None);
+        var path = "modules/Grüße aus München/" + new string('a', 110) + "/" + new string('b', 110);
+        await GitAsync(workspace.RepoPath, "-c", "protocol.file.allow=always", "submodule", "add",
+            "--name", "fixture", "-b", "main", _origin, path);
+
+        var identities = await workspace.ReadDependencyIdentitiesAsync(CancellationToken.None);
+
+        var module = Assert.Single(identities.Submodules);
+        Assert.Equal(path, module.Path);
+        Assert.Equal(workspace.BaseSha, module.ObjectId);
     }
 
     [Theory]
@@ -200,6 +235,111 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.False(File.Exists(workspace.WorktreeLeasePath + ".cleanup-pending.json"));
     }
 
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Removal_over_its_budget_keeps_the_delivered_result_and_the_next_round_prepares(bool halfDeleted)
+    {
+        PlatformGate.LinuxOnly("a process with its cwd in the worktree holds the removal");
+        await SeedOriginAsync();
+        var logs = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var workspace = new GitWorkspace(PreflightOptions(), "SLOW-REMOVAL", logs.Enqueue, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_slow", fencingToken: 23)
+        {
+            GitDeadlines = RunnerGitDeadlines.FromEnvironment() with { Removal = TimeSpan.FromMilliseconds(200) },
+        };
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "delivery.txt"), "ready");
+        using var holder = System.Diagnostics.Process.Start(
+            new System.Diagnostics.ProcessStartInfo("sleep", "60") { WorkingDirectory = workspace.RepoPath })!;
+
+        var result = await workspace.TeardownAsync("Done", "run_slow", CancellationToken.None);
+
+        Assert.NotNull(result.ResultSha);
+        Assert.NotNull(result.ImmutableResultRef);
+        Assert.Equal(result.ResultSha, (await GitAsync(_origin, "rev-parse", result.ImmutableResultRef)).StdOut);
+        Assert.True(Directory.Exists(workspace.RepoPath));
+        var marker = await File.ReadAllTextAsync(workspace.WorktreeLeasePath + ".cleanup-pending.json");
+        Assert.Contains("\"secured\":true", marker);
+        Assert.Contains($"\"resultSha\":\"{result.ResultSha}\"", marker);
+        Assert.Contains($"\"resultRef\":\"{result.ImmutableResultRef}\"", marker);
+        Assert.Contains(logs, line => line.StartsWith("worktree-removal-deferred path=", StringComparison.Ordinal)
+            && line.Contains("runner-git-timeout", StringComparison.Ordinal));
+
+        // The rest of the run can meet the folder again, also half deleted. It
+        // must neither publish the missing files nor fail on them.
+        File.Delete(Path.Combine(workspace.RepoPath, "delivery.txt"));
+        if (halfDeleted) File.Delete(Path.Combine(workspace.RepoPath, ".git"));
+        var refs = (await GitAsync(_origin, "for-each-ref")).StdOut;
+        Assert.Equal(result, await workspace.TeardownAsync("Done", "run_slow", CancellationToken.None));
+        await workspace.RemovePersistedResultWorktreeAsync(result, CancellationToken.None);
+
+        var next = new GitWorkspace(PreflightOptions(), "SLOW-REMOVAL", logs.Enqueue, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_next", fencingToken: 24);
+        await next.PrepareAsync(CancellationToken.None);
+
+        Assert.Equal(refs, (await GitAsync(_origin, "for-each-ref")).StdOut);
+        Assert.Equal(string.Empty, (await GitAsync(next.RepoPath, "status", "--porcelain")).StdOut);
+        Assert.False(File.Exists(next.WorktreeLeasePath + ".cleanup-pending.json"));
+        Assert.DoesNotContain(logs, line => line.Contains("quarantined", StringComparison.Ordinal));
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Failed_removal_after_the_handoff_acknowledgement_is_deferred()
+    {
+        PlatformGate.LinuxOnly("the runner isolates Git in a Linux process group");
+        await SeedOriginAsync();
+        var workspace = new GitWorkspace(PreflightOptions(), "HANDOFF-REMOVAL", _ => { }, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_handoff", fencingToken: 25);
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "delivery.txt"), "ready");
+        var secured = await workspace.SecureForHandoffAsync("Done", "run_handoff", CancellationToken.None);
+        Assert.False(File.Exists(workspace.WorktreeLeasePath + ".cleanup-pending.json"));
+        await GitAsync(workspace.SharedRepoPath, "worktree", "lock", workspace.RepoPath);
+
+        await workspace.RemovePersistedResultWorktreeAsync(secured, CancellationToken.None);
+
+        Assert.True(Directory.Exists(workspace.RepoPath));
+        Assert.Contains("\"secured\":true",
+            await File.ReadAllTextAsync(workspace.WorktreeLeasePath + ".cleanup-pending.json"));
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Push_over_the_cleanup_budget_still_fails_and_names_the_known_commits(bool salvagePublished)
+    {
+        PlatformGate.LinuxOnly("the push stalls inside a local receive-pack hook");
+        await SeedOriginAsync();
+        var workspace = new GitWorkspace(PreflightOptions(), "SLOW-PUSH", _ => { }, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_slow_push", fencingToken: 26)
+        {
+            GitDeadlines = RunnerGitDeadlines.FromEnvironment() with { Cleanup = TimeSpan.FromSeconds(8) },
+        };
+        await workspace.PrepareAsync(CancellationToken.None);
+        var file = Path.Combine(workspace.RepoPath, "delivery.txt");
+        await File.WriteAllTextAsync(file, "ready");
+        await WriteHookAsync(Path.Combine(_origin, "hooks", "pre-receive"), salvagePublished
+            ? "read old new ref\ncase \"$ref\" in refs/heads/agent-studio/results/*) sleep 60 ;; esac\n"
+            : "sleep 60\n");
+
+        var failure = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.TeardownAsync("Done", "run_slow_push", CancellationToken.None));
+
+        Assert.Equal(RunnerGitOperation.Cleanup,
+            Assert.IsType<RunnerGitTimeoutException>(failure.InnerException).Operation);
+        var head = (await GitAsync(workspace.RepoPath, "rev-parse", "HEAD")).StdOut;
+        Assert.Equal(head, failure.LocalCommitSha);
+        Assert.Equal(salvagePublished ? head : null, failure.RemoteCommitSha);
+        Assert.Equal("ready", await File.ReadAllTextAsync(file));
+        Assert.Equal(string.Empty, (await GitAsync(workspace.RepoPath, "status", "--porcelain")).StdOut);
+        Assert.Contains("\"secured\":false",
+            await File.ReadAllTextAsync(workspace.WorktreeLeasePath + ".cleanup-pending.json"));
+    }
+
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Cancelled_preflight_keeps_a_probe_cleanup_record_and_the_next_probe_repairs_it()
@@ -380,9 +520,7 @@ public sealed class GitWorkspaceTests : IDisposable
 
     private static async Task WriteHookAsync(string path, string script)
     {
-        await File.WriteAllTextAsync(path, "#!/bin/sh\n" + script);
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(path, "#!/bin/sh\n" + script);
     }
 
     private static async Task WaitForFileAsync(string path, CancellationToken ct)
@@ -470,7 +608,7 @@ public sealed class GitWorkspaceTests : IDisposable
         await CommitFileAsync(first.RepoPath, "fixture.cs", $"var value = \"{fake}\";\n", "fixture");
         var commit = (await GitAsync(first.RepoPath, "rev-parse", "HEAD")).StdOut;
         var hook = Path.Combine(_origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(hook, "#!/bin/sh\ncat >&2 <<'EOF'\n" +
+        ExecutableScript.Write(hook, "#!/bin/sh\ncat >&2 <<'EOF'\n" +
             "error: GH013: Repository rule violations\n" +
             "- GITHUB PUSH PROTECTION\n" +
             "Push cannot contain secrets\n" +
@@ -478,8 +616,6 @@ public sealed class GitWorkspaceTests : IDisposable
             $"- commit: {commit}\n" +
             "  path: fixture.cs:1\n" +
             "EOF\nexit 1\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         var rejected = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
             first.TeardownAsync("Done", "run_a", CancellationToken.None));
@@ -816,8 +952,8 @@ public sealed class GitWorkspaceTests : IDisposable
         var count = Path.Combine(_root, "client-pushes");
         var prePush = Path.Combine(workspace.SharedRepoPath, ".git", "hooks", "pre-push");
         var preReceive = Path.Combine(_origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(prePush, $"#!/bin/sh\necho push >> '{count}'\n");
-        await File.WriteAllTextAsync(preReceive,
+        ExecutableScript.Write(prePush, $"#!/bin/sh\necho push >> '{count}'\n");
+        ExecutableScript.Write(preReceive,
             """
             #!/bin/sh
             read old new ref
@@ -830,8 +966,6 @@ public sealed class GitWorkspaceTests : IDisposable
                     exit 1 ;;
             esac
             """);
-        foreach (var hook in new[] { prePush, preReceive })
-            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         var secured = await workspace.SecureForHandoffAsync("Done", "run_a", CancellationToken.None);
 
@@ -1068,13 +1202,11 @@ public sealed class GitWorkspaceTests : IDisposable
 
         await SeedOriginAsync();
         var hook = Path.Combine(_origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(hook, """
+        ExecutableScript.Write(hook, """
             #!/bin/sh
             echo "permission denied by test origin" >&2
             exit 1
             """);
-        File.SetUnixFileMode(hook,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         var result = await GitWorkspace.PreflightProjectAsync(
             PreflightOptions(), "PROJ-042", _origin, "main", _ => { }, CancellationToken.None);
@@ -2111,13 +2243,12 @@ public sealed class GitWorkspaceTests : IDisposable
         var filter = resultsOnly
             ? "case \"$ref\" in refs/heads/agent-studio/results/*) ;; *) exit 0 ;; esac\n"
             : "";
-        await File.WriteAllTextAsync(hook,
+        ExecutableScript.Write(hook,
             "#!/bin/sh\nread old new ref\n" + filter +
             $"n=0; [ -f '{count}' ] && n=$(cat '{count}')\n" +
             $"n=$((n+1)); echo \"$n\" > '{count}'\n" +
             $"if [ \"$n\" -le {failures} ]; then echo '{message}' >&2; exit 1; fi\n" +
             "exit 0\n");
-        File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return count;
     }
 
@@ -2129,9 +2260,8 @@ public sealed class GitWorkspaceTests : IDisposable
     {
         await File.WriteAllTextAsync(flag, "read token\n");
         var hook = Path.Combine(_origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(hook,
+        ExecutableScript.Write(hook,
             $"#!/bin/sh\nif [ -f '{flag}' ]; then echo 'Write access to repository not granted.' >&2; exit 1; fi\nexit 0\n");
-        File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
     private GitWorkspace CreateProjectWorkspace(string? repositoryUrl, Action<string>? log = null)
@@ -2163,7 +2293,9 @@ public sealed class GitWorkspaceTests : IDisposable
 
     private async Task CommitFileAsync(string repo, string path, string content, string message)
     {
-        await File.WriteAllTextAsync(Path.Combine(repo, path), content);
+        var file = Path.Combine(repo, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, content);
         await GitAsync(repo, "add", "--all");
         await GitAsync(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
             "commit", "-m", message);

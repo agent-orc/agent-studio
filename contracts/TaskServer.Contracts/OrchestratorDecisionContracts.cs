@@ -342,7 +342,14 @@ public sealed record OrchestratorDecisionJobResult(
     DateTime EndedAt,
     string? HostId,
     string? Error,
-    bool TransportFailure);
+    bool TransportFailure,
+    /// <summary>One of <see cref="ProviderCallCauses"/>. Null from a runner that does not send it.</summary>
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null)
+{
+    /// <summary>The reported cause, or what the stored error shows when the runner sent none.</summary>
+    public string ProviderCause() => Cause is not null ? ProviderCallCauses.Normalize(Cause)
+        : Success ? ProviderCallCauses.Completed : ProviderOutagePolicy.ForError(Provider, Error);
+}
 
 public sealed record OrchestratorDecisionJobDto(
     string JobId,
@@ -426,7 +433,9 @@ public sealed record OrchestratorDecisionJobCompletion(
     DateTime StartedAt,
     DateTime EndedAt,
     string? Error,
-    bool TransportFailure);
+    bool TransportFailure,
+    /// <summary>One of <see cref="ProviderCallCauses"/>. Null from a runner that does not send it.</summary>
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null);
 
 public sealed record DecisionChoiceV1(string Action, string Target, string Outcome);
 

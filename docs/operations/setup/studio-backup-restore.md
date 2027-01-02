@@ -36,7 +36,7 @@ The encrypted archive ends with `studio-backup/contents.json`. Its `credentialFi
 
 | Credential class in `credentialFiles` | Archive members | Key needed to read values |
 |---|---|---|
-| `access-state-hashes-and-sessions` | `workspace/.security/access-state.json` and IAM migration snapshots: password, recovery code, session, API token and runner credential hashes, plus IAM state | Backup key |
+| `access-state-hashes-and-sessions` | `workspace/.security/access-state.json`, its last good copies `access-state.good-*.json`, a damaged file kept after a start with a copy (`access-state.json.damaged-*`, not checked for sealed seeds) and IAM migration snapshots: password, recovery code, session, API token and runner credential hashes, plus IAM state | Backup key |
 | `totp-seeds-sealed` | Encrypted TOTP seeds in access state and IAM migration snapshots; existing plaintext seeds are sealed at startup after upgrade | Backup key plus secret store key |
 | `secret-store-values-sealed` | `workspace/.security/secrets/items/*/*.sealed.json` secret values | Backup key plus secret store key |
 | `stack-environment` | `stack/.env`, including deployment and backup target settings | Backup key |

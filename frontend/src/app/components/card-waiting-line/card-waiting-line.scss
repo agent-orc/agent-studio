@@ -12,6 +12,12 @@
   white-space: nowrap;
 }
 
+/* AGT-5675: the end of this reason names who can change it. */
+.waiting-line--full {
+  overflow: visible;
+  white-space: normal;
+}
+
 .waiting-links {
   display: flex;
   flex-wrap: wrap;

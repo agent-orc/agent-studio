@@ -21,41 +21,47 @@ public sealed class ProjectSettingsServiceTests : IDisposable
     }
 
     [Fact]
-    public void AcceptanceRailPersistenceFailureDoesNotPublishTheSettingOrSpendAReservation()
+    public void AcceptanceRailPersistenceFailureKeepsThePreviousSwitch()
     {
         var writer = new ControllableAtomicJsonFileWriter();
         var settings = Build(writer);
-        settings.SetAcceptanceRail("pilot", true, 10);
+        settings.SetAcceptanceRail("pilot", true);
         writer.ShouldFail = (_, _) => true;
-        Assert.Throws<ProjectPersistenceException>(() => settings.SetAcceptanceRail("pilot", false, 1));
+        Assert.Throws<ProjectPersistenceException>(() => settings.SetAcceptanceRail("pilot", false));
         Assert.True(settings.Get("pilot").AcceptanceRailMayAccept);
-        Assert.Equal(10, settings.Get("pilot").AcceptanceRailDailyCap);
-        var day = DateOnly.FromDayNumber(1);
-        Assert.Throws<ProjectPersistenceException>(() => settings.ReserveAcceptanceRailSlot("pilot", day));
-        Assert.Equal(0, settings.Get("pilot").AcceptanceRailUsedToday);
-        Assert.Equal(0, Build().Get("pilot").AcceptanceRailUsedToday);
+        Assert.True(Build().Get("pilot").AcceptanceRailMayAccept);
         writer.ShouldFail = null;
-        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
-        Assert.Equal(1, Build().Get("pilot").AcceptanceRailUsedToday);
+        settings.SetAcceptanceRail("pilot", false);
+        Assert.False(Build().Get("pilot").AcceptanceRailMayAccept);
     }
 
-    [Fact]
-    public void AcceptanceRailSettingsAndDailyUsagePersistPerProject()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LegacyAcceptanceCountersAreIgnoredAndOtherSettingsSurviveReload(bool enabled)
     {
+        // clock-independent: the legacy usage date is ignored on every load.
+        File.WriteAllText(StorePath(), $$"""
+            {
+              "pilot": {
+                "AcceptanceRailMayAccept": {{(enabled ? "true" : "false")}},
+                "AcceptanceRailDailyCap": 10,
+                "AcceptanceRailUsageDay": "2026-12-19",
+                "AcceptanceRailUsedToday": 10,
+                "AutoCommit": false,
+                "StatusCommandIntervalSeconds": 45
+              }
+            }
+            """);
         var settings = Build();
-        Assert.False(settings.Get("new-project").AcceptanceRailMayAccept);
-        Assert.Equal(10, settings.Get("new-project").AcceptanceRailDailyCap);
-        settings.SetAcceptanceRail("pilot", true, 1);
-        var day = new DateOnly(2026, 12, 19); // clock-independent: explicit dates exercise the UTC allowance rollover.
-        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
-        settings = Build();
-        Assert.Contains("Daily acceptance cap", settings.ReserveAcceptanceRailSlot("pilot", day));
+        var pilot = settings.Get("pilot");
+        Assert.Equal(enabled, pilot.AcceptanceRailMayAccept);
+        Assert.False(pilot.AutoCommit);
+        Assert.Equal(45, pilot.StatusCommandIntervalSeconds);
         Assert.False(settings.Get("other").AcceptanceRailMayAccept);
-        settings.ReleaseAcceptanceRailSlot("pilot", day);
-        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
-        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day.AddDays(1)));
-        settings.SetAcceptanceRail("pilot", false, 1);
-        Assert.Contains("off", settings.ReserveAcceptanceRailSlot("pilot", day.AddDays(1)));
+        settings.SetAcceptanceRail("pilot", !enabled);
+        Assert.Equal(pilot with { AcceptanceRailMayAccept = !enabled }, Build().Get("pilot"));
+        Assert.DoesNotContain("AcceptanceRailDailyCap", File.ReadAllText(StorePath()));
     }
 
     [Fact]
@@ -239,8 +245,11 @@ public sealed class ProjectSettingsServiceTests : IDisposable
 
         using var persisted = System.Text.Json.JsonDocument.Parse(File.ReadAllText(StorePath()));
         var project = persisted.RootElement.GetProperty("legacy");
-        Assert.Equal(expectedPickupMode, project.GetProperty("PickupMode").GetString());
-        Assert.Equal(expectedLocation, project.GetProperty("ExecutionLocation").GetString());
+        Assert.Equal(expectedPickupMode != PickupModes.Manual, project.TryGetProperty("PickupMode", out _));
+        Assert.Equal(expectedLocation != ExecutionLocations.Local, project.TryGetProperty("ExecutionLocation", out _));
+        var reloaded = Build().Get("legacy");
+        Assert.Equal(expectedPickupMode, reloaded.PickupMode);
+        Assert.Equal(expectedLocation, reloaded.ExecutionLocation);
     }
 
     [Fact]
@@ -1180,6 +1189,91 @@ public sealed class ProjectSettingsServiceTests : IDisposable
         var reloaded = Build().Get("Demo");
         Assert.Equal("develop", reloaded.IntegrationBranch);
         Assert.Equal("private", reloaded.RepositoryVisibility);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Failed_hosted_rollback_does_not_pass_repository_settings_to_a_branchless_registration(bool restart)
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var service = Build(writer);
+        service.SetIntegrationBranch("Demo", "stable");
+        service.SetRepositoryVisibility("Demo", "public");
+        var restore = service.InitializeRegistration("Demo", "develop", hosted: true);
+        Assert.Equal("develop", service.Get("Demo").IntegrationBranch);
+        Assert.Equal("private", service.Get("Demo").RepositoryVisibility);
+
+        writer.ShouldFail = (_, _) => true;
+        Assert.Throws<IOException>(() => restore!());
+        Assert.Equal("stable", service.Get("Demo").IntegrationBranch);
+        Assert.Equal("public", service.Get("Demo").RepositoryVisibility);
+        Assert.Throws<IOException>(() => service.InitializeRegistration("Demo", null, hosted: false));
+        writer.ShouldFail = null;
+        if (restart) service = Build();
+        service.InitializeRegistration("DEMO", null, hosted: false);
+
+        foreach (var settings in new[] { service.Get("Demo"), Build().Get("Demo") })
+        {
+            Assert.Equal("stable", settings.IntegrationBranch);
+            Assert.Equal("public", settings.RepositoryVisibility);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Late_rollback_cannot_undo_a_new_registration_with_equal_prior_defaults(bool restart)
+    {
+        var service = Build();
+        service.SetIntegrationBranch("Demo", "stable");
+        service.SetRepositoryVisibility("Demo", "public");
+        var restoreFirst = service.InitializeRegistration("Demo", "first", hosted: true);
+
+        // Cleanup releases the failed project's name before its restore callback runs.
+        if (restart) service = Build();
+        service.InitializeRegistration("DEMO", "second", hosted: true);
+        var beforeRestore = File.ReadAllText(StorePath());
+        restoreFirst!();
+        Assert.Equal(beforeRestore, File.ReadAllText(StorePath()));
+        var pending = service.Get("Demo");
+        Assert.Equal("second", pending.IntegrationBranch);
+        Assert.Equal("private", pending.RepositoryVisibility);
+
+        service.CompleteRegistration("DEMO");
+        var reloaded = Build();
+        reloaded.InitializeRegistration("Demo", null, hosted: false);
+        Assert.Equal("second", reloaded.Get("Demo").IntegrationBranch);
+        Assert.Equal("private", reloaded.Get("Demo").RepositoryVisibility);
+    }
+
+    [Fact]
+    public void Failed_registration_completion_leaves_rollback_available()
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var service = Build(writer);
+        var restore = service.InitializeRegistration("Demo", "develop", hosted: true);
+        writer.ShouldFail = (_, _) => true;
+        Assert.Throws<IOException>(() => service.CompleteRegistration("Demo"));
+
+        writer.ShouldFail = null;
+        restore!();
+        var settings = Build().Get("Demo");
+        Assert.Empty(settings.IntegrationBranch);
+        Assert.Null(settings.RepositoryVisibility);
+    }
+
+    [Fact]
+    public void Completed_registration_keeps_its_repository_settings_after_reload()
+    {
+        var service = Build();
+        service.InitializeRegistration("Demo", "develop", hosted: true);
+        service.CompleteRegistration("Demo");
+
+        var reloaded = Build();
+        reloaded.InitializeRegistration("Demo", null, hosted: false);
+        Assert.Equal("develop", reloaded.Get("Demo").IntegrationBranch);
+        Assert.Equal("private", reloaded.Get("Demo").RepositoryVisibility);
     }
 
     private ProjectSettingsService Build(IAtomicJsonFileWriter? fileWriter = null)

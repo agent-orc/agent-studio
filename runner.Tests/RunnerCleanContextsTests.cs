@@ -60,7 +60,7 @@ public sealed class RunnerCleanContextsTests(ITestOutputHelper output) : IDispos
         using var running = Seed("AGT-3", "codex", 4096, Now.AddDays(-91));
         using var expired = Seed("AGT-4", "claude", 8192, Now.AddDays(-91));
         using var open = Seed("AGT-5", "codex", 16384, Now.AddDays(-90));
-        Assert.Contains(recent.SeededFiles, seeded => seeded.Method == CleanContextSeedMethod.HardLink);
+        Assert.Contains(recent.SeededFiles, seeded => seeded.Method == CleanContextSeedMethod.SymbolicLink);
 
         var sweeper = new RunnerCleanContexts(Root, active.LoadAll, _ => { });
         var before = TaskCleanContextStore.Inventory(Root);

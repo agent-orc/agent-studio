@@ -10,7 +10,6 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteReviewDaemon
 {
-    private static readonly TimeSpan CheckoutReadProbeInterval = TimeSpan.FromMinutes(1);
     private readonly RunnerOptions _options;
     private readonly TaskServerClient _client;
     private readonly Action<string> _log;
@@ -19,6 +18,10 @@ public sealed class RemoteReviewDaemon
     private readonly Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? _telemetryProbe;
     private readonly ReviewPlaneBudgetProbe? _planeBudgetProbe;
     internal TimeProvider AdmissionClock { get; init; } = TimeProvider.System;
+    internal Func<WorkerResourceEnvelope>? AdmissionEnvelopeProbe { get; init; }
+    internal WorkerResourceEnvelope AdmissionEnvelope()
+        => AdmissionEnvelopeProbe?.Invoke() ?? WorkerResourceEnvelope.FromOptions(_options);
+
     internal TimeProvider CapabilityClock { get; init; } = TimeProvider.System;
     internal Func<CancellationToken, Task<CodexReviewSandboxProbe>>? CheckoutReadProbeOverride { get; init; }
 
@@ -68,6 +71,7 @@ public sealed class RemoteReviewDaemon
         // Refuse claims before any background work starts if this host cannot
         // provide an absolute, writable source cache directory.
         HostSourceObjectCache.EnsureRoot();
+        await using var sourceMaintenance = HostSourceCacheMaintenance.StopWithDaemon();
         await using var idleWatchdog = new DaemonIdleWatchdog(
             _log,
             TimeSpan.FromMinutes(_options.IdleWatchdogMinutes));
@@ -115,13 +119,14 @@ public sealed class RemoteReviewDaemon
         idleWatchdog.RecordActiveSlots(persistedAtStartup.Count(slot =>
             ReviewRestartGuardPolicy.IsBusyPhase(slot.Phase)));
         var connectivity = new TaskServerConnectivityMonitor(_log);
-        var telemetry = new HostTelemetrySampler(_options);
+        var telemetry = new HostTelemetrySampler(_options, log: _log);
         var planeBudgetProbe = _planeBudgetProbe ?? new ReviewPlaneBudgetProbe();
         HostTelemetrySample? latestTelemetry = null;
         var nextSlotHygieneLog = DateTime.MinValue;
         var nextSlotReconciliation = DateTime.MinValue;
 
         await using var modelProbes = new ModelAcceptanceProbeRefresh(_options, _log, shutdown);
+        await using var workerPressure = WorkerPressureObserver.Start();
 
         // AGT-2820: the workspaces this daemon still owns, in the shape the
         // orphan sweep compares against. A durable worker survives a daemon
@@ -354,7 +359,7 @@ public sealed class RemoteReviewDaemon
                 {
                     var probeToken = _client.CheckoutReadProbeToken;
                     var probeDue = codexReviewSandbox is not null
-                        && CapabilityClock.GetElapsedTime(lastCheckoutReadProbe) >= CheckoutReadProbeInterval;
+                        && CapabilityClock.GetElapsedTime(lastCheckoutReadProbe) >= CodexReviewSandboxProbe.Interval;
                     if (probeDue && probeToken is not null && probeToken == probedCheckoutReadToken)
                     {
                         await _client.RenewCheckoutReadProbeAsync(operationToken);
@@ -702,8 +707,9 @@ public sealed class RemoteReviewDaemon
                         var diskPressure = diskAdmission.Observe();
                         return ReviewSlotAdmissionPolicy.Decide(
                             TakeTelemetry(force: true), active.Count, slotCeiling,
-                            loadThreshold, WorkerResourceEnvelope.FromOptions(_options),
-                            roleQuota, diskPressure, AdmissionClock.GetUtcNow().UtcDateTime);
+                            loadThreshold, AdmissionEnvelope(),
+                            roleQuota, diskPressure, AdmissionClock.GetUtcNow().UtcDateTime,
+                            workerPressure.Current());
                     }
                     _loadGate.Observe(admission, active.Count, DateTime.UtcNow);
                     if (!admission.Admitted)

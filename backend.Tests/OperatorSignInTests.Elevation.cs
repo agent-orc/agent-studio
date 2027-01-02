@@ -41,13 +41,13 @@ public sealed partial class OperatorSignInTests
             { Assert.Null(entry.ArmedUntil); Assert.Null(entry.ArmingId); });
             Assert.Equal("step-up-required", Assert.Throws<SecurityOperationException>(() =>
                 _store.RearmOperatorClass(agent.Id, confirmed.SessionId, "project.testing", Owner())).Code);
-            _store.RearmOperatorClass(agent.Id, confirmed.SessionId, "project.testing", SteppedUp());
+            _store.RearmOperatorClass(agent.Id, confirmed.SessionId, "project.testing", SteppedUp(StepUpActions.OperatorClassRearm));
             var rearmed = _store.ListOperatorAgents().Single().Sessions!.Single().Elevation!.Classes.Single(entry => entry.Id == "project.testing");
             Assert.NotEqual(armed.ArmingId, rearmed.ArmingId);
             Assert.Equal(_clock.GetUtcNow().UtcDateTime.AddHours(24), rearmed.ArmedUntil);
             Assert.True(_store.AdmitOperatorElevation(agent.Id, confirmed.SessionId, operation, "alpha", "owner requested strict")!.Admitted);
             Assert.Equal("class-not-rearmable", Assert.Throws<SecurityOperationException>(() =>
-                _store.RearmOperatorClass(agent.Id, confirmed.SessionId, "cards.accept-override", SteppedUp())).Code);
+                _store.RearmOperatorClass(agent.Id, confirmed.SessionId, "cards.accept-override", SteppedUp(StepUpActions.OperatorClassRearm))).Code);
         }
         finally { current.Dispose(); }
     }
@@ -64,12 +64,11 @@ public sealed partial class OperatorSignInTests
         Assert.True(_store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "beta", "Use strict")!.Admitted);
         var restarted = OpenStore(_clock);
         Assert.Equal(7, restarted.ListOperatorAgents().Single().Sessions!.Single().Elevation!.Classes.Single().Uses.Count);
-        _store.RearmOperatorClass(agent.Id, issued.SessionId!, "project.testing", SteppedUp());
+        _store.RearmOperatorClass(agent.Id, issued.SessionId!, "project.testing", SteppedUp(StepUpActions.OperatorClassRearm));
         for (var i = 0; i < 2; i++)
             Assert.Equal(AccessSecurityStore.ElevationRateExceeded,
                 _store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "alpha", "Use strict")!.Reason);
-        var blockedWrite = Path.Combine(_store.SecurityFolder, "access-state.json.tmp");
-        Directory.CreateDirectory(blockedWrite);
+        _store.StateWriteFailureForTests = () => new IOException("state write blocked by the test");
         try
         {
             var failure = Record.Exception(() => _store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "alpha", "Use strict"));
@@ -77,7 +76,7 @@ public sealed partial class OperatorSignInTests
             Assert.DoesNotContain("operator-elevation.rate-ended", AuditOperations());
             Assert.NotNull(_store.ListOperatorAgents().Single().Sessions!.Single().Elevation);
         }
-        finally { Directory.Delete(blockedWrite); }
+        finally { _store.StateWriteFailureForTests = null; }
         Assert.Equal(AccessSecurityStore.ElevationRateExceeded,
             _store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "alpha", "Use strict")!.Reason);
         Assert.Single(AuditOperations(), operation => operation == "operator-elevation.rate-ended");
@@ -108,7 +107,7 @@ public sealed partial class OperatorSignInTests
                 .Select(index => new OperatorBatchItemRequest($"AGT-{index}", TaskStates.Archive, "Duplicate card.", "alpha")).ToArray();
             var items = requests.Select((request, index) => new OperatorBatchItem(index, request, "Completed card", "revision", null, null)).ToArray();
             var submitted = _store.SubmitOperatorBatch(principal, new(classId, requests, "owner-chat"), items);
-            batch = _store.DecideOperatorBatch(submitted.Id, new(items.Select(item => item.Index).ToArray()), SteppedUp());
+            batch = _store.DecideOperatorBatch(submitted.Id, new(items.Select(item => item.Index).ToArray()), SteppedUp(StepUpActions.OperatorBatchDecide));
         }
         var operation = OperatorOperationCatalog.Find(OperatorOperationIds.ProjectTestingSet)!;
         string? Consume()
@@ -139,17 +138,13 @@ public sealed partial class OperatorSignInTests
 
         var cutoffAt = _clock.GetUtcNow().UtcDateTime;
         _clock.Advance(TimeSpan.FromMinutes(1));
-        var blockedAck = Path.Combine(_store.SecurityFolder, "access-state.json.tmp");
-        Directory.CreateDirectory(blockedAck);
-        try
-        {
-            var restarted = OpenStore(_clock);
-            var session = restarted.ListOperatorAgents().Single().Sessions!.Single();
-            Assert.Null(session.Elevation);
-            Assert.Equal(cutoffAt, session.ElevationRateEndedAt);
-            Assert.Single(RateAudits(restarted));
-        }
-        finally { Directory.Delete(blockedAck); }
+        var restarted = OpenStore(_clock);
+        // The restarted store cannot save the acknowledgement of the pending rate audit.
+        restarted.StateWriteFailureForTests = () => new IOException("state write blocked by the test");
+        var restartedSession = restarted.ListOperatorAgents().Single().Sessions!.Single();
+        Assert.Null(restartedSession.Elevation);
+        Assert.Equal(cutoffAt, restartedSession.ElevationRateEndedAt);
+        Assert.Single(RateAudits(restarted));
 
         var recovered = OpenStore(_clock);
         Assert.Null(recovered.ListOperatorAgents().Single().Sessions!.Single().Elevation);
@@ -190,7 +185,7 @@ public sealed partial class OperatorSignInTests
         var item = new OperatorBatchItemRequest("AGT-1", TaskStates.Archive, "Duplicate card.", "alpha");
         var batch = _store.SubmitOperatorBatch(principal, new("cards.archive-override", [item], "owner-chat"),
             [new(0, item, "Completed card", "revision", null, null)]);
-        var running = _store.DecideOperatorBatch(batch.Id, new([0]), SteppedUp());
+        var running = _store.DecideOperatorBatch(batch.Id, new([0]), SteppedUp(StepUpActions.OperatorBatchDecide));
         File.WriteAllText(_store.OperatorKillRequestPath, "{}");
         Assert.Equal("The operator session or token ended.", _store.ConsumeBatchItem(running, "alpha"));
         Assert.Empty(_store.ListOperatorAgents().Single().Sessions!.Single().Elevation!.Classes.Single().Uses);

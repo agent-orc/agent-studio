@@ -41,12 +41,21 @@ interface DecisionStep {
   sensitivity?: string | null;
   /** AGT-4982: one step of a team decision flow. */
   teamDecision?: TeamDecisionStep | null;
+  designGrounds?: {
+    shadow: boolean;
+    decisionKind: string;
+    rules: { id: string; statement: string }[];
+    verdict?: string | null;
+    diff?: string | null;
+  } | null;
   /** AGT-4980: the Organisation department's expected effect of a change. */
   expectedEffect?: ExpectedEffect | null;
   /** AGT-4980: the Organisation department's verdict after the change's window closed. */
   verdict?: ChangeVerdict | null;
   /** AGT-4980: the change a revert proposal would undo, its addressee and action. */
   revertProposal?: RevertProposal | null;
+  /** A typed proposal of a member in a chat; `args` of `member.presentation.set` hold the old and new values. */
+  chatProposal?: { kind: string; args: unknown } | null;
 }
 
 type ExpectedDirection = 'better' | 'worse' | 'unchanged';
@@ -184,7 +193,7 @@ interface TeamHireApproval {
 export interface TeamDecisionEntry {
   id: string;
   question: string;
-  kind: 'team-change' | 'team-hire-approval' | 'revert-proposal';
+  kind: 'team-change' | 'team-hire-approval' | 'revert-proposal' | 'team-chat-proposal' | 'design-review-grounds';
   pinned: boolean;
   /** AGT-4980: status and addressee of a revert proposal. */
   status?: DecisionRecord['status'];
@@ -423,7 +432,8 @@ export function changeEffectTone(effect: Pick<ChangeEffectSummary, 'state' | 'ou
 /** AGT-4979: one sampled run a comparison would replay, with the estimate of its three calls. */
 export interface ComparisonCandidate {
   run: string;
-  kind: 'team-member' | 'engine';
+  kind: 'team-member' | 'engine' | 'coding';
+  replayable?: boolean;
   atUtc: string;
   cli: string | null;
   model: string;
@@ -452,7 +462,24 @@ type ComparisonVerdict = 'better' | 'worse' | 'same';
 
 export interface ComparisonSide { score: number | null; verdict: ComparisonVerdict | null; note: string | null; costUsd: number }
 
+interface SkillCriterion {
+  criterion: 'correctness' | 'permissionSafety' | 'completeness' | 'style';
+  cases: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  failed: number;
+  missing: number;
+  winShare: number | null;
+  lower95: number | null;
+  upper95: number | null;
+  beforeVersion: string;
+  afterVersion: string;
+  judgeModels: string[];
+}
+
 interface ComparisonCase {
+  criteria?: Record<SkillCriterion['criterion'], ComparisonVerdict> | null;
   run: string;
   kind: ComparisonCandidate['kind'];
   atUtc: string;
@@ -481,6 +508,7 @@ export interface ChangeComparison {
   estimatedUsd: number;
   actualUsd: number;
   cases: ComparisonCase[];
+  report?: { matched: number; insufficient: boolean; passes: boolean; criteria: SkillCriterion[] } | null;
 }
 
 export interface ChangeComparisonView { plan: ComparisonPlan; result: ChangeComparison | null }

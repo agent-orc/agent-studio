@@ -636,6 +636,11 @@ The printed commit and the label's `.revision` value must match the release
 commit and each other; a mismatch means the image was not built from the
 tagged commit and should not be deployed.
 
+`agent-studio-api` also contains `/app/version-facts.json` with its schema
+numbers and the digests of its roles and sign-in sources. The
+[Studio deploy](studio-deploy.md#owner-facts) compares this file between the
+live and the new image.
+
 Every image runs as a dedicated non-root user and declares a `HEALTHCHECK`
 that exercises the same signal `docker compose ps` and an operator both read:
 the open `/healthz` route for `agent-studio-api`, `agent-studio-web`,
@@ -1060,6 +1065,12 @@ Review lifecycle routes:
 - `POST /api/v1/reviews/attempts/{id}/report`
 - `POST /api/v1/reviews/attempts/{id}/cleanup`
 
+A visual review reads the delivered pictures through
+`GET /api/v1/runs/{runId}/artifacts` and
+`GET /api/v1/runs/{runId}/artifacts/{artifactId}/content`. The backend of the
+live Studio serves both to the runner that holds the review lease of that run;
+see [the review plane contract](../../system/contracts/review-plane.md#pictures-for-the-visual-review-agt-5419).
+
 The fenced report binds repository identity, expected and actual HEAD, tree
 hash, dirty-before and dirty-after facts, environment, executable-digest
 toolchain identity, exact command arguments, exit or signal, output digests,
@@ -1104,6 +1115,15 @@ and `TaskServerStudioEventStreamStore.cs`; wire contracts live in
 | `POST /api/v1/studio/orchestrator/sessions/workbench:{project}/{workbenchKey}/turns` | Queue an operator prompt on a workbench orchestrator context (records a user turn and a `orchestrator-chat.appended` stream event; added by AGT-2983) | `tasks:write` |
 | `GET /api/v1/projects/{projectId}/tasks/{taskId}` | Single-task detail read with the board's `TaskDto`; the general v1 task read in `TaskServerEndpoints.cs` | `tasks:read` |
 | `DELETE`/`POST`/`PUT /api/v1/projects/{projectId}/tasks/{taskId}/{-,move,move-to-top,start,state,stop,continue}` | Task lifecycle mutation | `tasks:write` |
+
+After a failed start, the board, project task list and single-task reads include
+`remoteClaimFailure` on a Ready or Escalated card. Its `reason` is the latest
+one-line diagnostic and `attempts` counts consecutive failures with the same
+fingerprint. The Task Server reads both from the existing preparation budget.
+The field is optional and omitted when the card has no recorded failure or the
+caller has lifecycle-only access. Older clients can ignore the extra property.
+These reads need no migration. An operator move from Escalated to Ready clears
+the count and the reason.
 
 Since AGT-2983 Angular calls exactly these paths (and `/hubs/v1/studio` for
 live updates) instead of their legacy `/api` equivalents. The `{projectId}`

@@ -8,7 +8,9 @@ using AgentRunner;
 using AgentStudio.CliHosting;
 using AgentStudio.TestSupport;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.RunnerWire;
 using CodingAgentRunner.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -40,6 +42,179 @@ public sealed class CarWorkerExecutionTests : IDisposable
         foreach (var file in CliCaptureFixtureLocator.AllRelativePaths(RepoRoot()))
             data.Add(file);
         return data;
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    [InlineData(true, false, 2, true)]
+    [InlineData(false, false, 1, false)]
+    [InlineData(true, true, 2, true)]
+    public async Task Codex_auth_failure_retries_once_only_after_refresh(
+        bool renewed, bool renewAgain, int starts, bool valid)
+    {
+        if (NodeMissing()) return;
+        var userHome = Path.Combine(_root, "fixture-user");
+        var home = Directory.CreateDirectory(Path.Combine(userHome, ".codex")).FullName;
+        var auth = Path.Combine(home, "auth.json");
+        var placeholder = Guid.NewGuid().ToString("N");
+        var replacement = Guid.NewGuid().ToString("N");
+        File.WriteAllText(auth, placeholder);
+        var pool = ProviderProcessAdmission.ForHost(userHome);
+        var failure = Path.Combine(_root, "failed.fixture");
+        File.WriteAllText(failure, "#! {\"exitCode\":1}\n!stderr refresh_token_reused\n");
+        var success = Fixture.Load("p1-happy-done.codex.fixture").Path;
+        var attempts = 0;
+        var spawner = new FixtureSpawner(success, start =>
+        {
+            attempts++;
+            var link = Path.Combine(start.Environment["CODEX_HOME"]!, "auth.json");
+            Assert.Equal(auth, new FileInfo(link).LinkTarget);
+            if (attempts > 1)
+            {
+                Assert.Equal(replacement, File.ReadAllText(link));
+                if (!renewAgain) return success;
+            }
+            if (renewed)
+            {
+                File.WriteAllText(auth + ".next", attempts == 1 ? replacement : Guid.NewGuid().ToString("N"));
+                File.Move(auth + ".next", auth, overwrite: true);
+            }
+            return failure;
+        });
+        var worker = Directory.CreateDirectory(Path.Combine(_root, "auth-worker")).FullName;
+        var messages = new List<string>();
+        var run = await CarWorkerExecution.RunAsync(
+            new DetachedJobSpec("node", [], worker, "test", worker, 20, "codex", RunId: "auth"),
+            worker, (_, line) => { lock (messages) messages.Add(line); },
+            options => options with { CodexPath = "node", Spawner = spawner },
+            cleanContextRoot: Path.Combine(_root, "auth-contexts"), cleanContextUserHome: userHome,
+            processAdmission: pool);
+
+        Assert.Equal(starts, attempts);
+        Assert.Equal(valid, pool.CodexInventory().Single().SignedIn);
+        Assert.Equal(renewed && !renewAgain, run.Result.ExitCode == 0);
+        Assert.Contains(messages, line => line.Contains("Codex sign-in 1: credential " + (renewed ? "renewed" : "unchanged")));
+        Assert.DoesNotContain(messages, line => line.Contains(placeholder) || line.Contains(replacement) || line.Contains(File.ReadAllText(auth)));
+    }
+
+    [Fact]
+    public async Task ConcurrentHeavyCodexWorkersUseDifferentSignIns()
+    {
+        if (NodeMissing()) return;
+        var userHome = Path.Combine(_root, "pool-user");
+        var source = Directory.CreateDirectory(Path.Combine(userHome, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(source, "auth.json"), "{\"entry\":1}");
+        var pool = ProviderProcessAdmission.ForHost(userHome);
+        using (var added = pool.ReserveCodexSignIn(0)!)
+            File.WriteAllText(Path.Combine(added.SourceHome!, "auth.json"), "{\"entry\":2}");
+        var fixture = Fixture.Load("p1-happy-done.codex.fixture");
+        var firstSpawner = new FixtureSpawner(fixture.Path);
+        var secondSpawner = new FixtureSpawner(fixture.Path);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var first = Start("first", firstSpawner);
+        var second = Start("second", secondSpawner);
+        var results = await Task.WhenAll(first, second);
+        Assert.All(results, result => Assert.False(result.LaunchFailed));
+        var firstHome = firstSpawner.Environment!["CODEX_HOME"];
+        var secondHome = secondSpawner.Environment!["CODEX_HOME"];
+        Assert.NotEqual(firstHome, secondHome);
+        Assert.Equal("{\"entry\":1}", File.ReadAllText(Path.Combine(firstHome, "auth.json")));
+        Assert.Equal("{\"entry\":2}", File.ReadAllText(Path.Combine(secondHome, "auth.json")));
+
+        Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> Start(string name, FixtureSpawner spawner)
+        {
+            var worker = Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
+            return CarWorkerExecution.RunAsync(new DetachedJobSpec("node", [], worker, "test", worker,
+                    20, "codex", RunId: name), worker, (_, _) => { },
+                options => options with { CodexPath = "node", Spawner = spawner,
+                    EnvironmentOverrides = new Dictionary<string, string> { ["FAKE_CLI_DELAY_MS"] = "1000" } },
+                cleanContextRoot: Path.Combine(_root, "pool-contexts"), cleanContextUserHome: userHome,
+                unattendedCoding: true, stopToken: deadline.Token, processAdmission: pool);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    public async Task A_review_aspect_waits_through_the_card_deadline_and_launches_on_codex()
+    {
+        if (NodeMissing()) return;
+        var userHome = Path.Combine(_root, "review-user");
+        var home = Directory.CreateDirectory(Path.Combine(userHome, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
+        var clock = new FakeTimeProvider();
+        var pool = new ProviderProcessAdmission(home, Path.Combine(userHome, ".claude"), clock, codexLimit: 1);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var busy = await pool.AcquireAsync("codex", true, null, deadline.Token);
+        var worker = Directory.CreateDirectory(Path.Combine(_root, "review-worker")).FullName;
+        var fixture = Fixture.Load("p1-happy-done.codex.fixture").Path;
+        var spawner = new FixtureSpawner(fixture, _ =>
+        {
+            Assert.Equal((1, 0), ReviewCodexActivity.Read(worker));
+            return fixture;
+        });
+        var activity = new ReviewCodexActivity(worker, _ => { });
+        activity.Start();
+        var launch = CarWorkerExecution.RunAsync(new DetachedJobSpec("node", [], worker, "review", worker,
+                20, "codex", RunId: "aspect"), worker, (_, _) => { },
+            options => options with { CodexPath = "node", Spawner = spawner },
+            cleanContextRoot: Path.Combine(_root, "review-contexts"), cleanContextUserHome: userHome,
+            stopToken: deadline.Token, processAdmission: pool, reviewActivity: activity);
+
+        Assert.Equal((1, 1), ReviewCodexActivity.Read(worker));
+        clock.Advance(TimeSpan.FromMinutes(11));
+        Assert.False(launch.IsCompleted);
+        Assert.Null(spawner.Spawned);
+        busy.Dispose();
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        Assert.True((await launch).Result.Success);
+        Assert.NotEmpty(spawner.Environment!["CODEX_HOME"]!);
+        Assert.Equal((0, 0), ReviewCodexActivity.Read(worker));
+    }
+
+    // AGT-5481: the worker tells its daemon about the wait, ends it after the
+    // limit without an agent process, and records the admission otherwise.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_worker_that_waits_for_a_sign_in_reports_the_wait_and_ends_after_ten_minutes(bool expires)
+    {
+        if (NodeMissing()) return;
+        var userHome = Path.Combine(_root, "wait-user");
+        var codexHome = Directory.CreateDirectory(Path.Combine(userHome, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(codexHome, "auth.json"), "{}");
+        var clock = new FakeTimeProvider();
+        var pool = new ProviderProcessAdmission(codexHome, Path.Combine(userHome, ".claude"), clock, codexLimit: 1);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var busy = await pool.AcquireAsync("codex", true, null, deadline.Token);
+        var worker = Directory.CreateDirectory(Path.Combine(_root, "waiting-worker")).FullName;
+        var spawner = new FixtureSpawner(Fixture.Load("p1-happy-done.codex.fixture").Path);
+
+        var run = CarWorkerExecution.RunAsync(new DetachedJobSpec("node", [], worker, "test", worker,
+                20, "codex", RunId: "waiting", SignInWaitLimitSeconds: 600), worker, (_, _) => { },
+            options => options with { CodexPath = "node", Spawner = spawner },
+            cleanContextRoot: Path.Combine(_root, "wait-contexts"), cleanContextUserHome: userHome,
+            unattendedCoding: true, stopToken: deadline.Token, processAdmission: pool);
+
+        while (ProviderAdmissionState.Read(worker) is null) await Task.Delay(10, deadline.Token);
+        var wait = ProviderAdmissionState.Read(worker)!.Wait!;
+        Assert.Equal(RunCapacityWaitReasons.CodexSignInBusy, wait.Reason);
+        Assert.Equal(clock.GetUtcNow().UtcDateTime, wait.SinceUtc);
+        clock.Advance(TimeSpan.FromMinutes(9));
+        await Task.Delay(50, deadline.Token);
+        Assert.False(run.IsCompleted);
+        if (!expires) busy.Dispose();
+        while (!run.IsCompleted)
+        {
+            clock.Advance(expires ? TimeSpan.FromMinutes(1) : TimeSpan.FromMilliseconds(250));
+            await Task.Delay(20, deadline.Token);
+        }
+
+        var result = (await run).Result;
+        Assert.Equal(expires ? RunCapacityWaitReasons.Expired : null, result.RunnerFailureReason);
+        Assert.Equal(expires, spawner.Spawned is null);
+        Assert.Equal(expires, ProviderAdmissionState.Read(worker)!.Wait is not null);
     }
 
     [Theory]
@@ -202,6 +377,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("before-decision")]
     [InlineData("before-launch")]
     [InlineData("kept")]
@@ -392,6 +568,90 @@ public sealed class CarWorkerExecutionTests : IDisposable
         Assert.Equal(0, run.Result.ExitCode);
     }
 
+    [Theory]
+    [InlineData("coding", false, RunWebAccess.NoWeb)]
+    [InlineData("research", false, RunWebAccess.NoWeb)]
+    [InlineData("coding", true, RunWebAccess.MayChangeFiles)]
+    [InlineData("research", true, RunWebAccess.ReadOnly)]
+    public async Task Claude_launch_arguments_follow_the_web_access_of_the_card(string mode, bool allowWebAccess, string level)
+    {
+        if (NodeMissing()) return;
+        var run = await RunFixtureAsync(Fixture.Load("p1-happy-done.claude.fixture"),
+            webAccess: RunWebAccess.Decide("claude", mode, allowWebAccess));
+
+        var argv = run.SpawnedArgv!.ToList();
+        Assert.Contains(("system", $"[runner] web access: {level}"), run.Shipped);
+        Assert.Equal(level == RunWebAccess.NoWeb, argv.Contains("--disallowedTools"));
+        Assert.Equal(level != RunWebAccess.ReadOnly, argv.Contains("--dangerously-skip-permissions"));
+        if (level == RunWebAccess.NoWeb)
+            Assert.Equal("WebSearch,WebFetch", argv[argv.IndexOf("--disallowedTools") + 1]);
+        if (level == RunWebAccess.ReadOnly)
+        {
+            Assert.Equal("Read,Grep,Glob,Write,Edit,WebSearch,WebFetch", argv[argv.IndexOf("--tools") + 1]);
+            Assert.Equal($"WebSearch,WebFetch,Edit(/{run.ResultsDirectory}/**)", argv[argv.IndexOf("--allowedTools") + 1]);
+            Assert.Equal("dontAsk", argv[argv.IndexOf("--permission-mode") + 1]);
+            Assert.Equal("", argv[argv.IndexOf("--setting-sources") + 1]);
+            Assert.Contains("--strict-mcp-config", argv);
+            Assert.DoesNotContain("plan", argv);
+        }
+        else
+        {
+            Assert.DoesNotContain("--tools", argv);
+            Assert.DoesNotContain("--allowedTools", argv);
+        }
+        Assert.EndsWith("worktree", run.SpawnedWorkingDirectory);
+        Assert.Equal(0, run.Result.ExitCode);
+    }
+
+    [Theory]
+    [InlineData("coding", false, RunWebAccess.NoWeb)]
+    [InlineData("research", false, RunWebAccess.NoWeb)]
+    [InlineData("coding", true, RunWebAccess.MayChangeFiles)]
+    [InlineData("research", true, RunWebAccess.ReadOnly)]
+    public async Task Codex_launch_arguments_follow_the_web_access_of_the_card(string mode, bool allowWebAccess, string level)
+    {
+        if (NodeMissing()) return;
+        var decided = RunWebAccess.Decide("codex", mode, allowWebAccess);
+        var run = await RunFixtureAsync(Fixture.Load("p1-happy-done.codex.fixture"),
+            codexWebEnabled: decided != RunWebAccess.NoWeb, webAccess: decided);
+
+        var argv = run.SpawnedArgv!.ToList();
+        Assert.Contains(("system", $"[runner] web access: {level}"), run.Shipped);
+        Assert.Equal(level == RunWebAccess.NoWeb ? 1 : 0, argv.Count(argument => argument == "web_search=\"disabled\""));
+        var readOnly = level == RunWebAccess.ReadOnly;
+        Assert.Equal(readOnly ? "workspace-write" : "danger-full-access", argv[argv.IndexOf("--sandbox") + 1]);
+        Assert.Equal(readOnly, argv.Contains("sandbox_workspace_write.network_access=false"));
+        Assert.Equal(readOnly, argv.Contains("sandbox_workspace_write.exclude_slash_tmp=true"));
+        Assert.Equal(readOnly, argv.Contains("--ignore-user-config"));
+        // Codex may write its working directory, so only the results folder may be one.
+        if (readOnly) Assert.Equal(run.ResultsDirectory, run.SpawnedWorkingDirectory);
+        else Assert.EndsWith("worktree", run.SpawnedWorkingDirectory);
+        Assert.Equal(0, run.Result.ExitCode);
+    }
+
+    [Fact]
+    public async Task Claude_worker_refuses_to_start_when_the_launch_carries_unexpected_tool_flags()
+    {
+        if (NodeMissing()) return;
+        var started = false;
+        var spawner = new CarWorkerExecution.CodingWorkerSpawner("claude", beforeSpawn: _ => started = true,
+            unattendedCoding: true, webAccess: RunWebAccess.NoWeb, resultsDirectory: _root);
+        var start = new ProcessStartInfo("node");
+        foreach (var argument in new[] { "-p", "--dangerously-skip-permissions", "--allowedTools", "WebFetch" })
+            start.ArgumentList.Add(argument);
+
+        var error = Assert.Throws<InvalidOperationException>(() => spawner.Spawn(start));
+
+        Assert.Contains("--allowedTools", error.Message);
+        Assert.False(started);
+
+        // The level itself is checked too: an unknown one ends as a failed launch with the reason.
+        var run = await RunFixtureAsync(Fixture.Load("p1-happy-done.claude.fixture"), webAccess: "web, unknown");
+        Assert.Null(run.SpawnedArgv);
+        Assert.True(run.LaunchFailed);
+        Assert.Contains("cannot be enforced for claude", run.Result.StdErr);
+    }
+
     private static void AssertUnattendedCodexArguments(
         IReadOnlyList<string> argv, bool image = false, bool web = false)
     {
@@ -423,7 +683,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         const string refusal = "usage limit reached; resets at 2099-09-19T12:40:00Z";
         Directory.CreateDirectory(_root);
         var cliPath = Path.Combine(_root, "fake-claude");
-        await File.WriteAllTextAsync(
+        ExecutableScript.Write(
             cliPath,
             $$"""
               #!/bin/bash
@@ -437,9 +697,6 @@ public sealed class CarWorkerExecutionTests : IDisposable
               fi
               exit 137
               """);
-        File.SetUnixFileMode(
-            cliPath,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         async Task<ProcessResult> RunAsync(string mode)
         {
@@ -592,6 +849,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
     [Fact]
     [Trait("Category", "MachineBound")]
     [Trait("Category", "ReviewFlaky")]
+    [Trait("Measurement", "true")]
     public async Task Provider_host_flight_deadline_stops_car_cli_and_releases_lock()
     {
         if (NodeMissing()) return;
@@ -655,9 +913,8 @@ public sealed class CarWorkerExecutionTests : IDisposable
         var candidate = "sk-ant-" + new string('c', 32);
         var previous = Environment.GetEnvironmentVariable(ProviderAuthEnvironment.ClaudeCodeOAuthToken);
         var cli = Path.Combine(_root, "fake-claude-login");
-        await File.WriteAllTextAsync(cli,
+        ExecutableScript.Write(cli,
             $"#!/bin/sh\nprintf '%s\\n' 'https://claude.ai/oauth/authorize' '{candidate}'\n");
-        File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var worker = Path.Combine(_root, "candidate-worker");
         var workspace = Path.Combine(worker, "worktree");
         var results = Path.Combine(worker, "results");
@@ -790,6 +1047,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         string ResultsDirectory,
         IReadOnlyList<(string Stream, string Text)> ShippedRaw,
         IReadOnlyList<string>? SpawnedArgv,
+        string? SpawnedWorkingDirectory,
         IReadOnlyDictionary<string, string>? SpawnedEnvironment,
         Process? SpawnedProcess,
         JsonDocument? Capture,
@@ -811,7 +1069,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         string? resumeSessionId = null, string? workingDirectory = null,
         bool unattendedCoding = true,
         DetachedMechanicalResume? mechanicalResume = null, long? tokenCeiling = null,
-        bool codexImageEnabled = false, bool codexWebEnabled = false)
+        bool codexImageEnabled = false, bool codexWebEnabled = false, string? webAccess = null)
     {
         var workerDirectory = Path.Combine(_root, Guid.NewGuid().ToString("N"));
         workingDirectory ??= Path.Combine(workerDirectory, "worktree");
@@ -837,7 +1095,8 @@ public sealed class CarWorkerExecutionTests : IDisposable
             TokenCeiling: tokenCeiling,
             MechanicalResume: mechanicalResume,
             CodexImageEnabled: codexImageEnabled,
-            CodexWebEnabled: codexWebEnabled);
+            CodexWebEnabled: codexWebEnabled,
+            WebAccess: webAccess);
 
         var spawner = new FixtureSpawner(fixture.Path);
         var shipped = new List<(string, string)>();
@@ -877,6 +1136,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
             resultsDirectory,
             shipped,
             spawner.Argv,
+            spawner.WorkingDirectory,
             spawner.Environment,
             spawner.Spawned,
             capture,
@@ -888,15 +1148,17 @@ public sealed class CarWorkerExecutionTests : IDisposable
     /// starts <c>node fake-cli.mjs &lt;fixture&gt;</c> in its place - the
     /// injection seam the migration plan calls V1.
     /// </summary>
-    private sealed class FixtureSpawner(string fixturePath) : ICliProcessSpawner
+    private sealed class FixtureSpawner(string fixturePath, Func<ProcessStartInfo, string>? selectFixture = null) : ICliProcessSpawner
     {
         public IReadOnlyList<string>? Argv { get; private set; }
+        public string? WorkingDirectory { get; private set; }
         public IReadOnlyDictionary<string, string>? Environment { get; private set; }
         public Process? Spawned { get; private set; }
 
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
             Argv = startInfo.ArgumentList.ToList();
+            WorkingDirectory = startInfo.WorkingDirectory;
             Environment = startInfo.Environment
                 .Where(kv => kv.Value is not null)
                 .ToDictionary(kv => kv.Key, kv => kv.Value!, StringComparer.OrdinalIgnoreCase);
@@ -904,7 +1166,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
             startInfo.FileName = "node";
             startInfo.ArgumentList.Clear();
             startInfo.ArgumentList.Add(FakeCliPath());
-            startInfo.ArgumentList.Add(fixturePath);
+            startInfo.ArgumentList.Add(selectFixture?.Invoke(startInfo) ?? fixturePath);
 
             var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             process.Start();

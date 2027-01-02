@@ -35,7 +35,7 @@ async function openTaskDirectly(page: Page, jobId: string, watchPath: string): P
  * above the Status block, and the agent choice sits in the deck.
  */
 test.describe('Task header: prominent task title at top', () => {
-  test('the header names key, title and project; the Overview keeps its lane sub-line', async ({ page }) => {
+  test('the header names the key, title and project and Related owns model selection', async ({ page }) => {
     const wp = await pickWatchPath();
     const id = uid('first-element');
     const title = `Prominent title test ${id}`;
@@ -62,12 +62,11 @@ test.describe('Task header: prominent task title at top', () => {
         expect(blockBox.y).toBeLessThan(statusBox.y);
       }
 
-      await expect(page.getByTestId('overview-title-subline')).toBeVisible();
-      await expect(page.getByTestId('overview-title-lane')).toBeVisible();
+      await expect(page.getByTestId('task-state')).toBeVisible();
 
-      // The Status block is still rendered below; the agent choice sits in the deck.
+      // Overview still shows Status. Related owns the model picker.
       await expect(overviewTab.getByTestId('overview-status')).toBeVisible();
-      await page.getByTestId('deck-toggle').click();
+      await page.getByTestId('task-pane-tab-related').click();
       await expect(page.getByTestId('deck-body').getByTestId('overview-agent')).toBeVisible();
     } finally {
       await deleteJob(id, wp.path);

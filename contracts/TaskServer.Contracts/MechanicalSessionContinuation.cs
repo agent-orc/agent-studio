@@ -26,6 +26,17 @@ public sealed record MechanicalFreshRunRoute(
     string ThinkingLevel,
     string Reason);
 
+/// <summary>The saved coding route before admission and the choice made for this attempt.</summary>
+public sealed record SessionRouteOrigin(SelectionRoute CardRoute, bool IsFallback)
+{
+    public bool MatchesFallback(string? previousCli, string? previousModel, string? previousLevel,
+        string? selectedCli, string? selectedModel, string? selectedLevel)
+        => !IsFallback || (!string.IsNullOrWhiteSpace(previousCli)
+            && !string.IsNullOrWhiteSpace(previousModel)
+            && string.Equals(previousCli, selectedCli, StringComparison.OrdinalIgnoreCase)
+            && previousModel == selectedModel && previousLevel == selectedLevel);
+}
+
 /// <summary>Durable, fenced evidence for one coding generation on a task.</summary>
 public sealed record SessionContinuationLedgerEntry(
     string AttemptId,
@@ -52,8 +63,13 @@ public sealed record SessionContinuationLedgerEntry(
     string? FallbackReason = null,
     string? Model = null,
     string? ThinkingLevel = null,
-    bool IntegrationConflictResolved = false)
+    bool IntegrationConflictResolved = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    SessionRouteOrigin? RouteOrigin = null)
 {
+    public bool CanResumeOn(string? cli, string? model, string? thinking)
+        => RouteOrigin?.MatchesFallback(Provider, Model, ThinkingLevel, cli, model, thinking) ?? true;
+
     /// <summary>The worker's launch choice, independent of token-cache hit rates.</summary>
     public string SessionMode => InputSessionId is null ? "fresh" : "resumed";
 }

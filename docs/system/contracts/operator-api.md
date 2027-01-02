@@ -30,6 +30,16 @@ is `batch-isolation-active`.
 | `modeOverride` | no | Echo of a concept or planning card's mode, to confirm an implementation-shaped prompt. |
 | `baseRef` | no | One of the card's own result refs, full (`refs/heads/...`) or short, to start from instead of the latest. |
 
+When a follow-up specifies a route, Studio saves the CLI, model and thinking
+level before moving the card to Ready. The first claim checks capacity and
+starts that round on the saved route, overriding the previous session and
+quota fallback. The round's pin expires when the runner consumes the prompt.
+Omitting all three fields keeps the card's current routing behavior.
+For a partial override Studio fills in the missing fields from the card.
+A CLI change uses the new CLI's default model when the previous model
+belongs to another provider. Studio validates an explicit thinking level
+against the selected model.
+
 A round queued for a runner claim can use the card's latest recorded result
 ref. The answer names the base the run starts from:
 
@@ -59,6 +69,13 @@ absent when the round keeps today's checkout: the card has no result ref, the
 round starts on this host, or it joins a run that is still live. The card
 timeline shows the same base as a "Run base" entry with the base SHA.
 
+When a saved delivery and the latest settled result differ, the default round
+uses the latest result (`latest-result`) if Git proves it descends from the saved
+commit. Otherwise it keeps the saved commit (`existing`). This protects a
+resolution throughout integration. The timeline includes both commit IDs and
+the reason when Git cannot prove ancestry. An acceptance round with a saved
+delivery leaves its optional `baseRef` empty so queueing applies this check.
+
 If a remote round is still running, the follow-up is saved for the next claim
 and leaves the card's authored brief unchanged. The active round keeps its lease.
 Its verified delivery supplies the next round's starting point when no other
@@ -72,12 +89,17 @@ A remote round that delivers after such an edit can produce an
 | `200` | | The round started on this host (`status: started`). |
 | `202` | | The round was queued (`queued`) or saved without promotion (`saved`). |
 | `400` | `base-ref-not-on-card` | `baseRef` is not one of the card's result refs. Nothing was written. |
+| `400` | `invalid-continue-route` | Unknown CLI, a model from another provider or an unsupported thinking level. Studio refuses the request before changing the card. |
 | `409` | `base-ref-not-applicable` | `baseRef` was sent for a round that no runner claim starts. Nothing was written. |
+| `409` | `card-route-refused` | The card is running or its route could not be written. Studio refuses the requested route before queueing the prompt. |
 | `409` | `batch-isolation-active` | The card is a member of a batch under isolation; `flight` names the batch. |
 
 `GET /api/tasks/{id}/continue/base?watchPath=<project path>` answers
 `{ "base": { ... } }` with the base a round without `baseRef` would start
-from, or `{ "base": null }` when it keeps today's checkout. It writes nothing.
+from, or `{ "base": null }` when it keeps today's checkout. The preview uses
+published reachability for the exact result tip. While those facts are missing
+it shows the saved delivery. Queueing checks the commits in the repository
+and returns the selected base. The preview writes nothing.
 The task detail's Continue form on Human review and Accepted cards shows it
 read only and sends the round through the route above (AGT-3582).
 
@@ -142,6 +164,20 @@ The offer carries `decisionId` and an optional `pendingChoice` during the
 move. Retry the same choice to resume an interrupted write. A different
 choice during that write receives a conflict.
 
+### Design decisions in Human Review
+
+`GET /api/tasks/{id}` returns `info.designDecisions` in Human Review. Each
+non-shadow record for the current delivery has `id`, `kind`, `question`,
+`choice` (null while awaiting an answer), `blocksAcceptance` and `message`.
+The field can be absent on older replies and outside Human Review. Read it
+again when returning from the [Decision Desk](decision-records.md#design-decision-records).
+The open card refreshes this answer every 30 seconds while acceptance is blocked.
+The Human Review move succeeds with an open decision. A move to
+`6-completed` through `POST /api/tasks/{id}/move` or `PUT /api/tasks/{id}/state`
+returns HTTP 409 with `code: "design-decision-required"`, `error` and the
+blocking `decision` in the same shape. A written override cannot bypass it.
+An `accept` or valid `waive` on that revision clears the design check.
+
 ### Requeue
 
 `POST /api/tasks/{id}/move` (and `PUT /api/tasks/{id}/state`) with
@@ -202,6 +238,11 @@ rows start on Monday UTC and include the current partial week. Each reports
 notes added, acceptance by outcome date, priced USD and the number of unpriced
 sessions.
 
+`plannedModel` (AGT-5417) is present for a member with an empty `models` list:
+`{ model, thinkingLevel }` of the route its next run would take now, chosen
+from the ready hosts as the sweep chooses it. It is null when no route can
+start, and null once the member has run.
+
 Model history is newest first, with model, reasoning level, from and to dates,
 and the count of distinct decisions attributed to that model in each period.
 Cost comes from the member's occurrence ledger, including recorded costs and
@@ -224,6 +265,8 @@ Older entries retain their original digest and remain readable.
 
 ### List and change workspace team members
 
+Field names are the camel-case form of the C# property names.
+
 `GET /api/workspaces` returns workspace rows with `id` and `isDefault`.
 `GET /api/workspaces/{id}/team-members` returns `workspaceId` and `teamMembers`.
 Each entry includes `id`, `title`, the catalogue or custom `descriptor` and
@@ -231,6 +274,22 @@ its optional `activation`. Read effective state, autonomy and weekly tokens
 from `activation.state`, `activation.attributes.autonomy` and
 `activation.allowance.tokensPerWeek`. With no activation, use `inactive`,
 `descriptor.attributes.autonomy` and `descriptor.budget.tokensPerWeek`.
+`permissionEndsAtUtc` (AGT-5417) is the earliest end among the current dated standing
+grants of the active, shadow and paused members. A time in the past means that
+the permission of at least one member has ended. It is null when no such member
+has a dated grant. `POST .../team-members/renew-grants` moves it.
+`permissionDuration` (AGT-5466) is the Owner's choice for the workspace:
+`7-days`, `30-days`, `90-days` or `until-ended`. `permissionUntilEnded` is true
+when a serving member holds a grant without an end date. `pausedPermissions`
+lists the members whose such grant paused after 30 days without a completed run,
+as `instanceId` and `pausedAtUtc`. `PUT .../team-members/grant-duration` changes
+the choice ([Duration of team rights](team-definition.md#duration-of-team-rights)).
+Standing grant responses carry `untilEnded` and `pausedAt`, and their `state`
+can be `paused`.
+`standstill` (AGT-5391) says why members stand still and is null while the team
+works: `workspaceId`, `workspaceName`, `cases[]` (`kind`, `text`, `instanceIds`),
+`sinceUtc`, `lastCompletedAtUtc`, `lastCompletedText`, `renewalDuration` and
+`canRenew` ([Team stands still](../domains/tasks.md#team-stands-still-agt-5391)).
 `GET /api/workspaces/{id}/team-members/reports` returns report rows. The latest
 `publishedAtUtc` for the matching `teamMemberId` is the last report. These reads
 use `workspace.read`.

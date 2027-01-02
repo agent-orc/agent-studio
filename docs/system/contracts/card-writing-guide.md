@@ -9,8 +9,14 @@ checklist from the same block.
 
 ## Format
 
-A card has two parts:
+A card has an optional short version, a summary and an agent brief:
 
+- **Short version** (`shortVersion`, optional, for readers only). Use up to
+  three short sentences and 280 characters of plain text in the installation's
+  reader language. Say what will change for people and why. After delivery say
+  what changed. When someone must act, end with what they need to do. Use
+  everyday words. Leave out card keys, file names, class names and unfamiliar
+  abbreviations. Keep this text out of the brief and its checks.
 - A **summary** for people: three to five sentences on what is delivered,
   why, which boundary applies and what follows. It is stored in the card's
   `summary` field ([card summary](../domains/tasks.md#card-summary)).
@@ -107,8 +113,8 @@ instead of keeping their own copy of the rules.
 Creators with a fixed `CreationSource` build their text through `CardBrief`:
 `environment-health` (incident and certificate cards), `deployment`,
 `tag-maintenance`, `break-glass`, `managed-database`, `decision-desk-gap`,
-`post-merge-attribution` (red develop, red test and line-guardian draft
-repairs), `review-plan-skew-repair`, `review-concern-follow-up` and
+`post-merge-attribution` (red develop, red test, red review comparison and
+line-guardian draft repairs), `review-plan-skew-repair`, `review-concern-follow-up` and
 `review-budget-follow-up` (both through `ReviewFollowUpCards`). The builder
 keeps each creator's content and changes only the form: the summary is
 limited to the 1,000-character field limit, and a blank data-driven section

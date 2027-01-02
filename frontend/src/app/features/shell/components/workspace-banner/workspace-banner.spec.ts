@@ -1,24 +1,36 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { NotificationService } from '@studio/ui/services/notification.service';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { WorkspaceBannerComponent } from './workspace-banner';
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('WorkspaceBannerComponent (smoke)', () => {
+  it('delivers the available verdict even when the last project read fails', () => {
+    const notify = vi.fn();
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: NotificationService, useValue: { notify } }],
+    });
+    const fixture = TestBed.createComponent(WorkspaceBannerComponent);
+    fixture.componentRef.setInput('projects', ['Alpha', 'Beta']);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne(req => req.url.startsWith('/api/bus/Alpha/')).flush([
+      { id: 'a', createdAt: new Date().toISOString(), topic: 'escalate', summary: 'Review AGT-1' },
+    ]);
+    http.expectOne(req => req.url.startsWith('/api/bus/Beta/')).flush(null, { status: 503, statusText: 'Unavailable' });
+
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ source: 'in Alpha', message: 'Review AGT-1' }));
+  });
+
   it('compiles + instantiates without throwing', async () => {
     await TestBed.configureTestingModule({
       imports: [WorkspaceBannerComponent],
@@ -30,11 +42,7 @@ describe('WorkspaceBannerComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(WorkspaceBannerComponent);
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] WorkspaceBannerComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 });

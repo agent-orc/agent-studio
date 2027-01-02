@@ -1,9 +1,10 @@
-import { createHmac } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page, type Request } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openPaneTab } from '../helpers/task-panes';
+import { ownerWithSecondFactor } from '../helpers/step-up';
+import { totp } from '../helpers/totp';
 
 /**
  * AGT-3669: a Product session opens cards on the networked profile behind
@@ -13,24 +14,6 @@ import { openPaneTab } from '../helpers/task-panes';
  * message, when one shows, names access.
  */
 const resultDir = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'product-card-detail');
-
-function base32(secret: string): Buffer {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let bits = '';
-  for (const char of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(char).toString(2).padStart(5, '0');
-  const bytes: number[] = [];
-  for (let index = 0; index + 8 <= bits.length; index += 8) bytes.push(parseInt(bits.slice(index, index + 8), 2));
-  return Buffer.from(bytes);
-}
-
-/** RFC 6238 code, the same algorithm the authenticator app uses. */
-function totp(secret: string, at = Date.now()): string {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
-  const digest = createHmac('sha1', base32(secret)).update(counter).digest();
-  const offset = digest[digest.length - 1] & 0x0f;
-  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-}
 
 const sessionCookie = (header: string | undefined) => header?.match(/__Host-agentstudio-session=([^;,\s]+)/)?.[1];
 
@@ -45,10 +28,7 @@ async function inviteBoardUsers(baseURL: string, workspace: string): Promise<{ p
   const owner: APIRequestContext = await playwrightRequest.newContext({ baseURL, timeout: 60_000, ignoreHTTPSErrors: true, extraHTTPHeaders: {
     Cookie: `__Host-agentstudio-session=${sessionCookie(bootstrap.headers()['set-cookie'])}`,
     'X-CSRF-Token': (await bootstrap.json()).csrfToken as string, 'Sec-Fetch-Site': 'same-origin' } });
-  const factor = await owner.post('/api/auth/totp/start');
-  expect(factor.ok(), await factor.text()).toBeTruthy();
-  const confirm = await owner.post('/api/auth/totp/confirm', { data: { code: totp((await factor.json()).secret) } });
-  expect(confirm.ok(), await confirm.text()).toBeTruthy();
+  const { confirmed } = await ownerWithSecondFactor(owner);
 
   const workspaces = await owner.get('/api/v1/workspaces');
   expect(workspaces.ok(), await workspaces.text()).toBeTruthy();
@@ -56,14 +36,14 @@ async function inviteBoardUsers(baseURL: string, workspace: string): Promise<{ p
     .flatMap(item => item.projects);
   const demo = projects.find(project => project.displayName === 'Demo App');
   expect(demo, JSON.stringify(projects)).toBeTruthy();
-  const invite = await owner.post('/api/auth/invitations', { data: {
-    username: 'carla', displayName: 'Carla', role: 'contributor', projects: [demo!.id] } });
+  const invite = await confirmed('user.invite', '/api/auth/invitations', {
+    username: 'carla', displayName: 'Carla', role: 'contributor', projects: [demo!.id] });
   expect(invite.ok(), await invite.text()).toBeTruthy();
   const product = (await invite.json()).signInLink as string;
-  const approverInvite = await owner.post('/api/auth/invitations', { data: {
+  const approverInvite = await confirmed('user.invite', '/api/auth/invitations', {
     username: 'alex', displayName: 'Alex', role: 'viewer', projects: [demo!.id],
     bindings: [{ role: 'approver', scope: { kind: 'project', project: demo!.id } }],
-  } });
+  });
   expect(approverInvite.ok(), await approverInvite.text()).toBeTruthy();
   const approver = (await approverInvite.json()).signInLink as string;
   await owner.dispose();
@@ -153,7 +133,7 @@ test('Product and Approver load the board without refused reads; Product card de
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await expect(page.getByTestId('studio-board')).toBeVisible();
-  await expect(page.getByTestId('status-bar-limited')).toBeVisible();
+  await expect(page.getByTestId('status-bar-limited')).toBeHidden();
   await page.waitForTimeout(1_500);
   expect(refusals, '390 px Product board responses answered 403').toEqual([]);
   await page.screenshot({ path: join(resultDir, 'product-board-390.png'), fullPage: true });

@@ -3,7 +3,9 @@ using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.RunnerWire;
 
 namespace AgentRunner;
 
@@ -150,7 +152,8 @@ internal static class RunnerCapabilityProbe
         string? repositoryAccessRefusal = null,
         Func<string>? postMergeEnvelope = null,
         string? postMergeEnvelopeRefusal = null,
-        string? postMergeAdmissionRefusal = null)
+        string? postMergeAdmissionRefusal = null,
+        CodexResultsWriteProbe? codexResultsWrite = null)
     {
         var list = new List<AdvertisedCapabilityDto>
         {
@@ -231,19 +234,23 @@ internal static class RunnerCapabilityProbe
         }
         if (options.Role == "coding")
         {
+            if (codexResultsWrite is not null)
+                list.Add(Capability(CapabilityProtocol.CodexResultsWrite, "coding", null, options.CodexCliBin,
+                    codexResultsWrite.Ready ? "ready" : "unavailable", codexResultsWrite.Detail));
             // AGT-4760: the detail names the test envelope this daemon's post-merge commands get.
-            // A host without it still observes windows and places them on gate hosts, but the
-            // server grants it no execution. AGT-4738: a daemon that found no delegated subtree at
-            // start does not poll post-merge at all and reports the refusal instead; the latest
-            // Studio refusal of a claim or grant follows the envelope after a separator.
+            // A plan refusal keeps placement open so the daemon can recheck a changed tip.
+            // A daemon with no usable boundary at startup skips discovery entirely.
+            var planRefusal = options.CheckContainer?.PlanRefusal;
+            var kind = options.CheckContainer is null ? null : planRefusal is null ? "container" : "unavailable";
+            var reason = planRefusal ?? postMergeAdmissionRefusal;
             list.Add(Capability(CapabilityProtocol.CodingPostMerge, "executor", null, null,
                 postMergeEnvelopeRefusal is not null ? "unavailable" : options.PostMergeEnabled ? "ready" : "disabled",
                 postMergeEnvelopeRefusal
                 ?? (options.PostMergeEnabled
                     ? PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix
-                        + (postMergeEnvelope ?? PostMergeEnvelopeProbe.TestEnvelopeKind)()
-                        + (postMergeAdmissionRefusal is null ? ""
-                            : PostMergeEnvironmentFaultPolicy.CapabilityDetailSeparator + postMergeAdmissionRefusal)
+                        + (kind ?? (postMergeEnvelope ?? PostMergeEnvelopeProbe.TestEnvelopeKind)())
+                        + (reason is null ? ""
+                            : PostMergeEnvironmentFaultPolicy.CapabilityDetailSeparator + reason)
                     : postMergeAdmissionRefusal)));
             // The advertised status is the only lever that keeps a card away from
             // a host whose provider login is gone: the task server admits a claim
@@ -740,6 +747,16 @@ internal static class RunnerCapabilityProbe
                     Since = auth.IndeterminateSince?.UtcDateTime,
                     StatusSessionActive = auth.StatusSessionActive,
                 });
+            if (cliType == CliSelection.CodexCli)
+            {
+                foreach (var entry in ProviderProcessAdmission.ForHost().CodexInventory())
+                    capabilities.Add(new AdvertisedCapabilityDto($"codex-sign-in:{entry.Id}", "codex-sign-in",
+                        "ready", Identity: entry.Id.ToString(),
+                        Signal: entry.Full ? "busy" : entry.SignedIn ? "ok" : "signed-out",
+                        CredentialHealth: entry.SignedIn ? "valid" : "invalid",
+                        PlacesInUse: entry.PlacesInUse, PlaceLimit: entry.PlaceLimit));
+                CodexPoolProbe.RefreshEntries(binary);
+            }
             foreach (var modelCapability in RunnerModelAcceptanceProbe.Shared.Snapshot(
                          cliType, candidates
                              .Where(candidate => candidate.Provider == cliType)
@@ -883,10 +900,17 @@ internal static class RunnerCapabilityProbe
         return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
     }
 
+    // The first-line callback can run after process exit when the thread pool is busy.
+    // Full-output callers keep their existing one-second wait for both streams to close.
+    internal static int VersionOutputWaitMilliseconds(
+        bool firstStdoutLineOnly, int timeoutMilliseconds, long elapsedMilliseconds)
+        => firstStdoutLineOnly ? (int)Math.Max(0, timeoutMilliseconds - elapsedMilliseconds) : 1_000;
+
     // Host-owned metadata probe. The execution layer still owns all agent turns.
     internal static ProcessResult? ReadCliVersionOutput(
         string executable, int timeoutMilliseconds, string? workingDirectory = null,
-        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false, bool agy = false)
+        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false, bool agy = false,
+        Action<string>? log = null)
     {
         try
         {
@@ -910,7 +934,12 @@ internal static class RunnerCapabilityProbe
             }
             if (agy) process.StartInfo.Environment[AgySandboxProbe.DisableAutoUpdate] = "true";
             process.StartInfo.ArgumentList.Add("--version");
-            if (!process.Start()) return null;
+            if (!process.Start())
+            {
+                log?.Invoke("CLI version probe failed to start.");
+                return null;
+            }
+            var elapsed = Stopwatch.StartNew();
             Task<string> stdout;
             Task<string>? stderr = null;
             if (firstStdoutLineOnly)
@@ -930,13 +959,22 @@ internal static class RunnerCapabilityProbe
             if (!process.WaitForExit(timeoutMilliseconds))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
+                log?.Invoke($"CLI version probe did not exit within {timeoutMilliseconds} ms.");
                 return null;
             }
-            if (!Task.WaitAll(stderr is null ? [stdout] : [stdout, stderr], 1_000)) return null;
+            var drainMilliseconds = VersionOutputWaitMilliseconds(
+                firstStdoutLineOnly, timeoutMilliseconds, elapsed.ElapsedMilliseconds);
+            if (!Task.WaitAll(stderr is null ? [stdout] : [stdout, stderr], drainMilliseconds))
+            {
+                log?.Invoke($"CLI version probe exited {process.ExitCode}, output pending after {drainMilliseconds} ms "
+                    + $"(stdout={stdout.Status}, stderr={stderr?.Status}).");
+                return null;
+            }
             return new ProcessResult(process.ExitCode, stdout.Result, stderr?.Result ?? string.Empty);
         }
-        catch
+        catch (Exception ex)
         {
+            log?.Invoke($"CLI version probe failed ({ex.GetType().Name}).");
             return null;
         }
     }
@@ -992,7 +1030,7 @@ internal static class RunnerCapabilityProbe
         }
     }
 
-    private static string? ResolveExecutable(string executable)
+    internal static string? ResolveExecutable(string executable)
     {
         if (string.IsNullOrWhiteSpace(executable)) return null;
         if (executable.Contains(Path.DirectorySeparatorChar)

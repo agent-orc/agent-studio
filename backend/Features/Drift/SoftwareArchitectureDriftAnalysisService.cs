@@ -613,8 +613,9 @@ public sealed class SoftwareArchitectureDriftAnalysisService()
         {
             if (string.IsNullOrWhiteSpace(el.ElementId))
                 throw new JsonException("architectureModel.element.elementId required.");
-            if (!seen.Add(el.ElementId))
-                throw new JsonException($"architectureModel.element id '{el.ElementId}' is not unique.");
+            var elementId = el.ElementId.Trim();
+            if (!seen.Add(elementId))
+                throw new JsonException($"architectureModel.element id '{elementId}' is not unique.");
             if (el.Score is < 0 or > 100)
                 throw new JsonException($"architectureModel.element {el.ElementId} score must be 0..100 (was {el.Score}).");
             if (el.SourceCoverage is < 0 or > 1)
@@ -624,7 +625,7 @@ public sealed class SoftwareArchitectureDriftAnalysisService()
             var status = ParseFindingStatus(el.Status)
                 ?? throw new JsonException($"architectureModel.element {el.ElementId} status must be New|Accepted|Ignored|Tracked|Resolved (was '{el.Status}').");
             list.Add(new SoftwareArchitectureElementParse(
-                ElementId: el.ElementId.Trim(),
+                ElementId: elementId,
                 Score: el.Score,
                 Severity: severity,
                 SourceCoverage: el.SourceCoverage,

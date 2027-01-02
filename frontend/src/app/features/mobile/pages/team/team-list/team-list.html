@@ -1,0 +1,37 @@
+<app-mobile-page title="Team" [lead]="lead()" data-testid="mobile-page-team">
+  @if (copyAge(); as age) { <p mobileLead class="m-lead m-meta" role="status" data-testid="team-copy-age">This is from {{ age }}.</p> }
+  @if (team.brief()) {
+    @if (notice(); as notice) {
+      <article class="m-card m-card--warning" role="status" data-testid="team-notice">
+        <h2>{{ notice.title }}</h2>
+        <p>{{ notice.text }}</p>
+        @if (notice.renew) {
+          <button type="button" class="btn btn--primary" data-testid="team-renew" pendingLabel="Renewing…" [appPendingButton]="busy()"
+                  [disabled]="offline()" [attr.aria-describedby]="offline() ? 'team-offline' : null" (click)="renew()">{{ renewal().button }}</button>
+          @if (offline()) { <p class="m-meta" id="team-offline" data-testid="team-offline">{{ offlineReason }}</p> }
+        }
+        @if (message(); as message) { <p role="alert" data-testid="team-renew-error">{{ message }}</p> }
+      </article>
+    } @else if (renewed()) {
+      <p class="m-hint" role="status" data-testid="team-renewed">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>{{ renewal().renewed }}
+      </p>
+    }
+  }
+  <div class="m-segments">
+    <app-segmented-control ariaLabel="Team" [options]="tabs" [value]="tab()" (valueChange)="show($event)" />
+  </div>
+  @if (team.brief(); as brief) {
+    @if (tab() === 'goals') { <app-mobile-team-goals [brief]="brief" /> } @else { <app-mobile-team-people [brief]="brief" /> }
+  } @else {
+    <app-mobile-state [kind]="$any(team.state())" (retry)="team.load()" />
+  }
+</app-mobile-page>
+
+<app-mobile-sheet #factorSheet label="Second factor" [open]="!!factor()" (openChange)="factorClosed($event)">
+  @if (factor(); as target) {
+    <h2 class="m-question">Confirm it is you</h2>
+    <p>{{ renewal().sheet }}</p>
+    <app-owner-step-up [purpose]="target" codeLabel="Confirm" inputTestId="team-factor-code" (verified)="verified()" />
+  }
+</app-mobile-sheet>

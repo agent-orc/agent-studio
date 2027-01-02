@@ -25,6 +25,15 @@ public static class MonolithTransitionAdapter
     internal static IReadOnlyList<RunSkillCandidate> CheckSkillDelivery(
         RunSkillSelection selection, IReadOnlyList<string> paths) => RunSkillPolicy.Delivery(selection, paths);
 
+    internal static int? NextSkillExtension(RunSkillSelection selection) => RunSkillPolicy.NextExtension(selection);
+
+    internal static string SkillDeliveryFailure(string reason, IEnumerable<RunSkillCandidate> entries,
+        RunSkillAdmissionFailure? failure = null) => RunSkillPolicy.DeliveryFailure(reason, entries, failure);
+
+    internal static IReadOnlyList<RunSkillCandidate> SessionKindSkills(IReadOnlyList<TeamMemberSkillDeclaration>? declarations,
+        string roleId, IReadOnlyList<TeamMemberSkillEntry> catalogue, string sessionKind)
+        => TeamMemberSkillPolicy.Select(declarations, roleId, catalogue, sessionKind);
+
     internal static bool ParksIncompatibleProjectDefinition(string? outcome)
         => ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(outcome);
 
@@ -75,6 +84,25 @@ public static class MonolithTransitionAdapter
     internal static string ReviewCapabilityBlockerReason(IReadOnlyList<string> missing)
         => ReviewCapabilityBlockerPolicy.Reason(missing);
 
+    internal static ProviderSignInRun NextProviderSignIn(ProviderSignInRun? run, CapabilityHealthDto report)
+        => ProviderSignInPolicy.Next(run, ProviderSignInPolicy.Classify(report), report.AdvertisedAt, report.FreshUntil);
+
+    internal static (ProviderSignInState State, DateTime SinceUtc) HostSignIn(
+        IReadOnlyCollection<ProviderSignInRun> roles, DateTime nowUtc) => ProviderSignInPolicy.Host(roles, nowUtc);
+
+    internal static IReadOnlyList<IReadOnlyList<StallSignInHost>> GroupSignIns(IEnumerable<StallSignInHost> hosts)
+        => ProviderSignInPolicy.Group(hosts);
+
+    internal static IReadOnlyList<StallSignInHost> ExtendSignIns(IReadOnlyList<StallSignInHost> open,
+        IEnumerable<StallSignInHost> unnamed) => ProviderSignInPolicy.Extend(open, unnamed);
+
+    internal static bool SignInsRecovered(IEnumerable<ProviderSignInState> named) => ProviderSignInPolicy.Recovered(named);
+
+    internal static string SignInTitle(string provider, IReadOnlyList<StallSignInHost> hosts)
+        => ProviderSignInPolicy.Title(provider, hosts);
+
+    internal static StallInterventionPlan SignInRequest(StallSignInFacts facts) => ProviderSignInPolicy.Plan(facts);
+
     internal static bool IsCheckoutIncidentCandidate(string project, string state)
         => CheckoutIncidentRecoveryPolicy.IsCandidate(project, state);
 
@@ -94,9 +122,20 @@ public static class MonolithTransitionAdapter
 
     public static bool MayClaimMergeCheck(bool integration, int regularActive, int integrationActive, int regularSlots)
         => MergeCheckAdmissionPolicy.MayClaim(integration, regularActive, integrationActive, regularSlots);
-    public static int MergeCheckQueuePriority(bool integration) => MergeCheckAdmissionPolicy.Priority(integration);
+    public static int MergeCheckQueuePriority(bool integration, bool quickCheck = false)
+        => MergeCheckAdmissionPolicy.Priority(integration, quickCheck);
+    public static bool MayReclaimExpiredGate(bool quickCheck) => MergeCheckAdmissionPolicy.MayReclaimExpired(quickCheck);
+    public static PostMergeNightlySchedule PostMergeNightly(PostMergeProjectState state, DateTimeOffset now)
+        => PostMergeNightlySchedule.Decide(state, now);
+
     public static bool PostMergeHostHasCapacity(int occupiedSlots, int slots, double? load, double maxLoad)
         => PostMergeSchedulingPolicy.CodingHostHasCapacity(occupiedSlots, slots, load, maxLoad);
+    public static bool PostMergeClaimGateHoldsWindow(Contract.ClaimLoadGateDto? gate, double maxLoad)
+        => PostMergeSchedulingPolicy.ClaimGateHoldsWindow(gate, maxLoad);
+    public static bool PostMergeLeftToDedicatedHost(DateTimeOffset? dedicatedAskedAt, DateTimeOffset now)
+        => PostMergeSchedulingPolicy.LeftToDedicatedHost(dedicatedAskedAt, now);
+    public static bool PostMergeDrainRefusesWindow(bool drained, bool runsCheck, bool ownsGrant, bool recovering)
+        => PostMergeSchedulingPolicy.DrainRefusesWindow(drained, runsCheck, ownsGrant, recovering);
     public static bool PostMergeMayClaimWindow(bool grantLive, bool ownsGrant, bool mayRecover, bool mayReplace,
         bool codingHasCapacity, bool mayObserveAndPlace)
         => PostMergeSchedulingPolicy.MayClaimWindow(grantLive, ownsGrant, mayRecover, mayReplace,
@@ -106,6 +145,10 @@ public static class MonolithTransitionAdapter
         => PostMergeCustodyPolicy.MayWrite(owner, fence, currentOwner, currentFence, expires, now, acquiring, settling);
     public static bool PostMergeCustodyMayRecover(string owner, long fence, string currentOwner, long currentFence)
         => PostMergeCustodyPolicy.MayRecover(owner, fence, currentOwner, currentFence);
+    public static bool PostMergeCustodyMaySettleWithoutExecution(PostMergeRunRecord receipt, PostMergeRunRecord? active,
+        string grantHostId, string? owner, long fence, string? custodyRunId, string? currentOwner, long currentFence)
+        => PostMergeCustodyPolicy.MaySettleWithoutExecution(receipt, active, grantHostId, owner, fence,
+            custodyRunId, currentOwner, currentFence);
     public static bool PostMergeCustodyMayReplace(DateTimeOffset started, string kind,
         DateTimeOffset? expires, DateTimeOffset now)
         => PostMergeCustodyPolicy.MayReplace(started, kind, expires, now);
@@ -131,6 +174,8 @@ public static class MonolithTransitionAdapter
         => PostMergeEnvironmentFaultPolicy.TerminalStatus(status, envelopeUnavailable, canaryFailed);
     public static string PostMergeEnvironmentReason(bool envelopeUnavailable, bool canaryFailed)
         => PostMergeEnvironmentFaultPolicy.EnvironmentReason(envelopeUnavailable, canaryFailed);
+    public static string? PostMergeMemoryFailure(PostMergeRunRecord run)
+        => PostMergeEnvironmentFaultPolicy.FirstMemoryFailure(run.CommandMemory)?.Reason;
     public static string? PostMergeStopLiftRefusal(bool developStopped, string? runStatus, bool newerRedReceipt)
         => PostMergeEnvironmentFaultPolicy.LiftRefusal(developStopped, runStatus, newerRedReceipt);
 
@@ -154,6 +199,12 @@ public static class MonolithTransitionAdapter
         => IntegrationConflictPolicy.Round(outcome, used, maximum);
     public static QueuedConflictPrecheckAction QueuedConflictPrecheck(QueuedConflictPrecheckFacts facts)
         => IntegrationConflictPolicy.Precheck(facts);
+    internal static QueuedRoundMoveAction QueuedRoundMove(QueuedRoundMoveFacts facts)
+        => IntegrationConflictPolicy.QueuedRoundMove(facts);
+    public static QueuedDeliveryLaneAction QueuedDeliveryLane(QueuedDeliveryLaneFacts facts)
+        => QueuedDeliveryLanePolicy.Decide(facts);
+    public static string QueuedDeliveryExpectedLane(string? catalogRetrySourceLane)
+        => QueuedDeliveryLanePolicy.ExpectedLane(catalogRetrySourceLane);
     public static bool IntegrationConflictRetry(bool deliveryChanged, bool targetChanged, bool pathsChanged)
         => IntegrationConflictPolicy.MayRetry(deliveryChanged, targetChanged, pathsChanged);
     public static IReadOnlyList<string> IntegrationConflictReservationPaths(IReadOnlyList<string> paths,
@@ -216,6 +267,19 @@ public static class MonolithTransitionAdapter
     public static bool DispatchDependencyRemoval(string teamMember, string? origin, bool redeemedT2)
         => DispatcherAuthorityPolicy.MayRemoveDependency(teamMember, origin, redeemedT2);
 
+    internal static IReadOnlyList<string> ToolUseClasses => ToolUseOutlierPolicy.Classes;
+
+    internal static IReadOnlyList<ToolUseShare> ToolUseMeasures(double reruns, double status, double failed, double checkTime)
+        => ToolUseOutlierPolicy.Measures(reruns, status, failed, checkTime);
+
+    internal static IReadOnlyList<ToolUseShare> ToolUseCrossings(int attempts, IReadOnlyList<ToolUseShare> measures)
+        => ToolUseOutlierPolicy.Crossings(attempts, measures);
+
+    internal static bool ToolUseRecordingOnly(DateTime deployedAt, DateTime now)
+        => ToolUseOutlierPolicy.RecordingOnly(deployedAt, now);
+
+    internal static bool MayAdmitToolUseAlarm(int sessions) => ToolUseOutlierPolicy.MayAdmit(sessions);
+
     public static bool GuardianShadowWeekComplete(DateTimeOffset? since, DateTimeOffset now)
         => LineGuardianPolicy.ShadowWeekComplete(since, now);
 
@@ -268,6 +332,12 @@ public static class MonolithTransitionAdapter
 
     /// <summary>AGT-5281: a Ready card of a paused Outcome is held; running cards finish.</summary>
     public static GoalPickupDecision GoalPickup(GoalPickupFacts facts) => GoalPausePickupPolicy.Decide(facts);
+
+    /// <summary>AGT-5537: whether a prepared version of Studio may be switched now.</summary>
+    public static StudioVersionStartDecision StudioVersionStart(StudioVersionStartFacts facts) => StudioVersionStartPolicy.Decide(facts);
+
+    /// <summary>AGT-5481: a Codex card starts only on a host with a free, valid Codex sign-in.</summary>
+    public static CodexSignInDecision CodexSignIn(CodexSignInFacts facts) => CodexSignInAdmissionPolicy.Decide(facts);
 
     public static ProviderFitTable ProviderFitTableOrFallback(ProviderFitTable? table, out string? error)
         => ProviderFitPolicy.AcceptTable(table, out error);
@@ -325,6 +395,9 @@ public static class MonolithTransitionAdapter
         => RedDevelopRepairPolicy.Decide(facts);
     public static RecurringRepairCardAction RecurringRepairCard(string? lane)
         => RedDevelopRepairPolicy.RecurringCard(lane);
+    public static ReviewRedTestDecision ReviewRedTest(ReviewRedTestFacts facts) => ReviewRedTestPolicy.Decide(facts);
+    public static bool ReviewIncidentClosesWithRepair(string? repairLane)
+        => ReviewRedTestPolicy.ClosesWithRepair(repairLane);
     public static bool MayCreateRelease(bool developRed)
         => RedDevelopRepairPolicy.MayCreateRelease(developRed);
     public static RedTestTriageDecision RedTestTriage(RedTestTriageFacts facts) => RedTestTriagePolicy.Decide(facts);
@@ -336,14 +409,33 @@ public static class MonolithTransitionAdapter
         bool owner, string? lane, DateTimeOffset now) => TestQuarantineLifecyclePolicy.RenewRefusal(entry, owner, lane, now);
     public static string? QuarantineLiftRefusal(bool owner, IReadOnlyList<RedTestLiftRun> runs)
         => TestQuarantineLifecyclePolicy.LiftRefusal(owner, runs);
+    public static int? QuarantineAwaitedCheck(IReadOnlyList<RedTestLiftRun> runs)
+        => TestQuarantineCheckPolicy.AwaitedCheck(runs);
+    public static IReadOnlyList<HeldQuarantineCheckFacts> QuarantineCheckRequest(DevelopCheckFacts develop,
+        IReadOnlyList<HeldQuarantineCheckFacts> held) => TestQuarantineCheckPolicy.Request(develop, held);
+    public static string? QuarantineNightlySuite(AgentStudio.TaskServer.Contracts.PostMergeProjectState state,
+        AgentStudio.TaskServer.Contracts.ProjectTestQuarantine entry)
+        => TestQuarantineCheckPolicy.NightlySuite(state, entry);
+    public static bool QuarantineCheckRequested(AgentStudio.TaskServer.Contracts.PostMergeProjectState state,
+        AgentStudio.TaskServer.Contracts.PostMergeQuarantineCheck check)
+        => TestQuarantineCheckPolicy.Requested(state, check);
+    public static string DescribeQuarantineCheck(int? awaited, bool repairInTip, bool running, bool requested,
+        string? nightlySuiteId, string? admissionReason)
+        => TestQuarantineCheckPolicy.Describe(awaited, repairInTip, running, requested, nightlySuiteId, admissionReason);
+    public static bool PostMergeWindowPending(AgentStudio.TaskServer.Contracts.PostMergeWindowObservation? window)
+        => TestQuarantineCheckPolicy.WindowPending(window);
     public static string QuarantineDevelopState(string? lineStop) => TestQuarantineLifecyclePolicy.DevelopState(lineStop);
     public static bool MayReleaseQuarantines(string? lineStop, bool held)
         => TestQuarantineLifecyclePolicy.MayCreateRelease(lineStop, held);
     public static IReadOnlyList<TestQuarantineHoldFact> ActiveQuarantineHolds(
         IReadOnlyList<ProjectTestQuarantine> entries, DateTimeOffset now) => HoldScopePolicy.ActiveHolds(entries, now);
+    public static IReadOnlyList<TestQuarantineHoldFact> ActiveQuarantineHolds(
+        AgentStudio.TaskServer.Contracts.PostMergeProjectState? state, DateTimeOffset now) => HoldScopePolicy.ActiveHolds(state, now);
     public static string? QuarantineIntegrationBlock(IReadOnlyCollection<string> paths,
         IReadOnlyList<TestQuarantineHoldFact> holds, string cardId, IReadOnlyList<string>? aliases = null)
         => HoldScopePolicy.IntegrationBlock(paths, holds, cardId, aliases);
+    public static IReadOnlyList<string> QuarantineUnprovenByFallback(IReadOnlyList<TestQuarantineHoldFact> holds)
+        => HoldScopePolicy.UnprovenByFallback(holds);
     public static IntegrationResultDecision IntegrationResult(string outcome, int attemptsUsed)
         => IntegrationResultPolicy.Decide(outcome, attemptsUsed);
     public static TimeSpan IntegrationHoldRecheckInterval => IntegrationResultPolicy.HoldRecheckInterval;
@@ -827,6 +919,9 @@ public static class MonolithTransitionAdapter
     public static string? GateEnvironmentRetryPolicyOperatorReplayRefusal(GateEnvironmentRetryFacts facts)
         => GateEnvironmentRetryPolicy.OperatorReplayRefusal(facts);
 
+    public static GateReplayRefusalKind GateEnvironmentRetryPolicyRefusalKind(string code)
+        => GateEnvironmentRetryPolicy.RefusalKind(code);
+
     public static bool GateEnvironmentRetryPolicyShouldReplayOomKill(string? terminationSignal, bool alreadyReplayed)
         => GateEnvironmentRetryPolicy.ShouldReplayOomKill(terminationSignal, alreadyReplayed);
 
@@ -916,4 +1011,14 @@ public static class MonolithTransitionAdapter
     public static string? TransitionDecisionPolicyTargetLane(TransitionAction? action, string? sourcePayloadTarget, OrchestrationAction stageAction)
         => TransitionDecisionPolicy.TargetLane(action, sourcePayloadTarget, stageAction);
 
+    // AGT-5478: when a host is paused after failed environment preparations.
+    internal static IReadOnlyList<int> FailuresThatPauseHost(
+        IReadOnlyList<HostPreparationResult> results, HostPreparationPauseSettings settings, DateTime now)
+        => HostPreparationPausePolicy.FailuresThatPause(results, settings, now);
+    internal static TimeSpan NextHostPause(TimeSpan previous, HostPreparationPauseSettings settings)
+        => HostPreparationPausePolicy.NextPause(previous, settings);
+    internal static HostPreparationAdmission AdmitPausedHost(DateTime? pauseEndsAt, bool cardIsPreparing, DateTime now)
+        => HostPreparationPausePolicy.Admit(pauseEndsAt, cardIsPreparing, now);
+    internal static int AttemptsWithoutHostPause(int recorded, int causedByHost)
+        => HostPreparationPausePolicy.RemainingAttempts(recorded, causedByHost);
 }

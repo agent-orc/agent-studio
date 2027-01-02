@@ -46,6 +46,22 @@ describe('TaskStatusCardComponent', () => {
     }).compileComponents();
   });
 
+  it('changes the reader line and provenance when the same card refreshes', () => {
+    const fixture = TestBed.createComponent(TaskStatusCardComponent);
+    const host = fixture.nativeElement as HTMLElement;
+    const line = () => host.querySelector('[data-testid="task-status-card-summary"]')?.textContent;
+    fixture.componentRef.setInput('job', fixtureJob({ summary: 'Check the receipt. The full plan follows.' }));
+    fixture.detectChanges();
+    expect(line()).toBe('Check the receipt.');
+    fixture.componentRef.setInput('job', fixtureJob({ shortVersion: 'Review the latest receipt.', shortVersionGenerated: true }));
+    fixture.detectChanges();
+    expect(line()).toContain('Review the latest receipt.');
+    expect(line()).toContain('Generated');
+    fixture.componentRef.setInput('job', fixtureJob({ shortVersion: 'Please accept the new receipt.' }));
+    fixture.detectChanges();
+    expect(line()).toBe('Please accept the new receipt.');
+  });
+
   it('renders chips, facts, and the title for a job', () => {
     const fixture = TestBed.createComponent(TaskStatusCardComponent);
     fixture.componentRef.setInput('job', fixtureJob());

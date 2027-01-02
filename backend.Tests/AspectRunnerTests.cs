@@ -88,6 +88,63 @@ public class AspectRunnerTests : IDisposable
         Assert.Equal(AspectVerdictParsing.AspectDocumentSchemaVersion, doc.SchemaVersion);
     }
 
+    [Theory]
+    [InlineData(12, 1, AspectStatus.Pass)]
+    [InlineData(13, 2, AspectStatus.Block)]
+    public async Task Visual_passes_share_one_verdict_and_keep_the_stronger_finding(int count, int calls, AspectStatus expected)
+    {
+        var results = Directory.CreateDirectory(Path.Combine(_jobFolder, "results"));
+        for (var index = 0; index < count; index++)
+            File.WriteAllBytes(Path.Combine(results.FullName, $"bars-{index:D2}-after-390-light.png"), ValidPng());
+        var prompts = new List<string>();
+        var runner = BuildRunner(_ => "");
+        runner.CliRunner = (_, _, _, prompt, _, _) =>
+        {
+            prompts.Add(prompt);
+            return Task.FromResult(prompts.Count == 1
+                ? "[[ASPECT_VERDICT: status=pass; summary=Bars fit.; evidence_checked=bars-00-after-390-light.png: footer; missing=none]]"
+                : "[[ASPECT_VERDICT: status=block; summary=Footer clipped.; evidence_checked=bars-12-after-390-light.png: footer; missing=Clipped footer text.]]");
+        };
+        var report = await runner.RunAsync(BuildInputs() with { ChangedPaths = ["frontend/layout.scss"] },
+            ["visual-review"], "claude", "claude-sonnet-5", TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Equal(calls, prompts.Count);
+        Assert.Contains("one theme is a concern", prompts[0]);
+        var verdict = Assert.Single(report.Verdicts);
+        Assert.Equal(expected, verdict.Status);
+        Assert.Contains("Bars fit.", verdict.Summary);
+        if (calls == 2)
+        {
+            Assert.Contains("Bars fit.", prompts[1]);
+            Assert.Contains("bars-12-after-390-light.png", prompts[1]);
+            Assert.Contains("Footer clipped.", verdict.Summary);
+        }
+    }
+
+    [Fact]
+    public async Task A_missing_theme_remains_a_concern_when_the_after_view_has_both_widths()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_jobFolder, "results", "bars"));
+        foreach (var width in new[] { 390, 1440 })
+            File.WriteAllBytes(Path.Combine(folder.FullName, $"after-{width}-light.png"), ValidPng());
+        var runner = BuildRunner(_ => "");
+        string? actualPrompt = null;
+        runner.CliRunner = (_, _, _, prompt, _, _) =>
+        {
+            actualPrompt = prompt;
+            return Task.FromResult("[[ASPECT_VERDICT: status=concerns; summary=Only light bars were delivered.; "
+                + "evidence_checked=bars/after-390-light.png: footer; missing=Dark bars at both widths.]]");
+        };
+        var report = await runner.RunAsync(BuildInputs() with { ChangedPaths = ["frontend/layout.scss"] },
+            ["visual-review"], "claude", "claude-sonnet-5", TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.Contains("one theme is a concern", actualPrompt);
+        Assert.Contains("after-390-light.png", actualPrompt);
+        Assert.Contains("after-1440-light.png", actualPrompt);
+        var verdict = Assert.Single(report.Verdicts);
+        Assert.Equal(AspectStatus.Concerns, verdict.Status);
+        Assert.Contains("Dark bars", verdict.Missing);
+    }
+
     [Fact]
     public async Task Visual_aspect_without_screenshot_names_missing_frontend_evidence()
     {
@@ -157,7 +214,7 @@ public class AspectRunnerTests : IDisposable
             File.WriteAllBytes(Path.Combine(results, $"after-{i:D2}.png"), [1, 2, 3]);
         File.WriteAllBytes(Path.Combine(results, "after-99.png"), ValidPng());
 
-        Assert.True(LocalVisualScreenshotEvidence.HasAfterScreenshot(_jobFolder));
+        Assert.EndsWith("after-99.png", Assert.Single(LocalVisualScreenshotEvidence.Select(_jobFolder, null).Delivered));
         Assert.Contains("after-99.png", LocalVisualScreenshotEvidence.PromptSection(_jobFolder));
         Assert.Single(LocalVisualScreenshotEvidence.Images(_jobFolder));
     }
@@ -214,6 +271,74 @@ public class AspectRunnerTests : IDisposable
         Assert.Equal("concerns", pipeline.ReadRestartCheckpoint(_jobFolder, "aspect-code-quality")?.Verdict);
         var saved = AspectVerdictParsing.TryParseJson(File.ReadAllText(Path.Combine(_jobFolder, "aspect-code-quality.json")));
         Assert.Equal("concerns", saved?.Status);
+    }
+
+    private const string ContentBlockWithoutItems =
+        "[[ASPECT_VERDICT: status=block; summary=The document does not list the key; evidence_checked=usage.md:1; missing=the key]]";
+
+    [Fact]
+    public async Task Local_content_block_without_items_is_repeated_once_and_then_only_a_concern()
+    {
+        var calls = 0;
+        var runner = BuildRunner(_ => { calls++; return ContentBlockWithoutItems; }, BeginAspectPipeline());
+
+        var report = await runner.RunAsync(BuildInputs(), ["documentation-impact"], "claude", "claude-haiku-4-5",
+            TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Equal(2, calls);
+        Assert.Equal(AspectStatus.Concerns, report.Overall);
+        Assert.Equal("block-without-citation", Assert.Single(report.Verdicts).ReviewClassification);
+    }
+
+    /// <summary>AGT-5491: the local review checks the text that the repetition names in the reviewed commit.</summary>
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData("usage.key", AspectStatus.Concerns, "block-refuted")]
+    [InlineData("usage.other", AspectStatus.Block, null)]
+    public async Task Local_content_block_is_repeated_once_and_checked_in_the_delivery(
+        string item, AspectStatus status, string? classification)
+    {
+        var repository = Path.Combine(_jobFolder, "repository");
+        Directory.CreateDirectory(repository);
+        File.WriteAllText(Path.Combine(repository, "usage.md"), "# Usage\n\n**usage.key** counts tokens.\n");
+        Git("init");
+        Git("add", "usage.md");
+        Git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "delivery");
+        File.WriteAllText(Path.Combine(_jobFolder, "prompt.md"), "Document `usage.key` and `usage.other`.");
+        var calls = 0;
+        var runner = BuildRunner(_ => ++calls == 1 ? ContentBlockWithoutItems
+            : "[[ASPECT_VERDICT: status=block; summary=The key is absent; evidence_checked=usage.md:1; missing=the key; "
+                + $"classification=missing-content; expected=[\"{item}\"]; expected_in=usage.md]]",
+            BeginAspectPipeline());
+
+        var report = await runner.RunAsync(BuildInputs() with
+            {
+                RepositoryPath = repository,
+                ReviewedResultSha = Git("rev-parse", "HEAD").Trim(),
+            },
+            ["documentation-impact"], "claude", "claude-haiku-4-5", TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.Equal(2, calls);
+        Assert.Equal(status, report.Overall);
+        var verdict = Assert.Single(report.Verdicts);
+        Assert.Equal(classification, verdict.ReviewClassification);
+        Assert.Contains(ContentBlockWithoutItems, verdict.Body);
+        if (classification == "block-refuted")
+            Assert.Contains("\"usage.key\" is in usage.md at line 3.", verdict.Summary);
+        if (status == AspectStatus.Block)
+            Assert.Equal("\"usage.other\"", verdict.Missing);
+
+        string Git(params string[] arguments)
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", arguments)
+            {
+                WorkingDirectory = repository, RedirectStandardOutput = true, UseShellExecute = false,
+            })!;
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode);
+            return output;
+        }
     }
 
     [Theory]
@@ -564,6 +689,18 @@ public class AspectRunnerTests : IDisposable
         Assert.Equal(AspectStatus.Concerns, verdict.Status);
         Assert.Equal("Aspect runner produced no parseable verdict.", verdict.Summary);
         Assert.Equal("review:unparseable", verdict.ConcernTagId);
+    }
+
+    [Fact]
+    public void ParseVerdict_FinalFallbackStatusUsesItsOwnSummary()
+    {
+        const string finding = "Retry loses \"Ω\" | [details] #42.";
+        var parsed = AspectVerdictParsing.ParseVerdict(
+            $"Status: pass\nSummary: All clear.\n\nStatus: block\nSummary: {finding}");
+
+        Assert.NotNull(parsed);
+        Assert.Equal(AspectStatus.Block, parsed.Value.Status);
+        Assert.Equal(finding, parsed.Value.Summary);
     }
 
     [Theory]

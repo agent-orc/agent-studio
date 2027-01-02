@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
 using AgentStudio.Git;
+using AgentStudio.Integration;
 using AgentStudio.Registry;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -18,9 +19,9 @@ namespace AgentStudio.Tests;
 
 /// <summary>
 /// Focused runtime census of the known Git read violators (AGT-3321, Git facts
-/// S1, step 3). Each scenario boots a fresh host over the shared 3,000-card
-/// <see cref="GitFactsBoardFixture"/>, clears the process-wide toplevel cache,
-/// and issues the requests the Studio sends for that family. A per-host
+/// S1, step 3). The scenarios run over the shared 3,000-card
+/// <see cref="GitFactsBoardFixture"/>. Each one clears the process-wide toplevel
+/// cache and issues the requests the Studio sends for its family. A per-host
 /// <see cref="IGitReadRequestObserver"/> captures every GET with its route
 /// template and Git commands.
 ///
@@ -31,15 +32,40 @@ namespace AgentStudio.Tests;
 /// the census marks <c>measured-zero</c> start no Git, and that every frozen
 /// exception route is exercised. The census hosts boot quietly
 /// (<see cref="GitReadCensusHost.QuietBoot"/>, AGT-3567): without the one-time
-/// repair sweeps and the run-liveness adoption, so each of the 26 host starts
-/// scans the board once instead of three times. Neither starts a request.
+/// repair sweeps and the run-liveness adoption, so each host scans the board
+/// once instead of three times. Neither starts a request.
 /// Set <c>GIT_READ_CENSUS_OUT</c> to a file to
 /// append one JSON line of evidence per request (method, route template,
 /// scenario, spawns, commands, owner, removal slice).</para>
 /// </summary>
 [Collection(GitFactsCollection.Name)]
-public sealed class GitReadSpawnCensusTests(GitFactsBoardFixture board, ITestOutputHelper output)
+[Trait("Category", "Guard")]
+public sealed class GitReadSpawnCensusTests(GitFactsBoardFixture board, ITestOutputHelper output,
+    GitReadSpawnCensusTests.PublishedCatalogue catalogue)
+    : IClassFixture<GitReadSpawnCensusTests.PublishedCatalogue>
 {
+    // Only the published, read-only catalogue is common. GetCold still boots
+    // a separate host for each first read. A checkout change, branch pin or
+    // background producer needs its own host and observer.
+    public sealed class PublishedCatalogue(GitFactsBoardFixture board) : IAsyncLifetime
+    {
+        private GitReadCensusHost? _host;
+
+        public Task InitializeAsync() => Task.CompletedTask;
+
+        internal GitReadCensusHost ForScenario()
+        {
+            _host ??= new GitReadCensusHost(board, settings: GitReadCensusHost.QuietBoot);
+            _host.ClearRecords();
+            return _host;
+        }
+
+        public async Task DisposeAsync()
+        {
+            if (_host is not null) await _host.DisposeAsync();
+        }
+    }
+
     public static TheoryData<string> Scenarios
     {
         get
@@ -56,7 +82,9 @@ public sealed class GitReadSpawnCensusTests(GitFactsBoardFixture board, ITestOut
     {
         var scenario = GitReadSpawnScenarios.All.Single(candidate => candidate.Name == name);
         GitReadCensusHost.ResetToplevelCache(board);
-        await using var host = new GitReadCensusHost(board, settings: GitReadCensusHost.QuietBoot);
+        await using var isolated = scenario.PublishedCatalogue
+            ? null : new GitReadCensusHost(board, settings: GitReadCensusHost.QuietBoot);
+        var host = isolated ?? catalogue.ForScenario();
         await scenario.Run(host);
         GitReadCensusEvidence.Append(scenario, host.Records);
 
@@ -93,7 +121,8 @@ public sealed class GitReadSpawnCensusTests(GitFactsBoardFixture board, ITestOut
 
 /// <summary>One family's requests and the route templates they may reach.</summary>
 public sealed record GitReadSpawnScenario(
-    string Name, string Family, IReadOnlySet<string> Routes, Func<GitReadCensusHost, Task> Run);
+    string Name, string Family, IReadOnlySet<string> Routes, Func<GitReadCensusHost, Task> Run,
+    bool PublishedCatalogue = false);
 
 /// <summary>
 /// The measured scenarios. Their declared routes are the census's evidence for
@@ -225,6 +254,23 @@ public static class GitReadSpawnScenarios
                 await host.Get("/api/admin/instructions/team-members/quality-lead");
                 await host.Get("/api/admin/instructions/");
             }),
+        Scenario("Skills of the morning round (AGT-5544)", "Morning round",
+            ["/api/projects/{projectName}/morning-round/skills"],
+            async host =>
+            {
+                // As above: the history of the skill files is read outside the request.
+                var url = $"/api/projects/{Uri.EscapeDataString(GitFactsBoardFixture.ProjectName)}/morning-round/skills";
+                await host.Get(url);
+                await host.Get(url);
+            }),
+        Scenario("Morning round board: cold, warm (AGT-5603)", "Morning round",
+            [Wiki + "/morning-round/board"],
+            async host =>
+            {
+                var url = "/api/projects/" + GitFactsBoardFixture.ProjectName + "/morning-round/board";
+                await host.Get(url);
+                await host.Get(url);
+            }),
         Scenario("R12 project integration view: cold, warm, moved ref", "R12",
             ["/api/git/integration"],
             async host =>
@@ -256,12 +302,51 @@ public static class GitReadSpawnScenarios
                     await host.Get($"{project}/wiki/revisions/{host.Board.ReviewCommits[1]}/{page}");
                 }
             }),
-        Scenario("Focus graph: cold and published catalogue", "R13",
+        CatalogueScenario("Focus graph: cold and published catalogue", "R13",
             [Wiki + "/focus-graph"],
             async host =>
             {
                 var url = $"/api/projects/{GitFactsBoardFixture.ProjectName}/focus-graph?depth=3";
                 await host.GetCold(url);
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
+                    .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
+                using var response = await host.Get(url);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }),
+        CatalogueScenario("Brief decision list: cold and published catalogue", "R13",
+            ["/api/operator/attention/brief"],
+            async host =>
+            {
+                await host.GetCold("/api/operator/attention/brief");
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
+                    .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
+                using var response = await host.Get("/api/operator/attention/brief");
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }),
+        CatalogueScenario("Phone page of a card: cold and published catalogue", "R13",
+            ["/api/operator/cards/{key}/brief"],
+            async host =>
+            {
+                // OperatorNowEndpointTests.CardBrief reads a card that names a document under the same strict guard.
+                var url = $"/api/operator/cards/{GitFactsBoardFixture.IntegratedReview}/brief";
+                await host.GetCold(url);
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
+                    .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
+                using var response = await host.Get(url);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }),
+        CatalogueScenario("Team view: cold and published catalogue", "R13",
+            ["/api/workspaces/{id}/team-members/brief", "/api/workspaces/{id}/team-members/brief/archive",
+             "/api/workspaces/{id}/team-members/brief/goals/{projectId}/{key}",
+             "/api/workspaces/{id}/team-members/brief/members/{instanceId}"],
+            async host =>
+            {
+                // TeamBriefEndpointsTests reads an existing goal and member under the same strict guard.
+                var url = $"/api/workspaces/{DefaultWorkspace.Id}/team-members/brief";
+                await host.GetCold(url);
+                await host.GetCold($"{url}/archive");
+                await host.GetCold($"{url}/goals/{host.ProjectId}/ALPHA-G1");
+                await host.GetCold($"{url}/members/prs_unknown");
                 host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
                     .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
                 using var response = await host.Get(url);
@@ -324,13 +409,15 @@ public static class GitReadSpawnScenarios
                 await host.Get("/api/git/cleanup/plan" + project);
             }),
         Scenario("Idle polls: orchestrator feed cold and warm (AGT-3793)", "Inventory boundary: other reads",
-            ["/api/runner/orchestrator-feed"],
+            ["/api/runner/orchestrator-feed", "/api/runner/orchestrator-feed/entry"],
             async host =>
             {
                 await host.Get("/api/runner/orchestrator-feed");
                 host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
                     .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
                 await host.Get("/api/runner/orchestrator-feed");
+                // The entry route composes the same feed before it searches, also for an entry that is gone.
+                await host.Get("/api/runner/orchestrator-feed/entry?topic=gate&ts=2026-11-10T08:00:00Z"); // clock-independent: only an address
             }),
         Scenario("Product state: warming, then background facts for cards, documents and paths (AGT-4785)",
             "Inventory boundary: other reads",
@@ -345,6 +432,31 @@ public static class GitReadSpawnScenarios
                 host.Services.GetRequiredService<AgentStudio.Deploy.ProductStateService>().Refresh(project);
                 host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>().PreloadWikiContent(project);
                 await host.Get(url + "&documents=missing-document&releases=true");
+            }),
+        Scenario("Figure of the quick changes: the changes are counted outside the request (AGT-5585)", "Quick changes",
+            [Wiki + "/deploy/quick-changes/figure", "/api/operator/now", "/api/runner/post-merge/projects",
+             "/api/runner/post-merge/projects/{project}"],
+            async host =>
+            {
+                var at = host.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(-5);
+                var run = new AgentStudio.TaskServer.Contracts.PostMergeRunRecord("figure", GitFactsBoardFixture.ProjectName, "nightly",
+                    host.Board.MoveDevelop("figure"), null, null, null, 0, ["true"], [], "running", at, null);
+                var runs = host.Services.GetRequiredService<PostMergeRunStore>();
+                Assert.NotNull(runs.Record(host.ProjectId, run));
+                Assert.NotNull(runs.Record(host.ProjectId, run with { Status = "green", FinishedAtUtc = at, Verdicts = [new("true", 0, false)] }));
+                host.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>().SaveQuickChange(new(GitFactsBoardFixture.ProjectName,
+                    "FIGURE-1", "beta", null, null, null, "live", null, [new("live", at.UtcDateTime)]));
+                var figure = $"/api/projects/{GitFactsBoardFixture.ProjectName}/deploy/quick-changes/figure";
+                Assert.Equal(JsonValueKind.Null, (await host.GetJson(figure))!.Value.GetProperty("rate").ValueKind);
+                for (var i = 0; i < 100 && (await host.GetJson(figure))!.Value.GetProperty("rate").ValueKind == JsonValueKind.Null; i++)
+                    await Task.Delay(100);
+                Assert.True((await host.GetJson(figure))!.Value.GetProperty("rate").GetProperty("changes").GetInt32() > 0);
+                foreach (var url in new[] { "/api/operator/now", "/api/runner/post-merge/projects",
+                             "/api/runner/post-merge/projects/" + GitFactsBoardFixture.ProjectName })
+                {
+                    using var response = await host.Get(url);
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                }
             }),
         Scenario("Publishing reads: status, panel, stored-run probe", "Inventory boundary: publishing",
             ["/api/projects/{project}/publish-status", "/api/projects/{project}/publish/{targetId}/panel",
@@ -442,6 +554,9 @@ public static class GitReadSpawnScenarios
     public static readonly IReadOnlySet<string> Routes =
         All.SelectMany(scenario => scenario.Routes).ToHashSet(StringComparer.Ordinal);
 
+    private static GitReadSpawnScenario CatalogueScenario(string name, string family, string[] routes, Func<GitReadCensusHost, Task> run)
+        => Scenario(name, family, routes, run) with { PublishedCatalogue = true };
+
     private static GitReadSpawnScenario Scenario(string name, string family, string[] routes, Func<GitReadCensusHost, Task> run)
         => new(name, family, routes.ToHashSet(StringComparer.Ordinal), run);
 
@@ -480,6 +595,7 @@ public sealed class GitReadCensusHost : IAsyncDisposable
                 // Hosted services reconcile lanes and warm caches in the
                 // background; the census measures requests on a quiet host.
                 services.RemoveAll<IHostedService>();
+                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(board.Workspace, "post-merge"))));
                 if (keepGitStateIndex)
                     services.AddHostedService(provider => provider.GetRequiredService<GitStateIndexService>());
                 services.AddSingleton<IGitReadRequestObserver>(_observer);
@@ -524,6 +640,7 @@ public sealed class GitReadCensusHost : IAsyncDisposable
     public HttpClient Client => _client;
     public string ProjectId { get; }
     public IReadOnlyList<GitReadRequestRecord> Records => _observer.Records.ToArray();
+    internal void ClearRecords() => _observer.Records.Clear();
 
     public string TaskUrl(string id, string resource, string extraQuery = "")
         => $"/api/tasks/{id}{(resource.Length == 0 ? "" : "/" + resource)}{Board.Query}{extraQuery}";

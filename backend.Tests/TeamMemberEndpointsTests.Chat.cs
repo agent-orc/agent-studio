@@ -22,7 +22,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpointsTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -473,13 +473,23 @@ public sealed partial class TeamMemberEndpointsTests
         static bool HasItems(JsonElement element, string property) =>
             element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0;
     }
+}
 
-    private sealed class ChatDecisionFake(string? mode, TeamDecisionCoordinator real) : ITeamChatDecisionCoordinator
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected sealed class ChatDecisionFake(string? mode, TeamDecisionCoordinator real) : ITeamChatDecisionCoordinator
     {
         public List<TeamChatProposalRequest> Requests { get; } = [];
 
         public IReadOnlySet<string> Reachable(TeamScope team, TeamMemberActivationV1 member, IEnumerable<string> operations) =>
             ((ITeamChatDecisionCoordinator)real).Reachable(team, member, operations);
+        public TeamChatOpinionRelations ReadOpinionRelations(TeamScope team, TeamMemberActivationV1 member) =>
+            ((ITeamChatDecisionCoordinator)real).ReadOpinionRelations(team, member);
+        public string? OpenOpinion(TeamChatOpinionRequest request) => ((ITeamChatDecisionCoordinator)real).OpenOpinion(request);
+        public Task<TeamDecisionResult> DecideOpinionAsync(TeamChatOpinionRequest request, string decisionId,
+            ITeamVerdictRunner runner, CancellationToken ct) =>
+            ((ITeamChatDecisionCoordinator)real).DecideOpinionAsync(request, decisionId, runner, ct);
+        public bool OverrideOpinion(TeamChatOpinionOverride request) => ((ITeamChatDecisionCoordinator)real).OverrideOpinion(request);
 
         public TeamChatProposalResult? Propose(TeamChatProposalRequest request)
         {
@@ -494,7 +504,7 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
-    private sealed class RouteRecordingRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
+    private protected sealed class RouteRecordingRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
     {
         public (string Cli, string? Model, string? Thinking)? LastCall { get; private set; }
 
@@ -520,10 +530,11 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
-    private sealed class MemberChatRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
+    private protected sealed class MemberChatRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
     {
         public string Prompt { get; private set; } = "";
         public string Reply { get; set; } = "Here is my answer.";
+        public Func<string, string>? Answer { get; set; }
         public ModelInvocationContext? Invocation { get; private set; }
 
         // The chat default runs on Claude since CH-10; answer it the same way as a Codex turn.
@@ -535,6 +546,7 @@ public sealed partial class TeamMemberEndpointsTests
             string? thinkingLevel, string workingDirectory, CancellationToken ct = default,
             string? projectName = null, string? watchPath = null)
         {
+            if (Answer is not null) Reply = Answer(prompt);
             Prompt = prompt;
             Invocation = ModelInvocationPublisher.Current;
             if (OrchestratorChatTurnStream.Current is { } stream)

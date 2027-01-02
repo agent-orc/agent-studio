@@ -1,76 +1,112 @@
-<section class="rail" data-testid="dossier-decision-rail" aria-labelledby="dossier-rail-title">
+<section class="rail" data-testid="dossier-decision-rail" [class.rail--page]="layout() === 'page'" aria-labelledby="dossier-rail-title">
   <header class="rail__head">
     <div class="rail__heading">
-      <h3 class="rail__title" id="dossier-rail-title">Decisions</h3>
+      <h3 class="rail__title" id="dossier-rail-title" [attr.aria-level]="headingLevel()">Decisions</h3>
       <app-status-indicator [tone]="done() ? 'success' : 'neutral'" testId="dossier-rail-progress" [compact]="true"
         [label]="counts().confirmed + ' of ' + counts().total + ' confirmed'" />
     </div>
-    @if (waiting(); as text) {
+    @if (canDecide() && waiting(); as text) {
       <p class="rail__waiting" data-testid="dossier-decision-summary">{{ text }}</p>
     }
     <div class="rail__meter" role="progressbar" aria-label="Confirmed decisions" [attr.aria-valuemin]="0"
          [attr.aria-valuemax]="counts().total" [attr.aria-valuenow]="counts().confirmed">
       <span class="rail__meter-fill" [style.width.%]="progress()"></span>
     </div>
-    <p class="rail__legend">
-      A recommendation is not a confirmation. A pick here or in the report shows on both sides and stays marked until you confirm it.
-    </p>
-    @if (remaining().length > 1) {
+    @if (notice(); as text) {
+      <p class="rail__legend" data-testid="dossier-rail-notice">{{ text }}</p>
+    } @else if (canDecide() && !done()) {
+      <p class="rail__legend">A recommendation is not an answer yet. Your choice shows here and in the document, and counts once you confirm it.</p>
+    }
+    @if (cardStarts()?.message; as text) {
+      <p class="rail__message" role="status" data-testid="dossier-rail-card-message">{{ text }}</p>
+    }
+    @if (canDecide() && marked().length > 1) {
       <button type="button" class="btn rail__all" data-testid="dossier-rail-confirm-all"
               [appPendingButton]="busy() === 'all'" pendingLabel="Confirming…"
-              [disabled]="disabled()" (click)="confirm.emit(remaining())">Confirm remaining ({{ remaining().length }})</button>
+              [disabled]="disabled()" (click)="confirm.emit(marked())">Confirm {{ marked().length }} answers</button>
     }
   </header>
 
-  <ol class="rail__list" data-rail-list tabindex="0" aria-label="Decision questions" (keydown)="containScrollKeys($event)">
-    @for (item of states(); track item.questionId; let i = $index) {
+  <ol class="rail__list" data-rail-list [attr.tabindex]="layout() === 'panel' ? 0 : null" aria-label="Decision questions"
+      (keydown)="onListKey($event)">
+    @for (row of rows(); track row.item.questionId) {
+      @let item = row.item;
+      @let confirmed = item.status === 'confirmed';
+      @let open = opened().has(item.questionId);
       <li class="rail__item" data-testid="dossier-rail-item" [attr.data-question-id]="item.questionId"
           [attr.data-status]="item.status" [class.rail__item--active]="active() === item.questionId">
         <div class="rail__item-head">
-          @if (item.inline) {
-            <button type="button" class="rail__jump" data-testid="dossier-rail-jump" title="Show in the report"
-                    (click)="reveal.emit(item.questionId)">{{ i + 1 }}. {{ item.title }}</button>
+          @if (item.inline && canDecide()) {
+            <button type="button" class="rail__jump" data-testid="dossier-rail-jump" appTooltip="Show in the document"
+                    (click)="reveal.emit(item.questionId)">{{ row.number }}. {{ item.title }}</button>
           } @else {
-            <span class="rail__jump rail__jump--static">{{ i + 1 }}. {{ item.title }}</span>
+            <span class="rail__jump rail__jump--static">{{ row.number }}. {{ item.title }}</span>
           }
           <app-status-indicator [tone]="tone(item)" [label]="statusLabel(item)" testId="dossier-rail-status" [compact]="true" />
         </div>
         @if (item.question !== item.title) {
           <p class="rail__question">{{ item.question }}</p>
         }
-        <fieldset class="rail__options" [disabled]="disabled()">
-          <legend class="rail__legend-hidden">Options for {{ item.title }}</legend>
-          @for (option of item.options; track option.id) {
-            <label class="rail__option" data-testid="dossier-rail-option" [attr.data-option-id]="option.id">
-              <input [type]="item.kind === 'multi' ? 'checkbox' : 'radio'" [name]="'dossier-rail-' + item.questionId"
-                     [checked]="item.choice.includes(option.id)" (change)="pick(item, option.id, $any($event.target).checked)" />
-              <span class="rail__option-label">{{ option.label }}</span>
-              @if (option.recommended) {
-                <span class="rail__tag" data-testid="dossier-rail-recommended">Recommended</span>
-              }
-            </label>
+
+        @if (!canDecide()) {
+          <ul class="rail__answers" [attr.aria-label]="'Options for ' + item.title">
+            @for (option of item.options; track option.id) {
+              @let chosen = confirmed && item.choice.includes(option.id);
+              <li class="rail__answer" data-testid="dossier-rail-answer" [attr.data-option-id]="option.id" [class.rail__answer--chosen]="chosen"
+                  [class.rail__answer--starts]="option.starts.length > 0">
+                <span class="rail__option-label">{{ option.label }}</span>
+                @if (chosen) { <span class="rail__tag" data-testid="dossier-rail-chosen">Answer</span> }
+                @else if (option.recommended) { <span class="rail__tag">Recommended</span> }
+                <ng-container [ngTemplateOutlet]="starts" [ngTemplateOutletContext]="{ $implicit: option, questionId: item.questionId }" />
+              </li>
+            }
+          </ul>
+          <ng-container [ngTemplateOutlet]="reached" [ngTemplateOutletContext]="{ $implicit: item }" />
+          <app-dossier-decision-comments [comments]="item.comments" [title]="item.title" />
+        } @else if (confirmed) {
+          <p class="rail__choice" data-testid="dossier-rail-choice">{{ choiceLabels(item) }}</p>
+          <ng-container [ngTemplateOutlet]="reached" [ngTemplateOutletContext]="{ $implicit: item }" />
+          <app-dossier-decision-comments [comments]="item.comments" [title]="item.title" [canAdd]="true" [disabled]="disabled()"
+            [busy]="busy() === item.questionId" (add)="addComment.emit({ questionId: item.questionId, text: $event })">
+            <button type="button" class="rail__toggle" data-testid="dossier-rail-toggle" [attr.aria-expanded]="open"
+                    [attr.aria-label]="'Options for ' + item.title" (click)="toggle(item.questionId)">
+              <app-disclosure-marker [open]="open" [size]="10" />Options</button>
+          </app-dossier-decision-comments>
+          @if (open) {
+            <div class="rail__body"><ng-container [ngTemplateOutlet]="choices" [ngTemplateOutletContext]="{ $implicit: item }" /></div>
           }
-        </fieldset>
-        @if (item.recommendation || item.reason) {
-          <p class="rail__why" data-testid="dossier-rail-recommendation">
-            @if (item.recommendation) { <span>{{ item.recommendation }}</span> }
-            @if (item.reason) { <span class="rail__reason"> {{ item.reason }}</span> }
-          </p>
+        } @else {
+          <div class="rail__body">
+            <ng-container [ngTemplateOutlet]="choices" [ngTemplateOutletContext]="{ $implicit: item }" />
+            <div class="rail__note">
+              <app-dossier-decision-comments [comments]="item.comments" [title]="item.title" />
+              <app-comment-field testId="dossier-rail-note" [value]="addedNote(item)" [maxLength]="noteRoom(item)"
+                [disabled]="disabled()" (valueChange)="write(item, $event)" />
+            </div>
+          </div>
+          <div class="rail__foot">
+            <span class="rail__provenance" data-testid="dossier-rail-provenance">
+              {{ provenance(item) }}@if (item.confirmed) { · confirmed was {{ choiceLabels(item, item.confirmed) }} }
+            </span>
+            <button type="button" class="btn" [class.btn--primary]="item.status === 'marked'" data-testid="dossier-rail-confirm"
+                    [appPendingButton]="busy() === item.questionId" pendingLabel="Confirming…"
+                    [disabled]="disabled() || !canConfirm(item)" (click)="confirmOne(item.questionId)">Confirm</button>
+          </div>
         }
-        <label class="rail__note">
-          <span>Note</span>
-          <textarea rows="1" maxlength="20000" data-testid="dossier-rail-note" [disabled]="disabled()"
-                    [value]="item.note ?? ''" (input)="write(item, $event)"></textarea>
-        </label>
-        <div class="rail__foot">
-          <span class="rail__provenance" data-testid="dossier-rail-provenance">
-            {{ provenance(item) }}@if (item.status === 'marked' && item.confirmed) { · confirmed was {{ choiceLabels(item, item.confirmed) }} }
-          </span>
-          <button type="button" class="btn" [class.btn--primary]="canConfirm(item)"
-                  data-testid="dossier-rail-confirm" [appPendingButton]="busy() === item.questionId" pendingLabel="Confirming…"
-                  [disabled]="disabled() || !canConfirm(item)"
-                  (click)="confirm.emit([item.questionId])">{{ item.status === 'confirmed' ? 'Confirmed' : 'Confirm' }}</button>
-        </div>
+        @if (cardsOf(item); as cards) {
+          @if (cards.length) {
+            <ul class="rail__cards rail__result" role="status" data-testid="dossier-rail-card-result"
+                [attr.aria-label]="'Cards of ' + item.title">
+              @for (card of cards; track card.key) {
+                <li [attr.data-status]="card.status">
+                  {{ cardName(card) }}
+                  <app-status-indicator [tone]="cardStartTone(card)" [label]="cardStartText(card)" testId="dossier-rail-card-status"
+                    [compact]="true" [wrap]="true" />
+                </li>
+              }
+            </ul>
+          }
+        }
       </li>
     } @empty {
       <li class="rail__empty">The Dossier has no open decisions.</li>
@@ -79,3 +115,54 @@
 
   <ng-content />
 </section>
+
+<ng-template #reached let-item>
+  @if (item.status === 'confirmed' && item.progress) {
+    <app-dossier-decision-progress [progress]="item.progress" [title]="item.title" [planner]="planner()" />
+  }
+</ng-template>
+
+<ng-template #choices let-item>
+  <div class="rail__choices">
+    <fieldset class="rail__options" [disabled]="disabled()">
+      <legend class="rail__legend-hidden">Options for {{ item.title }}</legend>
+      @for (option of item.options; track option.id) {
+        <label class="rail__option" data-testid="dossier-rail-option" [attr.data-option-id]="option.id">
+          <input [type]="item.kind === 'multi' ? 'checkbox' : 'radio'" [name]="'dossier-rail-' + item.questionId"
+                 [attr.aria-describedby]="option.starts.length ? 'dossier-rail-starts-' + item.questionId + '-' + option.id : null"
+                 [checked]="item.choice.includes(option.id)" (click)="choose(item, option.id)" (keydown.space)="choose(item, option.id)"
+                 (change)="pick(item, option.id, $any($event.target).checked)" />
+          <span class="rail__option-label">{{ option.label }}</span>
+          @if (option.recommended) {
+            <span class="rail__tag" data-testid="dossier-rail-recommended">Recommended</span>
+          }
+        </label>
+        <ng-container [ngTemplateOutlet]="starts" [ngTemplateOutletContext]="{ $implicit: option, questionId: item.questionId }" />
+      }
+    </fieldset>
+    @if (item.recommendation || item.reason) {
+      <p class="rail__why" data-testid="dossier-rail-recommendation">
+        @if (item.recommendation) { <span>{{ item.recommendation }}</span> }
+        @if (item.reason) { <span class="rail__reason"> {{ item.reason }}</span> }
+      </p>
+    }
+  </div>
+</ng-template>
+
+<ng-template #starts let-option let-questionId="questionId">
+  @if (option.starts.length) {
+    <div class="rail__starts" data-testid="dossier-rail-starts" [attr.data-option-id]="option.id"
+         [id]="'dossier-rail-starts-' + questionId + '-' + option.id">
+      <span>Starts: </span>
+      <ul class="rail__cards">
+        @for (card of option.starts; track card.key) {
+          <li>
+            {{ cardName(card) }}
+            @if (card.lane) { <span>· {{ laneName(card.lane) }}</span> }
+            @else { <app-status-indicator tone="warning" label="No such card" testId="dossier-rail-missing-card" [compact]="true" /> }
+          </li>
+        }
+      </ul>
+    </div>
+  }
+</ng-template>

@@ -454,6 +454,7 @@ public sealed class AccessSecurityTests : IDisposable
             ("POST", "/api/v1/runs/run/lease/release", RunnerScopes.Lease),
             ("POST", "/api/v1/runs/run/events", RunnerScopes.Events),
             ("POST", "/api/v1/runs/run/artifacts", RunnerScopes.Artifacts),
+            ("GET", "/api/v1/runs/run/artifacts", RunnerScopes.Artifacts),
             ("GET", "/api/v1/runs/run/artifacts/artifact/content", RunnerScopes.Artifacts),
             ("GET", "/api/v1/artifact-limits", RunnerScopes.Claim),
             ("POST", "/api/v1/runs/run/completion", RunnerScopes.Completion),
@@ -749,6 +750,7 @@ public sealed class AccessSecurityTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Reference_caddy_profile_contains_transport_limits_and_websocket_proxy()
     {
         var path = Path.Combine(RepositoryRoot.Find(), "deploy", "networked", "Caddyfile");

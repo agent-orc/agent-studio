@@ -1,13 +1,17 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { FirstLoadComponent } from '../../../components/first-load/first-load';
+import { ProjectLookupService } from '../../../services/project-lookup.service';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { TeamMemberReportContentComponent } from '../team-member-report-content/team-member-report-content';
 import { teamMemberWakeLabels, type DepartmentStatus, type TeamMemberReport, type TeamMemberWake } from '../team-member-team-view/team-member-team.model';
 import { DepartmentSeriesComponent } from '../department-series/department-series';
+import { teamMemberReasonLabel } from '../team-member-reasons';
 
 export interface DepartmentRow {
   projectId: string;
@@ -24,7 +28,7 @@ const statusTones: Record<DepartmentStatus, StatusTone> = { good: 'success', wat
 
 @Component({
   selector: 'app-departments-view',
-  imports: [DatePipe, DecimalPipe, DepartmentSeriesComponent, DisclosureMarkerComponent,
+  imports: [AppTooltipDirective, DatePipe, DecimalPipe, DepartmentSeriesComponent, DisclosureMarkerComponent, FirstLoadComponent,
     LoadingSurfaceComponent, TeamMemberReportContentComponent, StatusIndicatorComponent],
   templateUrl: './departments-view.html',
   styleUrl: './departments-view.scss',
@@ -38,8 +42,16 @@ export class DepartmentsViewComponent {
   protected readonly wakeLabels = teamMemberWakeLabels;
   protected readonly trendArrows = { up: '↑', flat: '→', down: '↓' } as const;
   protected readonly statusTones = statusTones;
-  protected readonly stubLabel = (reason: string): string => reason === 'workspace-quota-warning'
-    ? 'Workspace quota warning' : reason;
+
+  comparisonHint(report: TeamMemberReport | null): string {
+    return report?.figures?.map(figure => {
+      const value = figure.trend?.previousValue;
+      const comparison = value == null ? 'No weekly comparison'
+        : 'Previous week: ' + value.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' ' + figure.unit;
+      return figure.name + ': ' + comparison;
+    }).join('\n') ?? '';
+  }
+  protected readonly stubLabel = teamMemberReasonLabel;
   protected readonly rows = signal<Partial<Record<string, WorkspaceRows>>>({});
   protected readonly displayRows = computed(() => this.workspaceRows() ?? this.rows());
   protected readonly projects = computed(() => this.workspaces().flatMap(workspace => {
@@ -51,6 +63,8 @@ export class DepartmentsViewComponent {
   }));
   protected readonly revision = signal(0);
   private readonly http = inject(HttpClient);
+  /** AGT-5403: no project is only a fact once the registry answered. */
+  protected readonly registry = inject(ProjectLookupService).registryRead;
 
   constructor() {
     effect(onCleanup => {

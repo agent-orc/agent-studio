@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -86,6 +87,38 @@ describe('AccessAreaComponent', () => {
     } finally { jump.mockRestore(); fixtureRef.destroy(); window.location.hash = ''; }
   });
 
+  // AGT-5675: a Ready card links here when none of its runners may work in the project.
+  it('opens the linked runner at its Projects section once, and follows a later link', async () => {
+    window.location.hash = '#/workspace/settings/access?runner=runner_b';
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    const scroll = vi.fn();
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scroll });
+    const runner = (id: string) => ({ id, name: id, createdAt: '2026-10-20T09:00:00Z', revokedAt: null, projects: [], credentials: [] });
+    try {
+      const access = fakeAccessService();
+      await render(access);
+      expect(selection().selection()).toBeNull();
+      access.runners.set([runner('runner_a'), runner('runner_b')]);
+      await settle();
+      expect(selection().selectedId('runner')).toBe('runner_b');
+      expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+      expect((scroll.mock.instances[0] as unknown as HTMLElement).id).toBe('access-runner-projects');
+
+      selection().close();
+      await settle();
+      expect(selection().selection()).toBeNull();
+
+      window.location.hash = '#/workspace/settings/access?runner=runner_a';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      await settle();
+      expect(selection().selectedId('runner')).toBe('runner_a');
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      fixtureRef.destroy(); window.location.hash = '';
+    }
+  });
+
   it('hides the confirmation levels when the server refuses them', async () => {
     const levels = fakeConfirmationLevelsService([]);
     levels.state.set('denied');
@@ -104,7 +137,7 @@ describe('AccessAreaComponent', () => {
       'Factor activity 0', 'Backup activity',
     ]);
     const developer = element.querySelector('[data-testid="access-user-dev.user"]')!;
-    expect([...developer.querySelectorAll('.chip')].map(chip => chip.getAttribute('title')))
+    expect([...developer.querySelectorAll('.chip')].map(chip => studioHint(chip)))
       .toEqual(['Developer · Website', 'Approver · Website · production']);
     expect(developer.textContent).toContain('Invited');
     expect(element.querySelector('[data-testid="access-single-user"]')).toBeNull();
@@ -313,7 +346,7 @@ describe('AccessAreaComponent', () => {
       ...single, users: [single.users[0]], groups: [], bindings: [single.bindings[0]], invitations: [],
     }));
     expect(element.querySelector('[data-testid="access-single-user"]')).toBeTruthy();
-    expect(element.querySelector('[data-testid="access-user-first.owner"] .chip')!.getAttribute('title')).toBe('Owner · Workspace');
+    expect(studioHint(element.querySelector('[data-testid="access-user-first.owner"] .chip'))).toBe('Owner · Workspace');
     expect(element.querySelector('[data-testid="access-groups-empty"]')!.textContent).toContain('No groups');
   });
 

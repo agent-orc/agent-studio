@@ -3,8 +3,11 @@ import type { OrchestratorChatTurn } from '../../../../features/orchestrator';
 import type { ChatEvent, ConversationEvent, RawLineRange, ToolFamily } from 'coding-agent-chat/core';
 import type { LiveChatTurn, LiveChatTurnStep } from '../../state/orchestrator-chat-turn-stream.store';
 import { adaptChatTurnMetadata, chatMetadataLibraryEnabled, chatTurnModelLabel } from '../../chat-turn-metadata.adapter';
+import { handoverDividerEvent, handoverOfferEvent } from '../../chat-handover';
 import { questionOptionsEvent } from '../../chat-question';
 import { turnAuthor } from '../../chat-recipient';
+import { opinionGroupEvent, placedOpinionGroups, showsInOpinionGroup } from '../../chat-opinion';
+import type { ChatOpinionGroup } from '../../models/orchestrator.model';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 /**
@@ -26,7 +29,7 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
  * the browser image cache. Without this dedup, the user would see the
  * bubble briefly duplicate during that pre-decode window.
  *
- * Match strategy: walk local user turns newest-to-oldest and pair each
+ * Only match rows appended after the send. Pair each local turn, newest first,
  * with the newest unmatched server user turn that has the same text and
  * the same number of attachments. Pairing is greedy and one-shot so
  * sending the same message twice in a row only suppresses one copy per
@@ -34,16 +37,17 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
  */
 export function suppressLocalDuplicates(
   server: readonly OrchestratorChatTurn[],
-  local: readonly (OrchestratorChatTurn & { localAttachments?: { alt: string; previewUrl: string }[] })[]
+  local: readonly OptimisticOrchestratorChatTurn[]
 ): OrchestratorChatTurn[] {
   if (local.length === 0) return [...server];
-  const localUsers = local.filter((t) => t.role === 'user');
+  const localUsers = local.filter(t => t.role === 'user' && (!t.errorMessage || t.streamId));
   if (localUsers.length === 0) return [...server];
   const suppress = new Set<string>();
-  for (const lt of localUsers) {
+  for (const lt of localUsers.reverse()) {
     const ltAttCount = lt.localAttachments?.length ?? lt.attachments?.length ?? 0;
     for (let i = server.length - 1; i >= 0; i--) {
       const st = server[i];
+      if (st.id === lt.afterTurnId) break;
       if (suppress.has(st.id)) continue;
       if (st.role !== 'user') continue;
       if ((st.text ?? '') !== (lt.text ?? '')) continue;
@@ -58,6 +62,9 @@ export function suppressLocalDuplicates(
 
 export type OptimisticOrchestratorChatTurn = OrchestratorChatTurn & {
   pending?: boolean;
+  afterTurnId?: string;
+  streamId?: string;
+  storedReplyId?: string;
   localAttachments?: { alt: string; previewUrl: string }[];
 };
 
@@ -94,6 +101,9 @@ export function sameOrchestratorChatTurns(
       && JSON.stringify(left.noted ?? null) === JSON.stringify(right.noted ?? null)
       && JSON.stringify(left.question ?? null) === JSON.stringify(right.question ?? null)
       && JSON.stringify(left.answer ?? null) === JSON.stringify(right.answer ?? null)
+      && JSON.stringify(left.verdict ?? null) === JSON.stringify(right.verdict ?? null)
+      && JSON.stringify(left.opinion ?? null) === JSON.stringify(right.opinion ?? null)
+      && JSON.stringify(left.handover ?? null) === JSON.stringify(right.handover ?? null)
       && (['memberInstanceId', 'memberHandle', 'memberName', 'memberRole'] as const)
         .every(field => (left[field] ?? null) === (right[field] ?? null));
   });
@@ -157,6 +167,9 @@ function sameAttachments(
  * A reply's structured question (CH-9) follows it as a `question.options`
  * block. Streamed turns (CH-3) add their step rows, the answer text while it
  * streams, and a Stopped marker; see {@link placeLiveTurns}.
+ *
+ * A second opinion (AGT-5103) shows as one `opinion.group`: on a chat answer it
+ * takes the place of the first answer's message, on a proposal it follows it.
  */
 export function buildOrchestratorConversationEvents(
   serverTurns: readonly OrchestratorChatTurn[],
@@ -166,13 +179,17 @@ export function buildOrchestratorConversationEvents(
   source: string,
   metadataEnabled = true,
   liveTurns: readonly LiveChatTurn[] = [],
+  opinionGroups: readonly ChatOpinionGroup[] = [],
+  teamEditor = '',
 ): ConversationEvent[] {
   const persisted = suppressLocalDuplicates(serverTurns, localTurns);
   const turns: readonly OptimisticOrchestratorChatTurn[] = [...persisted, ...localTurns];
   const projected: { event: ConversationEvent; inputIndex: number; sortAt?: string }[] = [];
   const steeringReplies = new Map<string, string>();
+  const groups = placedOpinionGroups(turns, opinionGroups);
 
   turns.forEach((turn, index) => {
+    if (showsInOpinionGroup(turn, groups)) return;
     const localAttachments = turn.localAttachments?.map(attachment => ({
       alt: attachment.alt,
       url: attachment.previewUrl,
@@ -187,20 +204,27 @@ export function buildOrchestratorConversationEvents(
       ? `${turn.text ? `${turn.text}\n\n` : ''}**Error:** ${error}`
       : turn.text;
     const noted = turn.noted;
+    const answer = turn.opinion?.role === 'notice' && teamEditor ? `${text}\n\n[Open team editor](${teamEditor})` : text;
     const body = noted?.noteIds.length ? [
-      text,
+      answer,
       `**Noted** · [Open notes](${teamHref({
         kind: 'team', teamMemberId: noted.instanceId, workspaceId: noted.workspaceId, memberSection: 'notes',
       })})`,
       noted.noteIds.map(id => `- \`${id}\``).join('\n'),
-    ].filter(Boolean).join('\n\n') : text;
+    ].filter(Boolean).join('\n\n') : answer;
     const author = turnAuthor(turn);
     const libraryMetadata = metadataEnabled && chatMetadataLibraryEnabled()
       ? adaptChatTurnMetadata(turn.metadata, turn.configuredModel) : null;
 
+    const asked = groups.filter(group => group.answerTurnId === turn.id);
+    const replacing = asked.find(group => group.kind === 'answer');
+    asked.filter(group => group !== replacing).forEach((group, groupIndex) => projected.push({
+      inputIndex: index + 0.9991 + groupIndex / 10_000,
+      event: opinionGroupEvent(group, turn, body, rangeFor(source, index)),
+    }));
     projected.push({
       inputIndex: index,
-      event: {
+      event: replacing ? opinionGroupEvent(replacing, turn, body, rangeFor(source, index)) : {
         id: turn.id,
         kind: turn.role === 'user' ? 'message.user' : 'message.orchestrator',
         timestamp: turn.ts,
@@ -248,6 +272,12 @@ export function buildOrchestratorConversationEvents(
     // CH-9: a structured question renders as option buttons below its reply.
     const question = questionOptionsEvent(turn, turns.slice(index + 1), rangeFor(source, index));
     if (question) projected.push({ inputIndex: index + 0.999, event: question });
+    // AGT-5102: a member's handover offer follows its reply; the confirming user turn is followed by the divider.
+    // A second opinion runs beside the conversation, so it leaves the offer open, as on the server.
+    const offer = handoverOfferEvent(turn, turns.slice(index + 1).filter(later => !later.opinion), rangeFor(source, index));
+    if (offer) projected.push({ inputIndex: index + 0.9995, event: offer });
+    const divider = handoverDividerEvent(turn, rangeFor(source, index));
+    if (divider) projected.push({ inputIndex: index + 0.9999, event: divider });
   });
 
   inlineEvents.forEach((event, index) => {
@@ -273,18 +303,19 @@ export function buildOrchestratorConversationEvents(
 }
 
 /**
- * Local turns once a streamed turn ended and the history was read again. The
- * stored transcript now holds the exchange, so they go; a turn that failed
- * without a stored reply keeps the question with its error instead.
+ * Only settle the question accepted for this stream. Keep it until a history
+ * read contains the stored reply, even across a disconnect or a thread switch.
  */
 export function settleLocalTurns(
   turn: LiveChatTurn,
   localTurns: readonly OptimisticOrchestratorChatTurn[],
 ): OptimisticOrchestratorChatTurn[] {
-  if (turn.status !== 'failed' || turn.replyTurnId) return [];
-  const message = turn.error?.trim() || 'The chat turn failed.';
-  return localTurns.map(local => local.role === 'user' && !local.errorMessage
-    ? { ...local, pending: false, errorMessage: message } : local);
+  return localTurns.flatMap(local => {
+    if (local.streamId !== turn.turnId) return [local];
+    if (turn.replyTurnId) return [{ ...local, pending: false, storedReplyId: turn.replyTurnId }];
+    if (turn.status !== 'failed') return [];
+    return [{ ...local, pending: false, errorMessage: turn.error?.trim() || 'The chat turn failed.' }];
+  });
 }
 
 /**

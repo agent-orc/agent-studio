@@ -17,10 +17,10 @@
       @if (!scope()) { <app-segmented-control [options]="segmentedWindowOptions" [value]="windowHours()" ariaLabel="Window" (valueChange)="setWindow($event)" /> }
       <button type="button"
               class="wtt__refresh"
-              data-testid="wtt-refresh"
+              data-testid="wtt-refresh" aria-label="Refresh" cacTooltip="Refresh"
               [disabled]="loading()"
               (click)="refresh()">
-        {{ loading() ? '⏳' : '↻' }}
+        @if (loading()) { <app-icon name="hourglass" /> } @else { <span aria-hidden="true">↻</span> }
       </button>
     </div>
   </header>
@@ -112,7 +112,7 @@
             <div><span class="wtt__pop-lbl">↑ input</span><span class="wtt__pop-num">{{ formatTokens(c.input) }}</span></div>
             <div><span class="wtt__pop-lbl">↓ output</span><span class="wtt__pop-num">{{ formatTokens(c.output) }}</span></div>
             @if (c.cacheRead > 0) {
-              <div><span class="wtt__pop-lbl">⚡ cache read</span><span class="wtt__pop-num">{{ formatTokens(c.cacheRead) }}</span></div>
+              <div><span class="wtt__pop-lbl"><app-icon name="archive" /> cache read</span><span class="wtt__pop-num">{{ formatTokens(c.cacheRead) }}</span></div>
             }
             @if (c.cacheWrite > 0) {
               <div><span class="wtt__pop-lbl">+ cache write</span><span class="wtt__pop-num">{{ formatTokens(c.cacheWrite) }}</span></div>

@@ -1,10 +1,13 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
-import { openPane } from '../helpers/task-panes';
+import { readinessItem } from '../../src/app/features/acceptance-readiness/testing/acceptance-readiness.fixtures';
+import { openPane, openPaneTab } from '../helpers/task-panes';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { exampleDecisionDocument, exampleProgressDocument } from '../../src/app/features/goals/testing/goal-page.fixture';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
 /**
  * AGT-3704 (AGT-3649 finding F11): a concept card in Human review showed
@@ -33,6 +36,10 @@ interface Fixture {
   parkedBlocker?: Record<string, unknown> | null;
   statusMarkdown?: string;
   pipelineExecution?: Record<string, unknown> | null;
+  /** AGT-5555: the Dossier the Concept tab opens. */
+  dossierPath?: string;
+  designDecisions?: { id: string; kind: string; question: string; choice: string | null;
+    blocksAcceptance: boolean; message: string }[];
 }
 
 const CONCEPT: Fixture = {
@@ -97,6 +104,7 @@ function task(f: Fixture) {
     integration: f.boardIntegration,
     reviewProjection: f.reviewProjection ?? null,
     parkedBlocker: f.parkedBlocker ?? null,
+    ...(f.dossierPath ? { conceptDossier: { repoRelativePath: f.dossierPath } } : {}),
     requiresIntegration: coded ? null : false,
     estimatedTokens: 0,
   };
@@ -183,6 +191,7 @@ async function mockApplication(page: Page, f: Fixture, move: (route: Route) => P
   await page.route('**/api/usage/cockpit**', route => json(route, {}, 503));
   await page.route('**/api/cli/quota**', route => json(route, { at: '2026-11-09T10:00:00Z', snapshots: [] }));
   await page.route('**/api/projects/*/workbenches**', route => json(route, { items: [] }));
+  await page.route('**/api/projects/*/milestones*', route => json(route, fixtureMilestoneList([])));
   await page.route('**/api/tasks/archive**', route => json(route, { items: [], total: 0, offset: 0, limit: 50 }));
   await page.route(/\/api\/v1\/studio\/runner\/status(\?|$)/, route => json(route, { projects: {} }));
   await page.route('**/api/tasks', route => json(route, [task(f)]));
@@ -210,7 +219,7 @@ async function mockApplication(page: Page, f: Fixture, move: (route: Route) => P
   await page.route(new RegExp(`/api/tasks/(?:${f.ref}|${f.id})/core(\\?|$)`), route => json(route, core(f)));
   // Human Review also reads full detail for the authoritative integration verdict.
   await page.route(new RegExp(`/api/tasks/${f.id}(\\?|$)`), route => json(route, {
-    info: { ...task(f), integration: f.gitIntegration },
+    info: { ...task(f), integration: f.gitIntegration, designDecisions: f.designDecisions },
   }));
   await page.route(`**/api/tasks/${f.id}/details/documents**`, route => {
     const name = new URL(route.request().url()).searchParams.get('name');
@@ -221,7 +230,8 @@ async function mockApplication(page: Page, f: Fixture, move: (route: Route) => P
   await page.route(`**/api/tasks/${f.id}/details/review**`, route =>
     json(route, resource(f, 'review', { reviewProjection: f.reviewProjection ?? null, evidence: null })));
   await page.route(`**/api/tasks/${f.id}/details/overview**`, route => json(route, resource(f, 'overview', {
-    decision: null, planningSpawn: null, conceptDossier: null, olderBriefDelivery: null,
+    decision: null, planningSpawn: null,
+    conceptDossier: f.dossierPath ? { repoRelativePath: f.dossierPath } : null, olderBriefDelivery: null,
     relatedWikiPages: [], creationSource: 'operator', completionClaim: null,
     parkedBlocker: f.parkedBlocker ?? null, needsInput: null,
     references: { dependsOn: [], relatedTo: [], blockedBy: [], supersedes: [] }, waitsOn: null,
@@ -276,12 +286,92 @@ async function screenshot(page: Page, fileName: string, extra: string[] = []): P
 test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
   test.use({ serviceWorkers: 'block' });
 
+  test('design decision on an integrated delivery', async ({ page }) => {
+    const decision = { id: 'DEC-AGT-5074', kind: 'design.rule.change', blocksAcceptance: true,
+      message: 'Design decision DEC-AGT-5074 (design.rule.change) must be resolved before acceptance.',
+      question: 'Should the design rule changes on AGT-3651 be accepted?', choice: null };
+    const f: Fixture = { ...INTEGRATED, designDecisions: [decision] };
+    await page.clock.install();
+    await mockApplication(page, f, route => json(route, {}));
+    await page.route('**/api/tasks/*/details/usage**', route =>
+      json(route, resource(f, 'usage', { tokenSummary: null, lastUsage: null, contextUsage: null })));
+    await page.route('**/api/tasks/*/details/history**', route =>
+      json(route, resource(f, 'history', { promptHistory: [], titleHistory: [], log: [] })));
+    await page.route('**/api/usage/cockpit**', route => json(route, { workspaceId: null, clis: [], cost: null }));
+    await page.route('**/api/tasks/acceptance-readiness**', route => {
+      const held = f.designDecisions?.[0]?.blocksAcceptance;
+      const readiness = held ? 'owner-decision' : 'ready';
+      return json(route, { checkedAtUtc: '2026-12-29T12:29:18Z', counts: { [readiness]: 1 },
+        items: [readinessItem(f.id, readiness, { taskKey: key(f), key: f.ref, projectName: 'fixture', latestResultRef: null,
+          ...(held ? { stage: 'decision', headline: 'Owner decision', reason: decision.message,
+            refusal: decision.message, overrideAllowed: false } : {}) })] });
+    });
+    await page.route('**/api/decision-records?**', route => json(route, []));
+    await page.route('**/api/tasks/*/delivery-claim**', route => json(route, {
+      integrated: true, integrationBranch: 'develop', deliveryRef: f.gitIntegration?.['deliveryRef'],
+      containmentStatus: 'integrated', releaseBranch: 'main', released: false,
+    }));
+    await page.route('**/api/tasks/*/timeline**', route => json(route, [{
+      ts: '2026-12-29T12:29:18Z', kind: 'lane_changed', actor: 'engine-decision',
+      summary: '4-auto-review → 5-human-review', details: { from: '4-auto-review', to: '5-human-review',
+        reason: 'Remote delivery integrated into develop before Human Review.',
+        designDecisionIds: decision.id, designDecisionReason: 'Acceptance depended on DEC-AGT-5074 (design.rule.change). ' + decision.question },
+    }]));
+    await openCoreFirst(page, f);
+    await expect(page.getByTestId('detail-panes')).toBeVisible();
+    const notice = page.getByTestId('design-decision');
+    const href = '#/decisions/' + decision.id;
+    await expect(page.getByTestId('delivery-claim-integration-state')).toContainText('In develop');
+    await expect(notice).toContainText(decision.question);
+    await expect(notice).toContainText(decision.kind);
+    await expect(notice.getByRole('link', { name: decision.question })).toHaveAttribute('href', href);
+    await expect(page.getByTestId('studio-triage-action-mark-done')).toBeDisabled();
+    const stage = process.env['PICTURE_STAGE'] ?? 'after';
+    const capture = async (view: string) => {
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        for (const value of ['light', 'dark'] as const) {
+          await theme(page, value);
+          if (view === 'timeline') {
+            if (!(await page.getByTestId('timeline-event').count())) await openPaneTab(page, 'timeline');
+            await page.getByTestId('timeline-event').first().scrollIntoViewIfNeeded();
+          }
+          if (view === 'card') {
+            await expect(notice).toBeInViewport({ ratio: 1 });
+            await expect(notice.getByRole('link')).toBeInViewport({ ratio: 1 });
+          }
+          await expect(page.getByTestId('task-resource-status').filter({ hasText: 'unavailable' })).toHaveCount(0);
+          await expect(page.getByTestId('timeline-history-error')).toHaveCount(0);
+          if (RESULTS_DIR) await page.screenshot({ animations: 'disabled',
+            path: path.join(RESULTS_DIR, view, `${stage}-${width}-${value}.png`) });
+        }
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    };
+    await capture('card');
+    await openPaneTab(page, 'timeline');
+    await expect(page.getByTestId('timeline-event').first()).toBeVisible();
+    const event = page.getByTestId('timeline-event').first();
+    await expect(event.getByRole('link', { name: 'View ' + decision.id })).toHaveAttribute('href', href);
+    await expect(event).toContainText(decision.question);
+    await capture('timeline');
+    f.designDecisions = [{ ...decision, choice: 'accept', blocksAcceptance: false }];
+    await openPane(page, 'overview');
+    await page.clock.fastForward(31_000);
+    await expect(notice).toContainText('Design decision recorded');
+    await expect(notice).toContainText('Accept');
+    await expect(page.getByTestId('acceptance-next-steps-reason')).toHaveCount(0);
+    await expect(notice).not.toContainText('Acceptance blocked');
+    await expect(page.getByTestId('studio-triage-action-mark-done')).toBeEnabled();
+  });
+
   test('a concept card shows an enabled Accept with the Git pane closed', async ({ page }) => {
     const traffic = await mockApplication(page, CONCEPT, route => json(route, {}));
     await openCoreFirst(page, CONCEPT);
 
-    // A concept card has no Changes pane (AGT-5021); the Git reads still run for Accept.
-    await expect(page.getByTestId('task-pane-tab-changes')).toHaveCount(0);
+    await expect(page.getByTestId('task-pane-tab-concept')).toBeVisible();
+    await expect(page.getByTestId('task-pane-tab-code')).toBeVisible();
+    await expect(page.getByTestId('task-pane-tab-overview')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('pane-git')).toHaveCount(0);
     const accept = page.getByTestId('studio-triage-action-mark-done');
     await expect(accept).toHaveText(/Accept/, { timeout: 15_000 });
@@ -298,6 +388,74 @@ test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
     expect(traffic.moves[0]).toMatchObject({ targetState: '6-completed' });
     expect(traffic.moves[0]['operatorOverride']).toBeUndefined();
   });
+
+  test('the decision rail of the Dossier reader collapses answers and grows its comment (AGT-5555)', async ({ page }) => {
+    const document = exampleDecisionDocument();
+    const { workbench } = document;
+    const fixture: Fixture = { ...CONCEPT, dossierPath: workbench.entryPath! };
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await mockApplication(page, fixture, route => json(route, {}));
+    await page.route('**/api/workbenches?project=**', route => json(route, { items: [{ projectName: 'fixture', workbench }], count: 1 }));
+    await page.route(`**/api/projects/*/workbenches/${workbench.id}`, route => json(route, document));
+    await page.route('**/promote-concept**', route => json(route, { source: { decisions: [], tasks: [] }, items: [], promoted: [] }));
+    await openCoreFirst(page, fixture);
+    await openPane(page, 'concept');
+
+    const rail = page.getByTestId('dossier-decision-rail');
+    await expect(rail.getByTestId('dossier-rail-item')).toHaveCount(3, { timeout: 15_000 });
+    await expect(rail.getByTestId('dossier-rail-item').last()).toHaveAttribute('data-question-id', 'backup');
+    await expect(rail.locator('[data-question-id="backup"]').getByTestId('dossier-rail-comment')).toContainText('Ada Owner, 19 Jan 2027');
+    const row = rail.locator('[data-question-id="window"]');
+    await row.locator('[data-option-id="weekday"] input').check();
+    await expect(page.frameLocator('[data-testid="dossier-report-frame"]').locator('[data-option-id="weekday"] input')).toBeChecked();
+    const comment = row.getByRole('textbox', { name: 'Comment' });
+    await expect(comment).toHaveAttribute('rows', '4');
+    await comment.fill(Array.from({ length: 9 }, (_, index) => `Reason ${index + 1}`).join('\n'));
+    await expect(comment).toHaveAttribute('rows', '9');
+    expect(await rail.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+    if (RESULTS_DIR) mkdirSync(RESULTS_DIR, { recursive: true });
+    for (const value of ['light', 'dark'] as const) {
+      await theme(page, value);
+      if (RESULTS_DIR) await page.getByTestId('dossier-report-workspace')
+        .screenshot({ path: path.join(RESULTS_DIR, `dossier-reader-rail-1440-${value}.png`) });
+    }
+  });
+
+  // AGT-5557. PICTURE_STAGE=before takes the pictures of a build without the feature and checks nothing else.
+  for (const width of [1440, 390]) {
+    test(`the Dossier reader shows how far the cards of every answer are at ${width} px`, async ({ page }) => {
+      const stage = process.env['PICTURE_STAGE'] === 'before' ? 'before' : 'after';
+      const document = exampleProgressDocument();
+      const { workbench } = document;
+      const fixture: Fixture = { ...CONCEPT, dossierPath: workbench.entryPath! };
+      // Tall enough to show every answer in one picture.
+      await page.setViewportSize({ width, height: 1900 });
+      await mockApplication(page, fixture, route => json(route, {}));
+      await page.route('**/api/workbenches?project=**', route => json(route, { items: [{ projectName: 'fixture', workbench }], count: 1 }));
+      await page.route(`**/api/projects/*/workbenches/${workbench.id}`, route => json(route, document));
+      await page.route('**/promote-concept**', route => json(route, { source: { decisions: [], tasks: [] }, items: [], promoted: [] }));
+      await openCoreFirst(page, fixture);
+      await openPane(page, 'concept');
+
+      const rail = page.getByTestId('dossier-decision-rail');
+      await expect(rail.getByTestId('dossier-rail-item')).toHaveCount(5, { timeout: 15_000 });
+      if (stage === 'after') {
+        await expect(rail.getByTestId('decision-progress-step')).toHaveText(
+          ['Step 1 of 4: Decided', 'Step 2 of 4: In work', 'Step 3 of 4: Checked', 'Step 4 of 4: Live']);
+        await expect(rail.getByTestId('decision-progress-no-card')).toHaveText('No card yet. Harper plans it.');
+        await rail.locator('[data-question-id="window"]').getByTestId('decision-progress-toggle').click();
+        await expect(rail.getByTestId('decision-progress-card')).toHaveCount(2);
+      }
+      expect(await rail.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+      expect(await page.evaluate(() => window.document.documentElement.scrollWidth <= window.document.documentElement.clientWidth)).toBe(true);
+      if (RESULTS_DIR) mkdirSync(path.join(RESULTS_DIR, 'decision-progress'), { recursive: true });
+      for (const value of ['light', 'dark'] as const) {
+        await theme(page, value);
+        if (RESULTS_DIR) await rail.screenshot({ animations: 'disabled',
+          path: path.join(RESULTS_DIR, 'decision-progress', `reader-${stage}-${width}-${value}.png`) });
+      }
+    });
+  }
 
   test('a held Accept names the reason next to it and accepts with a written owner override', async ({ page }) => {
     const traffic = await mockApplication(page, PENDING, route => json(route, {}));
@@ -438,6 +596,7 @@ test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
     await openCoreFirst(page, CONCEPT);
     await expect(page.getByTestId('studio-triage-action-mark-done')).toBeEnabled({ timeout: 15_000 });
 
+    await page.getByTestId('studio-task-pager-position').click();
     await page.getByTestId('studio-lane-select').selectOption('6-completed');
     await expect(page.getByTestId('notification-message')
       .filter({ hasText: 'This list pages through lanes; it does not move this task.' })).toBeVisible();
@@ -521,12 +680,12 @@ function refuseOnce(): (route: Route) => Promise<void> {
   };
 }
 
+/** The pictures of AGT-3873 stay in the checkout: JOB_RESULTS_DIR belongs to the card whose run repeats this spec. */
 async function fullShot(page: Page, name: string): Promise<void> {
-  if (!RESULTS_DIR) return;
   // Keep the Accept hover tooltip out of the evidence.
   await page.mouse.move(1, 1);
   await page.getByTestId('cac-tooltip').first().waitFor({ state: 'hidden', timeout: 3_000 }).catch(() => undefined);
-  const dir = path.join(RESULTS_DIR, 'agt3873');
+  const dir = path.join('test-results', 'agt3873');
   mkdirSync(dir, { recursive: true });
   await page.screenshot({ path: path.join(dir, name) });
 }
@@ -557,6 +716,9 @@ async function expectToastClear(page: Page, toast: ReturnType<Page['getByTestId'
 
 test.describe('Refused Accept offers its next step where it is named (AGT-3873)', () => {
   test.use({ serviceWorkers: 'block' });
+  test.afterAll(() => {
+    if (RESULTS_DIR) expect(existsSync(path.join(RESULTS_DIR, 'agt3873')), 'another card delivers these pictures').toBe(false);
+  });
 
   for (const { width, theme: value } of VARIANTS) {
     test(`toolbar Accept: the form opens in place, the toast and banner carry the actions (${width} ${value})`, async ({ page }) => {
@@ -565,7 +727,7 @@ test.describe('Refused Accept offers its next step where it is named (AGT-3873)'
       await openCoreFirst(page, AGT_3534);
       await theme(page, value);
 
-      const accept = page.getByTestId(width < 600 ? 'studio-mobile-triage-action-mark-done' : 'studio-triage-action-mark-done');
+      const accept = page.getByTestId('studio-triage-action-mark-done');
       await expect(accept).toBeEnabled({ timeout: 15_000 });
       await accept.click();
       await expect.poll(() => traffic.moves.length).toBe(1);

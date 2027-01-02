@@ -33,8 +33,8 @@ public sealed record QuotaStewardMoveGround(string MoveId, string Kind, string S
 public sealed class QuotaStewardRounds
 {
     /// <summary>
-    /// The round's share of the 12,000-token member lease. The runner estimates two bytes per token, and
-    /// the steward's other sources shrink to <see cref="SourceBytes"/> so the whole prompt stays inside it.
+    /// The round's share of the team member lease.
+    /// The steward's other sources shrink to <see cref="SourceBytes"/> so the whole prompt stays inside it.
     /// </summary>
     internal const int MaxGroundBytes = 8_000;
     internal const int SourceBytes = 6_000;

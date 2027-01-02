@@ -12,7 +12,12 @@ retiring a script in these directories.
 
 ## Repository root
 
-- [`api.sh`](../api.sh)
+- [`api.sh`](../api.sh) checks port ownership before start, status, stop and
+  restart. On Linux it tries `lsof`, `ss`, then `netstat`. When all three are
+  absent, it reads IPv4 and IPv6 listeners from `/proc/net/tcp` and
+  `/proc/net/tcp6` and matches socket inodes to `/proc/<pid>/fd` links.
+  If a listener on the requested port has no visible owner in this scan,
+  the command names the occupied port and exits with an error.
 - [`install.sh`](../install.sh)
 - [`update-service.sh`](../update-service.sh)
 
@@ -30,6 +35,7 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`agent_check_scope.py`](agent_check_scope.py)
 - [`api-port-files.test.sh`](api-port-files.test.sh)
 - [`api-prebuilt-start.test.sh`](api-prebuilt-start.test.sh)
+- [`api-proc-listeners.test.sh`](api-proc-listeners.test.sh)
 - [`api-start-windows-launcher.test.sh`](api-start-windows-launcher.test.sh)
 - [`backfill-cycle-time-completions.mjs`](backfill-cycle-time-completions.mjs)
 - [`backfill-cycle-time-completions.test.mjs`](backfill-cycle-time-completions.test.mjs)
@@ -100,12 +106,14 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`monolith-networked-firewall.test.sh`](monolith-networked-firewall.test.sh)
 - [`monolith-networked-host-tools.test.py`](monolith-networked-host-tools.test.py)
 - [`monolith-networked-key-escrow.test.sh`](monolith-networked-key-escrow.test.sh)
+- [`monolith-networked-live-interface.test.py`](monolith-networked-live-interface.test.py)
 - [`monolith-seed-cli-auth.sh`](monolith-seed-cli-auth.sh)
 - [`monolith-seed-cli-auth.test.sh`](monolith-seed-cli-auth.test.sh)
 - [`networked-https-e2e-key.sh`](networked-https-e2e-key.sh)
 - [`networked-https-e2e-key.test.sh`](networked-https-e2e-key.test.sh)
 - [`npm-frontend.sh`](npm-frontend.sh)
 - [`operations-smoke.sh`](operations-smoke.sh)
+- [`page-speed-capture.mjs`](page-speed-capture.mjs) measures the main pages of a running Studio with GET requests only ([page speed](../docs/operations/page-speed.md)).
 - [`prepare-integration.test.mjs`](prepare-integration.test.mjs)
 - [`prepare.test.mjs`](prepare.test.mjs)
 - [`probe-project-repository.sh`](probe-project-repository.sh)
@@ -117,7 +125,10 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`recovery-drill.sh`](recovery-drill.sh)
 - [`register-quality-studio-coverage.mjs`](register-quality-studio-coverage.mjs)
 - [`register-quality-studio-coverage.test.mjs`](register-quality-studio-coverage.test.mjs)
-- [`registry-hotspots.py`](registry-hotspots.py)
+- [`registry-hotspots.py`](registry-hotspots.py) writes `registry-hotspots.json` and
+  `registry-hotspots.md` to `--output`, defaulting to `JOB_RESULTS_DIR` or `results/`.
+  With `--guard`, it prints warnings and card drafts and writes reports only
+  when you supply `--output`.
 - [`reissue-prompt-experiment-analysis.mjs`](reissue-prompt-experiment-analysis.mjs)
 - [`reissue-prompt-experiment-analysis.test.mjs`](reissue-prompt-experiment-analysis.test.mjs)
 - [`remote-runner-onboard.sh`](remote-runner-onboard.sh)
@@ -134,6 +145,7 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`seed-demo-workspace.mjs`](seed-demo-workspace.mjs)
 - [`seed-demo-workspace.test.mjs`](seed-demo-workspace.test.mjs)
 - [`serve-prebuilt-backend.sh`](serve-prebuilt-backend.sh)
+- [`serve-prebuilt-backend.test.sh`](serve-prebuilt-backend.test.sh)
 - [`split-backend-tests.py`](split-backend-tests.py)
 - [`split-backend-tests.test.py`](split-backend-tests.test.py)
 - [`stable-frontend-boot-probe.mjs`](stable-frontend-boot-probe.mjs)
@@ -307,6 +319,12 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`generate-companion-metadata.mjs`](wiki/generate-companion-metadata.mjs)
 - [`lint.sh`](wiki/lint.sh)
 - [`new-problem.sh`](wiki/new-problem.sh)
+- [`quick-check.sh`](quick-check.sh)
+- [`quick-check.test.py`](quick-check.test.py)
+- [`quick-warm-build.test.py`](quick-warm-build.test.py)
+- [`quick-warm.mjs`](quick-warm.mjs)
+- [`quick-warm.sh`](quick-warm.sh)
+- [`quick-warm.test.py`](quick-warm.test.py)
 - [`regenerate-index.sh`](wiki/regenerate-index.sh)
 
 ## `frontend/scripts`
@@ -319,6 +337,8 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`check-component-size.mjs`](../frontend/scripts/check-component-size.mjs)
 - [`check-disclosure-markers.mjs`](../frontend/scripts/check-disclosure-markers.mjs)
 - [`check-disclosure-markers.test.mjs`](../frontend/scripts/check-disclosure-markers.test.mjs)
+- [`check-emoji.mjs`](../frontend/scripts/check-emoji.mjs)
+- [`check-emoji.test.mjs`](../frontend/scripts/check-emoji.test.mjs)
 - [`check-explicit-locales.mjs`](../frontend/scripts/check-explicit-locales.mjs)
 - [`check-explicit-locales.test.mjs`](../frontend/scripts/check-explicit-locales.test.mjs)
 - [`check-import-graph.mjs`](../frontend/scripts/check-import-graph.mjs)
@@ -327,6 +347,8 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`check-lane-strings.test.mjs`](../frontend/scripts/check-lane-strings.test.mjs)
 - [`check-segmented-controls.mjs`](../frontend/scripts/check-segmented-controls.mjs)
 - [`check-segmented-controls.test.mjs`](../frontend/scripts/check-segmented-controls.test.mjs)
+- [`check-start-tests.mjs`](../frontend/scripts/check-start-tests.mjs)
+- [`check-start-tests.test.mjs`](../frontend/scripts/check-start-tests.test.mjs)
 - [`check-status-chips.mjs`](../frontend/scripts/check-status-chips.mjs)
 - [`check-status-chips.test.mjs`](../frontend/scripts/check-status-chips.test.mjs)
 - [`check-style-tokens.mjs`](../frontend/scripts/check-style-tokens.mjs)

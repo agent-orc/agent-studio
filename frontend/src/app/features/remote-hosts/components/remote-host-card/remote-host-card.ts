@@ -1,12 +1,13 @@
 import { HostNameEditorComponent } from '../../../../components/host-name-editor/host-name-editor.component';
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
 import type { CliType } from '../../../../models/task.model';
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { CapabilityHealthComponent } from '../capability-health/capability-health';
 import { GitTokenCapabilityComponent } from '../git-token-capability/git-token-capability';
 import { HostWorkloadSummaryComponent } from '../host-workload-summary/host-workload-summary';
+import { hostSandboxChecks, HostSandboxChecksComponent } from '../host-sandbox-checks/host-sandbox-checks';
 import { HostTelemetryHistoryComponent } from '../host-telemetry-history/host-telemetry-history';
 import { HostFilesystemListComponent } from '../host-filesystem-list/host-filesystem-list';
 import { HostReleaseIdentityComponent } from '../host-release-identity/host-release-identity';
@@ -15,7 +16,9 @@ import { RemoteHostDetailSummaryComponent } from '../remote-host-detail-summary/
 import { HostCredentialsComponent } from '../host-credentials/host-credentials';
 import { ReviewRestartHistoryComponent } from '../review-restart-history/review-restart-history';
 import { ReviewHostUpdateComponent } from '../review-host-update/review-host-update';
+import { capabilityReady } from '../../models/host-readiness';
 import { roleSlotTotal } from '../../models/role-slots';
+import type { DetailSection, HostDetailLink } from '../../models/host-detail-link';
 import {
   RuntimeCapacityEditorComponent,
   type HostProjectPolicyChange,
@@ -42,7 +45,8 @@ import {
   type RemoteChatUsage,
 } from '../../models/remote-host.model';
 import { freshHostTelemetry, latestHostTelemetry } from '../../models/running-truth';
-import { claimLoadGateLabel } from '../../models/claim-load-gate';
+import { HostCodingPauseComponent } from '../host-coding-pause/host-coding-pause';
+import { claimLoadGateDetail, claimLoadGateLabel } from '../../models/claim-load-gate';
 import { reviewImageComparison, shortImageDigest, type ReviewImageComparison, type StableReleaseIdentity } from '../../models/host-release-drift';
 import { reviewUpdateTarget } from '../../models/review-host-update';
 import {
@@ -59,6 +63,7 @@ import { ClaudeSignInDialogService } from '../../services/claude-sign-in-dialog.
 import { HostCredentialBadgeComponent } from '../../../credentials/host-credential-badge/host-credential-badge.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { hostReadiness, hostReadinessTone } from '../../models/host-readiness';
+import { IconComponent } from '../../../../components/icon/icon.component';
 /** One meter row (RAM / CPU / Disk) resolved for the template. */
 interface Meter {
   key: string;
@@ -79,6 +84,8 @@ interface Meter {
   selector: 'app-remote-host-card',
   standalone: true,
   imports: [
+    IconComponent,
+    HostCodingPauseComponent,
     HostNameEditorComponent,
     DatePipe,
     AppTooltipDirective,
@@ -86,6 +93,7 @@ interface Meter {
     GitTokenCapabilityComponent,
     HostWorkloadSummaryComponent,
     HostTelemetryHistoryComponent,
+    HostSandboxChecksComponent,
     HostFilesystemListComponent,
     HostReleaseIdentityComponent,
     RuntimeCapacityEditorComponent,
@@ -164,9 +172,8 @@ export class RemoteHostCardComponent {
     return this.allChatUsage().filter(row => names.has(row.hostName.toLowerCase()));
   });
   readonly expanded = input(false);
-  readonly linkedSection = input<DetailSection | null>(null);
-  /** AGT-3840: the held capability a link opened this host for. */
-  readonly linkedCapability = input<string | null>(null);
+  /** The section, and for a held key the capability, a link opened this host for. */
+  readonly link = input<HostDetailLink | null>(null);
   /** The release every row is measured against; null until it is loaded. */
   readonly stableRelease = input<StableReleaseIdentity | null>(null);
   /** Injected clock so the relative heartbeat label ticks without a per-card timer. */
@@ -182,10 +189,23 @@ export class RemoteHostCardComponent {
   });
   readonly projectPolicyChange = output<HostProjectPolicyChange>();
   readonly setup = output<RemoteHost>();
-  readonly expandedChange = output<boolean>();
   readonly expandedSections = signal<readonly DetailSection[]>([]);
-  private readonly openLinkedSection = effect(() => this.linkedSection() &&
-    this.expandedSections.update(current => [...new Set([...current, this.linkedSection()!])]));
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private openedLink: HostDetailLink | null = null;
+  /** Opens a link's section once and scrolls to it; a later return to the host leaves the pane alone. */
+  private readonly openLinkedSection = effect(() => {
+    const link = this.link(), section = link?.section;
+    if (!section || link === this.openedLink) return;
+    this.openedLink = link;
+    if (!untracked(() => this.isSectionExpanded(section))) this.toggleSection(section);
+    // The write phase runs before a linked capability row takes the scroll position and the focus.
+    afterNextRender({ write: () => {
+      const target = this.element.nativeElement.querySelector(`[data-testid="remote-host-detail-section-${section}"]`);
+      target?.scrollIntoView?.({ block: 'start' });
+      target?.querySelector('button')?.focus({ preventScroll: true });
+    } }, { injector: this.injector });
+  });
   readonly relativeHeartbeat = relativeHeartbeat;
   readonly liveLoading = computed(() => this.host().liveDataState === 'loading');
   readonly liveError = computed(() => this.host().liveDataState === 'error');
@@ -337,13 +357,7 @@ export class RemoteHostCardComponent {
   });
   readonly loadLabel = computed(() => this.loadPct() === null ? null : `${this.loadPct()}%`);
   readonly detailId = computed(() => `remote-host-detail-${this.host().id.replace(/[^a-zA-Z0-9_-]/g, '-')}`);
-  readonly healthyCapabilityCount = computed(() => {
-    const health = this.host().capabilityHealth ?? [];
-    if (!health.length) return this.host().capabilities.length;
-    return health.filter(capability => capability.isFresh
-      && capability.healthState === 'healthy'
-      && capability.advertisedStatus === 'ready').length;
-  });
+  readonly sandboxChecks = computed(() => hostSandboxChecks(this.roles().length ? this.roles() : [this.host()]));
   readonly unavailableAuthCount = computed(() =>
     this.providerAuthBadges().filter(auth => auth.state === 'unavailable').length);
   readonly cliDriftCount = computed(() => this.host().installedClis?.filter(cli => cli.isBelowTarget).length ?? 0);
@@ -368,22 +382,23 @@ export class RemoteHostCardComponent {
   readonly connectionSummary = computed(() =>
     `${this.daemonLabel()} · Task Server ${this.taskServerRouteLabel()} · ${this.heartbeatLabel()}`);
   readonly capabilitySummary = computed(() => {
-    const ok = this.healthyCapabilityCount();
-    const unavailable = this.unavailableAuthCount();
-    if (this.cliDriftCount()) return `${ok} capabilities ok · ${this.cliDriftCount()} CLI update due`;
-    if (unavailable) return `${ok} capabilities ok · ${unavailable} auth unavailable`;
-    return `${ok} ${ok === 1 ? 'capability' : 'capabilities'} ok`;
+    const host = this.host();
+    const ok = host.capabilityHealth?.length ? host.capabilityHealth.filter(capabilityReady).length : host.capabilities.length;
+    const items = this.sandboxChecks().filter(check => !check.ready).map(check => check.label);
+    items.push(`${ok} ${ok === 1 ? 'capability' : 'capabilities'} ok`);
+    if (this.cliDriftCount()) items.push(`${this.cliDriftCount()} CLI update due`);
+    if (this.unavailableAuthCount()) items.push(`${this.unavailableAuthCount()} auth unavailable`);
+    return items.join(' · ');
   });
   readonly capacitySummary = computed(() => {
     const total = this.roleSlotCapacity();
     const active = this.telemetrySlots()?.active ?? 'Unknown';
-    const slots = total === null
-      ? `${active} active · capacity not reported`
-      : `${active} / ${total} role slots active`;
+    const slots = total === null ? `${active} active · capacity not reported` : `${active} / ${total} role slots active`;
     const gate = this.host().claimLoadGate;
     return gate ? `${slots} · ${claimLoadGateLabel(gate)}` : slots;
   });
   readonly claimLoadGateLabel = claimLoadGateLabel;
+  readonly claimLoadGateDetail = claimLoadGateDetail;
   readonly projectAccessSummary = computed(() => {
     const failed = this.failedProjectPreflights().length;
     if (failed) return `${failed} ${failed === 1 ? 'project block' : 'project blocks'}`;
@@ -399,22 +414,16 @@ export class RemoteHostCardComponent {
     return badge.history.at(-1) ?? null;
   }
 
-  signInLabel(badge: ProviderAuthBadge): string | null {
-    return providerSignInLabel(badge);
-  }
+  signInLabel(badge: ProviderAuthBadge): string | null { return providerSignInLabel(badge); }
 
   openSignIn(badge: ProviderAuthBadge): void {
     if (badge.provider === 'codex') this.codexSignIn.open({ ...signInTarget(badge, this.host().address), runnerId: this.host().clientId || badge.runnerId });
     else if (badge.provider === 'claude') this.claudeSignIn.open(claudeSignInTarget(badge, this.host().address));
   }
 
-  cliIcon(t: CliType): string { return cliTypeIcon(t); }
+  readonly cliIcon = cliTypeIcon;
   cliLabel(t: CliType): string { return cliTypeLabel(t); }
   quotaTone(pct: number | null): MeterTone { return meterTone(pct); }
-
-  toggleExpanded(): void {
-    this.expandedChange.emit(!this.expanded());
-  }
 
   emit(kind: HostActionKind): void {
     if (this.host().busyAction) return;
@@ -437,11 +446,3 @@ export class RemoteHostCardComponent {
     this.setup.emit(host);
   }
 }
-export type DetailSection =
-  | 'identity'
-  | 'connection'
-  | 'capabilities'
-  | 'capacity'
-  | 'projects'
-  | 'work'
-  | 'load';

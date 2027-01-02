@@ -71,12 +71,11 @@ public sealed partial class OperatorSignInTests : IDisposable
     private string Totp() => SecondFactorCodes.CurrentTotp(_totpSecret, _clock.GetUtcNow().UtcDateTime);
 
     /// <summary>A fresh step-up; the clock moves to the next authenticator step so the code is new.</summary>
-    private HumanPrincipal SteppedUp(string? session = null)
+    private HumanPrincipal SteppedUp(string action, string? session = null)
     {
         _clock.Advance(TimeSpan.FromSeconds(30));
         var owner = Owner(session);
-        _store.VerifyStepUp(owner, Totp());
-        return owner;
+        return _store.ConfirmStepUp(owner, action, Totp());
     }
 
     private static OperatorDevicePublicKey NewKey()
@@ -103,7 +102,7 @@ public sealed partial class OperatorSignInTests : IDisposable
 
     private ConfirmOperatorSignInResponse Confirm(string code, string agentId, IReadOnlyList<string>? classes = null,
         int? hours = null, string? session = null, string? address = "203.0.113.20")
-        => _store.ConfirmOperatorSignIn(new ConfirmOperatorSignInRequest(code, agentId, classes, hours), SteppedUp(session), address);
+        => _store.ConfirmOperatorSignIn(new ConfirmOperatorSignInRequest(code, agentId, classes, hours), SteppedUp(StepUpActions.OperatorSignInConfirm, session), address);
 
     private IReadOnlyList<string> AuditOperations()
         => _store.ControlPlaneAudit.Read(0, 1000).Select(entry => entry.Operation).ToList();

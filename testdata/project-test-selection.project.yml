@@ -86,6 +86,28 @@ testSuites:
     category: routine
     expectedDurationSeconds: 360
     command: bash scripts/npm-frontend.sh run test:ci
+  # Nightly suites (AGT-5505): the tests that start real processes, without the
+  # tests that measure durations. Every .NET test project with such tests needs
+  # one (NightlySuiteGuardTests). The nightly run gives them the same memory
+  # reservation as the routine suites; `stages` cannot name them, because their
+  # commands must not appear in `commands`. TestSessionTimeout is the time limit
+  # of a suite: 40 minutes in milliseconds.
+  - id: backend-nightly
+    category: nightly
+    expectedDurationSeconds: 1750
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&Measurement!=true" -- RunConfiguration.TestSessionTimeout=2400000
+  - id: runner-nightly
+    category: nightly
+    expectedDurationSeconds: 60
+    command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter "Category=MachineBound&Measurement!=true" -- RunConfiguration.TestSessionTimeout=2400000
+  - id: task-server-nightly
+    category: nightly
+    expectedDurationSeconds: 160
+    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter "Category=MachineBound&Measurement!=true" -- RunConfiguration.TestSessionTimeout=2400000
+  - id: operations-server-nightly
+    category: nightly
+    expectedDurationSeconds: 10
+    command: dotnet test operations-server.Tests/OperationsServer.Tests.csproj --no-build --filter "Category=MachineBound&Measurement!=true" -- RunConfiguration.TestSessionTimeout=2400000
   # Readers of the Studio checkout's execution definition. Selected by merge-window-checks.json.
   - id: backend-project-definition
     category: merge-window
@@ -190,6 +212,7 @@ stages:
       GOMEMLIMIT: 8GiB
   - id: release-build
     kind: build
+    parallelGroup: build
     command: bash scripts/check-release-build.sh
     memory: 1 GiB
   - id: tools-contract

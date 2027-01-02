@@ -40,6 +40,8 @@ public sealed record PostMergeCoverage(
     public bool TipMeasured => DevelopTipSha is not null && DevelopTipSha == LastMeasuredTipSha;
     public PostMergeWindowObservation? PendingWindow { get; init; }
     public string? AttentionReason { get; init; }
+    public DateTimeOffset? LastNightlyResultAtUtc { get; init; }
+    public bool NightlyOverdue { get; init; }
 }
 
 /// <summary>The newest post-merge receipt of a project: the tip it checked and when it reported.</summary>
@@ -73,11 +75,15 @@ public static class PostMergeCoveragePolicy
         => state.Runs.Where(run => run.FinishedAtUtc is not null && !run.HasMissingEnvelopeEvidence()
                 && !run.Verdicts.Any(verdict => verdict.TimedOut) && (run.Status == "green" && run.Verdicts.Count > 0 && run.Verdicts.Count >= run.Commands.Count
                         && run.Verdicts.All(verdict => verdict.ExitCode == 0)
-                    || run.Status == "red" && (run.TestVerdicts?.Any(test => test.Attempts.Any(attempt =>
-                            attempt.Result is PostMergeTestResults.Pass or PostMergeTestResults.Fail)) == true
-                        || run.Verdicts.Any(verdict => verdict.FailedTests is { Count: > 0 }))))
+                    || run.Status == "red" && NamesATestResult(run)))
             .OrderByDescending(run => run.FinishedAtUtc)
             .Select(run => new PostMergeLastReport(run.TipSha, run.FinishedAtUtc!.Value)).FirstOrDefault();
+
+    /// <summary>A red run that names no test result failed before it measured the code.</summary>
+    internal static bool NamesATestResult(PostMergeRunRecord run)
+        => run.TestVerdicts?.Any(test => test.Attempts.Any(attempt =>
+                attempt.Result is PostMergeTestResults.Pass or PostMergeTestResults.Fail)) == true
+            || run.Verdicts.Any(verdict => verdict.FailedTests is { Count: > 0 });
 
     /// <summary>
     /// The state before any history walk: null means the caller must ask
@@ -259,6 +265,7 @@ public sealed class PostMergeCoverageService(ProjectRegistry projects, PostMerge
                 + (pending.AdmissionReason ?? "execution has not completed admission") + "."
             : null;
         var report = PostMergeCoveragePolicy.LastReport(saved);
+        var nightly = AgentStudio.Runner.MonolithTransitionAdapter.PostMergeNightly(saved, now);
         if (state == PostMergeCoverageStates.Missing && tip is not null
             && (last is null || now - last.AtUtc > PostMergeCoveragePolicy.MissingResultLimit)
             && Walk(record.DisplayName, tip, last?.TipSha, now, PostMergeCoveragePolicy.MissingResultLimit) == true)
@@ -275,6 +282,8 @@ public sealed class PostMergeCoverageService(ProjectRegistry projects, PostMerge
             LastMeasuredTipSha = last?.TipSha, LastMeasuredAtUtc = last?.AtUtc,
             LastReportedTipSha = report?.TipSha, LastReportedAtUtc = report?.AtUtc,
             PendingWindow = pending, AttentionReason = reason,
+            LastNightlyResultAtUtc = nightly.LastResultAtUtc,
+            NightlyOverdue = TestingStrategies.ExpectsPostMergeRuns(strategy) && nightly.Overdue,
             Message = reason ?? PostMergeCoveragePolicy.Message(record.DisplayName, strategy, state, branch, tip, last),
         };
         _latest[record.DisplayName] = coverage;

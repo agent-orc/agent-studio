@@ -1,66 +1,110 @@
 <section class="ps-settings" data-testid="project-settings-panel">
-  <app-project-setup-header (reviewAspects)="openReviewAspects()" (release)="openRelease()" />
-  <section class="ps-settings__section" id="project-setup-checkout" aria-label="Checkout and integration branch">
-    <app-project-basics-card [projectName]="projectName()" (pathsSaved)="reloadBuildProfileGate()" />
-    @if (buildProfileGate(); as gate) {
-      @if (!gate.gateApplicable || gate.verifyDefinition?.state === 'checkout-missing') {
-        <app-project-build-profile-notice [summary]="gate" [projectName]="projectName()" />
+  <h2 class="ps-settings__title" data-testid="project-settings-title">{{ topicTitle() }}</h2>
+  <label class="ps-settings__topic-picker">
+    <span>Topic</span>
+    <select aria-label="Project settings topic" [value]="section()" (change)="openTopic($any($event.target).value)">
+      @for (topic of topicOptions; track topic.key) {
+        <option [value]="topic.key" [selected]="topic.key === section()">{{ topic.label }}</option>
       }
-      @if (gate.contradictions && gate.contradictions.length > 0) {
-        <app-project-build-profile-contradiction-notice [contradictions]="gate.contradictions" />
+    </select>
+  </label>
+  @if (locked()) { <p class="ps-settings__note" role="status">Your access allows you to view project settings. A project Admin or the Owner can edit them.</p> }
+  <fieldset class="ps-settings__content" [disabled]="locked() && section() !== 'settings'">
+  @if (setupItems().length) {
+    <sui-setting-group heading="Finish project setup" data-testid="project-settings-setup">
+      @for (item of setupItems(); track item.key) {
+        @if (item.key === 'server-checkout' && checkoutOffered()) {
+          <div class="ps-settings__checkout" data-setting-key="server-checkout" data-testid="project-settings-setup-server-checkout">
+            <app-server-checkout-notice [projectId]="projectId()" [loadOnOpen]="true" />
+          </div>
+        } @else {
+          <a class="ps-settings__link-row" [href]="topicHref(settingTopic(item.key), item.key)" [attr.data-testid]="'project-settings-setup-' + item.key"
+             (click)="openTopic(settingTopic(item.key), item.key, $event)">
+            <span class="ps-settings__link-name">{{ item.label }}</span>
+            <app-status-indicator tone="warning" label="Missing" />
+            <app-studio-icon class="ps-settings__arrow" name="chevronRight" [size]="14" aria-hidden="true" />
+          </a>
+        }
       }
-    }
-  </section>
-  <section id="project-setup-verify" aria-label="Detected stack and verify commands">
-    <app-project-execution-definition [projectName]="projectName()" [detectOnOpen]="!!buildProfileGate() && buildProfileGate()?.verifyDefinition?.state !== 'checkout-missing'" />
-  </section>
-  <section id="project-setup-execution" aria-label="Execution host and pickup mode">
-    <app-execution-assignment-card [projectName]="projectName()" />
-  </section>
-  <app-quality-studio-connection-settings />
-  <app-deploy-class-settings [projectName]="projectName()" />
-  <app-acceptance-rail-settings [projectName]="projectName()" />
-  <app-incident-webhook-settings [projectName]="projectName()" />
-  <app-workload-trust-settings [projectName]="projectName()" />
-  <app-batch-settings [project]="projectName()" />
-  @if (workspaceId() && projectId()) {
-    @defer { <app-workspace-quota [workspaceId]="workspaceId()!" [projectId]="projectId()" /> }
+    </sui-setting-group>
   }
-  <section class="ps-settings__section ps-settings__section--preview"
-           id="url-preview-quick-setup"
-           aria-labelledby="ps-settings-url-preview"
-           data-testid="url-preview-quick-setup">
-    <header class="ps-settings__section-head">
-      <h3 id="ps-settings-url-preview" class="ps-settings__section-title">URL Preview quick setup</h3>
-      <p class="ps-settings__section-desc">
-        Detect, test, and save the command and readiness target used by embedded previews.
+  <!-- Keep drafts and pending saves with the project that opened the topic. -->
+  @for (project of [projectName()]; track project) {
+  @switch (section()) {
+    @case ('settings') {
+      <sui-setting-group heading="Basics" data-testid="project-settings-basics">
+        @for (item of basics(); track item.key) {
+          <a class="ps-settings__link-row ps-settings__link-row--compact" [href]="topicHref(settingTopic(item.key), item.key)"
+             [attr.data-testid]="'project-settings-basics-' + item.key" (click)="openTopic(settingTopic(item.key), item.key, $event)">
+            <span class="ps-settings__link-name">{{ item.label }}</span>
+            <span class="ps-settings__link-value">{{ item.value }}</span>
+            <app-studio-icon class="ps-settings__arrow" name="chevronRight" [size]="14" aria-hidden="true" />
+          </a>
+        }
+      </sui-setting-group>
+      <sui-setting-group heading="Topics" data-testid="project-settings-topics">
+        @for (topic of overviewTopics(); track topic.key) {
+          <a class="ps-settings__link-row" [href]="topicHref(topic.key)" (click)="openTopic(topic.key, undefined, $event)">
+            <span class="ps-settings__link-name">{{ topic.label }}</span>
+            <span class="ps-settings__link-value">{{ topic.value }}</span>
+            <app-studio-icon class="ps-settings__arrow" name="chevronRight" [size]="14" aria-hidden="true" />
+          </a>
+        }
+      </sui-setting-group>
+      <p class="ps-settings__note">Set in Deploy:
+        <button type="button" class="ps-settings__link" data-testid="project-settings-review-aspects" (click)="openReviewAspects()">Review aspects in Run steps</button>
+        <button type="button" class="ps-settings__link" data-testid="project-settings-release" (click)="openRelease()">Release</button>
       </p>
-    </header>
-    <app-project-urls-panel [projectName]="projectName()" [quickSetup]="true" />
-  </section>
-  <section class="ps-settings__section" aria-labelledby="ps-settings-inherited">
-    <header class="ps-settings__section-head">
-      <h3 id="ps-settings-inherited" class="ps-settings__section-title">Workspace defaults</h3>
-      <p class="ps-settings__section-desc">
-        Defaults that apply to every project in this workspace. The Orchestrator
-        card is editable here and writes the workspace default (a per-project
-        override in the section below still wins). Default agent and usage caps
-        remain read-only here. The default agent is the workspace fallback;
-        a project-specific agent selected in Project basics wins over it.
-      </p>
-    </header>
-
-    <div class="ps-settings__cards">
-      <article class="ps-settings__card" data-testid="project-settings-default-agent">
-        <div class="ps-settings__card-head">
-          <span class="ps-settings__card-icon" aria-hidden="true">◈</span>
-          <span class="ps-settings__card-title">Default agent</span>
-          <span class="ps-settings__badge" data-testid="project-settings-default-agent-inherited">Workspace fallback</span>
-        </div>
-        <p class="ps-settings__card-desc">
-          Used when Project basics does not set a project-specific agent and the task has no override.
-        </p>
-        <div class="ps-settings__card-value">
+    }
+    @case ('settings/general') {
+      <app-project-basics-card [projectName]="project" topic="general" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
+      @if (auth.owner() ? projectId() : null; as id) { <app-team-settings-card [projectName]="project" [projectId]="id" /> }
+      @if (auth.status()?.profile === 'networked' ? projectId() : null; as id) {
+        <sui-setting-group heading="Retention rules" data-testid="project-retention-rules">
+          <sui-setting-row [block]="true"><app-retention-rules-table scope="project" [projectId]="id" /></sui-setting-row>
+        </sui-setting-group>
+      }
+      <sui-setting-group heading="Wiki source" data-testid="project-settings-wiki-source">
+        <sui-setting-row label="Source branch" controlId="project-settings-wiki-source-select">
+          <p settingHint data-testid="project-settings-wiki-source-description">The git branch that supplies the complete Wiki, read-only and without switching this instance's working tree.</p>
+          <select id="project-settings-wiki-source-select"
+                  data-testid="project-settings-wiki-source-select"
+                  [disabled]="wikiSourceSaving() || !projectId()"
+                  (change)="setWikiSourceBranch($any($event.target).value)">
+            <option value="" [selected]="wikiSourceBranch() === ''">Checkout (instance branch)</option>
+            @for (branch of wikiBranchOptions(); track branch) {
+              <option [value]="branch" [selected]="branch === wikiSourceBranch()">{{ branch }}</option>
+            }
+          </select>
+          @if (wikiSourceError(); as error) {
+            <p class="setting-row__error" data-testid="project-settings-wiki-source-error">{{ error }}</p>
+          }
+        </sui-setting-row>
+      </sui-setting-group>
+      <app-morning-round-speech-settings [projectName]="project" />
+      <app-daily-update-settings [projectName]="project" />
+      <app-project-detail [projectName]="project" view="settings" settingsTopic="general" />
+    }
+    @case ('settings/repository') {
+      <section class="setting-stack" id="project-setup-checkout" aria-label="Checkout and integration branch">
+        @if (buildProfileGate(); as gate) {
+          @if (gate.contradictions && gate.contradictions.length > 0) {
+            <app-project-build-profile-contradiction-notice [contradictions]="gate.contradictions" />
+          }
+        }
+        <app-project-basics-card [projectName]="project" topic="repository" [nextStep]="nextStep()"
+                                 [checkoutFolderMissing]="checkoutFolderMissing()" (saved)="reloadBuildProfileGate()" />
+      </section>
+      <sui-setting-group heading="GitHub access">
+        <sui-setting-row label="GitHub App" hint="The app that gives Studio access to repositories is set for the whole workspace.">
+          <button type="button" class="studio-button studio-button--secondary" (click)="openGithub()">GitHub App access in Workspace settings</button>
+        </sui-setting-row>
+      </sui-setting-group>
+    }
+    @case ('settings/agents') {
+      <app-project-basics-card [projectName]="project" topic="agents" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
+      <sui-setting-group heading="Workspace defaults">
+        <sui-setting-row label="Default agent" hint="Used when neither the project nor the task names an agent." data-testid="project-settings-default-agent">
           <app-cli-model-selector
             [cliType]="defaultCli()"
             [model]="defaultModel()"
@@ -70,186 +114,97 @@
             eyebrow="Workspace default"
             triggerTestid="project-settings-default-agent-chip"
             pickerTestidPrefix="project-settings-default-agent-picker" />
-        </div>
-        <button type="button"
-                class="ps-settings__link"
-                data-testid="project-settings-open-workspace"
-                [cacTooltip]="'Open the global Workspace settings home.'"
-                (click)="openWorkspaceSettings()">Open Workspace settings →</button>
-      </article>
-
-      <article class="ps-settings__card" data-testid="project-settings-usage-caps">
-        <div class="ps-settings__card-head">
-          <span class="ps-settings__card-icon" aria-hidden="true">⚙</span>
-          <span class="ps-settings__card-title">Usage caps</span>
-          <span class="ps-settings__badge" data-testid="project-settings-usage-caps-inherited">Inherited</span>
-        </div>
-        <p class="ps-settings__card-desc">
-          Per-CLI per-window quota caps. The runner stops auto-pickup once usage
-          crosses these. Default cap <strong>{{ defaultCapPct() }}%</strong>.
-        </p>
-        @if (capRows().length > 0) {
-          <ul class="ps-settings__caps" data-testid="project-settings-caps-list">
-            @for (cli of capRows(); track cli.cliType) {
-              <li class="ps-settings__cap-cli" [attr.data-cli]="cli.cliType">
-                <span class="ps-settings__cap-name">
-                  <span class="ps-settings__cap-icon" aria-hidden="true">{{ cli.icon }}</span>
-                  {{ cli.label }}
-                </span>
-                <span class="ps-settings__cap-windows">
-                  @for (w of cli.windows; track w.windowLabel) {
-                    <span class="ps-settings__cap-window">{{ w.windowLabel }} · {{ w.capPct }}%</span>
-                  }
-                </span>
-              </li>
-            }
-          </ul>
-        } @else {
-          <p class="ps-settings__caps-empty" data-testid="project-settings-caps-empty">
-            Every window uses the default {{ defaultCapPct() }}% cap.
-          </p>
+          <small class="setting-row__source" data-testid="project-settings-default-agent-inherited">Workspace default</small>
+          <button type="button" class="ps-settings__link" data-testid="project-settings-open-workspace"
+                  [cacTooltip]="'Open the global Workspace settings home.'" (click)="openWorkspaceSettings()">Open Workspace settings</button>
+        </sui-setting-row>
+        @if (workspaceId()) {
+          <sui-setting-row label="Orchestrator" hint="Model and autonomy of the orchestrator unless this project overrides them below." data-testid="project-settings-orchestrator">
+            <span>Model: {{ orchModel() || orchestratorSettings()?.defaultOrchestratorModel || 'Platform default' }}</span>
+            <span>Autonomy: {{ orchAutonomy() < 0 ? orchestratorSettings()?.defaultAutonomyLevel : orchAutonomy() }}</span>
+            <small class="setting-row__source" data-testid="project-settings-orchestrator-inherited">Workspace default</small>
+            <button type="button" class="ps-settings__link" (click)="openWorkspaceDefaults()">Edit in Workspace settings</button>
+          </sui-setting-row>
         }
-        <button type="button"
-                class="ps-settings__link"
-                data-testid="project-settings-open-caps"
-                [cacTooltip]="'Open the global usage-caps section to edit caps.'"
-                (click)="openUsageCaps()">Manage usage caps →</button>
-      </article>
-
-      @if (workspaceId(); as wsId) {
-        <article class="ps-settings__card" data-testid="project-settings-orchestrator">
-          <div class="ps-settings__card-head">
-            <span class="ps-settings__card-icon" aria-hidden="true">◆</span>
-            <span class="ps-settings__card-title">Orchestrator</span>
-            <span class="ps-settings__badge ps-settings__badge--editable"
-                  data-testid="project-settings-orchestrator-editable">Workspace default</span>
-          </div>
-          <p class="ps-settings__card-desc">
-            The model and autonomy the orchestrator uses by default across
-            <strong>{{ workspaceName() }}</strong>. A per-project override in the
-            section below wins over these.
-          </p>
-          <div class="ps-settings__orch-controls">
-            <label class="ps-settings__field">
-              <span class="ps-settings__field-label">Model</span>
-              <select class="ps-settings__select"
-                      data-testid="project-settings-orchestrator-model"
-                      [disabled]="orchSaving()"
-                      (change)="onWorkspaceModelChange($any($event.target).value)">
-                @for (opt of orchModelOptions(); track opt.id) {
-                  <option [value]="opt.id" [selected]="opt.id === orchModel()">{{ opt.label }}</option>
-                }
-              </select>
-            </label>
-            <label class="ps-settings__field">
-              <span class="ps-settings__field-label">Autonomy</span>
-              <select class="ps-settings__select"
-                      data-testid="project-settings-orchestrator-autonomy"
-                      [disabled]="orchSaving()"
-                      (change)="onWorkspaceAutonomyChange(+$any($event.target).value)">
-                <option [value]="-1" [selected]="orchAutonomy() < 0">Platform default (Balanced)</option>
-                @for (stop of autonomyStops; track stop.level) {
-                  <option [value]="stop.level" [selected]="stop.level === orchAutonomy()">
-                    {{ stop.level }} · {{ stop.name }}
-                  </option>
-                }
-              </select>
-            </label>
-          </div>
-        </article>
-      }
-    </div>
-  </section>
-
-  <section class="ps-settings__section" aria-labelledby="ps-settings-overrides">
-    <header class="ps-settings__section-head">
-      <h3 id="ps-settings-overrides" class="ps-settings__section-title">Project overrides</h3>
-      <p class="ps-settings__section-desc">
-        Settings that apply only to this project and win over the global
-        defaults above.
-      </p>
-    </header>
-    @if (auth.status()?.profile === 'networked' ? projectId() : null; as id) {
-      <div data-testid="project-retention-rules">
-        <app-retention-rules-table scope="project" [projectId]="id" />
-      </div>
+      </sui-setting-group>
+      <app-project-detail [projectName]="project" view="settings" settingsTopic="agents" />
+      <app-voice-conversation-settings [projectName]="project" />
+      <section data-testid="studio-cli-permission-modes" aria-label="CLI permission modes">
+        <app-project-detail [projectName]="project" view="cli" />
+      </section>
     }
-    <div class="ps-settings__execution-grid">
-      <article class="ps-settings__card ps-settings__card--wiki-source"
-               data-testid="project-settings-wiki-source">
-        <div class="ps-settings__card-head">
-          <span class="ps-settings__card-icon" aria-hidden="true">◇</span>
-          <span class="ps-settings__card-title">Wiki source</span>
-        </div>
-        <p class="ps-settings__card-desc"
-           data-testid="project-settings-wiki-source-description">
-          Select the git branch that supplies the complete Wiki. Checkout keeps
-          the legacy local view. A branch source is read-only and never switches
-          this instance's working tree.
-        </p>
-        <label class="ps-settings__field">
-          <span class="ps-settings__field-label"
-                data-testid="project-settings-wiki-source-label">Source branch</span>
-          <select class="ps-settings__select ps-settings__select--wiki-source"
-                  data-testid="project-settings-wiki-source-select"
-                  [disabled]="wikiSourceSaving() || !projectId()"
-                  (change)="setWikiSourceBranch($any($event.target).value)">
-            <option value="" [selected]="wikiSourceBranch() === ''">Checkout (instance branch)</option>
-            @for (branch of wikiBranchOptions(); track branch) {
-              <option [value]="branch" [selected]="branch === wikiSourceBranch()">{{ branch }}</option>
-            }
-          </select>
-        </label>
-        @if (wikiSourceError(); as error) {
-          <p class="ps-settings__error" data-testid="project-settings-wiki-source-error">{{ error }}</p>
+    @case ('settings/execution') {
+      @if (buildProfileGate(); as gate) {
+        @if (!gate.gateApplicable && gate.verifyDefinition?.state !== 'checkout-missing') {
+          <app-project-build-profile-notice [summary]="gate" />
         }
-      </article>
-      <!-- Renders only for locally executing projects: remote concurrency is a
-           host ceiling (AGT-2302 / AGT-2376), local concurrency is still this. -->
-      <app-parallel-execution-card [projectName]="projectName()" />
-      <app-brief-check-settings-card [projectName]="projectName()" />
-      <article class="ps-settings__card" data-testid="project-settings-quota-wait">
-        <div class="ps-settings__card-head">
-          <span class="ps-settings__card-icon" aria-hidden="true">◴</span>
-          <span class="ps-settings__card-title">Quota reset wait</span>
-          <span class="ps-settings__badge">{{ projectQuotaWait()?.source === 'project' ? 'Project override' : 'Inherited' }}</span>
-        </div>
-        <p class="ps-settings__card-desc">
-          Wait on the requested model when its confirmed quota reset is nearby.
-          This decision runs before fallback model switching and throttling.
-        </p>
-        <div class="ps-settings__quota-wait-controls">
-          <label class="ps-settings__field">
-            <span class="ps-settings__field-label">Policy</span>
-            <select class="ps-settings__select"
-                    data-testid="project-settings-quota-wait-mode"
-                    [disabled]="quotaWaitSaving()"
-                    (change)="setProjectQuotaWaitOverride($any($event.target).value)">
-              <option value="inherit" [selected]="quotaWaitOverride() === 'inherit'">
-                Inherit global ({{ projectQuotaWait()?.globalEnabled ? 'enabled' : 'disabled' }})
-              </option>
-              <option value="enabled" [selected]="quotaWaitOverride() === 'enabled'">Enabled for this project</option>
-              <option value="disabled" [selected]="quotaWaitOverride() === 'disabled'">Disabled for this project</option>
-            </select>
-          </label>
-          <label class="ps-settings__field">
-            <span class="ps-settings__field-label">Nearby reset threshold</span>
-            <span class="ps-settings__number-field">
-              <input type="number"
-                     min="1"
-                     max="240"
-                     data-testid="project-settings-quota-wait-threshold"
-                     [value]="projectQuotaWait()?.projectThresholdMinutes ?? projectQuotaWait()?.thresholdMinutes ?? 30"
-                     [disabled]="quotaWaitSaving() || quotaWaitOverride() === 'inherit'"
-                     (change)="setProjectQuotaWaitThreshold(+$any($event.target).value)"
-                     aria-label="Project quota reset wait threshold in minutes" />
-              <span>minutes</span>
-            </span>
-          </label>
-        </div>
-      </article>
-    </div>
-
-    <app-project-detail [projectName]="projectName()" view="settings" />
-  </section>
+      }
+      <section id="project-setup-verify" aria-label="Detected stack and verify commands">
+        <app-project-execution-definition [projectName]="project" [detectOnOpen]="!!buildProfileGate() && buildProfileGate()?.verifyDefinition?.state !== 'checkout-missing'" />
+      </section>
+      <section id="project-setup-execution" aria-label="Execution host and pickup mode">
+        <app-execution-assignment-card [projectName]="project" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
+      </section>
+      <app-parallel-execution-card [projectName]="project" />
+      <sui-setting-group heading="Usage limits">
+        <sui-setting-row label="Usage caps" hint="Automatic pickup stops when the usage of a CLI crosses its cap." data-testid="project-settings-usage-caps">
+          @if (capRows().length > 0) {
+            <ul class="ps-settings__caps" data-testid="project-settings-caps-list">
+              @for (cli of capRows(); track cli.cliType) {
+                <li [attr.data-cli]="cli.cliType">{{ cli.label }}:
+                  @for (w of cli.windows; track w.windowLabel; let last = $last) { <span>{{ w.windowLabel }} · {{ w.capPct }}%{{ last ? '' : ', ' }}</span> }
+                </li>
+              }
+            </ul>
+          } @else {
+            <span data-testid="project-settings-caps-empty">Every window uses the default {{ defaultCapPct() }}% cap.</span>
+          }
+          <small class="setting-row__source" data-testid="project-settings-usage-caps-inherited">Inherited · default cap {{ defaultCapPct() }}%</small>
+          <button type="button" class="ps-settings__link" data-testid="project-settings-open-caps"
+                  [cacTooltip]="'Open the global usage-caps section to edit caps.'" (click)="openUsageCaps()">Manage usage caps</button>
+        </sui-setting-row>
+        <sui-setting-row label="Quota reset wait" controlId="project-settings-quota-wait-mode" data-testid="project-settings-quota-wait"
+                         hint="Wait on the requested model when its quota resets soon, before model switch and throttling."
+                         [source]="projectQuotaWait()?.source === 'project' ? 'Project override' : 'Inherited'">
+          <select id="project-settings-quota-wait-mode"
+                  data-testid="project-settings-quota-wait-mode"
+                  [disabled]="quotaWaitSaving()"
+                  (change)="setProjectQuotaWaitOverride($any($event.target).value)">
+            <option value="inherit" [selected]="quotaWaitOverride() === 'inherit'">Inherit global ({{ projectQuotaWait()?.globalEnabled ? 'enabled' : 'disabled' }})</option>
+            <option value="enabled" [selected]="quotaWaitOverride() === 'enabled'">Enabled for this project</option>
+            <option value="disabled" [selected]="quotaWaitOverride() === 'disabled'">Disabled for this project</option>
+          </select>
+        </sui-setting-row>
+        <sui-setting-row label="Nearby reset threshold" hint="Longest wait for a quota reset, in minutes.">
+          <input type="number" min="1" max="240"
+                 data-testid="project-settings-quota-wait-threshold"
+                 [value]="projectQuotaWait()?.projectThresholdMinutes ?? projectQuotaWait()?.thresholdMinutes ?? 30"
+                 [disabled]="quotaWaitSaving() || quotaWaitOverride() === 'inherit'"
+                 (change)="setProjectQuotaWaitThreshold(+$any($event.target).value)"
+                 aria-label="Project quota reset wait threshold in minutes" />
+        </sui-setting-row>
+      </sui-setting-group>
+      @if (workspaceId() && projectId()) { @defer { <app-workspace-quota [workspaceId]="workspaceId()!" [projectId]="projectId()" /> } }
+      <app-project-detail [projectName]="project" view="settings" settingsTopic="execution" />
+    }
+    @case ('settings/review') {
+      <app-quality-studio-connection-settings />
+      <app-acceptance-rail-settings [projectName]="project" />
+      <app-green-deploy-release-settings [projectName]="project" />
+      <app-batch-settings [project]="project" />
+      <app-brief-check-settings-card [projectName]="project" />
+      <app-project-detail [projectName]="project" view="settings" settingsTopic="review" />
+    }
+    @case ('settings/deploy') {
+      <app-deploy-class-settings [projectName]="project" />
+      <app-incident-webhook-settings [projectName]="project" />
+      <app-workload-trust-settings [projectName]="project" />
+      <sui-setting-group heading="URL preview" description="Detect, test, and save the command and readiness target used by embedded previews."
+                         id="url-preview-quick-setup" data-testid="url-preview-quick-setup">
+        <sui-setting-row [block]="true"><app-project-urls-panel [projectName]="project" [quickSetup]="true" /></sui-setting-row>
+      </sui-setting-group>
+    }
+  }
+  }
+  </fieldset>
 </section>

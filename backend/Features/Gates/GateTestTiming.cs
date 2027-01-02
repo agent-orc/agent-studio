@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -111,12 +112,14 @@ internal sealed class GateTestTiming
         @"^\s*[✓✔√×❯]\s+(?<name>.+?)\s+(?<value>[\d.,]+)\s*(?<unit>ms|s)\s*$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    internal static string StripAnsi(string output) => Ansi.Replace(output, string.Empty);
+
     internal static bool HasFailedTests(string output)
-        => output.Split('\n').Any(line => Red.IsMatch(Ansi.Replace(line.TrimEnd('\r'), "")));
+        => output.Split('\n').Any(line => Red.IsMatch(StripAnsi(line.TrimEnd('\r'))));
 
     internal void Observe(string line)
     {
-        line = Ansi.Replace(line, "");
+        line = StripAnsi(line);
         lock (_sync)
         {
             _failed |= Red.IsMatch(line);
@@ -138,7 +141,45 @@ internal sealed class GateTestTiming
         }
     }
 
-    internal void ReadTrx(string path)
+    internal FullCheckReport? CollectReports(string directory, string prefix, string? suite)
+    {
+        var cases = new List<FullCheckCase>();
+        var missing = true;
+        var incomplete = false;
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(directory, prefix + "*.trx", SearchOption.TopDirectoryOnly))
+            {
+                missing = false;
+                try
+                {
+                    var document = ReadTrx(path);
+                    if (suite is null) continue;
+                    if (document is null) incomplete = true;
+                    else cases.AddRange(FullCheckReport.Trx(document));
+                }
+                catch (Exception ex) when (FullCheckReport.Unreadable(ex))
+                {
+                    incomplete = true;
+                    SilentCatch.Note(ex, "GateTestTiming: unavailable test observations");
+                }
+                finally
+                {
+                    try { File.Delete(path); }
+                    catch (Exception ex) { SilentCatch.Note(ex, "GateTestTiming: test report cleanup"); }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Note(ex, "GateTestTiming: report enumeration");
+            incomplete = true;
+        }
+        if (suite is null) return null;
+        return missing || incomplete ? new(suite, null) : FullCheckReport.Pack(suite, cases);
+    }
+
+    internal XDocument? ReadTrx(string path)
     {
         try
         {
@@ -198,10 +239,12 @@ internal sealed class GateTestTiming
                 }
                 _counts = counts;
             }
+            return document;
         }
         catch (Exception ex) when (ex is IOException or XmlException or UnauthorizedAccessException)
         {
             SilentCatch.Note(ex, "GateTestTiming: incomplete test report; console timings retained");
+            return null;
         }
     }
 

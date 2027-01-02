@@ -1,3 +1,4 @@
+using AgentStudio.Infrastructure.Persistence;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -22,6 +23,133 @@ namespace AgentStudio.Tests;
 public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "model-effective-" + Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public async Task One_shot_route_is_writable_and_previews_the_resolved_summary()
+    {
+        Directory.CreateDirectory(_root);
+        var clock = new MutableClock(new DateTime(2030, 11, 4, 12, 0, 0, DateTimeKind.Utc));
+        var now = clock.GetUtcNow().UtcDateTime;
+        var settings = new Dictionary<string, string?> { ["TaskRepository"] = _root, ["Security:Profile"] = "local" };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance).Write([
+            new QuotaSnapshot { CliType = CliTypes.Claude, FetchedAt = now,
+                Windows = [new() { Label = "Weekly", UsedPct = 10, ResetAt = now.AddDays(1) }] },
+        ]);
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Test").ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(settings))
+                .ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock))));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        const string endpoint = "/api/model-selection/policy/consumers/";
+        var before = await client.GetFromJsonAsync<ModelSelectionPolicy>("/api/model-selection/policy");
+        using var unknown = await client.PutAsJsonAsync(endpoint + "one-shot", new { route = "token-economyy" });
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        using var ordered = await client.PutAsJsonAsync(endpoint + "one-shot",
+            new { route = "token-economy", fallbacks = new[] { new { cli = "codex", model = "chosen-model" } } });
+        Assert.Equal(HttpStatusCode.BadRequest, ordered.StatusCode);
+        var route = new { route = "token-economy" };
+        using var invalid = await client.PutAsJsonAsync(endpoint + "coding", route);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var ambiguous = await client.PutAsJsonAsync(endpoint + "one-shot",
+            new { route = "token-economy", primary = new { cli = "claude", model = ModelIds.ClaudeSonnet5 } });
+        Assert.Equal(HttpStatusCode.BadRequest, ambiguous.StatusCode);
+        var after = await client.GetFromJsonAsync<ModelSelectionPolicy>("/api/model-selection/policy");
+        Assert.Equal(before!.Revision, after!.Revision);
+        using var pin = await client.PutAsJsonAsync(endpoint + "one-shot",
+            new { primary = new { cli = "claude", model = ModelIds.ClaudeSonnet5, thinking = "high" } });
+        pin.EnsureSuccessStatusCode();
+        var pinned = await client.GetFromJsonAsync<JsonElement>("/api/model-selection/effective");
+        var summary = Assert.Single(pinned.GetProperty("routes").EnumerateArray(),
+            row => row.GetProperty("stepId").GetString() == PipelineCatalogue.SummaryAssessmentStepId);
+        Assert.Equal(ModelIds.ClaudeSonnet5, summary.GetProperty("effective").GetProperty("model").GetString());
+        Assert.Equal("high", summary.GetProperty("effective").GetProperty("thinkingLevel").GetString());
+        using var saved = await client.PutAsJsonAsync(endpoint + "one-shot", route);
+        saved.EnsureSuccessStatusCode();
+        var policy = await saved.Content.ReadFromJsonAsync<ModelSelectionPolicy>();
+        Assert.Equal("token-economy", policy!.Consumers["one-shot"].Route);
+        using var preview = JsonDocument.Parse(await client.GetStringAsync("/api/model-selection/effective"));
+        var rows = preview.RootElement.GetProperty("routes").EnumerateArray();
+        var dial = TokenEconomy.EffortDial.Default;
+        var pick = dial.Pick(dial.DefaultPosition, "summary", TokenEconomy.DialCli.Claude);
+        foreach (var consumer in new[] { "one-shot", "one-shot:tags", "one-shot:auto-tag" })
+        {
+            var row = Assert.Single(rows, row => row.GetProperty("consumer").GetString() == consumer
+                && (consumer != "one-shot" || row.GetProperty("stepId").ValueKind == JsonValueKind.Null));
+            Assert.Equal(pick.Rung.ModelId, row.GetProperty("configured").GetProperty("model").GetString());
+            var effective = row.GetProperty("effective");
+            Assert.Equal(pick.Rung.ModelId, effective.GetProperty("model").GetString());
+            Assert.Equal(pick.Rung.Effort.ToString().ToLowerInvariant(), effective.GetProperty("thinkingLevel").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(2, 1)]
+    public void A_failed_policy_write_leaves_the_migration_retryable(int failingWrite, int committedReceipts)
+    {
+        Directory.CreateDirectory(_root);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+        var projects = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        var audit = new ControlPlaneAuditLog(_root);
+        var ledger = new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config);
+        var legacy = new ModelSelectionPolicy { Revision = 14 };
+        legacy.Consumers.Remove(SelectionConsumers.TeamMember);
+        legacy.Consumers["one-shot"] = new(new(CliTypes.Claude, ModelIds.ClaudeHaiku45));
+        File.WriteAllText(Path.Combine(_root, "model-selection-policy.json"),
+            JsonSerializer.Serialize(legacy, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        var store = new ModelSelectionPolicyStore(config, projects, ledger, new FailOnWrite(failingWrite), audit);
+        Assert.Throws<IOException>(() => store.Get());
+        Assert.Equal(committedReceipts, audit.HeadSequence);
+        Assert.Equal(committedReceipts, new ModelSelectionLedger(config).Query(consumer: "one-shot").Events.Count);
+        var retried = store.Get();
+        Assert.Equal(15, retried.Revision);
+        Assert.Equal("token-economy", retried.Consumers["one-shot"].Route);
+        Assert.Equal(1, audit.HeadSequence);
+        Assert.Single(new ModelSelectionLedger(config).Query(consumer: "one-shot").Events);
+        Assert.Equal(15, new ModelSelectionPolicyStore(config, projects, ledger, audit: audit).Get().Revision);
+    }
+
+    [Fact]
+    public void One_shot_migration_survives_reload_and_preserves_a_later_owner_pin()
+    {
+        Directory.CreateDirectory(_root);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+        var projects = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        var audit = new ControlPlaneAuditLog(_root);
+        ModelSelectionPolicyStore Open() => new(config, projects,
+            new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config), audit: audit);
+        var legacy = new ModelSelectionPolicy { Revision = 8 };
+        var old = new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku45, "low");
+        legacy.Consumers["one-shot"] = new(old, CostGuardFactor: 3);
+        File.WriteAllText(Path.Combine(_root, "model-selection-policy.json"),
+            JsonSerializer.Serialize(legacy, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        // The policy has committed when this first ledger append fails. The next reader must
+        // finish the receipt without bumping the revision or duplicating the operator entry.
+        var interrupted = new ModelSelectionPolicyStore(config, projects, new FailingSelectionLedger(), audit: audit);
+        Assert.Throws<IOException>(() => interrupted.Get());
+        var migrated = Open().Get();
+        Assert.Equal(9, migrated.Revision);
+        Assert.Null(migrated.Consumers["one-shot"].Primary);
+        Assert.Equal("token-economy", migrated.Consumers["one-shot"].Route);
+        Assert.Equal(3, migrated.Consumers["one-shot"].CostGuardFactor);
+        Assert.Equal(9, Open().Get().Revision);
+        var change = Assert.Single(audit.ReadNewest(entry => entry.Stream == ControlPlaneAuditStreams.Operator, 10));
+        Assert.Equal("one-shot-policy-migrated", change.Operation);
+        Assert.Equal(9, change.Details!.Value.GetProperty("Revision").GetInt64());
+        var receipt = Assert.Single(new ModelSelectionLedger(config).Query(consumer: "one-shot").Events);
+        Assert.Equal("policy-migrated", receipt.Kind);
+        Assert.Equal(ModelIds.ClaudeHaiku45, receipt.From!.Model);
+        Open().SetConsumer("one-shot", new(old));
+        var pinned = Open().Get();
+        Assert.Equal(old, pinned.Consumers["one-shot"].Primary);
+        Assert.Equal(10, pinned.Revision);
+    }
 
     [Fact]
     public void A_policy_with_the_earlier_consumer_key_is_read_and_rewritten_with_the_team_member_key()
@@ -69,7 +197,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         });
         var legacy = new ModelSelectionPolicy { Migration = new(1, 2, 3, true) };
         legacy.Consumers.Remove(SelectionConsumers.TeamMember);
-        var oldOneShot = new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku45, "medium");
+        var oldOneShot = new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku55, "medium");
         legacy.Consumers["one-shot"] = new(oldOneShot);
         var path = Path.Combine(_root, "model-selection-policy.json");
         File.WriteAllText(path, JsonSerializer.Serialize(legacy, json));
@@ -110,11 +238,12 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, 10, "gpt-6.1-sol")]
-    [InlineData(false, 10, "gpt-6-sol")]
-    [InlineData(true, 100, "claude-opus-5-5")]
+    [InlineData("Balanced", true, 10, "gpt-6.2-sol")]
+    [InlineData("Frontier", true, 10, "gpt-6.2-astra")]
+    [InlineData("Frontier", false, 10, "claude-opus-5-5")]
+    [InlineData("Frontier", true, 100, "claude-opus-5-5")]
     public void TeamMember_selection_uses_release_then_price_and_skips_unavailable_candidates(
-        bool newestAccepted, int codexUsed, string expected)
+        string category, bool astraAccepted, int codexUsed, string expected)
     {
         var now = new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc);
         var config = new ConfigurationBuilder().AddInMemoryCollection(
@@ -129,9 +258,9 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
             new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config),
             timeProvider: new MutableClock(now), pricing: pricing);
         var decision = service.Select(new(new SelectionRequest { Consumer = SelectionConsumers.TeamMember },
-            "test-team-member", Preview: true, TeamMemberCategory: "Frontier",
-            HostAccepts: (_, model) => model is "gpt-6-sol" or "claude-opus-5-5"
-                || newestAccepted && model == "gpt-6.1-sol",
+            "test-team-member", Preview: true, TeamMemberCategory: category,
+            HostAccepts: (_, model) => model is "gpt-6.2-sol" or "claude-opus-5-5"
+                || astraAccepted && model == "gpt-6.2-astra",
             SnapshotOverride: cli => new QuotaSnapshot { CliType = cli!, FetchedAt = now,
                 Windows = [new() { Label = "Weekly", UsedPct = cli == CliTypes.Codex ? codexUsed : 10,
                     ResetAt = now.AddDays(1) }] }));
@@ -139,7 +268,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         Assert.True(decision.Result.ShouldLaunch, decision.Result.Reason);
         Assert.Equal(expected, decision.Result.Route.Model);
         Assert.Equal("medium", decision.Result.Route.ThinkingLevel);
-        Assert.Equal("Frontier", decision.TeamMemberRouting!.Category);
+        Assert.Equal(category, decision.TeamMemberRouting!.Category);
         Assert.NotNull(decision.TeamMemberRouting.ReleaseDate);
         Assert.True(decision.TeamMemberRouting.PricePerMillion > 0);
     }
@@ -190,6 +319,13 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
             return (await response.Content.ReadFromJsonAsync<SelectionResult>(json))!;
         }
 
+        var original = claim;
+        claim = claim with { HostProbes = new(true, ["codex"], []) };
+        var checking = await Plan();
+        Assert.Equal(SelectionOutcome.Wait, checking.Outcome);
+        Assert.Equal(SelectionRules.HostCapability, checking.Rule);
+        Assert.Contains("checking its sign-ins", checking.Reason);
+        claim = original;
         Assert.Equal(SelectionOutcome.Wait, (await Plan()).Outcome);
         foreach (var (target, mode, time) in new[] { ("other/Weekly", "steady", ""), ("codex/typo", "steady", ""),
                      ("codex/Weekly", "unknown", ""), ("codex/Weekly", "useBy", "tomorrow"), ("codex/Weekly", "useBy", "2030-11-05") })
@@ -304,7 +440,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         factory.Services.GetRequiredService<CliQuotaFallbackService>().Set(new CliModelRouteProfile
         {
             CliType = "claude", PrimaryModel = "claude-sonnet-5", FallbackCliType = "codex",
-            FallbackModel = "gpt-6-sol", FallbackThinkingLevel = "high",
+            FallbackModel = "gpt-6.2-sol", FallbackThinkingLevel = "high",
         });
         var request = new SelectionRequest
         {
@@ -330,10 +466,80 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         if (kind == "switched")
         {
             Assert.Equal("codex", entry.GetProperty("to").GetProperty("cliType").GetString());
-            Assert.Equal("gpt-6-sol", entry.GetProperty("to").GetProperty("model").GetString());
+            Assert.Equal("gpt-6.2-sol", entry.GetProperty("to").GetProperty("model").GetString());
             Assert.Equal("medium", entry.GetProperty("to").GetProperty("thinkingLevel").GetString());
         }
         Assert.False(string.IsNullOrWhiteSpace(entry.GetProperty("reason").GetString()));
+    }
+
+    [Fact]
+    public void Local_starts_wait_for_their_own_probe_and_quota_retries_keep_the_first_switch_time()
+    {
+        Directory.CreateDirectory(_root);
+        var now = new DateTime(2030, 11, 4, 12, 0, 0, DateTimeKind.Utc);
+        var clock = new MutableClock(now);
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Test").ConfigureAppConfiguration((_, settings) =>
+                settings.AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root }))
+                .ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock))));
+        var services = factory.Services;
+        var runner = services.GetRequiredService<RunnerIdentity>();
+        var registry = services.GetRequiredService<Review.V1ReviewExecutorRegistry>();
+        registry.Register(runner.RunnerId, new RegisterRunnerRequest("local", "host", "instance", "test",
+            TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]));
+        var provider = CapabilityProtocol.ProviderAuthentication("codex");
+        var model = CapabilityProtocol.ModelAcceptance("codex", ModelIds.Gpt62Sol);
+        void Report(long generation, string signal)
+        {
+            registry.AdvertiseCapabilities(runner.RunnerId, new CapabilityAdvertisementRequest(
+                runner.RunnerId, "instance", CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime,
+                900, generation, [
+                    new(CapabilityProtocol.CliExecution("codex"), "cli"),
+                    new(provider, "provider-auth", Signal: signal),
+                    new(model, "model-acceptance"),
+                    new(CapabilityProtocol.CliExecution("claude"), "cli"),
+                    new(CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth"),
+                    new(CapabilityProtocol.ModelAcceptance("claude", ModelIds.ClaudeSonnet5), "model-acceptance"),
+                ]));
+        }
+        var request = new SelectionRequest { Consumer = SelectionConsumers.Coding, Project = "test", TaskKey = "TEST-1",
+            IsExplicitPin = true, Pins = new SelectionPins(CliTypes.Codex, ModelIds.Gpt62Sol, "medium") };
+        var service = services.GetRequiredService<IModelSelectionService>();
+        var ledger = services.GetRequiredService<IModelSelectionLedger>();
+        ModelSelectionDecision Start(double used) => service.Select(new ModelSelectionCall(request,
+            CodingSelectionCalls.ExecutionPath, SnapshotOverride: cli => new QuotaSnapshot
+            {
+                CliType = cli!, FetchedAt = clock.GetUtcNow().UtcDateTime,
+                Windows = [new QuotaWindow { Label = "Weekly", UsedPct = cli == CliTypes.Codex ? used : 10,
+                    ResetAt = now.AddDays(3) }],
+            }));
+
+        Report(1, "indeterminate");
+        Assert.Equal(SelectionOutcome.Wait, Start(26).Result.Outcome);
+        Report(2, "ok");
+        Assert.Equal(SelectionOutcome.Primary, Start(26).Result.Outcome);
+        Report(3, "credential_invalid");
+        var refused = Start(26).Result;
+        Assert.Equal(SelectionOutcome.Fallback, refused.Outcome);
+        Assert.Equal(SelectionRules.HostCapability, refused.Rule);
+        Assert.Null(ledger.GetActive(request));
+        Report(4, "ok");
+        Assert.Equal(SelectionOutcome.Primary, Start(26).Result.Outcome);
+        var switched = Start(98);
+        Assert.Equal(SelectionRules.QuotaCap, switched.Result.Rule);
+        Assert.Equal(SelectionOutcome.Fallback, switched.Result.Outcome);
+        for (var i = 0; i < 2; i++)
+        {
+            clock.Advance(TimeSpan.FromMinutes(10));
+            Report(5 + i, "ok");
+            var held = Start(26);
+            Assert.Equal(SelectionOutcome.Fallback, held.Result.Outcome);
+            Assert.Equal(now, ledger.GetActive(request)?.At);
+        }
+        clock.Advance(TimeSpan.FromMinutes(10));
+        Report(7, "ok");
+        Assert.Equal(SelectionOutcome.Primary, Start(26).Result.Outcome);
+        Assert.Null(ledger.GetActive(request));
     }
 
     [Fact]
@@ -357,7 +563,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         fallback.Set(new CliModelRouteProfile
         {
             CliType = CliTypes.Claude, PrimaryModel = ModelIds.ClaudeSonnet5,
-            FallbackCliType = CliTypes.Codex, FallbackModel = ModelIds.Gpt6Sol,
+            FallbackCliType = CliTypes.Codex, FallbackModel = ModelIds.Gpt62Sol,
             FallbackThinkingLevel = "high",
         });
         var wait = new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, config);
@@ -373,7 +579,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
 
         Assert.Equal(QuotaAdmissionOutcome.LaunchFallback, decision.Admission.Outcome);
         Assert.Equal(CliTypes.Codex, decision.Admission.CliType);
-        Assert.Equal(ModelIds.Gpt6Sol, decision.Admission.Model);
+        Assert.Equal(ModelIds.Gpt62Sol, decision.Admission.Model);
         Assert.Null(decision.Result.LedgerId);
     }
 
@@ -606,6 +812,17 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         private DateTime _now = now;
         public override DateTimeOffset GetUtcNow() => new(_now);
         public void Advance(TimeSpan duration) => _now = _now.Add(duration);
+    }
+
+    private sealed class FailOnWrite(int failure) : IAtomicJsonFileWriter
+    {
+        private int _writes;
+
+        public void Write(string path, string content)
+        {
+            if (++_writes == failure) throw new IOException("policy write interrupted");
+            new AtomicJsonFileWriter().Write(path, content);
+        }
     }
 
     private sealed class FailingSelectionLedger : IModelSelectionLedger

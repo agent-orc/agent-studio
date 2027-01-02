@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -17,6 +18,21 @@ namespace AgentStudio.Tests;
 public sealed class LocalProfileAuthEndpointTests : IDisposable
 {
     private readonly string _workspace = Path.Combine(Path.GetTempPath(), "studio-local-auth-" + Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public async Task Local_checkout_routes_remain_available()
+    {
+        using var factory = BuildFactory();
+        using var client = CreateClient(factory);
+        using var created = await client.PostAsJsonAsync("/api/projects",
+            new { workspaceId = "ws-default", displayName = "Local Checkout" });
+        created.EnsureSuccessStatusCode();
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+        using var read = await client.GetAsync($"/api/projects/{id}/server-checkout");
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        using var start = await client.PostAsJsonAsync($"/api/projects/{id}/server-checkout", new { });
+        Assert.Equal(HttpStatusCode.Conflict, start.StatusCode);
+    }
 
     [Fact]
     public async Task Local_profile_status_bootstrap_and_login_report_the_local_profile()
@@ -78,15 +94,8 @@ public sealed class LocalProfileAuthEndpointTests : IDisposable
         await BootstrapOwner(owner);
 
         const string operatorPassword = "temporary operator password!";
-        var create = await owner.PostAsJsonAsync("/api/auth/users", new
-        {
-            username = "local.operator",
-            displayName = "Local Operator",
-            role = StudioRoles.Operator,
-            projects = Array.Empty<string>(),
-            temporaryPassword = operatorPassword
-        });
-        create.EnsureSuccessStatusCode();
+        factory.Services.GetRequiredService<AccessSecurityStore>().CreateUser(
+            new CreateUserRequest("local.operator", "Local Operator", StudioRoles.Operator, [], operatorPassword));
 
         using var operatorClient = CreateClient(factory);
         var login = await operatorClient.PostAsJsonAsync("/api/auth/login", new

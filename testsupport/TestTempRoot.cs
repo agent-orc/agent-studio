@@ -24,7 +24,8 @@ namespace AgentStudio.TestSupport;
 /// <see cref="StaleSuiteRootRetention"/>.
 ///
 /// The same call installs <see cref="TestCliGuard"/>, which puts a stub for
-/// the provider CLIs first on the <c>PATH</c> below the suite root.
+/// the provider CLIs first on the <c>PATH</c> below the suite root, and
+/// <see cref="TestProviderHome"/>, which replaces the sign-in folders of the machine.
 ///
 /// The root also stays <em>short</em>: which base directory it is created in and
 /// how much of the path budget it may spend is
@@ -46,9 +47,8 @@ public static class TestTempRoot
     public const string BaseOverrideVariable = "AGENT_STUDIO_TEST_TEMP_ROOT";
 
     /// <summary>
-    /// How long a suite root left behind by a killed test host is assumed to
-    /// still belong to a live process. A suite run is bounded far below this,
-    /// so anything older is residue.
+    /// How long to retain a suite root after an interrupted test run.
+    /// The active host keeps an exclusive handle regardless of age.
     /// </summary>
     public static readonly TimeSpan StaleSuiteRootRetention = TimeSpan.FromHours(6);
 
@@ -158,8 +158,18 @@ public static class TestTempRoot
             // inherit this explicit root rather than the user's local data root.
             Environment.SetEnvironmentVariable(LocalStateRoot.OverrideVariable, Path.Combine(suite, "state"));
 
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => TryDelete(suite);
+            // A long-running host can outlive the retention interval. The OS
+            // releases this handle even if the host misses ProcessExit.
+            var owner = File.Open(Path.Combine(suite, ".active"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+            {
+                owner.Dispose();
+                TryDelete(suite);
+            };
             _suiteRoot = suite;
+            // Heavy provider processes find a free stand-in sign-in here instead of
+            // waiting for one of the machine (AGT-5448). Reads the redirected temp path.
+            TestProviderHome.Install();
             return suite;
         }
     }
@@ -230,8 +240,8 @@ public static class TestTempRoot
     /// <summary>
     /// Removes suite roots under <paramref name="baseDirectory"/> that are older
     /// than <see cref="StaleSuiteRootRetention"/>. This is what recovers the
-    /// directories a killed or crashed test host could not delete itself; a run
-    /// is bounded far below the retention, so a live root is never touched.
+    /// directories a killed or crashed test host could not delete itself.
+    /// Skip roots whose owner still holds the marker open.
     ///
     /// The base directory is usually shared with the rest of the host - it is
     /// <c>/tmp</c> itself in the common case - so only names of the shape this
@@ -251,13 +261,27 @@ public static class TestTempRoot
                 if (!TempRootLengthPolicy.IsSuiteRootName(info.Name)) continue;
                 if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                 if (info.LastWriteTimeUtc > deadline) continue;
-                TryDelete(candidate);
+                if (!HasLiveOwner(candidate)) TryDelete(candidate);
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             // Another test host is sweeping the same base directory. Losing the
             // race is harmless: the next process retries.
+        }
+    }
+
+    private static bool HasLiveOwner(string suite)
+    {
+        try
+        {
+            using var marker = File.Open(Path.Combine(suite, ".active"), FileMode.Open, FileAccess.Read, FileShare.None);
+            return false;
+        }
+        catch (FileNotFoundException) { return false; } // A root created before the marker.
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return true;
         }
     }
 

@@ -112,13 +112,15 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Product installer for Windows and Linux (for published releases; none exists yet) | [operations/setup/install.md](../operations/setup/install.md) |
 | Hosted app database binding, retained volumes, scheduled backups and restore (IP-D5 option A) | [operations/hosted-data/](../operations/hosted-data/README.md) |
 | Managed PostgreSQL databases for hosted apps: project.yml `databases`, run-zone provisioning, generated credentials, retention and owner deletion (IP-D5 option B, AGT-3877); backups, restore runbook, liveness, size and connection metrics (AGT-3878) | [operations/managed-databases/](../operations/managed-databases/README.md) |
+| Voice conversation in the morning round and on the phone: Google key, project setting, cost, what goes to Google and the screen lock | [operations/setup/voice-conversation.md](../operations/setup/voice-conversation.md) |
 | Studio website on a dedicated VM | [operations/setup/studio-website.md](../operations/setup/studio-website.md) |
+| Studio outage watch from a second host, outage messages, and the host service report after an unclean stop | [operations/setup/studio-outage-watch.md](../operations/setup/studio-outage-watch.md) |
 | Release startup preflight, SSH screenshot shadow and preparation copy cleanup | [operations/studio-host-tools.md](../operations/studio-host-tools.md) |
 | [CLI rollout](../operations/cli-rollout.md) | Operator runbook for CLI rollout, legacy launcher adoption, KORI image pins, drift alerts, and rollback. |
 | [Operator-Handbuch](../operations/operator-handbuch.md) | Twelve German recipes from the November 2026 operator log, covering integration, deployment, capacity, review and operator decisions. |
 | Server-first networked deploy, worker generation overlap, required release startup preflight, duration journal and rollback | [operations/setup/networked-deploy.md](../operations/setup/networked-deploy.md) |
 | Studio on k3s: package in `deploy/k8s`, one-time cluster steps (namespaces, Flux bootstrap, ingress controller, storage class, secrets), GitOps deploy and rollback, services left out of the cluster (AGT-5030) | [operations/setup/k3s-install.md](../operations/setup/k3s-install.md) |
-| Hosting cluster on runner-01: k3s preview and install, Flux, Caddy ingress, off-host etcd snapshots, and the two server joins (AGT-5144) | [operations/setup/hosting-cluster.md](../operations/setup/hosting-cluster.md) |
+| Hosting cluster on runner-01: k3s preview and install, Flux, one public entrance for all hosted apps, off-host etcd snapshots, and the two server joins (AGT-5144) | [operations/setup/hosting-cluster.md](../operations/setup/hosting-cluster.md) |
 | Install AGT-DEV on the k3s of KORI: DEV values, `publish-images` and `write-env`, enrollment of the DEV coding and review runner roles, pod-based worker rollout, the `check-dev-isolation` inventory and checks, rollback (AGT-5033) | [operations/agt-dev/install.md](../operations/agt-dev/install.md) |
 | Release-bound DEV rehearsal fixture lifecycle, offline PROD preflight, workload W1 to W4 receipts, failure injections and destination checks (AGT-5034) | [operations/agt-dev/receipts.md](../operations/agt-dev/receipts.md) |
 | Automatic DEV delivery from durable green develop waves, immutable candidate manifests, Flux switch and convergence, soak reservations and revert recovery (AGT-5035) | [operations/agt-dev/continuous-delivery.md](../operations/agt-dev/continuous-delivery.md) |
@@ -126,10 +128,13 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | First staffed DEV-to-PROD cutover, inventory, separate histories and outage drill (AGT-5037) | [operations/agt-prod/cutover.md](../operations/agt-prod/cutover.md) |
 | Develop stop from an environment fault: recognise a red post-merge run without the reference test envelope, the Owner's "Lift develop stop: environment fault", `studio-op post-merge lift-stop` and `run-again` (AGT-4760) | [operations/develop-stop-environment-fault.md](../operations/develop-stop-environment-fault.md) |
 | Deploy without lost work: host drain, quiet point, server then hosts one by one, resume; review relaunch and gate refund across restarts (AGT-3647) | [operations/deploy-drain-procedure.md](../operations/deploy-drain-procedure.md) |
-| Commit-driven Docker deployment for the Studio installation | [operations/setup/studio-deploy.md](../operations/setup/studio-deploy.md) |
+| Commit-driven Docker deployment for the Studio installation, with the preparation (AGT-5499), the switch and its way back after a restart (AGT-5533), the checks with the 30 minute watch and the hold (AGT-5534), the messages about each version (AGT-5539), and the runner hosts that follow one after the other (AGT-5540) as systemd units on the Studio server | [operations/setup/studio-deploy.md](../operations/setup/studio-deploy.md) |
+| Hold, refuse and start a new version of Studio, the rule for the switch, and the texts for its message | [operations/studio-versions.md](../operations/studio-versions.md) |
 | Deployment attempt history, chain reports and historical import | [operations/deploy-records.md](../operations/deploy-records.md) |
 | Deploy report member concept (AGT-5158) | [deploy-report-member/README.md](../deploy-report-member/README.md) |
 | Route usage counter: per-route call counts by caller class, audit-log seed, retention and the Owner report to read before a route removal card (AGT-4739) | [operations/route-usage.md](../operations/route-usage.md) |
+| Journal: the page with changes, improvements and open questions, its entries, the read model and its routes (AGT-5599) | [operations/journal.md](../operations/journal.md) |
+| Quick changes: Right now and Undo on Deploy and Now, the mark on a card, which files qualify, the excluded areas, the quick commit on top of the live version, the short check with its gate run kind and script contract, how a green change goes live in Beta or directly in Master, how a red result takes it back, how a change of Agent Studio goes straight to its Master with the program studio-quick and its routes, how sure the live version is, with the goal and the hold line, which large deploys wait or are refused while a live change is missing, and the states (AGT-5565, AGT-5566, AGT-5567, AGT-5568, AGT-5570, AGT-5571, AGT-5574, AGT-5585) | [operations/quick-changes.md](../operations/quick-changes.md) |
 | Report Studio deploys to the Studio: deploy reporter token, `curl` recipe for start, steps and end, live release and "integrated, not live yet" in Bereitstellung (AGT-3879) | [operations/instance-deploy-records.md](../operations/instance-deploy-records.md) |
 | Studio website scheduled encrypted backups, off-host copy (rclone, SFTP, S3, mounted directory), Operations page state, root key escrow and rotation, restore onto a new host (AGT-3574), and the host-level timer (AGT-3365) | [operations/setup/studio-backup-restore.md](../operations/setup/studio-backup-restore.md) |
 | Contribution and style conventions for all agents | [contribution-and-style-guide.html](contribution-and-style-guide.html) |
@@ -147,13 +152,16 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Integration conflict history, record version 1, rates and selection evidence (AGT-3969) | [contract](../system/contracts/integration-conflicts.md) |
 | Orchestrator | [domains/orchestrator.md](../system/domains/orchestrator.md) |
 | Orchestration decision library, action vocabulary and architecture guard | [contracts/orchestration-decisions.md](../system/contracts/orchestration-decisions.md) |
-| Agent role skill declarations, skill package sidecar validation, and the skill export archive with its manifest (AGT-5268) | [contracts/role-skills.md](../system/contracts/role-skills.md) |
+| Role skills contract for selection, token budgets, delivery checks, receipts, pins, release status and ZIP import and export | [Role skills](../system/contracts/role-skills.md) · [Operator rollback](../concepts/skills-architecture.md#operator-rollback) · [Create and share](../concepts/skills-architecture.md#create-and-share-a-skill) |
 | Skill package sidecar schema with `requires` and `conflictsWith` relations (AGT-5254) | [schemas/skill-sidecar.schema.json](../app/schemas/skill-sidecar.schema.json) |
 | Skill library view on the Team page: installed skill packages with kind, version, owner role, roles and triggers, invalid sidecars as error rows, and the cards whose runs used each skill (AGT-5076); review findings per skill version and the revision card proposal for the owner role (AGT-5267) | [contracts/role-skills.md#skill-library](../system/contracts/role-skills.md#skill-library) |
+| Project skill pins: pin a skill id to a retained version and digest per project, pin API, admission with `skill-pin-missing` (AGT-5258) | [contracts/role-skills.md#pins](../system/contracts/role-skills.md#pins) |
+| Workspace skill packages: the application-owned store, the upload and retire routes, `replaces` for a product skill and the per-workspace catalogue (AGT-5259) | [contracts/workspace-skill-packages.md](../system/contracts/workspace-skill-packages.md) |
 | Monolith hosted services: decide / apply-recover inventory, the per-transition switch that selects who decides, AI Operator deciders and the monolith decision guard (AGT-3060) | [architecture/monolith-hosted-services.md](../system/architecture/monolith-hosted-services.md) |
 | Backend test host startup: hosted-service opt-in, suite-owned local state, sibling-count probes, repair sweeps, and timeline measurements | [operations/testing/test-host-startup.md](../operations/testing/test-host-startup.md) |
 | Backend test projects: the split of backend.Tests into area projects, its mapping tool and move script, the layout guard, and where new tests go (AGT-4750) | [operations/testing/backend-test-projects.md](../operations/testing/backend-test-projects.md) |
 | Review, including the Design team decision rollout | [domains/review.md](../system/domains/review.md) |
+| Code quality measurements, counting rules, schedule and runner payload | [Code quality domain](../system/domains/code-quality.md) · [Measurement schema](../app/schemas/code-quality-measurement.schema.json) |
 | Quality Studio pipeline analysis policy | [pipeline domain](../system/domains/pipeline.md#quality-studio-analysis-steps) · [JSON schema](../app/schemas/quality-analysis-policy.schema.json) |
 | Runtime asset readers, capability requirements, fixture matrix and rollback | [contracts/runtime-assets.md](../system/contracts/runtime-assets.md) |
 | Runtime prompt registry, review companions, call telemetry, and costs | [contracts/runtime-prompts.md](../system/contracts/runtime-prompts.md) |
@@ -166,9 +174,11 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Board startup bundle: per-chunk before and after inventories, gzip network traces, and first-paint measurements (AGT-3535) | [operations/performance/board-startup-bundle-2026-11.md](../operations/performance/board-startup-bundle-2026-11.md) |
 | Temp and cache hygiene on a runner host: the suite temp root, the review executor's per-command purge, the bounded product-owned preparation cache, and how to reset each (AGT-2858) | [operations/temp-and-cache-hygiene.md](../operations/temp-and-cache-hygiene.md) |
 | Studio API responsiveness: request latency history, sustained latency warnings, the Operations panel and measured causes of stalls | [operations/api-stalls.md](../operations/api-stalls.md) |
+| Page speed: the main pages measured in a browser after each deploy, limits, setup, route and attention item (AGT-5639) | [operations/page-speed.md](../operations/page-speed.md) |
 | Production configuration inventory for the backend, runner, Task Server, and frontend | [operations/production-configuration.md](../operations/production-configuration.md) |
-| API memory: the 6 December 2026 OOM, the causes fixed, the measured footprint against the container limit, the 70 % `api-memory-pressure` warning and the production heap-dump procedure (AGT-4744); the byte budgets of the large API caches (AGT-4798); the 7 December 2026 allocation churn, the `api-memory-churn` warning, the production-shaped load test, the churn diagnosis method and the GC settings decision (AGT-4797) | [operations/api-memory.md](../operations/api-memory.md) |
+| API memory: the 6 December 2026 OOM, the causes fixed, the measured footprint against the container limit, the 70 % `api-memory-pressure` warning and the production heap-dump procedure (AGT-4744); the byte budgets of the large API caches (AGT-4798); the 7 December 2026 allocation churn, the `api-memory-churn` warning, the production-shaped load test, the churn diagnosis method and the GC settings decision (AGT-4797); the finding for a cache without effect (AGT-5414) | [operations/api-memory.md](../operations/api-memory.md) |
 | Torn NuGet preparation cache: recognition, automatic eviction, and integration replay (AGT-2901) | [operations/common-problems/torn-preparation-cache/](../operations/common-problems/torn-preparation-cache/README.md) |
+| Empty `access-state.json` after a power loss: durable state writes, last good copies, and the start with a copy (AGT-5348) | [operations/common-problems/empty-access-state-after-power-loss/](../operations/common-problems/empty-access-state-after-power-loss/README.md) |
 | `localhost` costs 0.2 to 2 s per new connection: Studio ports serve both loopbacks, backend 5030/5031 stays on `127.0.0.1`, API clients spell `127.0.0.1` (AGT-3092) | [operations/common-problems/localhost-ipv6-connect-delay/](../operations/common-problems/localhost-ipv6-connect-delay/README.md) |
 | Stale git `index.lock` or ref lock: what the lock means, how the Task Server clears it before a write, and the `evidence-flush-stalled` alarm (AGT-3000) | [operations/common-problems/stale-git-lock/](../operations/common-problems/stale-git-lock/README.md) |
 | Integration worktree: where delivery merges run, why the developer checkout is never used, when the developer checkout's `develop` moves (only after the gated push, AGT-2996), and how to clean the slot up (AGT-2832) | [operations/git/integration-worktree.md](../operations/git/integration-worktree.md) |
@@ -180,6 +190,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Completion contract: what a card must prove to claim "delivered", containment over stored records, the `next-attempt` placeholder, and the delivery-claim sweep (AGT-2817) | [concepts/task-integration-and-merge-workflow.md#the-completion-contract-agt-2817](../concepts/task-integration-and-merge-workflow.md#the-completion-contract-agt-2817) |
 | Stale-branch sweep: all-namespace classification, reports, report-only vs reclaim, operator reclamation (AGT-2794) | [concepts/task-integration-and-merge-workflow.md#stale-branch-sweep-agt-2794](../concepts/task-integration-and-merge-workflow.md#stale-branch-sweep-agt-2794) |
 | Tasks | [domains/tasks.md](../system/domains/tasks.md) |
+| Installation standards, project overrides, migration and the settings API | [domains/setting-standards.md](../system/domains/setting-standards.md) |
 | Decision cards: lifecycle, fields, decider, apply step, reminders, API, and migration | [operations/decision-cards.md](../operations/decision-cards.md) |
 | Goals: Outcomes and Guardrails, Team member instance ownership, Draft proposals and Owner decisions, rank, thresholds, Dossier links, API and `studio-op goal` (AGT-4768, AGT-4910) | [operations/goals.md](../operations/goals.md); goal files in [goals/](../goals/) |
 | Studio board lane totals, paging, and delivery card lookups (AGT-5078) | [Studio board contract](../system/contracts/studio-board.md) |
@@ -195,7 +206,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | CLI | [domains/cli.md](../system/domains/cli.md) |
 | Model routing policy (Token Economy equivalence, step classes, quota reserve, switches, hard pins and dry-run drill) | [domains/model-routing-policy.md](../system/domains/model-routing-policy.md) |
 | Central model selection and fallback Dossier (MS-1 to MS-8, AGT-3473 to AGT-3480) | [decision Dossier](../model-selection-and-fallback/index.html) |
-| Portable skill library: required analysis, recommended decisions and thirteen complete sequential cards (AGT-4032, review repair AGT-4036) | [Dossier](../portable-skill-library/index.html) · [review map](../portable-skill-library/review-map.md) · [evidence](../portable-skill-library/evidence.md) |
+| Portable skill library (AGT-4032, AGT-5233, AGT-5271). Shipped behavior, limits and migration | [Architecture](../concepts/skills-architecture.md) · [CLI lookup](../../.agents/skills/README.md#how-agents-find-this) · [Five older skills](../concepts/skills-architecture.md#legacy-skill-migration) · [AGT-3465](../concepts/skills-architecture.md#agt-3465-disposition) · [Dossier](../portable-skill-library/index.html) · [review map](../portable-skill-library/review-map.md) · [evidence](../portable-skill-library/evidence.md) |
 | Model selection ledger API (events, active fallbacks, effective routes, runner ingestion) | [contracts/model-selection-api.md](../system/contracts/model-selection-api.md) |
 | Model routing by assessed complexity: analysis and implementation plan as pipeline steps, Token Economy as the measuring authority for the (complexity class, model, level) pair table, reported-versus-achieved feedback (AGT-2815) | [decision dossier](../model-routing-by-complexity/index.html) |
 | Task switch performance: measured baseline, bounded core, progressive detail and Git snapshots (AGT-W64; source AGT-2910) | [decision Dossier](../task-switch-performance/index.html) |
@@ -266,6 +277,61 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Accepted naming decision for the living decision-to-documentation artifact: Dossier remains the product noun, “living dossier” is explanatory copy, Living Dossier is the runner-up, and consequence delivery remains tracked to documented (AGT-W33) | [decision dossier](../operations/living-document-naming/index.html) |
 | Missing generated status.md on Concept and Planning cards: scaffold inventory, root-cause chain, and repair decision (AGT-2555) | [decision dossier](../operations/statusmd-konzept-karten/index.html) |
 | GPT quota and retry-tax analysis for the 11 to 12 August wave: exact token ledger, review incidents, session continuation, control coverage, and decision-ready savings (AGT-2652) | [decision dossier](../operations/token-retry-tax-analysis/index.html) |
+| [Dossier](../agent-maintained-views/index.html) | Agent-maintained views as an alternative next to fixed Studio views |
+| [Dossier](../agt-dev-prod/index.html) | AGT-DEV can qualify releases while AGT-PROD keeps serving projects |
+| [Dossier](../antigravity-execution-cli/index.html) | Antigravity CLI agy as third execution CLI |
+| [Dossier](../app-use-and-feedback/index.html) | How many people use an app, and what they report |
+| [Dossier](../demo-hosting/index.html) | Preview links and saved demos |
+| [Dossier](../deploy-report-member/index.html) | Deploy report written by a frugal team member |
+| [Dossier](../global-personas/decision-authority/index.html) | Team member decision authority |
+| [Dossier](../global-personas/index.html) | Global team members |
+| [Dossier](../goal-steering/index.html) | Goal steering: an Outcome becomes the undertaking its team pursues |
+| [Dossier](../goal-to-application/index.html) | Goal to application: card size and the path to a running app |
+| [Dossier](../guardrail-thresholds/index.html) | Guardrail thresholds and owners |
+| [Dossier](../live-structure-canvas/index.html) | Live structure canvas |
+| [Dossier](../observability/index.html) | Hosted app observability in Agent Studio |
+| [Dossier](../operations/app-survey/index.html) | App survey: visual findings, 2026-07-11 |
+| [Dossier](../operations/application-lifecycle/index.html) | Anwendungs-Lebenszyklus: vom neuen Projekt bis Produktion |
+| [Dossier](../operations/bereitstellung/index.html) | Deploy on the Octopus model |
+| [Dossier](../operations/decision-briefing/index.html) | Operator decision briefing |
+| [Dossier](../operations/decision-cards/index.html) | Decision cards |
+| [Dossier](../operations/delivery-chain/index.html) | Delivery chain: integration, recovery, robustness |
+| [Dossier](../operations/docker-ausfuehrungswelt-migration/index.html) | Isolierte Ausführung: Vorbereitungsskripte, Isolation, heilender Orchestrator |
+| [Dossier](../operations/dossier-consolidation-and-area-tags/index.html) | Dossier consolidation and area tags |
+| [Dossier](../operations/dossier-review-2026-09/index.html) | Relevance review of all Agent Studio Dossiers |
+| [Dossier](../operations/execution-model-shift/index.html) | Ausführungsmodell: Container-Default |
+| [Dossier](../operations/haertung-verteilte-ausfuehrung/index.html) | Verteilte Ausführung |
+| [Dossier](../operations/integrierte-plattform/index.html) | Integrated platform: from planning to hosting |
+| [Dossier](../operations/lagebild-2026-08/index.html) | Lagebild 03.08.2026. Wo wir stehen |
+| [Dossier](../operations/lieferkette-robustheit/index.html) | Lieferkette: Robustheit statt Rezepte |
+| [Dossier](../operations/live-improvement-log/index.html) | Live improvement log |
+| [Dossier](../operations/log-retention/index.html) | Task-Logs: Aufbewahrung, Deckelung & Bereinigung |
+| [Dossier](../operations/model-routing-policy/index.html) | Modell-Routing als Entscheidung von Token Economy |
+| [Dossier](../operations/modell-badge-kontrast/index.html) | Modell-Badges: Kontrast im hellen Theme |
+| [Dossier](../operations/operational-resilience/index.html) | Operative Resilienz |
+| [Dossier](../operations/operations-server-backchannel/index.html) | Operations Server backchannel beside the Task Server |
+| [Dossier](../operations/project-feed/index.html) | Projekt-Feed: High-Level-Timeline aus Entscheidungen & Ereignissen |
+| [Dossier](../operations/projekt-navigation/index.html) | Projekt-Navigation: Deploy und Operations, Dossiers statt Epics |
+| [Dossier](../operations/projekt-scope-schalter/index.html) | Projekt-Scope: ein Schalter, ein Klick zu allen Projekten |
+| [Dossier](../operations/protokoll-verdichtung/index.html) | Protokoll-Verdichtung: Supervisor-Zeilen, Tool-Call-Cluster, Edit-Zeilen |
+| [Dossier](../operations/screenshot-system/index.html) | Reproducible product screenshots from pinned demo data |
+| [Dossier](../operations/task-detail-usage-panel/index.html) | Task-Detail: Verbrauchsblock in Pipeline-Breite |
+| [Dossier](../operations/task-kopf-und-chat-chips/index.html) | Task-Kopf & Chat-Chips. Layout-Härtung |
+| [Dossier](../operations/test-acceleration/index.html) | Test acceleration |
+| [Dossier](../operations/umsetzungsplan-zielbild/index.html) | Umsetzungsplan Richtung Zielbild |
+| [Dossier](../operations/unverifizierte-lieferungen/index.html) | Unverifizierte Lieferungen |
+| [Dossier](../operations/workbench-konzept/index.html) | Dossiers: Name, Patterns, and Becoming an App |
+| [Dossier](../operations/workbench-mockup-family/index.html) | Experiment Dossier: interactive concept mockup |
+| [Dossier](../operations/zielbild-komponenten-protokolle/index.html) | Zielbild: Komponenten, Protokolle, Schnitt, Build, Deploy |
+| [Dossier](../operator-elevated-session/index.html) | Elevated operator session from the terminal |
+| [Dossier](../prototype-lifecycle/index.html) | Prototype lifecycle: create, version, compare, share and promote app prototypes |
+| [Dossier](../quota-aware-distribution/index.html) | Quota-aware distribution of cards across providers |
+| [Dossier](../review-gate-packages/index.html) | Review and gate on packages |
+| [Dossier](../role-skills/index.html) | Role skills, Design ownership and the weekly design walk |
+| [Dossier](../studio-self-deploy/index.html) | Agent Studio puts its own version live |
+| [Dossier](../team-member-chat/index.html) | Team members as chat partners in the Studio chat |
+| [Tool use inspection](../tool-use-inspection/index.html) | Dossier for the Operations warden’s weekly investigation of failed calls, retries, polling and timeout reruns. |
+| [Dossier](../two-server-cluster/index.html) | Two-server cluster |
 | Managed project manifest map | [architecture/project-map.md](../system/architecture/project-map.md) |
 | Agent message bus | [architecture/bus/agent-message-bus.md](../system/architecture/bus/agent-message-bus.md) |
 | Studio design rules (prompt-known; owner, ids, hard and soft rules, checks) | [design/studio-design-rules.md](../quality/design/studio-design-rules.md) |
@@ -282,6 +348,9 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Explorer project state indicator exploration (2026-07) | [design/tree-indicator-exploration-2026-07.html](../quality/design/tree-indicator-exploration-2026-07.html) and [alternatives catalog](../concepts/tree-project-indicator-alternatives.md) |
 | Visual Style Guide Dossier (current tokens and live patterns, Empty State / Mini Indicator / Runner Card comparisons, and vNext decisions) | [visual Style Guide](../concepts/visual-style-guide.html) · [Dossier folder](../concepts/visual-style-guide/README.md) · [Empty States](../concepts/visual-style-guide/empty-states.html) · [Mini Indicators](../concepts/visual-style-guide/mini-indicators.html) · [Runner Cards](../concepts/visual-style-guide/runner-cards.html) · [vNext](../concepts/visual-style-guide/vnext.md) |
 | Narrative task view (proactive PRE/POST pipeline generation, versioned cache, fixed AHP report template, measured cost model) | [interactive Dossier](../quality/design/narrative-task-view/index.html) |
+| Agent Studio on the phone: the agreed design of the phone view `#/m` with the pages Today, Decide, Projects, Read and Team, Operations below Today, the frame, the entry rule and the shared kit (AGT-5588, frame AGT-5394) | [design Dossier](../mobile-app/index.html) · [user guide](../areas/task-and-board-ui/guide.md#phone-view) |
+| Sub-apps, other ways to look at the same work next to the normal Studio pages, starting with the morning round: manifest, address, way back, start choice, decisions and task list (AGT-5476; frame AGT-5495) | [concept Dossier](../studio-sub-apps/index.html) · [frontend contract](../system/domains/frontend.md#sub-apps-agt-5495) · [user guide](../areas/task-and-board-ui/guide.md#sub-apps) |
+| Clickable example of the morning round with invented data, for the desktop and the phone | [example](../studio-sub-apps/example/index.html) |
 | UX doctrine | [product/design-principles.md](../quality/design-principles.md) |
 | Persistent orchestrator chat and session-turn API | [product/orchestrator-chat.md](../concepts/orchestrator-chat.md) |
 | In-app orchestrator sight, tools, and anchor slices | [concepts/orchestrator-in-app.md](../concepts/orchestrator-in-app.md) |
@@ -295,6 +364,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Parked-card recall (machine-readable blocker, Wiedervorlage sweep, lane aging; AGT-2492) | [concepts/parked-card-recall.md](../concepts/parked-card-recall.md) |
 | Pickup holds (queued-but-unpickable cards, unsatisfiable release gates, dispatch rejections, `GET /api/pickup-holds`; AGT-2818) | [concepts/pickup-hold-visibility.md](../concepts/pickup-hold-visibility.md) |
 | Per-project cycle time by pipeline stage and lane transitions (queue wait, coding, gate, review, integration, human review; transition matrix and bounce causes; run time inside coding runs, reviews and integration checks with the check classifier; `GET /api/projects/{project}/cycle-time`, `.../cycle-time/run-time`) | [concepts/cycle-time-stage-model.md](../concepts/cycle-time-stage-model.md) |
+| Improvements: the daily list "where the time goes" per project (builds, tests, model, waits, extra rounds; minutes per finished card and change to the week before; `GET /api/projects/{projectName}/improvements/losses`, AGT-5421), the loss a card should reduce, measured again after its deploy (`PUT /api/tasks/{jobId}/improvement`, AGT-5422), the lesson of a closed check (`PUT /api/tasks/{jobId}/improvement/lesson`, AGT-5598), the Insights view Improvements (AGT-5423), what the Improvement scout reads and drafts from them (AGT-5424), and why the tests of a card did not find a fault (AGT-5584) | [operations/improvements.md](../operations/improvements.md) |
 | Per-project daily bug cards and quality signals with references (AGT-4921) | [contracts/project-bugs.md](../system/contracts/project-bugs.md) |
 | Result view and case templates | [concepts/result-view-and-case-templates.md](../concepts/result-view-and-case-templates.md) |
 | Publishing workflows (publish-target derivation + pending badges; PUB-1) | [concepts/publishing-workflows.md](../concepts/publishing-workflows.md) |
@@ -355,6 +425,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Operator agent: own Studio identity and sessions, own OS user without the Owner's SSH keys, off-host audit sink (security model SM-1) | [operations/setup/operator-agent.md](../operations/setup/operator-agent.md) |
 | Operator agent level Dossier (OP-1 to OP-9 delivered, AGT-3481 to AGT-3489; OP-10 website page in progress) | [decision Dossier](../operator-agent-level/index.html) |
 | Operator API reference: routes for the operator agent, cross-project batch triage and next safe member operation (AGT-3462 OP-4) | [operations/operator-api.md](../operations/operator-api.md) |
+| Push messages to a phone: registration, refusals, one registration per endpoint, ten-minute limit and quiet time (AGT-5446) | [operations/operator-push-messages.md](../operations/operator-push-messages.md) |
 | studio-op operator CLI: connection files and environment, board commands, bulk creation, why and watch, three worked examples, watcher lease, acceptance and exit codes (AGT-3462 OP-8, AGT-4066) | [operations/setup/studio-op.md](../operations/setup/studio-op.md) |
 | Installation connectivity manifest, resolved ports and single RunnerLinks owner (I04) | [operations/setup/connectivity-manifest.md](../operations/setup/connectivity-manifest.md) |
 | Structure view: observed hosts, placement file, live deltas, work placement matrix and Task Server modes (AGT-3954, AGT-4411) | [operations/setup/structure-placement.md](../operations/setup/structure-placement.md) |

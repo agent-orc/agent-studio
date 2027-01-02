@@ -246,6 +246,7 @@ public class AgentMessageBusStoreTests : IDisposable
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task HighVolume_TenThousandMessages_ColdLoadBenchmark()
     {
         const string project = "agent-taskboard";
@@ -300,6 +301,7 @@ public class AgentMessageBusStoreTests : IDisposable
     /// </summary>
     [Trait("Category", "MachineBound")]
     [Fact]
+    [Trait("Measurement", "true")]
     public void ColdLoad_ScalesLinearly_NotQuadratically()
     {
         // 25K vs 50K: large enough that O(N^2) is unmistakably slow (a 50K

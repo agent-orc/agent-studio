@@ -16,17 +16,32 @@ export interface WaitingRow {
   key: string | null;
   project: string | null;
   title: string;
+  /** The stored reason; its category prefix selects the group. */
   reason: string;
+  plainReason: string;
   since: string;
   task?: TaskInfo;
   decision?: DecisionQueueRow;
   action?: RoundAction;
 }
 
+export type DecisionPanelKey = 'release' | 'escalated' | 'human-review' | 'other';
+
+interface WaitingPanel {
+  key: DecisionPanelKey;
+  title: string;
+  count: number;
+  groups: WaitingGroup[];
+}
+
 interface WaitingGroup {
   title: string;
   rows: WaitingRow[];
+  /** AGT-5490: the rows can be selected and accepted together. */
+  owner?: boolean;
 }
+
+const OWNER_GROUP_TITLE = 'Finished, only you can accept';
 
 const BLOCKER_CAUSE: Readonly<Record<string, WaitingCause>> = {
   'operator-decision': 'Owner decision',
@@ -105,21 +120,23 @@ function laneRows(queue: readonly DecisionQueueRow[], tasks: readonly TaskInfo[]
     remaining.delete(lookup);
     return {
       id: item.id, key, project: item.project, title: decision.title, since: item.observedAt,
-      reason: item.reason, task, decision,
+      reason: item.reason, plainReason: item.plainReason ?? item.reason, task, decision,
     };
   });
   return [...rows, ...Array.from(remaining, ([id, task]) => ({
     id, key: task.key ?? task.id, project: task.projectName, title: task.title,
     since: task.parkedBlocker?.parkedAt ?? task.enteredLaneAt ?? '', reason: task.parkedBlocker?.reason ?? '',
+    plainReason: task.plainReason ?? (task.state === TaskState.HumanReview ? task.shortVersion : null) ?? task.parkedBlocker?.reason ?? '',
     task,
   }))];
 }
 
-export function decisionWaitingGroups(queue: readonly DecisionQueueRow[], lanes: GroupedJobs) {
+export function decisionWaitingGroups(queue: readonly DecisionQueueRow[], lanes: GroupedJobs): WaitingPanel[] {
   const escalated = laneRows(queue.filter(row => row.spec.key === 'escalation'), lanes.escalated);
   const review = laneRows(queue.filter(row => ['human-review', 'concept-review'].includes(row.spec.key)), lanes.humanReview)
     .sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
-  const other = queue.filter(row => !['escalation', 'human-review', 'concept-review'].includes(row.spec.key));
+  const releases = laneRows(queue.filter(row => row.spec.key === 'release'), []);
+  const other = queue.filter(row => !['escalation', 'human-review', 'concept-review', 'release'].includes(row.spec.key));
   const causes = new Map<WaitingCause, WaitingRow[]>();
   for (const row of escalated) {
     const cause = causeOf(row);
@@ -131,20 +148,27 @@ export function decisionWaitingGroups(queue: readonly DecisionQueueRow[], lanes:
     const rows = causes.get(title);
     return rows ? [{ title, rows }] : [];
   });
-  const panels = [
-    { title: laneName(TaskState.Escalated), count: escalated.length, groups },
-    { title: laneName(TaskState.HumanReview), count: review.length, groups: [
-      { title: '', rows: review.filter(row => row.decision?.spec.key !== 'concept-review') },
-      { title: 'Concept review', rows: review.filter(row => row.decision?.spec.key === 'concept-review') },
+  const concepts = review.filter(row => row.decision?.spec.key === 'concept-review');
+  const owner = review.filter(row => !concepts.includes(row) && row.decision?.item.ownerAcceptance);
+  const deliveries = review.filter(row => !concepts.includes(row) && !owner.includes(row));
+  const panels: WaitingPanel[] = [
+    { key: 'escalated', title: laneName(TaskState.Escalated), count: escalated.length, groups },
+    { key: 'human-review', title: laneName(TaskState.HumanReview), count: review.length, groups: [
+      { title: OWNER_GROUP_TITLE, rows: owner, owner: true },
+      { title: owner.length ? 'Other deliveries' : '', rows: deliveries },
+      { title: 'Concept review', rows: concepts },
     ].filter(group => group.rows.length) },
   ];
+  // A release is one answer that can start several cards, so these rows come first.
+  if (releases.length) panels.unshift({ key: 'release', title: 'Pending releases', count: releases.length,
+    groups: [{ title: '', rows: releases }] });
   const otherGroups = new Map<string, DecisionQueueRow[]>();
   for (const row of other) {
     const group = otherGroups.get(row.spec.label) ?? [];
     group.push(row);
     otherGroups.set(row.spec.label, group);
   }
-  if (other.length) panels.push({ title: 'Other decisions', count: other.length,
+  if (other.length) panels.push({ key: 'other', title: 'Other decisions', count: other.length,
     groups: Array.from(otherGroups, ([title, rows]) => ({ title, rows: laneRows(rows, []) })) });
   return panels;
 }

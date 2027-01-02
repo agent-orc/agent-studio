@@ -1,10 +1,12 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { spawn } from 'node:child_process';
-import { createHmac } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { test, expect, request as playwrightRequest, type Page } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
+import { ownerWithSecondFactor } from '../helpers/step-up';
+import { totp } from '../helpers/totp';
 
 /**
  * ES-3 (Dossier operator-elevated-session, decision ES-D2 option S2) on the
@@ -19,24 +21,6 @@ const repository = resolve(__dirname, '..', '..', '..');
 const bin = join(repository, 'tools', 'studio-op', 'studio-op.mjs');
 const resultDir = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'terminal-sign-in');
 const password = ['terminal', 'sign', 'in', 'passphrase'].join('-');
-
-function base32(secret: string): Buffer {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let bits = '';
-  for (const char of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(char).toString(2).padStart(5, '0');
-  const bytes: number[] = [];
-  for (let index = 0; index + 8 <= bits.length; index += 8) bytes.push(parseInt(bits.slice(index, index + 8), 2));
-  return Buffer.from(bytes);
-}
-
-/** RFC 6238 code, the same algorithm the authenticator app uses. */
-function totp(secret: string, at = Date.now()): string {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
-  const digest = createHmac('sha1', base32(secret)).update(counter).digest();
-  const offset = digest[digest.length - 1] & 0x0f;
-  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the CLI's JSON document is checked field by field
 type CliJson = any;
@@ -111,15 +95,11 @@ test('studio-op login yields a session only after the Owner confirms with a fres
   const csrf = (await bootstrap.json()).csrfToken as string;
   const owner = await playwrightRequest.newContext({ baseURL, ignoreHTTPSErrors: true, timeout: 30_000, extraHTTPHeaders: {
     Cookie: `__Host-agentstudio-session=${session}`, 'X-CSRF-Token': csrf, 'Sec-Fetch-Site': 'same-origin' } });
-  const factor = await owner.post('/api/auth/totp/start');
-  expect(factor.ok(), await factor.text()).toBeTruthy();
-  const secret = (await factor.json()).secret as string;
+  const { secret, recoveryCodes, confirmed } = await ownerWithSecondFactor(owner);
   const enrolledStep = Math.floor(Date.now() / 30_000);
-  const confirmFactor = await owner.post('/api/auth/totp/confirm', { data: { code: totp(secret) } });
-  expect(confirmFactor.ok(), await confirmFactor.text()).toBeTruthy();
-  const recoveryCode = ((await confirmFactor.json()).recoveryCodes as string[])[0];
-  const agent = await owner.post('/api/auth/iam/operator-agents', { data: { name: 'ops console',
-    bindings: [{ role: 'operator-agent', scope: { kind: 'workspace' } }] } });
+  const recoveryCode = recoveryCodes.shift()!;
+  const agent = await confirmed('operator-agent.create', '/api/auth/iam/operator-agents', { name: 'ops console',
+    bindings: [{ role: 'operator-agent', scope: { kind: 'workspace' } }] });
   expect(agent.ok(), await agent.text()).toBeTruthy();
   const agentId = (await agent.json()).id as string;
 
@@ -208,12 +188,13 @@ test('studio-op login yields a session only after the Owner confirms with a fres
   const device = page.getByTestId(`access-operator-session-device-${sessionId}`);
   await expect(device).toContainText('opsagent@e2e-workstation');
   await expect(device).toContainText(bindingLabel);
-  await expect(page.getByTestId(`access-operator-session-thumbprint-${sessionId}`)).toHaveAttribute('title', /^[A-Za-z0-9_-]{43}$/);
+  expect(await readStudioHint(page.getByTestId(`access-operator-session-thumbprint-${sessionId}`))).toMatch(/^[A-Za-z0-9_-]{43}$/);
   await expect(page.getByTestId(`access-operator-session-address-${sessionId}`)).toContainText('at confirmation');
   await expect(page.getByTestId(`access-operator-devices-${agentId}`)).toContainText('opsagent@e2e-workstation');
   await page.getByTestId(`access-operator-agent-${agentId}`).scrollIntoViewIfNeeded();
   // The Settings path alone retains an unbound bearer.
-  const legacy = await owner.post(`/api/auth/iam/operator-agents/${agentId}/sessions`, { data: { name: 'Settings compatibility', lifetimeHours: 1 } });
+  const legacy = await confirmed('operator-session.start', `/api/auth/iam/operator-agents/${agentId}/sessions`,
+    { name: 'Settings compatibility', lifetimeHours: 1 });
   expect(legacy.ok()).toBe(true);
   const legacyBody = await legacy.json();
   await page.reload();

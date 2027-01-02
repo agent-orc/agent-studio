@@ -9,8 +9,9 @@ namespace AgentStudio.OrchestrationDecisions;
 /// <param name="Integrated">Git reports the current delivery as integrated.</param>
 /// <param name="RequiresEscalation">The integration failed in a way a person must resolve (conflict, no branch, typed failure).</param>
 /// <param name="AcceptedDeliveryStale">The acceptance of a Delivered card no longer matches its current delivery.</param>
-/// <param name="GateHostWaitExpired">Null for other failures, false for a current transport wait, true when its outage bound passes.</param>
+/// <param name="GateHostWaitExpired">Null for other failures, false for a current transport wait, true when its outage bound passes or its replay was refused for good.</param>
 /// <param name="CompletedReopenLimitReached">More Delivered cards would reopen in this pass than the per-pass bound allows.</param>
+/// <param name="StaleVerdictReturnLimitReached">This Human Review card has a recorded integration of its delivery, and more such cards would return in this pass than the per-pass bound allows.</param>
 public sealed record DeliveryChainOperatorFacts(
     string State,
     bool Integrating,
@@ -22,7 +23,9 @@ public sealed record DeliveryChainOperatorFacts(
     bool ReviewVerdictStale = false,
     StaleVerdictRecoveryFacts? Recovery = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    bool? GateHostWaitExpired = null);
+    bool? GateHostWaitExpired = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool StaleVerdictReturnLimitReached = false);
 
 public enum DeliveryChainAction
 {
@@ -56,6 +59,7 @@ public static class DeliveryChainReasons
     public const string AcceptedDeliveryStale = "accepted-delivery-stale";
     public const string AcceptedDeliveryCurrent = "accepted-delivery-current";
     public const string CompletedReopenLimit = "completed-reopen-limit";
+    public const string StaleVerdictReturnLimit = "stale-verdict-return-limit";
     public const string OutsideChain = "outside-delivery-chain";
 }
 
@@ -67,6 +71,7 @@ public static class DeliveryChainReasons
 /// Review, a stale Delivered acceptance reopens, and a fatal integration
 /// failure escalates. Delivered reopens stop for the whole pass once the
 /// per-pass bound is crossed, so a fleet-wide fault cannot drain the lane.
+/// Human Review returns of cards with a recorded integration stop the same way.
 /// </summary>
 public static class DeliveryChainPolicy
 {
@@ -114,15 +119,13 @@ public static class DeliveryChainPolicy
                     "The integration is still running.");
         }
         if (facts.State == TaskStates.HumanReview && facts.Integrated && facts.ReviewVerdictStale)
-            return new(DeliveryChainAction.ReturnToAutoReview, DeliveryChainReasons.VerdictStale,
-                "Request fresh review of the integrated current delivery.");
+            return ReturnStaleVerdict(facts, "Request fresh review of the integrated current delivery.");
         if (facts.State == TaskStates.HumanReview && !facts.Integrated)
             return facts.RecoverableConflict
                 ? MergeRound()
                 : facts.RequiresEscalation
                 ? Escalate()
-                : new(DeliveryChainAction.ReturnToAutoReview, DeliveryChainReasons.VerdictStale,
-                    "Integrate the current delivery and repeat review.");
+                : ReturnStaleVerdict(facts, "Integrate the current delivery and repeat review.");
         if (facts.State != TaskStates.Completed)
             return new(DeliveryChainAction.Leave, DeliveryChainReasons.OutsideChain,
                 "The card is outside the reconciled delivery lanes.");
@@ -137,6 +140,12 @@ public static class DeliveryChainPolicy
             : new(DeliveryChainAction.ReturnToAutoReview, DeliveryChainReasons.AcceptedDeliveryStale,
                 "Integrate the current delivery and repeat review.");
     }
+
+    private static DeliveryChainVerdict ReturnStaleVerdict(DeliveryChainOperatorFacts facts, string detail)
+        => facts.StaleVerdictReturnLimitReached
+            ? new(DeliveryChainAction.Leave, DeliveryChainReasons.StaleVerdictReturnLimit,
+                "Too many integrated Human Review cards would return in one pass; none of them moves.")
+            : new(DeliveryChainAction.ReturnToAutoReview, DeliveryChainReasons.VerdictStale, detail);
 
     private static DeliveryChainVerdict Escalate()
         => new(DeliveryChainAction.Escalate, DeliveryChainReasons.IntegrationFailed,

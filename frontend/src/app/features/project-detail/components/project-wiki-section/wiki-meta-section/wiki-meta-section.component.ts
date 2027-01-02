@@ -8,6 +8,7 @@ import {
 /** Shared accessible disclosure shell for one section in the wiki meta rail. */
 @Component({
   selector: 'app-wiki-meta-section',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   imports: [StudioIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,

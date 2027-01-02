@@ -1,15 +1,14 @@
 <section [attr.aria-label]="title()">
   <h2>{{ title() }}</h2>
-  @if (failed()) {
-    <p role="alert">Team changes could not be loaded.</p>
-  } @else {
+  <app-first-load [read]="read()" kind="list" label="team changes">
     @for (entry of entries(); track entry.id) {
       <article>
         <app-status-indicator [tone]="entry.kind === 'team-change' ? 'neutral' : entry.kind === 'revert-proposal' ? 'warning' : 'info'"
           [label]="labels[entry.kind]" />
         @if (entry.pinned) { <span> · {{ pinnedLabel(entry) }}</span> }
         <h3><a [href]="'#/decisions/' + entry.id">{{ entry.question }}</a></h3>
+        @if (entry.kind === 'team-chat-proposal') { <app-member-presentation-approval [recordId]="entry.id" (decided)="decided.emit()" /> }
       </article>
     } @empty { <p role="status">No team changes recorded.</p> }
-  }
+  </app-first-load>
 </section>

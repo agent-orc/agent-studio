@@ -57,7 +57,7 @@ public static class OperatorDecisionFacts
                 facts.Add(new OperatorDecisionFact(OperatorDecisionTypes.HumanReviewReady,
                     Key(OperatorDecisionTypes.HumanReviewReady, task.ProjectName, card, Stamp(task.EnteredLaneAt)),
                     task.ProjectName, card, ReviewReason(task),
-                    Utc(task.EnteredLaneAt), evidence, Title: task.Title));
+                    Utc(task.EnteredLaneAt), evidence, Title: task.Title) { PlainReason = PlainReason.OfCard(task) });
             if (TaskKinds.IsDecision(task.Kind) && task.Decision is { } decision
                 && DecisionStatuses.IsOpen(decision.Status)
                 && task.State is not (TaskStates.Completed or TaskStates.Archive))
@@ -69,7 +69,7 @@ public static class OperatorDecisionFacts
                 {
                     DecisionId = decision.DecisionId,
                     DecisionSource = $"card:{task.TaskKey}:{decision.History.Count}",
-                    DecisionOptions = decision.Options.Select(option =>
+                    DecisionOptions = (decision.Options ?? []).Select(option =>
                         new StudioDecisionOption(option.Id.Trim(), option.Label,
                             string.Join("\n", new[] { option.Consequences, option.Effort, option.Risk }.OfType<string>())))
                         .ToArray(),

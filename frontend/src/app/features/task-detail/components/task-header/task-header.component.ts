@@ -1,11 +1,16 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, input, output, signal } from '@angular/core';
+import { taskPhoneLayout } from '../../state/phone-layout';
+import type { LanePagerEntry } from '../../state/lane-pager.service';
+import { TaskReadingService } from '../../../../core/navigation/task-reading.service';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, input, linkedSignal, output, signal } from '@angular/core';
 import { TooltipDirective } from 'coding-agent-chat/shared';
-import { MenuComponent, type MenuItemClickEvent } from '@studio/ui/components/menu/index';
+import { MenuComponent, type MenuItem, type MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import type { TaskInfo } from '../../../../models/task.model';
+import { cardShortVersion } from '../../../../models/card-short-version';
+import { TaskState, type TaskInfo } from '../../../../models/task.model';
+import { WEB_AND_CHANGES_SENTENCE, cardMayReadWebAndChangeFiles } from '../../../../domain/tasks/web-access';
 import { laneTone as laneToneFor } from '../../../../models/lane-presentation';
 import {
   cliTypeLabel, formatDateTime, formatRelativeTime, formatTokens, stateLabel, taskModeIcon, taskModeLabel,
@@ -13,6 +18,7 @@ import {
 import { NowTickService } from '../../../../services/now-tick.service';
 import { TaskService } from '../../../../services/task.service';
 import { projectIdentity } from '../../../../services/project-identity.util';
+import { isCapacityWait } from '../../../../services/run-activity.util';
 import { buildThinkingLevelIndicator } from '../../../../services/thinking-level.util';
 import { CopyableTaskKeyComponent } from '../../../../components/copyable-task-key/copyable-task-key.component';
 import { DecisionFocusDirective } from '../../../../components/decision-focus/decision-focus.directive';
@@ -24,9 +30,9 @@ import { ProjectHygieneBadgeComponent } from '../hygiene-strip/project-hygiene-b
 import { AcceptanceRefusalComponent } from '../acceptance-refusal/acceptance-refusal.component';
 import { TaskGoalLinkComponent } from '../task-goal-link/task-goal-link.component';
 import { TASK_DETAIL_PRIMARY_SHORTCUT } from '../../task-detail-keyboard.util';
-import { taskPhoneLayout } from '../../state/phone-layout';
 import { runActivityTone, type TaskToolbar } from '../../state/task-toolbar.model';
 import { HoverInspectorDirective, cardUsageTarget } from '../../../hover-inspector';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 /** The header's Run or Stop control beside the lane's primary action. */
 export interface TaskRunControl {
@@ -35,20 +41,13 @@ export interface TaskRunControl {
   disabledReason: string | null;
 }
 
-/**
- * The Increment 3 task header (AGT-5021, prototype `task-detail-pro.js`): a
- * row with the way back, the lane pager and the paging lane, the run state,
- * the lane's primary action, Run or Stop and the action menu; below it the
- * key, the title (click to rename, saved optimistically), the project and
- * the task's telemetry.
- * The triage decisions come from the Studio shell through `toolbar`; this
- * component renders them and reports what was pressed.
- */
+/** Card navigation and actions, followed by the editable title. */
 @Component({
   selector: 'app-task-header',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    IconComponent,
     TooltipDirective, MenuComponent, PendingButtonDirective, StatusIndicatorComponent, CopyableTaskKeyComponent,
     DecisionFocusDirective, ExecutionLocationBadgeComponent, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent,
     RemoteDispatchRejectionComponent, ProjectHygieneBadgeComponent, AcceptanceRefusalComponent, HoverInspectorDirective,
@@ -59,6 +58,7 @@ export interface TaskRunControl {
 })
 export class TaskHeaderComponent {
   readonly info = input.required<TaskInfo>();
+  readonly shortVersion = computed(() => cardShortVersion(this.info()));
   /** Pager, lane choice and triage cluster; null renders the identity rows only. */
   readonly toolbar = input<TaskToolbar | null>(null);
   readonly mutationsBlocked = input(false);
@@ -67,6 +67,44 @@ export class TaskHeaderComponent {
   readonly pipelineAttempt = input<number | null>(null);
   readonly runControl = input<TaskRunControl | null>(null);
 
+  readonly compact = taskPhoneLayout();
+  readonly reading = inject(TaskReadingService);
+  readonly peers = input<readonly LanePagerEntry[]>([]);
+  readonly chatToggle = output<void>();
+  readonly showOverview = output<void>();
+  readonly changeModel = output<void>();
+  readonly openLog = output<void>();
+  readonly openEditor = output<void>();
+  readonly jump = output<number>();
+  readonly moreInfo = linkedSignal({
+    source: () => this.info().taskKey,
+    computation: () => false,
+  });
+  readonly state = computed(() => {
+    const info = this.info();
+    if (info.parkedBlocker) return 'Parked';
+    if (info.state === TaskState.Escalated) return stateLabel(info.state);
+    if (info.blockedBy?.length) return 'Blocked';
+    if (info.needsInput) return 'Needs input';
+    if (info.state === TaskState.HumanReview) return 'You decide: accept or send back';
+    return stateLabel(info.state);
+  });
+  readonly stateTone = computed(() => {
+    const info = this.info();
+    if (info.parkedBlocker || info.blockedBy?.length || info.needsInput || info.state === TaskState.Escalated) return 'warning' as const;
+    if (info.state === TaskState.Completed) return 'success' as const;
+    return 'info' as const;
+  });
+  readonly moreItems = computed<MenuItem[]>(() => [
+    { kind: 'row', id: 'copy-link', label: 'Copy link' },
+    { kind: 'row', id: 'open-editor', label: 'Open in VS Code' },
+    { kind: 'row', id: 'change-model', label: 'Change model',
+      disabled: this.mutationsBlocked() || this.info().state === TaskState.Completed || this.info().state === TaskState.Archive },
+    { kind: 'row', id: 'full-log', label: 'Full CLI log' },
+    { kind: 'row', id: 'details', label: this.moreInfo() ? 'Hide card details' : 'Show card details' },
+    ...(this.toolbar()?.triage.menuItems ?? []).map(item =>
+      item.kind === 'row' && this.mutationsBlocked() ? { ...item, disabled: true } : item),
+  ]);
   readonly back = output<void>();
   readonly previousTask = output<void>();
   readonly nextTask = output<void>();
@@ -80,8 +118,6 @@ export class TaskHeaderComponent {
 
   readonly primaryShortcut = TASK_DETAIL_PRIMARY_SHORTCUT;
   readonly runActivityTone = runActivityTone;
-  /** AGT-3830: on a phone the full-width block above the detail owns the refusal. */
-  readonly phone = taskPhoneLayout();
   private readonly now = inject(NowTickService).now;
 
   readonly overflowOpen = signal(false);
@@ -93,12 +129,18 @@ export class TaskHeaderComponent {
     return !execution || execution.state === 'no-active-execution' ? null : execution;
   });
 
+  readonly capacityWait = computed(() => isCapacityWait(this.info()));
+
   /** Planning, research and concept cards carry a mode badge; coding cards stay quiet. */
   readonly modeBadge = computed(() => {
     const mode = this.info().mode;
     if (mode !== 'planning' && mode !== 'research' && mode !== 'concept') return null;
     return { mode, icon: taskModeIcon(mode), label: taskModeLabel(mode) };
   });
+
+  /** AGT-5655: web access together with file changes is an exception, so the page says it. */
+  readonly webAccessNotice = computed(() =>
+    cardMayReadWebAndChangeFiles(this.info()) ? WEB_AND_CHANGES_SENTENCE : null);
 
   readonly model = computed(() => this.info().execution?.model ?? this.info().model ?? null);
   readonly thinkingLevel = computed(() => buildThinkingLevelIndicator(
@@ -152,7 +194,6 @@ export class TaskHeaderComponent {
 
   onToggleOverflow(event: MouseEvent): void {
     event.stopPropagation();
-    if (this.mutationsBlocked()) return;
     this.overflowAnchor.set(event.currentTarget as HTMLElement);
     this.overflowOpen.update(open => !open);
   }
@@ -163,7 +204,24 @@ export class TaskHeaderComponent {
 
   onOverflowItemClick(event: MenuItemClickEvent): void {
     this.overflowOpen.set(false);
-    this.triageMenuItem.emit(event);
+    switch (event.id) {
+      case 'copy-link': void this.copyLink(); break;
+      case 'open-editor': this.openEditor.emit(); break;
+      case 'change-model': this.changeModel.emit(); break;
+      case 'full-log': this.openLog.emit(); break;
+      case 'details': this.moreInfo.update(shown => !shown); break;
+      default:
+        if (!this.mutationsBlocked()) this.triageMenuItem.emit(event);
+    }
+  }
+
+  private async copyLink(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      this.notifications.success('Link copied');
+    } catch {
+      this.notifications.error('Could not copy the link');
+    }
   }
 
   onRunControl(control: TaskRunControl): void {

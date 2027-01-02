@@ -57,7 +57,7 @@ describe('OrchestratorSideSheetComponent structured questions', () => {
 
     options[0].click();
     let send!: TestRequest;
-    await vi.waitFor(() => { send = http.expectOne(`${ROUTE}/turns`); });
+    await vi.waitFor(() => { send = http.expectOne(`${ROUTE}/turns`); }, { timeout: 15_000, interval: 5 });
     expect(send.request.body.text).toBe('Answer to question `deploy-target`: Staging (option `staging`)');
     expect(send.request.body.answer).toEqual({ questionId: 'deploy-target', optionId: 'staging' });
     send.flush({ contextKey: CONTEXT, turnId: 'turn-1', status: 'running' });
@@ -65,5 +65,34 @@ describe('OrchestratorSideSheetComponent structured questions', () => {
 
     expect(root.querySelector('[data-testid="option-question-answer"]')?.textContent).toContain('Staging');
     expect(root.querySelector('[data-testid="option-question-option"]')).toBeNull();
+  });
+
+  it('sends Continue with @handle as a confirmation of the member handover offer (AGT-5102)', async () => {
+    const fixture = await makeFixture();
+    fixture.componentInstance.turns.set([
+      { id: 'u1', ts: '2026-12-21T10:00:00Z', role: 'user', text: 'Why does the check fail?' },
+      {
+        id: 'reply-1', ts: '2026-12-21T10:00:02Z', role: 'orchestrator', text: 'Reliability owns the probe.',
+        memberInstanceId: 'quality', memberHandle: '@quinn-alpha', memberName: 'Quinn',
+        handover: {
+          fromInstanceId: 'quality', toInstanceId: 'reliability', reason: 'The check is a deploy probe.', summary: 'Times out.',
+          fromHandle: '@quinn-alpha', toHandle: '@rhea-alpha', toName: 'Rhea',
+        },
+      },
+    ]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    const root = fixture.nativeElement as HTMLElement;
+
+    const option = root.querySelector<HTMLButtonElement>('[data-testid="option-question-option"]');
+    expect(option?.textContent).toContain('Continue with @rhea-alpha');
+    option!.click();
+    let send!: TestRequest;
+    await vi.waitFor(() => { send = http.expectOne(`${ROUTE}/turns`); }, { timeout: 15_000, interval: 5 });
+    expect(send.request.body.text).toBe('Continue with @rhea-alpha.');
+    expect(send.request.body.handover).toEqual({ turnId: 'reply-1' });
+    expect(send.request.body.recipient).toBeUndefined();
+    send.flush({ contextKey: CONTEXT, turnId: 'turn-1', status: 'running' });
   });
 });

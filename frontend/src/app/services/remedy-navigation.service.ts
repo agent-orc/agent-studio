@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
-import { REMEDY_ROUTES, executionHostRoute, type RemedyAction } from '../models/remedy-action.model';
+import { REMEDY_ROUTES, executionHostRoute, runnerAccessRoute, type RemedyAction } from '../models/remedy-action.model';
+import { projectSettingTopic } from '../models/project-settings-topic.model';
 import { withRouteSegment } from '../core/navigation/url-hash.util';
 import { TaskReferenceNavigationService } from './task-reference-navigation.service';
 // Concrete module paths, not the feature barrels: a barrel would pull the
@@ -27,6 +28,7 @@ export class RemedyNavigationService {
     if (action.kind === 'setting') return Boolean(action.project && action.target);
     if (action.kind !== 'route') return false;
     if (action.target === REMEDY_ROUTES.task) return Boolean(action.taskKey);
+    if (action.target === REMEDY_ROUTES.runnerAccess) return Boolean(action.hostId);
     return action.target === REMEDY_ROUTES.executionHosts || action.target === REMEDY_ROUTES.gitHubSettings;
   }
 
@@ -50,6 +52,9 @@ export class RemedyNavigationService {
         }
         this.openWorkspaceSection('remote-hosts');
         return true;
+      case REMEDY_ROUTES.runnerAccess:
+        window.location.hash = withRouteSegment(window.location.hash, runnerAccessRoute(action.hostId!));
+        return true;
       case REMEDY_ROUTES.gitHubSettings:
         this.openWorkspaceSection('github');
         return true;
@@ -58,10 +63,10 @@ export class RemedyNavigationService {
     }
   }
 
-  /** Open the project's Settings rail focused on the field marked `data-setting-key`. */
+  /** Open the settings topic that holds the field, focused on the field marked `data-setting-key`. */
   openProjectSetting(projectName: string, settingKey: string): void {
     this.overlays.close();
-    this.tabs.open({ kind: 'hub', projectName, section: 'settings', settingKey });
+    this.tabs.open({ kind: 'hub', projectName, section: projectSettingTopic(settingKey), settingKey });
   }
 
   private openWorkspaceSection(section: 'remote-hosts' | 'github'): void {

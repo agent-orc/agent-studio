@@ -28,8 +28,104 @@ public sealed record TeamMemberGoalReport(string Key, string State, string Trend
 public sealed record TeamMemberGuardrailBreach(string Key, string Reason, string EvidenceRef);
 
 public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards, TaskStateMachine states,
-    TaskMutationService tasks, ProjectRegistry projects, RunLeaseService leases, GoalJournal journal)
+    TaskMutationService tasks, ProjectRegistry projects, RunLeaseService leases, GoalJournal journal,
+    GoalStateService? goalStates = null, AgentStudio.DecisionRecords.StudioDecisionStore? decisionStore = null)
 {
+    internal IEnumerable<TeamMemberTrigger> GoalTriggers(TeamMemberActivationV1 activation,
+        IReadOnlyList<ProjectRecord> allowed, DateTime now, TimeZoneInfo zone)
+    {
+        if (goalStates is null) yield break;
+        var local = TimeZoneInfo.ConvertTimeFromUtc(now, zone);
+        var daily = GoalOccurrence.DailyAt(local.Hour < GoalOccurrence.DailyHour ? local.AddDays(-1) : local, zone);
+        foreach (var project in allowed)
+        foreach (var goal in goals.List(project.Id)?.Items ?? [])
+        {
+            if (!GoalOccurrence.Leads(goal, activation) || !goals.HoldsPursue(goal.Key, activation.Handle!)) continue;
+            var reference = GoalOccurrence.Reference(project.Id, goal.Key);
+            var started = DateTimeOffset.TryParse(goal.LastStateChange?.At, out var changed) ? changed.UtcDateTime : activation.ActivatedAt;
+            if (daily is { } scheduledAt && scheduledAt >= activation.ActivatedAt && scheduledAt >= started)
+                yield return new(scheduledAt, GoalOccurrence.Daily, reference, Project: project.Id);
+            var status = goalStates.Status(project.Id, goal.Key);
+            var events = (status?.Problems.Where(problem => problem.Kind != GoalProblemKinds.MilestoneOverdue).Select(problem => problem.Since) ?? [])
+                .Concat(goal.History.Where(entry => entry.Field is null)
+                    .Select(entry => DateTimeOffset.TryParse(entry.At, out var at) ? at.UtcDateTime : DateTime.MinValue))
+                .Concat(goal.Milestones.Where(milestone => milestone.DisplayState == "overdue")
+                    .Select(milestone => DateTime.SpecifyKind(DateTime.Parse(milestone.Due, System.Globalization.CultureInfo.InvariantCulture)
+                        .AddDays(1), DateTimeKind.Utc)))
+                .Concat(decisionStore?.ListGoal(project.Id, goal.Key)
+                    .Where(decision => decision.Status == AgentStudio.DecisionRecords.StudioDecisionStatuses.Decided)
+                    .Select(decision => decision.EffectiveStep.AtUtc) ?? []);
+            var latest = events.Where(at => at >= activation.ActivatedAt && at <= now).DefaultIfEmpty().Max();
+            if (latest != default)
+                yield return new(latest, GoalOccurrence.Event, reference, Project: project.Id);
+        }
+    }
+
+    internal GoalOccurrenceGround? OccurrenceGround(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation)
+    {
+        var reference = GoalOccurrence.Target(receipt);
+        if (reference is null || goalStates is null) return null;
+        foreach (var project in OpenProjects(receipt.WorkspaceId).Where(project =>
+                     TeamMemberGroundsPolicy.AllowsProject(activation, project.Id, project.DisplayName)))
+        {
+            var list = goals.List(project.Id)?.Items ?? [];
+            var goal = list.FirstOrDefault(goal => GoalOccurrence.Reference(project.Id, goal.Key) == reference);
+            if (goal is null || !GoalOccurrence.Leads(goal, activation) ||
+                !goals.HoldsPursue(goal.Key, activation.Handle!) || goalStates.Status(project.Id, goal.Key) is not { } status) continue;
+            var goalCards = cards.ScanAutomationJobsWithArchive(project.StorageLocation)
+                .Where(card => card.Goal?.Key == goal.Key)
+                .Select(card => new GoalOccurrenceCard(card.Key ?? card.Id, card.Title, card.State)).ToArray();
+            return GoalOccurrence.FitGrounds(new(project.Id, project.DisplayName, goal, status,
+                journal.Read(project.Id, goal.Key, null, 20, _ => true)?.Entries ?? [],
+                list.Where(item => item.Type == GoalContracts.Guardrail).OrderBy(item => item.Rank).ToArray(), goalCards));
+        }
+        return null;
+    }
+
+    private IEnumerable<ProjectRecord> OpenProjects(string workspaceId) =>
+        projects.List().Where(project => project.WorkspaceId == workspaceId && !project.Archived);
+
+    /// <summary>The goal a session works on, its project, and whether its goal store could be read.</summary>
+    private (ProjectRecord? Project, GoalView? Goal, bool Readable) SessionGoal(string workspaceId, string? reference)
+    {
+        if (reference is null || GoalOccurrence.ParseReference(reference) is not { } target ||
+            OpenProjects(workspaceId).FirstOrDefault(project => project.Id == target.Project) is not { } project)
+            return (null, null, true);
+        var list = goals.List(project.Id);
+        var goal = list?.Items.FirstOrDefault(goal => goal.Key == target.Key);
+        return (project, goal, goal is not null || list is { Invalid.Count: 0 });
+    }
+
+    /// <summary>Why <see cref="OccurrenceGround"/> had no goal to work on.</summary>
+    internal string OccurrenceSkip(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation)
+    {
+        var (project, goal, readable) = SessionGoal(receipt.WorkspaceId, GoalOccurrence.Target(receipt));
+        if (!readable) return TeamMemberClaimSkip.GoalNotReadable;
+        if (project is null || goal is not { Type: GoalContracts.Outcome, State: "active" }) return TeamMemberClaimSkip.GoalNotOpen;
+        if (!GoalOccurrence.Leads(goal, activation)) return TeamMemberClaimSkip.GoalLeadChanged;
+        return TeamMemberGroundsPolicy.AllowsProject(activation, project.Id, project.DisplayName)
+            ? TeamMemberClaimSkip.GoalNotOpen : TeamMemberClaimSkip.NoProjectInScope;
+    }
+
+    /// <summary>Keys of the open goal sessions whose goal meanwhile has another team lead.</summary>
+    internal IReadOnlySet<string> FormerLeadSessions(string workspaceId, IEnumerable<TeamMemberOccurrenceReceipt> receipts,
+        Func<string, TeamMemberActivationV1?> member) =>
+        receipts.Where(row => GoalOccurrence.IsGoal(row.WakeCause)
+                && row.State is TeamMemberOccurrenceStates.Waiting or TeamMemberOccurrenceStates.Admitted)
+            .GroupBy(GoalOccurrence.Target)
+            .SelectMany(group => SessionGoal(workspaceId, group.Key).Goal?.TeamLeadInstance is { } lead
+                ? group.Where(row => member(row.TeamMemberId)?.Handle != lead) : [])
+            .Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
+
+    internal string PublishOccurrence(TeamMemberActivationV1 activation, GoalOccurrenceGround ground,
+        TeamMemberOccurrenceResponseV1 response, DateTime at)
+    {
+        var text = GoalOccurrence.Text(response.Assessment, response.IntendedActions);
+        var entry = text is null || activation.Handle is null ? null : journal.AppendTeamLeadReport(
+            ground.ProjectId, ground.Goal.Key, activation.Handle, at, text, GoalOccurrence.Refs(response.IntendedActions!));
+        return entry?.Id ?? throw new IOException("Goal report could not be published.");
+    }
+
     internal const string BreachSourcePrefix = "persona-goal-breach:";
 
     internal const string DraftPrompt = "You may propose one goal for Owner review with goalDraft " +
@@ -191,8 +287,9 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
                     DeadlineUtc = draft.DeadlineUtc > now ? draft.DeadlineUtc : now.AddDays(7),
                     Options = ["Hold the hard limit", "Owner decides how to proceed"],
                     RecommendedOption = "Hold the hard limit",
+                    OptionNotes = null,
                     DraftCard = false, DossierKey = null, DossierSection = null,
-                    DraftTitle = null, DraftPrompt = null, Summary = null,
+                    DraftTitle = null, DraftPrompt = null, Summary = null, Improvement = null, Lesson = null, ModelCard = null,
                 });
             }
             else drafts.Add(draft);

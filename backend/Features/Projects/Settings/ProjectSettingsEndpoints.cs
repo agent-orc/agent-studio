@@ -23,7 +23,7 @@ using ProjectPreparationPaths = AgentStudio.TaskServer.Contracts.ProjectPreparat
 
 public sealed record RunAnywayOverlapRequest(string Fact);
 
-public sealed record SetAcceptanceRailRequest(bool? Enabled, int? DailyCap);
+public sealed record SetAcceptanceRailRequest(bool? Enabled);
 
 public sealed record SetProjectCodingEmergencyLimitRequest(int? Seconds);
 
@@ -121,8 +121,14 @@ public record SetCauseBreakerRequest
 /// </summary>
 public static class ProjectSettingsEndpoints
 {
+    /// <summary>The sort strategy of every lane, defaults filled in.</summary>
+    private static Dictionary<string, string> ResolvedLaneSort(ProjectSettings settings)
+        => TaskStates.All.ToDictionary(
+            lane => lane, lane => LaneSortStrategies.Resolve(settings, lane), StringComparer.OrdinalIgnoreCase);
+
     public static void MapProjectSettingsEndpoints(this WebApplication app)
     {
+        app.MapSettingStandards();
         app.MapGet("/api/projects/{projectName}/acceptance-rail", (HttpContext context, string projectName,
             ProjectSettingsService settings, TaskScannerService scanner) =>
         {
@@ -134,12 +140,12 @@ public static class ProjectSettingsEndpoints
             SetAcceptanceRailRequest request, ProjectSettingsService settings, TaskScannerService scanner) =>
         {
             if (!CanEditAcceptanceRail(context, projectName)) return Results.StatusCode(StatusCodes.Status403Forbidden);
-            if (request.Enabled is not { } enabled || request.DailyCap is not > 0)
-                return Results.BadRequest(new { error = "An enabled value and positive daily cap are required." });
+            if (request.Enabled is not { } enabled)
+                return Results.BadRequest(new { error = "An enabled value is required." });
             var project = scanner.GetWatchPaths().FirstOrDefault(path =>
                 string.Equals(path.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (project is null) return Results.NotFound();
-            settings.SetAcceptanceRail(project.Name, enabled, request.DailyCap.Value);
+            settings.SetAcceptanceRail(project.Name, enabled);
             return Results.Ok(AcceptanceRailView(context, project.Name, settings));
         }).RequirePermission(IamPermissions.WorkspaceAdminister);
 
@@ -361,7 +367,11 @@ public static class ProjectSettingsEndpoints
         app.MapGet("/api/projects/execution-capability", (TaskRunnerService runner) =>
             Results.Ok(new { localCodingAdmitted = runner.AllowsLocalCoding }));
 
+        // project=<name or id> answers only that project's entry, and view=board
+        // only what the board reads of each project (AGT-5641).
         app.MapGet("/api/projects/settings", (
+            string? project,
+            string? view,
             HttpContext context,
             ProjectSettingsService settings,
             ProjectRegistry projects,
@@ -369,9 +379,25 @@ public static class ProjectSettingsEndpoints
             IConfiguration configuration,
             TaskRunnerService runner) =>
         {
+            if (view is not (null or "" or "board"))
+                return Results.BadRequest(new { error = "Unknown settings view." });
             var all = settings.GetAll().AsEnumerable();
             if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human)
                 all = all.Where(kv => ProjectAccessAuthorization.Allows(human.User, kv.Key, projects));
+            if (!string.IsNullOrWhiteSpace(project))
+            {
+                var name = projects.FindByIdOrDisplayName(project)?.DisplayName ?? project;
+                all = all.Where(kv => string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase));
+            }
+            if (view == "board")
+                return Results.Ok(all.ToDictionary(
+                    kv => kv.Key,
+                    kv => new
+                    {
+                        pickupMode = ProjectExecutionPolicy.ResolvePickupMode(kv.Value),
+                        laneSortStrategies = ResolvedLaneSort(kv.Value),
+                    },
+                    StringComparer.OrdinalIgnoreCase));
             var projected = all.ToDictionary(
                 kv => kv.Key,
                 kv => new
@@ -433,10 +459,7 @@ public static class ProjectSettingsEndpoints
                     // F35: resolved per-lane strategy map (defaults filled in).
                     // The board uses this for the lane-header icon + the
                     // drag-disabled hint without a per-project round-trip.
-                    laneSortStrategies = TaskStates.All.ToDictionary(
-                        lane => lane,
-                        lane => LaneSortStrategies.Resolve(kv.Value, lane),
-                        StringComparer.OrdinalIgnoreCase),
+                    laneSortStrategies = ResolvedLaneSort(kv.Value),
                     // Per-step pipeline overrides (enabled / mode / model).
                     // Only the steps the operator has touched appear here;
                     // an absent step is on its built-in default.
@@ -1260,6 +1283,10 @@ public static class ProjectSettingsEndpoints
             var known = scanner.GetWatchPaths().Any(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
+            var branch = req.Branch?.Trim();
+            if (!string.IsNullOrEmpty(branch) && !IntegrationBranchName.IsValid(branch))
+                return Results.BadRequest(new { error = IntegrationBranchName.Invalid });
+
             settings.SetIntegrationBranch(projectName, req.Branch);
             var project = projects.FindByIdOrDisplayName(projectName);
             if (project is not null)
@@ -2021,8 +2048,7 @@ public static class ProjectSettingsEndpoints
     private static object AcceptanceRailView(HttpContext context, string project, ProjectSettingsService settings)
     {
         var current = settings.Get(project);
-        return new { Enabled = current.AcceptanceRailMayAccept, DailyCap = current.AcceptanceRailDailyCap,
-            CanEdit = CanEditAcceptanceRail(context, project) };
+        return new { Enabled = current.AcceptanceRailMayAccept, CanEdit = CanEditAcceptanceRail(context, project) };
     }
 
     /// <summary>

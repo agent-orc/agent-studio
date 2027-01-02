@@ -10,11 +10,11 @@ namespace AgentStudio.Tests;
 public sealed partial class PerCardReviewPlanTests
 {
     [Theory]
-    [InlineData(1, 15, null)]
-    [InlineData(33, 15, "file budget")]
-    [InlineData(16, 1100, "filter budget")]
+    [InlineData(1, 15, 1)]
+    [InlineData(33, 15, 1)]
+    [InlineData(16, 1100, 2)]
     public void Reference_measurement_leaves_the_frozen_plan_alone_and_retains_named_checks(
-        int optionalCount, int classNameLength, string? overflow)
+        int optionalCount, int classNameLength, int batches)
     {
         ReviewBaseInventory(mapped: true);
         Write(ReviewBaseChecks.InventoryPath, """
@@ -47,16 +47,15 @@ public sealed partial class PerCardReviewPlanTests
         Assert.All(matches, match =>
         {
             Assert.Equal("FooService", Assert.Single(match.GetProperty("Tokens").EnumerateArray()).GetString());
-            var omission = match.GetProperty("Omission").GetString();
-            if (overflow is null) Assert.Null(omission);
-            else Assert.StartsWith(overflow, omission);
+            Assert.Null(match.GetProperty("Omission").GetString());
         });
         var tests = evidence.GetProperty("Tests").EnumerateArray().ToArray();
         Assert.DoesNotContain(tests, test => ReviewBaseChecks.HasWholeProjectFilter(test.GetProperty("Command").GetString()!));
         Assert.Single(tests, test => test.GetProperty("RequiredTests").ValueKind != JsonValueKind.Null);
+        Assert.Equal(batches, tests.Count(test => test.GetProperty("TestScope").GetString() == "review-dotnet-pilot-optional"));
         var estimate = evidence.GetProperty("Pilot");
-        Assert.Equal(overflow is null ? optionalCount : 0, estimate.GetProperty("OptionalCases").GetInt32());
-        Assert.Equal((overflow is null ? optionalCount : 0) + 3, estimate.GetProperty("Cases").GetInt32());
+        Assert.Equal(optionalCount, estimate.GetProperty("OptionalCases").GetInt32());
+        Assert.Equal(optionalCount + 3, estimate.GetProperty("Cases").GetInt32());
         var backend = Assert.Single(estimate.GetProperty("Projects").EnumerateArray(), project =>
             project.GetProperty("Project").GetString() == "backend.Tests/OrchestratorApi.Tests.csproj");
         Assert.Equal(2, backend.GetProperty("RequiredMethods").GetProperty("Example.ContractTests.Runs").GetInt32());

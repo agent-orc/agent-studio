@@ -10,6 +10,7 @@ import { TooltipDirective } from 'coding-agent-chat/shared';
 import { IdentityChipComponent } from '../../../../../components/identity-chip/identity-chip.component';
 import type { WikiPageStewardship } from '../../../../../models/project-docs.model';
 import { wikiKindLabel, wikiOwnerLabel, wikiSourceHint } from '../wiki-stewardship';
+import { IconComponent } from '../../../../../components/icon/icon.component';
 
 /**
  * Kind chip, owner team member and product state badge of one Wiki page
@@ -21,7 +22,7 @@ import { wikiKindLabel, wikiOwnerLabel, wikiSourceHint } from '../wiki-stewardsh
 @Component({
   selector: 'app-wiki-page-stewardship',
   standalone: true,
-  imports: [IdentityChipComponent, ProductStateBadgeComponent, TooltipDirective],
+  imports: [IconComponent, IdentityChipComponent, ProductStateBadgeComponent, TooltipDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './wiki-page-stewardship.component.html',
   styleUrl: './wiki-page-stewardship.component.scss',

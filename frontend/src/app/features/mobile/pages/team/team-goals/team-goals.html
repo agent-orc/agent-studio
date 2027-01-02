@@ -1,0 +1,41 @@
+@for (row of goals(); track row.goal.project + row.goal.key) {
+  <article class="m-card m-open" data-testid="team-goal">
+    <p class="m-meta"><app-status-indicator [compact]="true" [tone]="row.state.tone" [label]="row.state.label" />{{ row.since }}</p>
+    <h2><a appMobileLink="team" [subPath]="row.path">{{ row.goal.title }}</a></h2>
+    <p>{{ row.text }}</p>
+    @if (row.steps.length > 0) {
+      <div class="m-steps" aria-hidden="true">@for (step of row.steps; track step.index) { <i [class.done]="step.done"></i> }</div>
+    }
+    <p class="m-meta" data-testid="team-goal-lead">
+      @if (row.lead; as lead) {
+        @if (lead.name) {
+          @if (lead.role) { <app-mobile-face size="small" [role]="lead.role" [name]="lead.name" /> }
+          <span>{{ lead.name }} is responsible</span>
+        } @else {
+          <app-status-indicator tone="warning" label="No one is responsible" [compact]="true" />
+        }
+        <span aria-hidden="true">·</span>
+      }
+      <span>{{ row.progress }}</span>
+    </p>
+  </article>
+} @empty {
+  <app-mobile-state kind="empty" message="There is no open goal. The owner creates goals on the desktop." />
+}
+<div class="m-list">
+  <div class="m-row m-open" data-testid="team-archive-link">
+    <div><h3><a appMobileLink="team" [subPath]="['archive']">Archive</a></h3><p>Goals that ended</p></div>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+  </div>
+</div>
+@if (limits().length > 0) {
+  <h2 class="m-section">Limits</h2>
+  <div class="m-list">
+    @for (row of limits(); track row.goal.project + row.goal.key) {
+      <div class="m-row m-open" data-testid="team-limit">
+        <div><h3><a appMobileLink="team" [subPath]="row.path">{{ row.goal.title }}</a></h3><p>{{ row.text }}</p></div>
+        <app-status-indicator [compact]="true" [tone]="row.state.tone" [label]="row.state.label" />
+      </div>
+    }
+  </div>
+}

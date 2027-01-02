@@ -2,6 +2,8 @@
 
 Record one attempt from the deploy chain, including attempts that stop before the switch or roll back. The API retains all records in `<TaskRepository>/deployments/deploy-records.json`.
 
+Each saved record also starts the evaluation of pending releases. In a project whose Owner switched on **Release finished cards after a green deploy**, a successful production record with a green full check of `toCommit` can release finished cards; see [Release after a green deploy](../system/domains/tasks.md#release-after-a-green-deploy-agt-5469).
+
 The operator audit stream records the authenticated actor. For a history change, `requested` identifies the attempt and `reported` confirms that the history write completed. If only `requested` appears, read the history to check what was saved before retrying. An import that skips every row emits a single `reported` entry with zero imported.
 
 The two writes use the quota-reserve permission class, `workspace.settings.write`. A workspace-scoped operator API token (the `*` project grant) may also write these reports. Reading the installation history requires `workspace.operate` on the workspace. For the credential and calls that publish the live release, see [instance deployment reporting](instance-deploy-records.md).
@@ -47,7 +49,11 @@ post "$records" "$closed"
 
 Use one stable `id` per attempt, its actual `startedAtUtc`, and the full target commit SHA. Send timestamps with an explicit UTC offset. Supply the full `fromCommit`, version, steps, machines, components, note and outage duration when observed. Omit an unknown value or send `null`. Derive outage seconds from the observed loss and recovery of service. If either boundary is missing, leave the duration null. Send an empty array or zero only when the chain measured that result. Each step needs a name and can carry its start, end, outcome (`running`, `succeeded`, `failed` or `skipped`) and note.
 
-The Docker deploy records the advisory stack comparison in its preflight step note and overall attempt note. The full comparison includes outstanding release changes, older differences and missing setting, service and volume names. See the [stack comparison procedure](setup/studio-deploy.md#check-installed-stack-differences).
+The Docker deploy records the advisory stack comparison in its preflight step note and overall attempt note. The full comparison includes outstanding release changes, older differences and missing setting, service and volume names. See the [stack comparison procedure](setup/studio-deploy.md#check-installed-stack-differences). It also adds one step for each [check](setup/studio-deploy.md#checks-and-watch) before the switch, after it, in the watch and after a way back, for example `Watch: Board and one card`. These steps overlap the step `Server switch`, which ends with the watch.
+
+The update of the [runner hosts](setup/studio-deploy.md#runner-hosts) is a record of its own, with steps 10 to 13 and one step `Host <name>` per host. A host that is late (`failed`) or does not answer (`skipped`) keeps the outcome `succeeded`, because the version is live. The outcome is `partial` only after a failed host update. An update that was interrupted and goes on later ends as `stopped-before-switch`.
+
+A deploy that switched only a part names its `kind`. The only value is `server-only`, for [`studio-deploy --server-only`](setup/studio-deploy.md#switch-only-the-server). Another value returns HTTP 400, and a full deploy has none. `unchangedVersions` is an object with the name and version of each part that was not switched. Both fields are optional, and older records do not have them.
 
 Keep client impact apart from host work (AGT-4548). `externalAvailability` lists what the public path answered during each server window: `window`, `startedAtUtc`, `endedAtUtc`, `samples`, `failures` and `longestFailureSeconds`. `hostConvergence` lists how long the hosts took to switch and confirm each window: `window`, `startedAtUtc`, `endedAtUtc` and `seconds`. The networked deploy journal writes both arrays in this shape, so the chain can copy them unchanged, for example `jq -c '{externalAvailability, hostConvergence}' journal.json`. A long convergence with zero failures means the edge held clients through the switch.
 
@@ -95,6 +101,7 @@ for a project environment. Use environmentId `studio-instance` on the Studio
 source project, or use the installation record route for Studio.
 The project route takes the project from the path and requires project run
 operation permission, plus the operation grant for team member principals.
+The same operation covers the [text about a new version of Studio](studio-versions.md#summary-of-the-release-manager).
 Use the deploy run ID for corrections. Studio calculates the range from the
 project repository, or the Studio source repository for installation records.
 The optional responsible field names the responsible member or principal.

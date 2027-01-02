@@ -4,6 +4,7 @@ import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-mark
 import type { ProtocolVerdict } from '../protocol-verdict';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { protocolSignalTone, protocolVerdictTone } from './protocol-verdict-tone';
+import { IconComponent } from '../../../../../components/icon/icon.component';
 /**
  * The single run outcome banner plus its raw-signal disclosure.
  *
@@ -15,7 +16,7 @@ import { protocolSignalTone, protocolVerdictTone } from './protocol-verdict-tone
   selector: 'app-protocol-verdict-banner',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TooltipDirective, DisclosureMarkerComponent, StatusIndicatorComponent],
+  imports: [IconComponent, TooltipDirective, DisclosureMarkerComponent, StatusIndicatorComponent],
   templateUrl: './protocol-verdict-banner.component.html',
   styleUrl: './protocol-verdict-banner.component.scss',
 })

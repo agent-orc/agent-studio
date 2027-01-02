@@ -119,7 +119,8 @@ public sealed class OperatorSignInEndpointTests : IClassFixture<NetworkedSecurit
         }
 
         clock.Advance(TimeSpan.FromSeconds(30));
-        store.VerifyStepUp(store.AuthenticateSession(owner.SessionToken)!, SecondFactorCodes.CurrentTotp(secret, clock.GetUtcNow().UtcDateTime));
+        await store.ConfirmRequestAsync(store.AuthenticateSession(owner.SessionToken)!, SecondFactorCodes.CurrentTotp(secret, clock.GetUtcNow().UtcDateTime),
+            HttpMethod.Post, "/api/auth/iam/operator-sign-ins/confirm", confirm);
         using (var confirmed = await SendAsync(client, "/api/auth/iam/operator-sign-ins/confirm", confirm, owner.SessionToken, owner.CsrfToken))
             Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
 

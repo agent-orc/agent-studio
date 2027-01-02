@@ -14,7 +14,7 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   const file = path.join(f.home, 'cards.json');
   fs.writeFileSync(file, JSON.stringify([
     { id: 'first', title: 'First', project: 'Demo', mode: 'coding', type: 'feature', level: 'high', cli: 'codex', model: 'demo-model', prompt: 'Implement one.',
-      summary: '  Adds the parser.  ' },
+      summary: '  Adds the parser.  ', shortVersion: ' Read notes more easily. ' },
     { id: 'second', title: 'Second', project: 'Demo', dependsOn: ['first'] },
   ]));
   const commands = [['snap'], ['card', 'DEMO-1', 'DEMO-3'], ['ready'], ['deps', 'ready'],
@@ -43,6 +43,7 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   assert.equal(create[0].body.mode, 'coding'); assert.equal(create[0].body.thinkingLevel, 'high');
   assert.equal(create[0].body.model, 'demo-model'); assert.equal(create[0].body.promptMarkdown, 'Implement one.');
   // AGT-4782: a bulk card's summary travels with the create; a card without one sends none.
+  assert.equal(create[0].body.shortVersion, 'Read notes more easily.');
   assert.equal(create[0].body.summary, 'Adds the parser.'); assert.equal(create[1].body.summary, undefined);
   const edges = f.requests.find(req => req.route === '/api/tasks/DEMO-7/references');
   assert.deepEqual(edges.body.dependsOn, ['DEMO-6']);
@@ -239,6 +240,17 @@ test('why names the review host placement of a card in Auto Review', async t => 
   assert.equal(held.data.reasons[0].codingHost, 'kori');
   const text = await f.run(['why', 'DEMO-6'], { json: false });
   assert.ok(text.stdout.includes('DEMO-6 review-host: review-host-other-hosts-loaded: Every other review host'));
+});
+
+test('why names the start memory of the machine for a waiting review only, once per machine', async t => {
+  const f = await fixture(t);
+  f.state.startMemoryHold = 'kori-docker: 5 runs started in the last 10 minutes reserve 30.0 GiB; next check at 04:13:05Z';
+  const card = { key: 'DEMO-6', state: '4-auto-review', projectName: 'Demo' };
+  f.cards.set('DEMO-6', card);
+  const held = await f.run(['why', 'DEMO-6'], { json: false });
+  assert.equal(held.stdout, `DEMO-6 admission: host-start-memory: ${f.state.startMemoryHold}\n`);
+  card.liveStatus = { queue: { kind: 'review', state: 'reviewing', executorId: 'kori-review', since: new Date().toISOString() } };
+  assert.doesNotMatch((await f.run(['why', 'DEMO-6'], { json: false })).stdout, /host-start-memory/);
 });
 
 test('why names a running review and flags it after 60 minutes', async t => {
@@ -530,6 +542,60 @@ for (const createAnswer of ['id-only', 'keyed']) test(`bulk create with a ${crea
   const single = await f.run(['create', '--project', 'Demo', '--title', 'Single'], { json: false });
   assert.equal(single.code, 0, single.stderr);
   assert.match(single.stdout, /^Created DEMO-8 in 0-backlog of Demo\./);
+});
+
+// A changed or incomplete create answer: neither the key, nor an id to read the card detail by.
+// The card exists (Studio stored it), but studio-op cannot name it, so it refuses cleanly instead
+// of crashing on a missing field.
+test('a create answer with neither key nor id refuses cleanly instead of crashing', async t => {
+  const f = await fixture(t);
+  f.state.createAnswer = 'malformed';
+  const output = await f.run(['create', '--project', 'Demo', '--title', 'Single']);
+  assert.equal(output.code, 1, output.stdout + output.stderr);
+  assert.equal(output.data.error, 'created-key-missing');
+  assert.match(output.data.message, /Single.*stable key could not be read/);
+});
+
+test('bulk create sends each explicit web access choice and leaves the default to Studio', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'research.json');
+  fs.writeFileSync(file, JSON.stringify([
+    { title: 'Local research', project: 'Demo', mode: 'research', allowWebAccess: false },
+    { title: 'Online research', project: 'Demo', mode: 'research', allowWebAccess: true },
+    { title: 'Default research', project: 'Demo', mode: 'research' },
+  ]));
+  const output = await f.run(['create', file]);
+  assert.equal(output.code, 0, output.stdout + output.stderr);
+  const posts = f.requests.filter(req => req.method === 'POST' && req.route === '/api/tasks/');
+  assert.deepEqual(posts.map(req => req.body.allowWebAccess), [false, true, undefined]);
+});
+
+test('single create sends an explicit web access choice and leaves the default to Studio', async t => {
+  const f = await fixture(t);
+  for (const value of [false, true, undefined]) {
+    const args = ['create', '--project', 'Demo', '--title', 'Research', '--mode', 'research'];
+    if (value !== undefined) args.push('--allow-web-access', String(value));
+    const output = await f.run(args);
+    assert.equal(output.code, 0, output.stdout + output.stderr);
+  }
+  const posts = f.requests.filter(req => req.method === 'POST' && req.route === '/api/tasks/');
+  assert.deepEqual(posts.map(req => req.body.allowWebAccess), [false, true, undefined]);
+});
+
+test('create refuses invalid web access before sending any request', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'invalid.json');
+  for (const allowWebAccess of ['false', null, 0, [], {}]) {
+    fs.writeFileSync(file, JSON.stringify([{ title: 'First', project: 'Demo' },
+      { id: 'second', title: 'Second', project: 'Demo', allowWebAccess }]));
+    const output = await f.run(['create', file]);
+    assert.equal(output.code, 2);
+    assert.match(output.stdout + output.stderr, /second: allowWebAccess/);
+  }
+  const invalid = await f.run(['create', '--project', 'Demo', '--title', 'Single', '--allow-web-access', 'off']);
+  assert.equal(invalid.code, 2);
+  assert.match(invalid.stdout + invalid.stderr, /--allow-web-access must be true or false/);
+  assert.equal(f.requests.length, 0);
 });
 
 test('bulk create refuses an unknown type or CLI before any write', async t => {

@@ -146,7 +146,7 @@ async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/operator/attention', route => json(route, { items: [], count: 0 }));
   await page.route('**/api/operator/backups', route => json(route, { state: 'ok', warnings: [], backups: [], offHost: {} }));
   await page.route('**/api/watcher/stalls', route => json(route, { cases: [], count: 0 }));
-  await page.route('**/api/workbenches', route => json(route, {
+  await page.route('**/api/workbenches*', route => json(route, {
     items: [{
       projectName: PROJECT,
       workbench: {
@@ -242,7 +242,7 @@ test.describe('Card polish (AGT-3709)', () => {
 
     await openBoard(page);
     await expect(page.getByTestId('task-card-dossier')).toContainText(DOSSIER_KEY);
-    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
+    await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Other decisions 1 Notices/);
     await expect(page.getByTestId('lane-sort-indicator-2-ready')).toHaveAttribute('data-strategy', 'manual');
     expect(reads.filter(path => path === '/api/workbenches')).toHaveLength(1);
     expect(reads).toContain('/api/watcher/stalls');

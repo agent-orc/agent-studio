@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Registry;
@@ -23,6 +21,7 @@ public sealed partial class PostMergeIncidentService
     private readonly TaskStateMachine _states;
     private readonly TimeProvider _clock;
     private readonly AttemptAuthorityService? _attempts;
+    private readonly IIntegrationBranchHistory? _history;
     private readonly ILogger<PostMergeIncidentService> _logger;
 
     public PostMergeIncidentService(PostMergeRunStore store, TaskMutationService mutations,
@@ -32,9 +31,10 @@ public sealed partial class PostMergeIncidentService
         IModelRoutingModeProvider? routingMode = null,
         Func<ProjectRecord, string, string, bool>? containsRepair = null,
         AgentStudio.TeamMembers.LineGuardianStore? guardian = null, AgentStudio.Bus.AgentMessageBusBridge? bus = null,
-        AttemptAuthorityService? attempts = null)
+        AttemptAuthorityService? attempts = null, IIntegrationBranchHistory? history = null)
     {
         _store = store;
+        _history = history;
         _attempts = attempts;
         _mutations = mutations;
         _scanner = scanner;
@@ -195,7 +195,8 @@ public sealed partial class PostMergeIncidentService
     /// </summary>
     private static PostMergeIncident? CurrentIncident(PostMergeProjectState state)
     {
-        var open = (state.Incidents ?? []).Where(item => item.ResolvedAtUtc is null).ToArray();
+        // A review never stops develop, so its incident never takes the stop's question.
+        var open = (state.Incidents ?? []).Where(item => item.ResolvedAtUtc is null && !OnlyReviewed(item)).ToArray();
         var latestRed = state.Runs.LastOrDefault(run => run.Status == "red");
         return open.Where(item => latestRed is not null && item.LatestEvidenceRunId == latestRed.Id)
                 .OrderByDescending(item => item.LineStopReason is not null).ThenBy(item => item.TestId is not null)
@@ -280,14 +281,16 @@ public sealed partial class PostMergeIncidentService
 
     private void CloseOnGreen(ProjectRecord project, PostMergeProjectState state, PostMergeRunRecord run)
     {
-        var open = (state.Incidents ?? []).Where(item => item.TestId is null && item.ResolvedAtUtc is null).ToArray();
+        // A green run closes a review incident only when it passed the tests after the compared commit.
+        var open = (state.Incidents ?? []).Where(item => item.TestId is null && item.ResolvedAtUtc is null
+            && (!OnlyReviewed(item) || PassedSinceReviews(project, item, run))).ToArray();
         if (open.Length == 0) return;
         var at = run.FinishedAtUtc ?? _clock.GetUtcNow();
         foreach (var incident in open) CloseUnusedRepair(project, incident.RepairCardId);
         // Attribution and a recommended repair action do not prove that any
         // published commit reverted the original card. Resolving an incident
         // must not mutate completed suspects, including historical incidents.
-        _store.UpdateIncidents(project.Id, items => items.Select(item => item.TestId is null && item.ResolvedAtUtc is null
+        _store.UpdateIncidents(project.Id, items => items.Select(item => open.Any(closed => SameIncident(closed, item))
             ? item with { ResolvedAtUtc = at }
             : item).ToArray());
         _logger.LogInformation("Post-merge green resolved {Count} incidents for {Project}; original cards retain their lanes",
@@ -331,8 +334,11 @@ public sealed partial class PostMergeIncidentService
 
     private static string FailureDetails(PostMergeRunRecord run, PostMergeFailureEvidence? failure)
     {
-        var tests = (failure?.FailingTests ?? []).Concat(run.Verdicts.SelectMany(verdict => verdict.FailedTests ?? []))
-            .Concat(run.TestVerdicts?.Select(test => test.Test) ?? []).Distinct(StringComparer.Ordinal);
+        // With separately attributed suites, each repair names the tests of its own suite.
+        bool Own(string? suite) => run.FurtherFailures is not { Count: > 0 } || suite == failure?.SuiteId;
+        var tests = (failure?.FailingTests ?? []).Concat(run.Verdicts.Where(verdict => Own(verdict.SuiteId))
+                .SelectMany(verdict => verdict.FailedTests ?? []))
+            .Concat(run.TestVerdicts?.Where(test => Own(test.SuiteId)).Select(test => test.Test) ?? []).Distinct(StringComparer.Ordinal);
         return string.Join("\n", tests.Select(test =>
         {
             var message = run.Verdicts.Select(verdict => verdict.FailureMessages?.GetValueOrDefault(test))
@@ -401,7 +407,6 @@ public sealed partial class PostMergeIncidentService
     private static string FallbackFingerprint(PostMergeRunRecord run)
     {
         var failed = run.Verdicts.FirstOrDefault(item => item.ExitCode != 0);
-        var text = failed?.Command + "\n" + failed?.OutputTail;
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text ?? run.TipSha)))[..16];
+        return FailureOutputNormalizer.PostMergeFingerprint([], failed?.Command ?? "", failed?.OutputTail ?? "");
     }
 }

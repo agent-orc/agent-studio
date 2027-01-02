@@ -1,3 +1,4 @@
+using System.Globalization;
 using AgentStudio.Orchestrator;
 using AgentStudio.DecisionRecords;
 
@@ -12,11 +13,11 @@ namespace AgentStudio.Runner;
 /// </summary>
 public static class RunnerEndpoints
 {
-    /// <summary>
-    /// Rows the workspace feed returns. Each journal contributes only its
-    /// newest rows of this count, read as a bounded tail (AGT-4821).
-    /// </summary>
-    private const int FeedLimit = 500;
+    internal static ChatSessionSender ChatSender(HttpContext context) => new(context.Items["ClientId"] as string,
+        (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id, IsChatOwner(context));
+
+    private static bool IsChatOwner(HttpContext context) =>
+        StudioDecisionContext.Owner(context, context.RequestServices.GetRequiredService<AccessSecurityStore>()) is not null;
 
     public static void MapRunnerEndpoints(this WebApplication app)
     {
@@ -51,149 +52,27 @@ public static class RunnerEndpoints
                 return Results.Ok(new { project = "(global)", session });
             });
 
-        // Workspace-wide activity feed. Keep the project on every row so the
-        // client can group and navigate without issuing one request per watch
-        // path. The result is capped after the merge: a noisy project cannot
-        // force every other project out before timestamps are compared.
-        runnerGroup.MapGet("/orchestrator-feed",
-            (HttpContext context, TaskScannerService scanner, OrchestratorLog log,
-                TimelineLog timeline, AgentStudio.Docs.ProjectDocsService docs,
-                SteeringFeedbackProjection feedback,
-                AgentStudio.Registry.ProjectRegistry projects,
-                AgentStudio.Watcher.WatcherActivityProjector? watcherActivity,
-                AgentStudio.Pipeline.PipelineHealthService health,
-                AgentStudio.Magazine.MagazineStore magazine,
-                AgentStudio.Registry.WorkspaceRegistry workspaces,
-                AgentStudio.DecisionRecords.StudioDecisionStore decisions, AccessSecurityStore security) =>
+        // Workspace-wide activity feed. Every row carries its project, so the
+        // client can group and navigate without one request per watch path. An
+        // unchanged feed answers 304 before any row is composed (AGT-5413).
+        runnerGroup.MapGet("/orchestrator-feed", (HttpContext context, OrchestratorFeedReader feed) =>
+        {
+            var selection = feed.Select(context);
+            return BoardReadValidator.NotModified(context, selection.ETag)
+                ?? BoardReadValidator.Ok(context, selection.ETag, selection.Compose().Shortened());
+        });
+
+        // The full text of one row the list shortened. It searches the caller's
+        // own feed, so it never answers with a row the caller cannot read.
+        runnerGroup.MapGet("/orchestrator-feed/entry",
+            (HttpContext context, OrchestratorFeedReader feed, string? project, string? ts, string? topic, string? textId) =>
             {
-                var perProject = scanner.GetWatchPaths()
-                    .Where(project => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
-                                      || ProjectAccessAuthorization.Allows(human.User, project.Name, projects))
-                    .SelectMany(project => log.ReadLatest(project.Path, FeedLimit).Concat(health.ResultPushEntries(project.Name, project.Path))
-                        .Select(entry => new
-                    {
-                        project = (string?)project.Name,
-                        watchPath = (string?)project.Path,
-                        entry.Ts,
-                        entry.Kind,
-                        entry.Topic,
-                        entry.Summary,
-                        entry.Reasoning,
-                        entry.JobId,
-                        entry.ParticipantId,
-                        entry.TokenUsage,
-                        entry.UserOverride,
-                        entry.TestingUndoSequence,
-                        commandId = (string?)null,
-                        attemptId = entry.ResultPush?.AttemptId,
-                        incidentId = entry.IncidentId,
-                        settlementId = (string?)null
-                    }));
-
-                // Rebuild receipt observations from authority after a restart.
-                // Only the current unresolved generation is acute; a repeated
-                // route observation keeps one incident identity in the feed.
-                var receiptEntries = scanner.ScanAllJobsWithArchive()
-                    .Where(task => !task.Fixture
-                        && task.LastActivity >= DateTime.UtcNow.AddDays(-7)
-                        && (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
-                            || ProjectAccessAuthorization.Allows(human.User, task.ProjectName, projects)))
-                    .OrderByDescending(task => task.LastActivity).Take(200)
-                    .SelectMany(task => feedback.Build(task, includeArchived: false).History.Select(fact => new { task, fact }))
-                    .GroupBy(item => item.fact.IncidentId is { Length: > 0 } incident
-                        ? $"incident:{incident}" : $"{item.task.TaskKey}:{item.fact.Identity}")
-                    .Select(group => new
-                    {
-                        latest = group.OrderByDescending(item => item.fact.AtUtc).First(),
-                        incident = group.Key.StartsWith("incident:", StringComparison.Ordinal),
-                        affected = group.Select(item => item.fact.AttemptId).Where(id => id is not null).Distinct().Count(),
-                        unresolved = group.Count(item => item.fact.State == "unresolved" && item.fact.Current),
-                        recovered = group.Count(item => item.fact.State == "recovered"),
-                        quarantined = group.Count(item => item.fact.State == "quarantined" && item.fact.Current),
-                    })
-                    .Select(group => new
-                    {
-                        project = (string?)group.latest.task.ProjectName,
-                        watchPath = (string?)group.latest.task.WatchPath,
-                        Ts = group.latest.fact.AtUtc,
-                        Kind = group.unresolved > 0 || group.quarantined > 0 || (!group.incident
-                            && group.latest.fact.Current
-                            && group.latest.fact.State is "unresolved" or "quarantined")
-                            ? "alert" : "observation",
-                        Topic = "steering-receipt",
-                        Summary = group.incident ? $"Route incident: {group.affected} affected attempt(s)"
-                            : $"{group.latest.fact.Kind}: {group.latest.fact.State}",
-                        Reasoning = (string?)(group.incident
-                            ? $"{group.unresolved} unresolved, {group.recovered} recovered, "
-                              + $"{group.quarantined} quarantined. {group.latest.fact.Reason}"
-                            : group.latest.fact.Reason),
-                        JobId = (string?)group.latest.task.Id,
-                        ParticipantId = (string?)null,
-                        TokenUsage = (AgentStudio.TaskServer.Contracts.RunnerWire.OrchestratorTokenUsage?)null,
-                        UserOverride = (OrchestratorIntervention?)null,
-                        TestingUndoSequence = (long?)null,
-                        commandId = group.latest.fact.CommandId,
-                        attemptId = group.latest.fact.AttemptId,
-                        incidentId = group.latest.fact.IncidentId,
-                        settlementId = group.latest.fact.SettlementId,
-                    });
-
-                // Workspace-wide Watcher findings (e.g. quota probe silence/drift)
-                // are not attributable to one project; they merge with
-                // project: null, matching the dossier's §4a workspace health
-                // event convention. Visible to every authorized viewer since
-                // they carry no per-project access boundary of their own.
-                var workspacePath = watcherActivity?.WorkspaceWatchPath();
-                var workspaceEntries = string.IsNullOrWhiteSpace(workspacePath)
-                    ? []
-                    : log.ReadLatest(workspacePath, FeedLimit).Select(entry => new
-                    {
-                        project = (string?)null,
-                        watchPath = (string?)null,
-                        entry.Ts,
-                        entry.Kind,
-                        entry.Topic,
-                        entry.Summary,
-                        entry.Reasoning,
-                        entry.JobId,
-                        entry.ParticipantId,
-                        entry.TokenUsage,
-                        entry.UserOverride,
-                        entry.TestingUndoSequence,
-                        commandId = (string?)null,
-                        attemptId = (string?)null,
-                        incidentId = (string?)null,
-                        settlementId = (string?)null
-                    });
-
-                var entries = perProject.Concat(workspaceEntries).Concat(receiptEntries)
-                    .OrderByDescending(entry => entry.Ts)
-                    .Take(FeedLimit)
-                    .ToList();
-
-                var allowed = scanner.GetWatchPaths()
-                    .Select(path => path.Name)
-                    .Where(name => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
-                        || ProjectAccessAuthorization.Allows(human.User, name, projects))
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var ownerEntries = OwnerActivityProjection.Read(scanner.ScanAllJobsWithArchive(),
-                    timeline, docs.GetPublishedWikiWorkbenches, allowed);
-                // ED-11: articles that ask the owner to act. Each Magazine
-                // scope is authorized before its titles or counts are read,
-                // and the row cap applies after that check.
-                var magazineEntries = AgentStudio.Magazine.MagazineOwnerAttentionFeed.Read(
-                    context, magazine, projects, workspaces);
-                var teamEntries = AgentStudio.DecisionRecords.StudioDecisionContext.Owner(context, security) is null
-                    ? [] : decisions.TeamDecisions()
-                        .Where(record => AgentStudio.DecisionRecords.StudioDecisionEndpoints.IsTopChange(record)
-                            && AgentStudio.DecisionRecords.StudioDecisionEndpoints.CanReadProject(context, record.Project, projects))
-                        .Select(record => new
-                        {
-                            project = record.Project is { } id ? projects.FindById(id)?.DisplayName : null,
-                            ts = record.Timeline[0].AtUtc, kind = "decision", topic = "Team change",
-                            summary = record.Question, reasoning = record.Timeline[0].Reasons, decisionId = record.Id,
-                        }).Take(FeedLimit).ToArray();
-                return Results.Ok(new { entries, ownerEntries, magazineEntries, teamEntries });
+                if (string.IsNullOrWhiteSpace(topic) || !DateTime.TryParse(ts, CultureInfo.InvariantCulture,
+                        DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at))
+                    return Results.BadRequest(new { error = "topic and a valid ts are required." });
+                return feed.FindEntry(context, project, at, topic, textId) is { } entry
+                    ? Results.Ok(entry)
+                    : Results.NotFound(new { error = "The feed entry was not found." });
             });
 
         runnerGroup.MapPut("/{projectName}/mode", (string projectName, SetRunnerModeRequest req, TaskRunnerService runner, TaskScannerService scanner) =>
@@ -203,8 +82,7 @@ public static class RunnerEndpoints
             {
                 // The project can be registered (it has a WatchPaths entry and shows
                 // up everywhere else in the UI) while still having no ProjectRunner,
-                // because TaskRunnerService only creates one at startup for entries
-                // whose RootPath is non-empty and exists on disk. Without this check
+                // when it has no configured local working directory. Without this check
                 // that case reports "Unknown project", which reads as "this project
                 // doesn't exist" and sends the operator looking in the wrong place
                 // (observed against the "Agent Studio" WatchPaths entry, which had
@@ -216,7 +94,7 @@ public static class RunnerEndpoints
                     return Results.Conflict(new
                     {
                         error = $"Project '{projectName}' has no RootPath configured, so its runner was never started.",
-                        hint = "Set RootPath (and RepositoryPath) on this project's WatchPaths entry in appsettings.Local.json, then restart the backend."
+                        hint = "Save a local checkout and working directory in Project Settings."
                     });
                 }
                 return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
@@ -435,7 +313,7 @@ public static class RunnerEndpoints
                 var executionContext = executionReadiness.Ready
                     ? chatService.ResolveExecutionContext(projectName, entry.Path)
                     : null;
-                return Results.Ok(new { project = projectName, turns = PresentTurns(chatService, ctx, turns), executionContext, executionReadiness });
+                return Results.Ok(new { project = projectName, turns = PresentTurns(chatService, ctx, turns, chatService.Portraits(projectName, entry.Path)), executionContext, executionReadiness });
             });
 
         runnerGroup.MapPost("/{projectName}/orchestrator-chat",
@@ -455,7 +333,7 @@ public static class RunnerEndpoints
                 {
                     var reply = await chatService.SendAsync(projectName, entry.Path, req, clientId, null, null, ct, ChatSender(ctx));
                     var executionContext = chatService.ResolveExecutionContext(projectName, entry.Path);
-                    return Results.Ok(new { project = projectName, reply = chatService.PresentForViewer(reply, IsChatOwner(ctx)), executionContext });
+                    return Results.Ok(new { project = projectName, reply = chatService.PresentForViewer(reply, IsChatOwner(ctx), chatService.Portraits(projectName, entry.Path)), executionContext });
                 }
                 catch (OrchestratorContextEnvelopeException exception)
                 {
@@ -474,18 +352,17 @@ public static class RunnerEndpoints
         // routes are strictly more specific than `{projectName}`, so routing
         // prefers them without ambiguity (same pattern as the orchestrator
         // session-turn endpoints).
-        static ChatSessionSender ChatSender(HttpContext context) => new(context.Items["ClientId"] as string,
-            (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id, IsChatOwner(context));
-
-        static bool IsChatOwner(HttpContext context) =>
-            StudioDecisionContext.Owner(context, context.RequestServices.GetRequiredService<AccessSecurityStore>()) is not null;
-
         static IReadOnlyList<OrchestratorChatTurn> PresentTurns(OrchestratorChatService chat, HttpContext context,
-            IReadOnlyList<OrchestratorChatTurn> turns)
+            IReadOnlyList<OrchestratorChatTurn> turns, ChatMemberPortraits portraits)
         {
             var owner = IsChatOwner(context);
-            return turns.Select(turn => chat.PresentForViewer(turn, owner)).ToArray();
+            return turns.Select(turn => chat.PresentForViewer(turn, owner, portraits)).ToArray();
         }
+
+        static IReadOnlyList<ChatOpinionGroup> OpinionGroups(HttpContext context, string watchPath,
+            OrchestratorContextKey key, IReadOnlyList<OrchestratorChatTurn> turns, ChatMemberPortraits portraits) =>
+            context.RequestServices.GetRequiredService<ChatOpinionService>().ReadGroups(watchPath, key, turns, IsChatOwner(context))
+                .Select(portraits.On).ToArray();
 
         static async Task<IResult> ReadContextChat(
             string rawContextKey,
@@ -503,7 +380,9 @@ public static class RunnerEndpoints
             var executionContext = executionReadiness.Ready
                 ? chatService.ResolveExecutionContext(key.ProjectId!, entry.Path, key)
                 : null;
-            return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, turns = PresentTurns(chatService, ctx, turns), executionContext, executionReadiness });
+            var portraits = chatService.Portraits(key.ProjectId!, entry.Path);
+            return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, turns = PresentTurns(chatService, ctx, turns, portraits),
+                opinionGroups = OpinionGroups(ctx, entry.Path, key, turns, portraits), executionContext, executionReadiness });
         }
 
         static async Task<IResult> SendContextChat(
@@ -525,7 +404,7 @@ public static class RunnerEndpoints
             {
                 var reply = await chatService.SendAsync(key.ProjectId!, entry.Path, req, clientId, key, null, ct, ChatSender(ctx));
                 var executionContext = chatService.ResolveExecutionContext(key.ProjectId!, entry.Path, key);
-                return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, reply = chatService.PresentForViewer(reply, IsChatOwner(ctx)), executionContext });
+                return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, reply = chatService.PresentForViewer(reply, IsChatOwner(ctx), chatService.Portraits(key.ProjectId!, entry.Path)), executionContext });
             }
             catch (OrchestratorContextEnvelopeException exception)
             {
@@ -675,6 +554,8 @@ public static class RunnerEndpoints
         // or `turn.stopped` the queue goes out as one next turn. Send now
         // stops the running turn and starts one turn with its partial answer,
         // its finished steps, the other queued messages and the chosen one.
+        // When the running turn's CLI session steers (TM-12), steer and Send
+        // now hand the message into the running turn without a stop.
         foreach (var contextRoute in new[]
                  { "/project:{projectId}", "/workbench:{projectId}/{workbenchKey}", "/task:{projectId}/{taskKey}" })
         {
@@ -685,6 +566,10 @@ public static class RunnerEndpoints
             runnerGroup.MapPost(followUps,
                 (SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
                     QueueFollowUp(req, ctx, scanner, turns))
+                .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+            runnerGroup.MapPost(followUps + "/steer",
+                (SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns,
+                    CancellationToken ct) => SteerFollowUp(req, ctx, scanner, turns, ct))
                 .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
             runnerGroup.MapPut(followUps + "/{followUpId}",
                 (string followUpId, EditOrchestratorChatFollowUpRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
@@ -699,6 +584,29 @@ public static class RunnerEndpoints
                     SendFollowUpNow(followUpId, ctx, scanner, turns))
                 .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
         }
+
+        const string teamQuestion = "/project:{projectId}/orchestrator-chat/team-question";
+        runnerGroup.MapGet(teamQuestion, (HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+        {
+            if (ResolveFollowUpContext(ctx, scanner, out var key, out _) is { } refused) return refused;
+            return Results.Ok(new { question = turns.TeamQuestion(key) });
+        });
+        runnerGroup.MapPost(teamQuestion, (TeamQuestionRequest request, HttpContext ctx, TaskScannerService scanner,
+            OrchestratorChatTurnService turns) =>
+        {
+            if (ResolveFollowUpContext(ctx, scanner, out var key, out var path) is { } refused) return refused;
+            try
+            {
+                var answer = turns.AskTeam(key.ProjectId!, path, key, request, ctx.Items["ClientId"] as string, ChatSender(ctx));
+                return answer is null
+                    ? Results.Conflict(new { error = "This team question or member is unavailable. Check the latest answers." })
+                    : Results.Ok(new { question = answer });
+            }
+            catch (OrchestratorContextEnvelopeException exception)
+            {
+                return Results.BadRequest(new { code = exception.Code, error = exception.Message });
+            }
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
 
         // Rebuild the context key from the route values of the three context
         // route shapes above.
@@ -730,7 +638,31 @@ public static class RunnerEndpoints
         {
             if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
             return Results.Ok(new OrchestratorChatFollowUpList(key.Value, turns.FollowUps(watchPath, key),
-                turns.RunningTurnId(key)));
+                turns.RunningTurnId(key), turns.CanSteer(key)));
+        }
+
+        // TM-12: Enter while a turn runs. The running turn's CLI session takes
+        // the message when it can steer; otherwise it waits in the queue.
+        static async Task<IResult> SteerFollowUp(
+            SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns,
+            CancellationToken ct)
+        {
+            if (req == null || string.IsNullOrWhiteSpace(req.Text))
+                return Results.BadRequest(new { error = "text is required" });
+            if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
+            try
+            {
+                return Results.Ok(await turns.SteerFollowUpAsync(key.ProjectId!, watchPath, req,
+                    ctx.Items["ClientId"] as string, key, ct, ChatSender(ctx)));
+            }
+            catch (OrchestratorContextEnvelopeException exception)
+            {
+                return Results.BadRequest(new { code = exception.Code, error = exception.Message });
+            }
+            catch (OrchestratorChatFollowUpQueueFullException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
         }
 
         static IResult QueueFollowUp(
@@ -741,7 +673,8 @@ public static class RunnerEndpoints
             if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
             try
             {
-                return Results.Ok(turns.QueueFollowUp(key.ProjectId!, watchPath, req, ctx.Items["ClientId"] as string, key));
+                return Results.Ok(turns.QueueFollowUp(key.ProjectId!, watchPath, req, ctx.Items["ClientId"] as string, key,
+                    ChatSender(ctx)));
             }
             catch (OrchestratorContextEnvelopeException exception)
             {
@@ -781,10 +714,6 @@ public static class RunnerEndpoints
                     ctx.Items["ClientId"] as string, key, followUpId, TimeSpan.FromSeconds(5), ChatSender(ctx));
                 return accepted is null ? FollowUpGone() : Results.Accepted(value: accepted);
             }
-            catch (OrchestratorChatSteeringRefusedException exception)
-            {
-                return Results.Conflict(new { error = exception.Message });
-            }
             catch (OrchestratorContextEnvelopeException exception)
             {
                 return Results.BadRequest(new { code = exception.Code, error = exception.Message });
@@ -797,6 +726,10 @@ public static class RunnerEndpoints
         // Chat actions (CH-7, decisions CH-D2 and CH-D3 option A): approve,
         // reject and undo one proposal, and the composer's /bug directive.
         runnerGroup.MapOrchestratorChatActionEndpoints();
+
+        // AGT-5103: second opinions through the team decision coordinator.
+        runnerGroup.MapOrchestratorChatOpinionEndpoints();
+        runnerGroup.MapOrchestratorChatLookupEndpoints();
 
         // Attachment upload + serving for the orchestrator chat composer.
         // Files land under <watchPath>/.orchestrator/chat-attachments/.

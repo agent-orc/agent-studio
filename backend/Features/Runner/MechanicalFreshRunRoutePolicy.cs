@@ -18,7 +18,7 @@ public static class MechanicalFreshRunRoutePolicy
         var current = new SelectionRoute(spec.CliType ?? string.Empty, spec.Model, spec.ThinkingLevel);
         var route = ModelSelectionPlanner.QualifyFreshRun(
             freshReason,
-            task.ModelExplicit,
+            task.ModelExplicit || CodingSelectionCalls.HasHardPin(task),
             current,
             () =>
             {

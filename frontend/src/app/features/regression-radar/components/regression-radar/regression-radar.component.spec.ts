@@ -24,9 +24,10 @@ const baseResult: RegressionRadarResult = {
   durationMs: 12,
 };
 
-async function renderWith(result: RegressionRadarResult) {
+async function renderWith(result: RegressionRadarResult, scope: 'task' | 'project' = 'task') {
   const taskService = {
     getRegressionRadar: () => of(result),
+    getProjectRegressionRadar: () => of(result),
   };
   await TestBed.configureTestingModule({
     imports: [RegressionRadarComponent],
@@ -40,53 +41,36 @@ async function renderWith(result: RegressionRadarResult) {
   }).compileComponents();
 
   const fixture = TestBed.createComponent(RegressionRadarComponent);
+  fixture.componentRef.setInput('scope', scope);
+  fixture.componentRef.setInput('projectName', 'Alpha');
   fixture.componentRef.setInput('jobId', 'job-1');
   fixture.detectChanges();
   await fixture.whenStable();
+  if (scope === 'project') fixture.componentInstance.toggleDetails();
   fixture.detectChanges();
   return fixture.nativeElement as HTMLElement;
 }
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('RegressionRadarComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
-    try {
-      await TestBed.configureTestingModule({
-        imports: [RegressionRadarComponent],
-        providers: [
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(RegressionRadarComponent);
-      fixture.componentRef.setInput('jobId', undefined);
-
-      // Required inputs seeded with undefined — replace with realistic defaults if needed:
-    // jobId
-    try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] RegressionRadarComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      // TestBed setup itself crashed (module-load cycle, env not
-      // initialized because of file-order, etc). Still verifies the
-      // component class is importable.
-      console.warn('[smoke] RegressionRadarComponent TestBed setup skipped:', (e as Error).message);
-      expect(RegressionRadarComponent).toBeTruthy();
-    }
+    await TestBed.configureTestingModule({
+      imports: [RegressionRadarComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(RegressionRadarComponent);
+    fixture.componentRef.setInput('jobId', 'job-1');
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
   });
 });
 
@@ -120,6 +104,27 @@ describe('RegressionRadarComponent empty states', () => {
 });
 
 describe('RegressionRadarComponent status indicators', () => {
+  it('renders long titles as text and falls back to the card ID for empty titles', async () => {
+    const title = '<b>Review & repair</b> ' + '🎯'.repeat(2000);
+    const group = {
+      state: 'completed', intendedCount: 0, atRiskCount: 1, driftCount: 0, totalSpecChanges: 1, entries: [],
+    };
+    const root = await renderWith({
+      ...baseResult,
+      overallStatus: 'AtRisk',
+      totalSpecChanges: 2,
+      atRiskCount: 2,
+      taskGroups: [
+        { ...group, jobId: 'AGT-1', jobTitle: title },
+        { ...group, jobId: 'AGT-2', jobTitle: '' },
+      ],
+    }, 'project');
+
+    const labels = Array.from(root.querySelectorAll('.radar__task-title'), el => el.textContent);
+    expect(labels).toContain(title);
+    expect(labels).toContain('AGT-2');
+  });
+
   it('maps spec categories to tones and falls back to neutral', () => {
     expect(['Intended', 'AtRisk', 'Drift', 'Other'].map(category => specCategoryDisplay(category)))
       .toEqual([

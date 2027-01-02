@@ -257,6 +257,18 @@ public sealed class SecretProviderTests : IDisposable
         Assert.Equal(output, _scrubber.Scrub(output));
     }
 
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task A_secret_with_a_final_newline_is_masked_in_single_line_output(string ending)
+    {
+        var line = NewValue();
+        await _provider.PutAsync(SecretScope.ForEnvironment("memowikis", "stage"), "DATABASE_URL", line + ending, Owner);
+        await Resolve("secret://memowikis/stage/DATABASE_URL");
+
+        Assert.Equal("output: [secret:secret://memowikis/stage/DATABASE_URL]", _scrubber.Scrub("output: " + line));
+    }
+
     [Fact]
     public async Task Values_are_validated_before_anything_is_stored()
     {
@@ -274,13 +286,31 @@ public sealed class SecretProviderTests : IDisposable
     {
         var scope = SecretScope.ForEnvironment("memowikis", "stage");
         await _provider.PutAsync(scope, "DATABASE_URL", NewValue(), Owner);
-        var racing = new RevokeBeforeReadStore(_store, scope, "DATABASE_URL", Owner, _clock);
+        var racing = new RacingStore(_store, beforeRead: () => _provider.RevokeAsync(scope, "DATABASE_URL", null, Owner));
         var provider = new SecretProvider(racing, _audit, _scrubber, _clock, NullLogger<SecretProvider>.Instance);
 
         await Assert.ThrowsAsync<SecretRevokedException>(() =>
             provider.GetForWorkloadAsync(SecretReference.Parse("secret://memowikis/stage/DATABASE_URL"), _stageDeploy, "deploy:stage"));
         Assert.Equal(0, _scrubber.Count);
         Assert.Equal("failed:secret-revoked", _audit.Read(null, 1).Single().Outcome);
+    }
+
+    [Fact]
+    public async Task Replacement_after_read_refuses_the_old_value_before_issuance()
+    {
+        var scope = SecretScope.ForEnvironment("memowikis", "stage");
+        await _provider.PutAsync(scope, "DATABASE_URL", NewValue(), Owner);
+        var replacement = NewValue();
+        var racing = new RacingStore(_store, afterRead: () => _provider.PutAsync(scope, "DATABASE_URL", replacement, Owner));
+        var provider = new SecretProvider(racing, _audit, _scrubber, _clock, NullLogger<SecretProvider>.Instance);
+
+        await Assert.ThrowsAsync<SecretRevokedException>(() =>
+            provider.GetForWorkloadAsync(SecretReference.Parse("secret://memowikis/stage/DATABASE_URL"), _stageDeploy, "deploy:stage"));
+
+        Assert.Equal(0, _scrubber.Count);
+        Assert.Equal("failed:secret-revoked", _audit.Read(null, 1).Single().Outcome);
+        Assert.Null((await _store.FindAsync(scope, "DATABASE_URL", default))!.LastUsedAt);
+        Assert.Equal(replacement, (await Resolve("secret://memowikis/stage/DATABASE_URL")).Value);
     }
 
     [Fact]
@@ -300,8 +330,7 @@ public sealed class SecretProviderTests : IDisposable
     private Task<ResolvedSecret> Resolve(string reference)
         => _provider.GetForWorkloadAsync(SecretReference.Parse(reference), _stageDeploy, "deploy:stage");
 
-    /// <summary>Lets a revocation land between the provider's version choice and the read, as a concurrent request could.</summary>
-    private sealed class RevokeBeforeReadStore(ISecretStore inner, SecretScope scope, string name, SecretActor actor, TimeProvider clock) : ISecretStore
+    private sealed class RacingStore(ISecretStore inner, Func<Task>? beforeRead = null, Func<Task>? afterRead = null) : ISecretStore
     {
         public string StoreId => inner.StoreId;
         public Task<SecretListing> ListAsync(CancellationToken ct) => inner.ListAsync(ct);
@@ -315,8 +344,10 @@ public sealed class SecretProviderTests : IDisposable
 
         public async Task<byte[]> ReadValueAsync(SecretScope s, string n, int version, CancellationToken ct)
         {
-            await inner.UpdateAsync(scope, name, record => SecretVersionPolicy.Revoke(record, null, actor, clock.GetUtcNow().UtcDateTime), ct);
-            return await inner.ReadValueAsync(s, n, version, ct);
+            if (beforeRead is not null) await beforeRead();
+            var bytes = await inner.ReadValueAsync(s, n, version, ct);
+            if (afterRead is not null) await afterRead();
+            return bytes;
         }
 
         public Task<bool> DeleteAsync(SecretScope s, string n, CancellationToken ct) => inner.DeleteAsync(s, n, ct);

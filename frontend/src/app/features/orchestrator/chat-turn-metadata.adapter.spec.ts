@@ -37,8 +37,26 @@ describe('chat turn metadata adapter', () => {
       },
       capabilities: {
         tokens: true, cost: true, reasoningTokens: true, queueDuration: true,
-        runDuration: true, providerThreadId: true,
+        runDuration: true, providerThreadId: true, firstOutput: false,
       },
     });
+  });
+
+  it('maps the first output and first text times from the start of the run (CAC-37)', () => {
+    const adapted = adaptChatTurnMetadata({
+      startedAt: '2026-12-19T09:00:00Z', firstEventAt: '2026-12-19T09:00:00.400Z',
+      firstTextAt: '2026-12-19T09:00:01.600Z', finishedAt: '2026-12-19T09:00:05Z',
+    });
+    expect(adapted?.metadata).toMatchObject({ firstOutputMs: 400, firstTextMs: 1600 });
+    expect(adapted?.capabilities.firstOutput).toBe(true);
+  });
+
+  it('leaves the first output times unknown without a start or with a time before it', () => {
+    const withoutStart = adaptChatTurnMetadata({ firstEventAt: '2026-12-19T09:00:00Z', firstTextAt: '2026-12-19T09:00:01Z' });
+    expect(withoutStart?.metadata.firstOutputMs).toBeUndefined();
+    expect(withoutStart?.metadata.firstTextMs).toBeUndefined();
+    expect(withoutStart?.capabilities.firstOutput).toBe(false);
+    const early = adaptChatTurnMetadata({ startedAt: '2026-12-19T09:00:02Z', firstTextAt: '2026-12-19T09:00:01Z' });
+    expect(early?.metadata.firstTextMs).toBeUndefined();
   });
 });

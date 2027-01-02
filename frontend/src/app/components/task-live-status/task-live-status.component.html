@@ -4,6 +4,8 @@
            [class.task-live--detail]="variant() === 'detail'"
            [class.task-live--manual-remote]="live.waitReason === 'manual-mode' && !!task().executionLocation?.configuredRunnerId"
            [class.task-live--breaker-cooldown]="live.waitReason === 'breaker-cooldown'"
+           [class.task-live--capacity-wait]="capacityWait()"
+           [class.task-live--wrap-wait]="wrapWait()"
            [class.task-live--dense]="dense()"
            [class.task-live--per-task]="live.perTaskGate"
            data-testid="task-live-status"
@@ -32,14 +34,14 @@
               (click)="openHost($event, route)">{{ held.host }}</a>{{ held.after }}} @else {{{ held.text }}}
           </span>
         } @else if (live.hold; as hold) {
-          <span class="task-live__headline task-live__headline--hold" data-testid="task-live-hold" [attr.title]="live.headline">Held behind
+          <span class="task-live__headline task-live__headline--hold" data-testid="task-live-hold" tabindex="0" [appTooltip]="live.headline">Held behind
             <button type="button"
                     class="task-live__link"
                     data-testid="task-live-hold-link"
                     [attr.aria-label]="'Open ' + hold.causeKey"
                     (click)="openCause($event, hold.causeKey)">{{ hold.causeKey }}</button>: {{ hold.summary }}</span>
         } @else {
-          <app-status-indicator class="task-live__headline" [tone]="liveIndicatorTone(live.tone)" [label]="live.headline" [compact]="true" testId="task-live-headline" />
+          <app-status-indicator class="task-live__headline" [tone]="liveIndicatorTone(live.tone)" [label]="live.headline" [compact]="true" [wrap]="wrapWait()" testId="task-live-headline" />
         }
         @if (live.waitReason === 'manual-mode' && task().executionLocation?.configuredRunnerId) {
           <button type="button" class="task-live__auto-action" data-testid="task-live-switch-auto"
@@ -49,7 +51,7 @@
         }
         @if (variant() === 'detail' && live.detail) {
           <span class="task-live__detail task-live__detail--inline"
-                data-testid="task-live-detail-inline">· {{ live.detail }}</span>
+                data-testid="task-live-detail-inline"><span class="task-live__separator">· </span>{{ live.detail }}</span>
         }
       </span>
       @if (variant() === 'detail' && live.attempt !== null && hasRecordedAttempt()) {
@@ -57,7 +59,7 @@
       }
     </div>
     @if (variant() !== 'detail' && live.detail) {
-      <div class="task-live__detail" data-testid="task-live-detail" [attr.title]="live.detail">{{ live.detail }}</div>
+      <div class="task-live__detail" data-testid="task-live-detail" tabindex="0" [appTooltip]="live.detail">{{ live.detail }}</div>
     }
     <app-pickup-hold class="task-live__hold" [task]="task()" [variant]="variant()" />
     @if (live.next.length > 0) {

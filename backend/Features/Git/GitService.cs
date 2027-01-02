@@ -643,6 +643,15 @@ public record GitProjectInventory(
     /// </summary>
     bool Stale = false);
 
+/// <summary>The branch names of <c>GET /api/git/inventory?view=branches</c>, for a branch picker (AGT-5641).</summary>
+public sealed record GitBranchNamesResponse(IReadOnlyList<GitBranchName> Branches)
+{
+    public static GitBranchNamesResponse From(GitProjectInventory inventory)
+        => new(inventory.Branches.Select(branch => new GitBranchName(branch.Name, branch.Upstream)).ToArray());
+}
+
+public sealed record GitBranchName(string Name, string? Upstream);
+
 /// <summary>
 /// Repository hygiene snapshot used by the project header badge and the
 /// review/completed job-detail strip. Answers: is the working tree dirty,
@@ -778,7 +787,8 @@ public partial class GitService : IApiBudgetedCache
     /// Builds the service on an explicit Git command transport. Tests pass a
     /// scripted transport (GitServiceTestBuilder); production uses
     /// <see cref="GitProcessBoundaryTransport"/>. <paramref name="timeProvider"/>
-    /// is the clock of the read caches; tests pass a fake clock to expire them.
+    /// is the clock of the read caches and the checkout check; tests pass a fake
+    /// clock to expire them.
     /// </summary>
     internal GitService(
         IGitCommandTransport commandTransport,
@@ -798,7 +808,8 @@ public partial class GitService : IApiBudgetedCache
         // Reads run on their own runner. Every command of the facade itself
         // passes InvalidateReadsAfterWrite, so a write through GitService drops
         // the short-lived reads it may have changed (AGT-4853 slice git-read).
-        _readCache = new GitReadCache(ApiCacheBudgets.From(config), timeProvider ?? TimeProvider.System);
+        _integrityClock = timeProvider ?? TimeProvider.System;
+        _readCache = new GitReadCache(ApiCacheBudgets.From(config), _integrityClock);
         _commands = new GitCommandRunner(config, commandTransport, InvalidateReadsAfterWrite);
         IntegrationFetchForTesting = (start, timeout, ct) => _commands.Run(start, stdin: null, timeout, ct);
         _logger = logger;
@@ -1531,7 +1542,8 @@ public partial class GitService : IApiBudgetedCache
                 return new GitPushResult(false, sha, "cancelled", "Push cancelled.");
 
             last = await PushShaAsync(sha, watchPath, ct, targetBranch);
-            if (last.Success || !IsRetryablePushStatus(last.Status) || attempt == attempts)
+            if (last.Success || !IsRetryablePushStatus(last.Status) || attempt == attempts
+                || LacksOrigin(watchPath))
                 return last;
 
             _logger.LogWarning(
@@ -2036,7 +2048,9 @@ public partial class GitService : IApiBudgetedCache
             var destination = refPair[(separator + 1)..].Trim();
             if (destination.Length == 0) continue;
             var summary = parts.Length > 2 ? parts[2].Trim() : string.Empty;
-            map[destination] = (flag != "!", summary.Length == 0 ? "Delete rejected by remote." : summary);
+            // A later success at another push URL cannot clear an earlier rejection.
+            if (flag == "!" || !map.ContainsKey(destination))
+                map[destination] = (flag != "!", summary.Length == 0 ? "Delete rejected by remote." : summary);
         }
         return map;
     }
@@ -2200,16 +2214,6 @@ public partial class GitService : IApiBudgetedCache
         var files = output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Distinct(StringComparer.Ordinal).ToArray();
         return files;
-    }
-
-    internal IReadOnlyList<string> ReadSkillDeliveryPaths(string root, string baseSha)
-    {
-        if (!IsLikelyBranchName(baseSha)) throw new InvalidDataException("Invalid skill delivery base.");
-        var (changed, _, diffCode) = RunGitArgs(root, "diff", "--name-only", "--no-renames", "-z", baseSha, "--");
-        var (untracked, _, lsCode) = RunGitArgs(root, "ls-files", "--others", "--exclude-standard", "-z");
-        if (diffCode != 0 || lsCode != 0) throw new IOException("Could not read the skill delivery diff.");
-        return changed.Split('\0', StringSplitOptions.RemoveEmptyEntries)
-            .Concat(untracked.Split('\0', StringSplitOptions.RemoveEmptyEntries)).ToArray();
     }
 
     /// <summary>
@@ -4489,7 +4493,7 @@ public partial class GitService : IApiBudgetedCache
         // worktree, which is reset before every attempt, so this is a safety
         // net rather than a refusal aimed at a person's working copy.
         var status = RunIntegrationGit(repoRoot,
-            ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal"], ct);
+            ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal"], ct);
         if (!status.Success)
             return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: status.StandardError.Trim());
         if (ParsePorcelainStatus(status.StandardOutput) is { Count: > 0 } changed)
@@ -4763,8 +4767,8 @@ public partial class GitService : IApiBudgetedCache
         var commitArgs = mergeSubject is null ? new[] { "commit", "--no-edit" } : ["commit", "-m", mergeSubject];
         if (conflicted.Count > 0)
         {
-            // Per-feature registrations bound the individual merge fallback.
-            // Reuse the batch resolver's proof that no base line was changed.
+            // Registrations bound the individual merge fallback. Each names the
+            // rule that proves its file has no decision left for an agent.
             var union = TryResolveAddAddConflicts(repoRoot, conflicted, registeredOnly: true);
             if (union.Resolved)
             {
@@ -4773,6 +4777,10 @@ public partial class GitService : IApiBudgetedCache
                     return MechanicalMergeAttempt.Applied(ReadHeadShaAt(repoRoot)!);
                 mergeError = unionError;
             }
+            else
+                _logger.LogInformation(
+                    "Mechanical merge of {Source} at {Path} was not combined by registration: {Refusal}",
+                    sourceRef, repoRoot, union.Refusal);
             RunGitArgs(repoRoot, "merge", "--abort");
             return MechanicalMergeAttempt.Conflict(
                 conflicted,
@@ -6080,6 +6088,19 @@ public partial class GitService : IApiBudgetedCache
             return new GitWorktreeResult(false, worktreePath, err.Trim());
         }
         return new GitWorktreeResult(true, worktreePath, null);
+    }
+
+    /// <summary>
+    /// True only when Git confirms that no <c>origin</c> is configured, so waiting cannot help
+    /// a push. A failed read is not a confirmation and keeps the retry.
+    /// </summary>
+    private bool LacksOrigin(string? watchPath)
+    {
+        if (ResolveRepoRootForWatchPath(watchPath) is not { } root) return false;
+        var (remotes, _, code) = RunGitArgs(root, "remote");
+        return code == 0 && !remotes
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Contains("origin", StringComparer.Ordinal);
     }
 
     private static bool IsRetryablePushStatus(string status)

@@ -208,6 +208,7 @@ public sealed class ZonePolicyCapabilityTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void The_systemd_units_match_the_staleness_window_and_start_at_boot()
     {
         var systemd = Path.Combine(ZonePolicyTestFiles.RepoRoot(), "deploy", "systemd");

@@ -36,7 +36,7 @@ Claude Code is the most agentic of the four and *will* run `git status` / `git d
 | Resume flag | `-r <uuid>` |
 | Rate limit telemetry | `rate_limit_event` frames per turn (Claude-only) |
 | Session storage | `~/.claude/projects/<encoded-cwd>/<uuid>.jsonl` |
-| Quota probe | `/usage` PTY probe — session bucket + weekly bucket |
+| Quota probe | Execution hosts: `rate_limit_event` line of one short request, `/usage` as fallback. Local profile: `/usage` PTY probe. Session bucket + weekly bucket |
 
 ## Invocation reference
 
@@ -184,6 +184,11 @@ aliases. Optional fields with an unknown type degrade to null/zero. Unknown
 fields are ignored. The stable marker tail remains camelCase-compatible so
 older downstream consumers continue to work.
 
+The typed `RateLimitObserved` event comes from CAR's `ClaudeEventAdapter`, which
+reads the same forms and, since CodingAgentRunner 0.10.0, folds a reset time in
+milliseconds or fractional seconds to unix seconds. Studio's
+`ClaudeRateLimitEventParser` only feeds the marker above.
+
 ## Model handling
 
 Claude has no machine-readable model-list command. Studio opens the interactive
@@ -287,12 +292,45 @@ Live-backend retriggers (`api.sh start` → `POST /jobs/{id}/start`) are diagnos
 
 [`ClaudeQuotaProbe`](../../../../backend/Features/Cli/Quota/ClaudeQuotaProbe.cs) drives the `/usage` slash command via PTY in a scratch dir. It returns the quota windows reported by the CLI. The probe runs in `%TEMP%/agent-taskboard-quota/claude/` so it doesn't pollute the user's `~/.claude/projects/` listing.
 
+An execution host does not start with `/usage`. A sign-in from `claude setup-token`
+has no profile permission, and with Claude Code 2.1.354 the window then shows only the
+cost of its own session. `HostQuotaPoller` sends one short request instead (the model
+acceptance launch: "Reply OK.", read-only, clean context, host lock) and
+[`ClaudeUsageMessage`](../../../../cli-hosting/ClaudeUsageMessage.cs) reads
+`rate_limit_info.unifiedWindows` from the last `rate_limit_event` line that has it:
+
+- The model is the first configured Claude model with `haiku` in its id, otherwise
+  the first with `sonnet`, otherwise the first.
+- The limit is 45 seconds, including a retry every 2 seconds while the host lock is busy.
+- Usage numbers count whatever the exit code is, because a request refused at the
+  limit carries them too. `utilization` is rounded down to a whole percentage.
+- A successful answer without usage numbers, or no configured Claude model, leads to
+  the `/usage` window. A failed request without them is reported as "The usage request
+  got no answer." and opens no window.
+- The plan name is empty in a reading from a request.
+
 The host quota reader, local quota probe, model discovery and diagnostic probe use
 the shared Claude folder-trust dialog handler. Numbered dialogs accept option 1.
 Unnumbered dialogs (including Claude Code 2.1.354) move off the exit option and
 wait for a fresh selected trust option before sending Enter. A missing dialog
 requires no trust keys. Host probes report an early CLI exit with its numeric
 exit code, without including terminal content.
+
+Both quota readers send `/usage` when the input line or the footer is visible,
+also when the start screen shows news. An open dialog still blocks. They then wait
+up to 25 seconds for a percentage; the tab line alone does not end the wait. A load
+error is retried once with the key that the panel names, or by reopening the panel.
+Each reading of the window has a total limit of 65 seconds. The patterns and the waiting rule live in
+[`ClaudeInteractiveStartup`](../../../../cli-hosting/ClaudeInteractiveStartup.cs).
+
+Claude Code repaints only changed cells, so the readers parse the grid from
+[`TerminalScreen`](../../../../cli-hosting/TerminalScreen.cs). Text with the control
+sequences removed can lose letters ("Current sesion").
+
+A failed reading reports a plain reason, for example "The usage panel was still
+loading." The log line adds the last text line of the screen, at most 80 characters.
+Rules, spinners and the close hint are skipped. The line is left out when it can hold
+account data.
 
 If `/usage` output format changes, update
 [`ClaudeQuotaProbe.ParseUsageWindows`](../../../../backend/Features/Cli/Quota/ClaudeQuotaProbe.cs);
