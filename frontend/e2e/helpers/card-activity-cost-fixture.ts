@@ -69,7 +69,7 @@ const TIMELINE: TimelineRow[] = [
   { ts: at(28, '08:52'), kind: 'merged_in', actor: 'system', summary: 'Merged into main as 4f2c19ab.', details: { sha: '4f2c19ab' } },
 ];
 
-const runRecord = (index: number, startedAt: string, endedAt: string | null, status: string, seconds: number | null, lines: [number, number]) => ({
+const runRecord = (index: number, startedAt: string, endedAt: string | null, status: string, seconds: number | null, lines: [number, number | null]) => ({
   index, intent: index === 1 ? 'start' : 'continue', startedAt, endedAt, status, result: status === 'completed' ? 'done' : status,
   cli: 'claude', model: 'claude-opus-5', exitCode: status === 'failed' ? 1 : 0, durationSeconds: seconds,
   executionLocation: { state: 'finished', executionKind: 'remote', hostDisplayName: 'build-host-1' },
@@ -83,7 +83,7 @@ const RUNS = [
   runRecord(2, at(26, '07:05'), at(26, '07:55'), 'failed', 3000, [3, 4]),
   runRecord(3, at(26, '13:00'), at(26, '14:45'), 'completed', 6300, [5, 6]),
 ];
-const LIVE_RUN = runRecord(4, at(28, '11:20'), null, 'running', null, [7, 8]);
+const LIVE_RUN = runRecord(4, at(28, '11:20'), null, 'running', null, [7, null]);
 
 const OUTPUT = [1, 2, 3, 4].flatMap(index => [
   { timestamp: at(25, '09:30'), stream: 'stdout', text: `Attempt ${index}: reading the brief` },
@@ -187,6 +187,7 @@ export async function installCard(page: Page, history: CardHistory = 'finished',
   await answer('**/api/v1/studio/board**', {
     preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [], autoReview: [], humanReview: [], completed: [], archive: [],
   });
+  await answer('**/api/tasks/archive**', { items: [], jobs: [], total: 0 });
   await answer('**/api/watch-paths**', [{ name: PROJECT, path: WATCH_PATH, rootPath: WATCH_PATH, repositoryPath: WATCH_PATH }]);
   await answer(/\/api\/git\/hygiene(\?|$)/, {});
   await answer('**/api/environment**', { isDev: false, devTools: { updateStableEnabled: false, deleteE2EJobsEnabled: false } });
@@ -204,7 +205,7 @@ export async function installCard(page: Page, history: CardHistory = 'finished',
   await answer(new RegExp(`${task}/session-events(\\?|$)`), { events: [], sessionChain: [] });
   await answer(new RegExp(`${task}/claude-session(\\?|$)`), null);
   await answer(new RegExp(`${task}/git/status(\\?|$)`), { isRepo: true, branch: 'main', filesChanged: 0, totalAdded: 0, totalRemoved: 0, files: [], error: null });
-  await answer(new RegExp(`/api/v1/projects/[^/]+/tasks/${JOB_ID}(\\?|$)`), detail(history));
+  await answer(new RegExp(`/api/v1/projects/[^/]+/tasks/(?:${JOB_ID}|${CARD_KEY})(\\?|$)`), detail(history));
   await answer(/\/cycle-time\/tasks\//, {
     project: PROJECT, capturedAt: FIXTURE_NOW, task: null, taskKey: CARD_KEY, state: detail(history).info.state,
     phases: !started ? null : history === 'running' ? phases(LIVE_SPANS, true) : phases(SPANS, false),

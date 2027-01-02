@@ -127,3 +127,13 @@ function chipKindLabel(kind: ActivityLogKind): string {
     case 'other': return 'Other';
   }
 }
+
+/** Whether two turns with one id hold the same lines, so that their rendering can be reused. */
+export function sameTurnContent(a: ConversationTurn, b: ConversationTurn): boolean {
+  return a === b || (a.kind === b.kind && a.text === b.text && a.groups.length === b.groups.length
+    && a.groups.every((group, index) => {
+      const other = b.groups[index];
+      return group.status === other.status && group.lines.length === other.lines.length
+        && group.lines.every((line, at) => line.text === other.lines[at].text && line.timestamp === other.lines[at].timestamp);
+    }));
+}

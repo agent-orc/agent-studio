@@ -1,6 +1,6 @@
 @if (card().effectiveRunActive()) { <ng-container [ngTemplateOutlet]="log" /> }
 <app-card-time-panel [times]="phaseTimes.value()" [loadState]="phaseTimes.loadState()" />
-<app-card-attempts-panel [runs]="card().runTimelinePoll.runs()" (openLog)="openLog($event)" />
+<app-card-attempts-panel [runs]="card().runTimelinePoll.runs()" (openLog)="openedRun.set($event)" />
 <app-card-events-panel [timeline]="card().taskTimelinePoll.events()" [loadState]="card().taskTimelinePoll.loadState()" [log]="card().cliOutput()" />
 @if (!card().effectiveRunActive()) { <ng-container [ngTemplateOutlet]="log" /> }
 
@@ -34,7 +34,7 @@
   <app-task-prompt-section [card]="card()" heading="Pipeline and timeline" />
 </ng-template>
 
-@if (openedRun(); as run) {
+@if (shownRun(); as run) {
   <app-log-overlay [cliOutput]="runLines()" [heading]="'Log of attempt ' + run.index" [showProtocol]="false"
     [isRunning]="run.status === 'running'" [jobId]="card().detail().info.id" [watchPath]="card().detail().info.watchPath"
     (closeRequest)="openedRun.set(null)" />

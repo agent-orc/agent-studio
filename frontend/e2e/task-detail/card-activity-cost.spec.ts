@@ -77,6 +77,24 @@ test('Activity: a log longer than the page keeps still opens the right attempt',
   await expect(log).not.toContainText('Line 7');
 });
 
+test('Activity: the open log of a running attempt stays while the log outgrows the page', async ({ page }) => {
+  await page.setViewportSize(size(1440));
+  await installCard(page, 'running');
+  let length = 1990;
+  await page.route(/\/api\/tasks\/[^/]+\/output(\?|$)/, route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(
+    Array.from({ length }, (_, index) => ({
+      timestamp: '2026-12-28T11:20:00Z', stream: 'stdout', text: index === 6 ? 'The running attempt began here' : index === length - 1 ? `Newest of ${length}` : `Line ${index}`,
+    }))) }));
+  // Opened on Activity, the page polls the log from the start.
+  await page.goto(`/#/tasks/${CARD_KEY}/activity`);
+  await page.getByTestId('card-attempt-4').click();
+  const log = page.getByTestId('log-overlay');
+  await expect(log).toContainText('The running attempt began here');
+  length = 2400;
+  await expect(log).toContainText('Newest of 2400', { timeout: 20_000 });
+  await expect(log).toContainText('The running attempt began here');
+});
+
 test('Activity: the live log leads while a run is active and follows the panels afterwards', async ({ page }) => {
   await page.setViewportSize(size(1440));
   const top = async (testId: string) => (await page.getByTestId(testId).boundingBox())!.y;

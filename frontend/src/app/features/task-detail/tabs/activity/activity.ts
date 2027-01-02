@@ -1,5 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, linkedSignal, untracked } from '@angular/core';
+import type { Subscription } from 'rxjs';
 import type { TaskDetailComponent } from '../../task-detail';
 import type { CardPhaseTimes } from '../../../../domain/tasks/card-phase-times.model';
 import type { CliOutputLine } from '../../../../models/task.model';
@@ -36,25 +37,54 @@ export class TaskActivityTabComponent {
   readonly openedRun = linkedSignal<string, RunRecord | null>({
     source: () => this.card().detail().info.id, computation: () => null,
   });
-  /** The whole log, read only for an attempt that began before the lines this page keeps. */
+  /** The opened attempt as the last poll knows it; its end is set when the run stops. */
+  readonly shownRun = computed(() => {
+    const opened = this.openedRun();
+    return this.card().runTimelinePoll.runs().find(run => run.index === opened?.index) ?? opened;
+  });
+  /** The whole log, read only while the lines this page keeps begin after the opened attempt. */
   private readonly wholeLog = linkedSignal<RunRecord | null, CliOutputLine[] | null>({ source: this.openedRun, computation: () => null });
+  /** The kept lines continue the whole log; a gap or a log that started over breaks that. */
+  private readonly continues = computed(() => {
+    const kept = this.card().cliOutput();
+    return kept.length === 0 || this.wholeLog()?.[this.card().trimmedOutputLines()]?.text === kept[0].text;
+  });
+  private readonly needsWholeLog = computed(() => {
+    const start = this.shownRun()?.lineStart;
+    if (start == null) return false;
+    return this.wholeLog() ? !this.continues() : start <= this.card().trimmedOutputLines();
+  });
   readonly runLines = computed(() => {
-    const run = this.openedRun();
+    const run = this.shownRun();
     if (run?.lineStart == null) return [];
+    const kept = this.card().cliOutput();
+    const trimmed = this.card().trimmedOutputLines();
     const whole = this.wholeLog();
-    const before = whole ? 0 : this.card().trimmedOutputLines();
-    if (run.lineStart <= before) return [];
-    return (whole ?? this.card().cliOutput()).slice(run.lineStart - 1 - before, run.lineEnd == null ? undefined : run.lineEnd - before);
+    const before = whole ? 0 : trimmed;
+    const lines = !whole ? kept : this.continues() ? [...whole, ...kept.slice(Math.max(0, whole.length - trimmed))] : whole;
+    return lines.slice(Math.max(0, run.lineStart - 1 - before), run.lineEnd == null ? undefined : Math.max(0, run.lineEnd - before));
   });
 
-  openLog(run: RunRecord): void {
-    this.openedRun.set(run);
-    if (run.lineStart == null || run.lineStart > this.card().trimmedOutputLines()) return;
-    const { id, watchPath } = this.card().detail().info;
-    this.tasks.getJobOutput(id, watchPath).subscribe({
-      next: lines => { if (this.openedRun() === run) this.wholeLog.set(lines); },
-      // The overlay then says that no lines are there.
-      error: () => undefined,
+  constructor() {
+    let read: Subscription | null = null;
+    let readFor: RunRecord | null = null;
+    effect(() => {
+      const run = this.openedRun();
+      const needed = this.needsWholeLog();
+      // A growing log asks again after a failed read.
+      this.card().cliOutput();
+      untracked(() => {
+        if (run !== readFor) read?.unsubscribe();
+        readFor = run;
+        if (!needed || (read && !read.closed)) return;
+        const { id, watchPath } = this.card().detail().info;
+        read = this.tasks.getJobOutput(id, watchPath).subscribe({
+          next: lines => this.wholeLog.set(lines),
+          // The overlay keeps the lines it has.
+          error: () => undefined,
+        });
+      });
     });
+    inject(DestroyRef).onDestroy(() => read?.unsubscribe());
   }
 }
