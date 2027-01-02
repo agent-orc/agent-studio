@@ -124,7 +124,7 @@
             <button type="button" (click)="retryArtifacts.emit()">Retry</button>
           </div>
         }
-        <app-docs-tab [job]="job()" [markdown]="markdown()" [history]="history()" [titleHistory]="titleHistory()"
+        <app-docs-tab [job]="job()" [markdown]="markdown()" [titleHistory]="titleHistory()"
                       [artifacts]="artifacts()" [briefFirst]="!!sectionHeading()" [active]="activeTab() === 'description'" [jobId]="jobId()" [archived]="archived()"
                       [watchPath]="watchPath()" [isRunning]="isRunning()" [focusRequest]="docFocusRequest()"
                       (documentRequested)="openDocument($event)" (save)="save.emit($event)" />

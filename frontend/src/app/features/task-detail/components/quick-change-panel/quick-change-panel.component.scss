@@ -8,7 +8,6 @@
   display: grid;
   gap: var(--studio-spacing-2);
   min-width: 0;
-  margin-inline: var(--studio-spacing-5);
   color: var(--studio-fg-strong);
 }
 
@@ -64,7 +63,7 @@ a.quick-change__text:focus-visible,
 .quick-change__name { overflow-wrap: anywhere; }
 
 @media (width < 600px) {
-  .quick-change { margin-inline: var(--studio-spacing-3); padding: var(--studio-spacing-3); }
+  .quick-change { padding: var(--studio-spacing-3); }
   // A desktop and a phone picture fit side by side.
   .quick-change__picture img { height: 140px; }
 }

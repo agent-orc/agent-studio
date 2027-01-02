@@ -73,6 +73,10 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("SummaryGenerationService", "GenerateShortVersionAsync", "Writes the plain-language introduction to an open card."),
         },
+        ["card-short-brief.md"] = new[]
+        {
+            new PromptUsageRef("SummaryGenerationService", "GenerateShortBriefAsync", "Writes the short form of a brief for the Brief tab."),
+        },
         ["morning-round-voice.md"] = new[]
         {
             new PromptUsageRef("VoiceSessionService", "StartAsync", "Instructs the voice conversation of the Owner with one team member."),

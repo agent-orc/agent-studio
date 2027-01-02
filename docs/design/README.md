@@ -96,7 +96,7 @@ The underlined tabs share one labelled scroll region. Panels use the full availa
 | Tab | Existing content |
 | --- | --- |
 | Overview | Notices in priority order, outcome, summary tiles, operator decision and full result |
-| Brief | Prompt, documents, attachments, rename history, extensions and brief checks |
+| Brief | Short: goal, what gets built, when it is accepted, what is left out. Full: the brief by section, later orders, documents, attachments, rename history and prompt record. The head shows the brief check |
 | Concept | Concept review |
 | Code | Git commits, file tree, diffs, previews and commit actions |
 | Tests | Test evidence and quality |

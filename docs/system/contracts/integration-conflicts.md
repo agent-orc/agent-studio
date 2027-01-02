@@ -12,6 +12,9 @@ do not inflate the count. A new target tip is a new collision. Task moves, archi
 process restarts and worktree cleanup do not remove records. Include this directory
 in local-state backups. Existing historical conflicts are not backfilled.
 
+The append-only record of the stops of one card is its `merge_stopped` timeline
+row, see [Stops at the merge](../domains/pipeline.md#stops-at-the-merge-agt-5864).
+
 ## Stable record
 
 The wire and disk record uses camelCase and `version: 1`. Add fields compatibly;

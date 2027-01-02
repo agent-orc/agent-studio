@@ -217,24 +217,29 @@ public sealed class CardShortVersionWorkerTests(TaskMutationServiceTests.Host ho
 
     private List<TaskInfo> CreateCards() => [host.CreateCard(), host.CreateCard(), host.CreateCard()];
 
-    private sealed class Run : ILogger<CardShortVersionWorker>, IAsyncDisposable
+    internal sealed class Run : ILogger<CardShortVersionWorker>, IAsyncDisposable
     {
         private CardShortVersionWorker? _worker;
         public PauseClock Clock { get; } = new();
         public List<string> Log { get; } = [];
+        public ShortBriefRequests Requests { get; } = new();
         public required ScriptedOneShot Model { get; init; }
 
         public static async Task<Run> StartAsync(TaskMutationServiceTests.Host host,
-            Func<CliOneShotRequest, int, CliOneShotResult> answer, IModelSelectionService? selection = null)
+            Func<CliOneShotRequest, int, CliOneShotResult> answer, IModelSelectionService? selection = null,
+            string? language = null)
         {
             var calls = 0;
             var run = new Run { Model = new ScriptedOneShot(request => answer(request, ++calls)) };
             var config = host.Services.GetRequiredService<IConfiguration>();
+            if (language is not null)
+                config = new ConfigurationBuilder().AddConfiguration(config)
+                    .AddInMemoryCollection([new("Cards:ReaderLanguage", language)]).Build();
             var summaries = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config,
                 host.Services.GetRequiredService<RuntimePromptService>(),
                 oneShotRegistry: new CliOneShotRegistry([run.Model], modelSelection: selection));
             run._worker = new CardShortVersionWorker(host.Services.GetRequiredService<TaskScannerService>(),
-                host.Mutations, summaries, config, run.Clock, run);
+                host.Mutations, summaries, run.Requests, config, run.Clock, run);
             await run._worker.StartAsync(CancellationToken.None);
             return run;
         }

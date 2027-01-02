@@ -137,6 +137,31 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
         }
     }
 
+    /// <summary>
+    /// AGT-5864: the cards that repair a stopped delivery of this card, oldest link first, and
+    /// whether the repair card published the delivery. Empty when a link cannot be read.
+    /// </summary>
+    internal IReadOnlyList<(TaskInfo Card, bool Published)> RepairsOf(TaskInfo original)
+    {
+        if (IsRepair(original)) return [];
+        try
+        {
+            return ReadConflicts(original).Select(entry => entry.Conflict)
+                .Where(conflict => conflict.RepairCardId is { } id && id != original.Id)
+                .GroupBy(conflict => conflict.RepairCardId!, StringComparer.Ordinal)
+                .Select(links => (Card: _scanner.FindJobInPublication(links.Key, original.WatchPath),
+                    Published: links.Any(link => link.Publication is not null && link.EvidenceOwner?.CardId == links.Key)))
+                .Where(link => link.Card is not null)
+                .Select(link => (link.Card!, link.Published))
+                .OrderBy(link => link.Item1.CreatedAt).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            AgentStudio.Shared.SilentCatch.Note(ex, "Integration repair link read");
+            return [];
+        }
+    }
+
     internal static void LinkRepair(TaskInfo repair, TaskInfo original)
         => Write(Path.Combine(repair.FolderPath, OwnershipPrefix + ".original.json"), original.Id);
 

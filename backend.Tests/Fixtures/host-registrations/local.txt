@@ -909,6 +909,7 @@ AgentStudio.Tasks.BoardSummaryStore | Singleton | AgentStudio.Tasks.BoardSummary
 AgentStudio.Tasks.BriefCheckEntry | Singleton | AgentStudio.Tasks.BriefCheckEntry
 AgentStudio.Tasks.BriefCheckRunner | Singleton | AgentStudio.Tasks.BriefCheckRunner
 AgentStudio.Tasks.BriefCheckService | Singleton | AgentStudio.Tasks.BriefCheckService
+AgentStudio.Tasks.CardDeliveryReader | Singleton | AgentStudio.Tasks.CardDeliveryReader
 AgentStudio.Tasks.CardStewardCheck | Singleton | AgentStudio.Tasks.CardStewardCheck
 AgentStudio.Tasks.CliOutputLogMaintenanceService | Singleton | AgentStudio.Tasks.CliOutputLogMaintenanceService
 AgentStudio.Tasks.CompletedLaneAuditService | Singleton | AgentStudio.Tasks.CompletedLaneAuditService
@@ -941,6 +942,7 @@ AgentStudio.Tasks.RestoredBoard | Singleton | AgentStudio.Tasks.RestoredBoard
 AgentStudio.Tasks.ResultHistoryQueryService | Singleton | AgentStudio.Tasks.ResultHistoryQueryService
 AgentStudio.Tasks.ResultVersionStore | Singleton | AgentStudio.Tasks.ResultVersionStore
 AgentStudio.Tasks.ScreenshotIndexService | Singleton | AgentStudio.Tasks.ScreenshotIndexService
+AgentStudio.Tasks.ShortBriefRequests | Singleton | AgentStudio.Tasks.ShortBriefRequests
 AgentStudio.Tasks.SupersededCommitSweep | Singleton | AgentStudio.Tasks.SupersededCommitSweep
 AgentStudio.Tasks.TaskArtifactsSourceSettings | Singleton | AgentStudio.Tasks.TaskArtifactsSourceSettings
 AgentStudio.Tasks.TaskChangeNotifier | Singleton | AgentStudio.Tasks.TaskChangeNotifier

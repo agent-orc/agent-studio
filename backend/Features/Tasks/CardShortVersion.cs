@@ -23,8 +23,12 @@ internal static class CardShortVersion
 
     internal static bool Valid(string? value) => value is null || value.Length <= Limit
         && Regex.Split(value.Trim(), @"(?<=[.!?。！？])\s+|(?<=[。！？])(?=\S)").Length <= 3
-        && !Regex.IsMatch(value, @"(?i:\b[\w-]+\.(?:cs|js|ts|json|md|tsx|html|scss|yml|yaml|dll|exe|png|pdf)\b)|\b[A-Z][a-z]+[A-Z][a-z]+\w*\b")
+        && !NamesCode(value)
         && !Regex.IsMatch(value, @"[\x00-\x08\x0B\x0C\x0E-\x1F]|[<>`]|\*\*|\]\(|\b[A-Z]{2,}-\d+\b");
+
+    /// <summary>True when a text for readers names a file or a class.</summary>
+    internal static bool NamesCode(string value) =>
+        Regex.IsMatch(value, @"(?i:\b[\w-]+\.(?:cs|js|ts|json|md|tsx|html|scss|yml|yaml|dll|exe|png|pdf)\b)|\b[A-Z][a-z]+[A-Z][a-z]+\w*\b");
 
     // Phrases that only occur when the model speaks to its caller about the request.
     // Cards may ask people for text or describe requests, so single words are not enough.

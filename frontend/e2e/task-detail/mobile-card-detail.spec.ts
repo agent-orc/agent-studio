@@ -3,7 +3,7 @@ import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
 import { createJob, getJob, moveJob } from '../helpers/jobs';
-import { openPane } from '../helpers/task-panes';
+import { openPane, openPaneTab } from '../helpers/task-panes';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 
 interface WatchPath { path: string; }
@@ -49,7 +49,7 @@ test('390 px card detail keeps the shared tabs and lane action available in both
     await expect(page.getByTestId('studio-triage-action-mark-done')).toBeVisible();
     await expect(page.getByTestId('task-pane-tab-overview')).toHaveAttribute('aria-selected', 'true');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await openPane(page, 'brief');
+    await openPaneTab(page, 'description');
     await expect(page.getByTestId('pane-prompt')).toBeVisible();
     await expect(page.getByTestId('pane-protocol')).toBeHidden();
     await expect(page.getByTestId('pane-git')).toBeHidden();

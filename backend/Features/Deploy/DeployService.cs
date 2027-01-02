@@ -2146,6 +2146,14 @@ public sealed partial class DeployService
         };
     }
 
+    /// <summary>
+    /// AGT-5864: the ids of the Production environments the recorded releases declare; a deploy to any
+    /// other environment is not live. Reads the release records only, never the repository.
+    /// </summary>
+    internal IReadOnlySet<string> ProductionEnvironments(string project)
+        => _store.ReadReleaseRecords(project).SelectMany(record => record.Environments)
+            .Where(item => item.Kind == "production").Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+
     // Delivery reads project current files in memory. Reconciliation writes and
     // failure-card creation belong to the background/mutation paths, never GET.
     private Snapshot? ReadOnlySnapshot(string project)
