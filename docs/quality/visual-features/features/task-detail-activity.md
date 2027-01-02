@@ -2,28 +2,21 @@
 
 ## Purpose
 
-The Activity tab shows the operational side of a task: trace, conversation,
-run activity, and the follow-up composer. It is where a human can inspect what
-happened and steer the next step.
+Activity shows the live transcript and steering composer above the pipeline and timeline.
 
 ![Task detail activity tab](../../../assets/images/detail-activity--pinned.png)
 
 ## Relevant State
 
 - Manifest id: `task-detail-activity`
-- Route: `/tasks/DEMO-9`
+- Route: `#/tasks/DEMO-9/activity`
 - Viewport: `1440x900`
 - Data state: pinned DEMO-9 task selected from the live board
-- Visible state: Activity tab in the protocol pane
+- Visible state: Activity shows the live transcript and steering composer above the pipeline and timeline.
 
 ## How To Recreate The Screenshot
 
-```sh
-./scripts/visual-docs/generate.sh
-```
-
-The Playwright spec opens a pinned DEMO-9 task, clicks `inspector-tab-activity`,
-waits for `activity-panel`, and captures `docs/assets/images/detail-activity--pinned.png`.
+Open the pinned DEMO-9 card, select `task-pane-tab-activity`. Wait for the labelled panel to finish loading. The linked capture records the earlier layout.
 
 ## Marketing Usage
 

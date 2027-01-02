@@ -1,4 +1,16 @@
-import { NgTemplateOutlet } from '@angular/common';
+import { TaskResourceStatusComponent } from './components/task-resource-status/task-resource-status.component';
+import type { PromptPaneTabId } from './components/prompt-pane/prompt-pane.component';
+import { TaskOverviewTabComponent } from './tabs/overview/overview';
+import { TaskBriefTabComponent } from './tabs/brief/brief';
+import { TaskConceptTabComponent } from './tabs/concept/concept';
+import { TaskCodeTabComponent } from './tabs/code/code';
+import { TaskTestsTabComponent } from './tabs/tests/tests';
+import { TaskDeliveryTabComponent } from './tabs/delivery/delivery';
+import { TaskPicturesTabComponent } from './tabs/pictures/pictures';
+import { TaskTeamTabComponent } from './tabs/team/team';
+import { TaskActivityTabComponent } from './tabs/activity/activity';
+import { TaskCostTabComponent } from './tabs/cost/cost';
+import { TaskRelatedTabComponent } from './tabs/related/related';
 import { RelatedLayoutComponent } from '../focus-graph/related-layout/related-layout';
 import { EvidenceRouteFocusService } from '../../services/evidence-route-focus.service';
 import { serverErrorMessage } from '../../utils/server-error-message';
@@ -13,12 +25,11 @@ import {
   output,
   signal, effect, linkedSignal, untracked,
   OnDestroy,
-  ViewChild, ViewEncapsulation,
+  ViewEncapsulation,
 } from '@angular/core';
 import type { Subscription } from 'rxjs';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
-import { FormsModule } from '@angular/forms';
 import type {
   TaskDetail,
   WatchPathEntry,
@@ -36,7 +47,6 @@ import { NowTickService } from '../../services/now-tick.service';
 import { LayoutPanesService } from './services/layout-panes.service';
 import { TaskArtifactsService } from './services/task-artifacts.service';
 import { TaskSelectionService } from './state/task-selection.service';
-import { TaskResourceStatusComponent } from './components/task-resource-status/task-resource-status.component';
 import { ClaudeSessionPollService } from '../polling/services/claude-session-poll.service';
 import { SessionEventsPollService } from '../polling/services/session-events-poll.service';
 import { RunTimelinePollService } from '../polling/services/run-timeline-poll.service';
@@ -47,35 +57,19 @@ import { TaskPipelinePollService } from '../polling/services/task-pipeline-poll.
 import { ScreenshotsPollService } from '../polling/services/screenshots-poll.service';
 import { GitPaneService } from './services/git-pane.service';
 import { shouldShowFailureToast } from './services/run-outcome.util';
-import { GitPaneComponent } from './components/git-pane/git-pane/git-pane.component';
 import { CliOutputPollService } from '../polling/services/cli-output-poll.service';
-import { CommandDeckComponent } from './components/command-deck/command-deck.component';
-import { PromptPaneComponent, type PromptPaneTabId } from './components/prompt-pane/prompt-pane.component';
 import { LogOverlayComponent } from './components/log-overlay/log-overlay.component';
-import { ProtocolPaneComponent } from './components/protocol-pane/protocol-pane/protocol-pane.component';
 import { authoritativeDeliveryFacts, deriveProtocolVerdict } from './components/protocol-pane/protocol-verdict';
 import { classifyLatestActivityOutcome } from './components/agent-outcome.util';
-import { EscalationSummaryComponent } from './components/escalation-summary/escalation-summary.component';
-import { ParkedBlockerComponent } from './components/parked-blocker/parked-blocker.component';
-import { DecisionCardPanelComponent } from './components/decision-card-panel/decision-card-panel.component';
-import { DecisionBlockedNoticeComponent } from './components/decision-blocked-notice/decision-blocked-notice.component';
-import { CauseBreakerRecheckComponent } from './components/cause-breaker-recheck/cause-breaker-recheck.component';
 import { decisionBlockReason, decisionBlockers } from '../../models/decision-card-presentation';
 import { TaskHeaderComponent, type TaskRunControl } from './components/task-header/task-header.component';
-import { TaskSummaryTilesComponent } from './components/task-summary-tiles/task-summary-tiles.component';
-import { RelationsPaneComponent } from './components/relations-pane/relations-pane.component';
-import { SkillReceiptsPanelComponent } from './components/skill-receipts-panel/skill-receipts-panel.component';
-import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { PaneTabsComponent } from '@studio/ui/components/pane-tabs/pane-tabs.component';
 import type { MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { isTaskDetailPane, subTabsOfPane, type TaskDetailPane } from '../../core/navigation/task-detail-pane';
-import { availableTaskPanes, buildTaskPaneTabs, resolveTaskPane } from './state/task-panes.model';
+import { availableTaskPanes, buildTaskPaneTabs, changedFileCount, resolveTaskPane } from './state/task-panes.model';
 import type { TaskToolbar } from './state/task-toolbar.model';
 import { formatStepDuration } from './components/prompt-pane/overview-pane/overview-pane-formatters';
 import { taskPhoneLayout } from './state/phone-layout';
-import { ReviewCapabilityBlockersComponent } from '../../components/review-capability-blockers/review-capability-blockers';
-import { TaskLiveStatusComponent } from '../../components/task-live-status/task-live-status.component';
-import { TaskPreviewComponent } from '../../components/task-preview/task-preview.component';
 import { freshestRunInfo, isTaskRunActive } from '../../services/run-activity.util';
 import type { TriageActionPayload } from './state/triage-actions.model';
 import {
@@ -84,39 +78,25 @@ import {
   isCliErrorMessage, rateLimitTooltip, stateLabel,
 } from './services/task-detail-formatters';
 import { taskDetailPrimaryShortcutAllowed, taskDetailShortcutTargetAllowed, taskNavigationOwnsFocus } from './task-detail-keyboard.util';
-import { ArchivedTaskNoticeComponent } from '../retention/components/archived-task-notice/archived-task-notice.component';
-import { OlderBriefOfferComponent } from './components/older-brief-offer/older-brief-offer.component';
-import { BriefCheckPanelComponent } from './components/brief-check-panel/brief-check-panel.component';
-import { QuickChangePanelComponent } from './components/quick-change-panel/quick-change-panel.component';
-import { BatchDetailComponent } from '../batch-gate/batch-detail/batch-detail';
-import { CardEnvironmentBadgesComponent } from '../deployments/components/card-environment-badges/card-environment-badges';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../services/task-reference-chat.provider';
-import { MobileLanePrimaryComponent, type MobileLanePrimary } from './components/mobile-lane-primary/mobile-lane-primary.component';
 import { HealthIncidentCardComponent } from './components/health-incident-card/health-incident-card.component';
 
 @Component({
   selector: 'app-task-detail, app-job-detail',
   standalone: true,
-  imports: [RelatedLayoutComponent, NgTemplateOutlet, DisclosureMarkerComponent,
-    FormsModule,
-    GitPaneComponent,
-    CommandDeckComponent,
-    PromptPaneComponent,
-    LogOverlayComponent,
-    ProtocolPaneComponent,
-    EscalationSummaryComponent,
-    ParkedBlockerComponent,
-    DecisionCardPanelComponent,
-    DecisionBlockedNoticeComponent, CauseBreakerRecheckComponent,
-    TaskHeaderComponent, TaskSummaryTilesComponent, RelationsPaneComponent, SkillReceiptsPanelComponent, PaneTabsComponent,
-    TaskLiveStatusComponent,
-    ReviewCapabilityBlockersComponent,
-    TaskPreviewComponent,
-    ArchivedTaskNoticeComponent,
-    OlderBriefOfferComponent,
-    BriefCheckPanelComponent, QuickChangePanelComponent,
-    TaskResourceStatusComponent, BatchDetailComponent, CardEnvironmentBadgesComponent,
-    MobileLanePrimaryComponent, HealthIncidentCardComponent,
+  imports: [
+    RelatedLayoutComponent, TaskResourceStatusComponent, TaskHeaderComponent, PaneTabsComponent, HealthIncidentCardComponent, LogOverlayComponent,
+    TaskOverviewTabComponent,
+    TaskBriefTabComponent,
+    TaskConceptTabComponent,
+    TaskCodeTabComponent,
+    TaskTestsTabComponent,
+    TaskDeliveryTabComponent,
+    TaskPicturesTabComponent,
+    TaskTeamTabComponent,
+    TaskActivityTabComponent,
+    TaskCostTabComponent,
+    TaskRelatedTabComponent,
   ],
   providers: [
     TASK_REFERENCE_CHAT_PROVIDER,
@@ -147,7 +127,9 @@ import { HealthIncidentCardComponent } from './components/health-incident-card/h
 export class TaskDetailComponent implements OnDestroy {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
-  private readonly gitPane = viewChild(GitPaneComponent);
+  private readonly overview = viewChild(TaskOverviewTabComponent);
+  private readonly related = viewChild(TaskRelatedTabComponent);
+  readonly chatToggle = output<void>();
   readonly phone = taskPhoneLayout();
   private jobService = inject(TaskService);
   private catalogStore = inject(CliCatalogStore);
@@ -166,8 +148,6 @@ export class TaskDetailComponent implements OnDestroy {
   readonly toolbar = input<TaskToolbar | null>(null);
   /** True while the update-service is mid-update; disables triage actions. */
   readonly mutationsBlocked = input(false);
-  readonly mobilePrimary = input<MobileLanePrimary | null>(null);
-  readonly mobilePrimaryRequest = output<void>();
   readonly back = output<void>();
   readonly fileSaved = output<void>();
   /** Forwarded from the prompt-pane Evidence tab into the existing job
@@ -208,7 +188,7 @@ export class TaskDetailComponent implements OnDestroy {
   readonly nextInLaneRequested = output<void>();
   /** Walk to the previous peer in the current lane (k / ↑ / ← / Prev button). */
   readonly prevInLaneRequested = output<void>();
-  readonly detailTabChange = output<PromptPaneTabId>();
+  readonly detailTabChange = output<PromptPaneTabId | null>();
   /** The pane chosen from the pane tabs, a summary tile or another pane. */
   readonly paneChange = output<TaskDetailPane>();
   /** Header controls whose decisions the Studio shell owns. */
@@ -232,39 +212,42 @@ export class TaskDetailComponent implements OnDestroy {
     computation: () => untracked(this.routePane),
   });
   readonly availablePanes = computed(() => availableTaskPanes(this.detail().info));
-  /** Without a chosen pane the lane decides: Concept, Runs, Review or Brief. */
   readonly activePane = computed(() => resolveTaskPane(this.chosenPane(), this.detail()));
-  readonly paneTabs = computed(() =>
-    buildTaskPaneTabs(this.availablePanes(), { running: this.effectiveRunActive(), commits: this.gitCommitCount() }));
-  readonly resultExpanded = linkedSignal({
-    source: this.paneSource,
-    computation: () => untracked(this.routePane) === 'result',
+  readonly paneTabs = computed(() => {
+    const commitFiles = changedFileCount(this.detail().info);
+    const allFilesLoaded = this.git.commitFilesState() === 'loaded'
+      && (this.git.isAggregate() || this.git.commitChain().length === 1);
+    const worktreeFiles = this.git.viewMode() === 'worktree' && this.isActiveJob()
+      ? this.gitStatus()?.files.length : undefined;
+    const code = allFilesLoaded ? this.git.commitFiles().length : commitFiles ?? worktreeFiles;
+    return buildTaskPaneTabs(this.availablePanes(), {
+      code,
+      // Gate totals and test counts for edited files have different scopes.
+      tests: commitFiles === 0 ? 0 : undefined,
+      team: this.detail().reviewEvidence?.length || undefined,
+      pictures: this.screenshotsPoll.count(),
+    });
   });
-  readonly briefTabs = subTabsOfPane('brief');
-  readonly reviewTabs = subTabsOfPane('review');
-  readonly runTabs = subTabsOfPane('runs');
-  readonly conceptTabs = subTabsOfPane('concept');
-  /** Brief, Concept, Runs and Review show the prompt pane with their tabs. */
   readonly promptTabIds = computed(() => subTabsOfPane(this.activePane()));
-  /** Runs shows the live Activity beside its tabs; Result shows the run's result. */
-  readonly inspectorTab = computed(() =>
-    this.activePane() === 'runs' ? 'activity' as const : this.activePane() === 'result' ? 'protocol' as const : null);
   private readonly syncLayoutPane = effect(() => {
     this.layout.activePane.set(this.activePane());
-    this.layout.pageGitVisible.set(!this.phone() && !!this.gitPane());
   });
-  private readonly pageEvidence = effect(onCleanup => {
-    if (this.phone() || this.isHealthIncident()) return;
+  private readonly reviewResources = effect(onCleanup => {
+    if (this.isHealthIncident() || !['team', 'tests'].includes(this.activePane())) return;
     untracked(() => this.jobSelection.setPageEvidenceVisible(true));
     onCleanup(() => this.jobSelection.setPageEvidenceVisible(false));
   });
-  private readonly routedSection = effect(() => {
+  jumpToCard(index: number): void {
+    this.jobSelection.goToPeer(index);
+  }
+
+  private readonly resetScroll = effect(() => {
     this.paneSource();
-    if (this.phone() || this.isHealthIncident()) return;
-    const pane = this.routePane();
-    if (pane && !untracked(this.availablePanes).includes(pane)) return;
-    const section = pane === 'runs' && untracked(this.routeDetailTab) === 'timeline' ? 'pipeline' : pane;
-    this.focusSection(section);
+    this.activePane();
+    afterNextRender({ write: () => {
+      const panel = this.host.nativeElement.querySelector<HTMLElement>('#task-pane-panel');
+      if (panel) panel.scrollTop = 0;
+    } }, { injector: this.injector });
   });
   private readonly paneRequests = effect(() => {
     const requested = this.layout.requestedPane();
@@ -273,34 +256,20 @@ export class TaskDetailComponent implements OnDestroy {
     untracked(() => this.selectPane(requested));
   });
 
-  selectPane(pane: TaskDetailPane, section: TaskDetailPane | 'pipeline' = pane): void {
+  changeModel(): void {
+    this.selectPane('related');
+    afterNextRender(() => this.related()?.deck().selector().triggerEl()?.click(), { injector: this.injector });
+  }
+
+  selectPane(pane: TaskDetailPane): void {
     if (!this.availablePanes().includes(pane)) return;
     this.chosenPane.set(pane);
-    if (pane === 'result') this.resultExpanded.set(true);
-    if (this.phone()) this.paneChange.emit(pane);
-    else this.focusSection(section);
+    this.detailTabChange.emit(subTabsOfPane(pane)[0] ?? null);
+    this.paneChange.emit(pane);
   }
-
-  private focusSection(section: TaskDetailPane | 'pipeline' | null): void {
-    this.sectionRender?.destroy();
-    this.sectionRender = afterNextRender({ write: () => {
-      const root = this.host.nativeElement;
-      if (!section) {
-        const page = root.querySelector<HTMLElement>('.detail');
-        if (page) page.scrollTop = 0;
-        return;
-      }
-      const target = root.querySelector<HTMLElement>(`[data-task-section="${section}"]`);
-      target?.focus({ preventScroll: true });
-      target?.scrollIntoView({ block: 'start', inline: 'nearest' });
-    } }, { injector: this.injector });
-  }
-
-  private sectionRender: ReturnType<typeof afterNextRender> | undefined;
 
   onDetailSubTab(tab: PromptPaneTabId): void {
-    if (this.phone()) this.detailTabChange.emit(tab);
-    else this.jobSelection.loadResourcesForTab(tab);
+    this.detailTabChange.emit(tab);
   }
 
   onPaneTab(id: string): void {
@@ -415,7 +384,6 @@ export class TaskDetailComponent implements OnDestroy {
   readonly showLogOverlay = signal(false);
   readonly reviewAttemptFocus = signal<string | null>(null);
   /** The deck with model, thinking level and worktree starts closed (Increment 3). */
-  readonly deckOpen = signal(false);
   /** Below 600 px the Changes pane stacks its file tree above the diff. */
   readonly tokenDraft = signal('');
   readonly showToken = signal(false);
@@ -435,7 +403,7 @@ export class TaskDetailComponent implements OnDestroy {
     return { kind: 'run', busy: this.starting(), disabledReason: this.startDisabledReason() };
   });
 
-  @ViewChild(EscalationSummaryComponent) private escalationSummaryRef?: EscalationSummaryComponent;
+
 
   // Wall-clock tick used by relative-time formatters (e.g. formatResetIn).
   // Sourced from NowTickService — keeps the formatter stable within one
@@ -556,8 +524,6 @@ export class TaskDetailComponent implements OnDestroy {
       this.lastShownFailureKey = null;
     }
 
-    // A card without a chosen pane follows its lane: Runs while it runs,
-    // Result once a summary lands (defaultTaskPane in task-panes.model.ts).
 
     // Manual-regenerate poll lifecycle: once the backend flips out of
     // "generating", stop hammering the detail endpoint.
@@ -576,12 +542,8 @@ export class TaskDetailComponent implements OnDestroy {
       this.savedFollowUp.set(false);
     }
 
-    // The endpoint returns the live buffer while a process is active and falls
-    // back to logs/cli-output.log for completed tasks.
-    if (d.info.execution?.status === 'running' && !this.cliPoll.isPolling()) {
-      this.cliPoll.startPolling();
-    }
-    if (!untracked(this.phone) || untracked(this.activePane) === 'runs' || !d.statusMarkdown) this.loadOutputOnce();
+
+
   });
 
   /** Reads the task's CLI output once per task, for Activity and the outcome verdict. */
@@ -607,12 +569,16 @@ export class TaskDetailComponent implements OnDestroy {
   /** A pipeline step link focuses its row in the Runs pane's Pipeline. */
   private readonly routedStep = computed(() => this.evidenceRoute.task(this.detail().info, 'step'));
   private readonly stepRouteEffect = effect(() => {
-    if (this.routedStep()) untracked(() => this.selectPane('runs', 'pipeline'));
+    if (this.routedStep()) untracked(() => this.selectPane('activity'));
   });
 
   /** Opening Runs reads the CLI output the Activity transcript shows. */
   private readonly runsOutputEffect = effect(() => {
-    if (this.activePane() !== 'runs') return;
+    if (this.activePane() !== 'activity' && !this.showLogOverlay()) {
+      this.cliPoll.stop();
+      return;
+    }
+    if (this.detail().info.execution?.status === 'running' && !this.cliPoll.isPolling()) this.cliPoll.startPolling();
     untracked(() => this.loadOutputOnce());
   });
 
@@ -642,7 +608,6 @@ export class TaskDetailComponent implements OnDestroy {
   });
 
   ngOnDestroy() {
-    this.sectionRender?.destroy();
     this.sendSequence++;
     this.outputRead?.unsubscribe();
     this.detailEffect.destroy();
@@ -700,15 +665,15 @@ export class TaskDetailComponent implements OnDestroy {
   }
 
   private readonly claudeSessionEffect = effect(() => {
-    this.claudePoll.syncTo(this.detail()?.info ?? null);
+    this.claudePoll.syncTo(this.activePane() === 'activity' ? this.detail().info : null);
   });
 
   private readonly sessionEventsEffect = effect(() => {
-    this.sessionEventsPoll.syncTo(this.detail()?.info ?? null);
+    this.sessionEventsPoll.syncTo(this.activePane() === 'activity' ? this.detail().info : null);
   });
 
   private readonly runTimelineEffect = effect(() => {
-    this.runTimelinePoll.syncTo(this.detail()?.info ?? null);
+    this.runTimelinePoll.syncTo(['brief', 'activity', 'cost'].includes(this.activePane()) ? this.detail().info : null);
   });
 
   // Clear the previous task's event ledger on navigation. The Timeline tab or
@@ -719,15 +684,14 @@ export class TaskDetailComponent implements OnDestroy {
 
   private readonly agentWorkSummaryPoll = inject(AgentWorkSummaryPollService);
   private readonly agentWorkSummaryEffect = effect(() => {
-    this.agentWorkSummaryPoll.syncTo(this.detail()?.info ?? null);
+    this.agentWorkSummaryPoll.syncTo(this.activePane() === 'cost' ? this.detail().info : null);
   });
 
   // Activity owns the plan's first read; return visits reuse its snapshot.
   private readonly planPoll = inject(PlanPollService);
   private readonly planEffect = effect(() => {
     const info = this.detail()?.info ?? null;
-    this.planPoll.prepareTask(info?.taskKey ?? null);
-    if (!this.phone() || this.activePane() === 'runs') this.planPoll.syncTo(info);
+    this.planPoll.syncTo(this.activePane() === 'activity' ? info : null);
   });
 
   private readonly taskPipelinePoll = inject(TaskPipelinePollService);
@@ -753,7 +717,7 @@ export class TaskDetailComponent implements OnDestroy {
     const { info, enrichmentReport } = untracked(this.detail);
     const receipt = this.enrichmentReceipt();
     this.reportFromFile.set(null);
-    if (this.phone() || this.isHealthIncident() || enrichmentReport || !receipt) return;
+    if (this.activePane() !== 'related' || this.isHealthIncident() || enrichmentReport || !receipt) return;
     const request = this.jobService.readTaskFile(info.id, 'enrichment-report.json', info.watchPath, 'workspace')
       .subscribe({
         next: content => {
@@ -803,13 +767,13 @@ export class TaskDetailComponent implements OnDestroy {
   readonly screenshotsPoll = inject(ScreenshotsPollService);
   readonly screenshots = this.screenshotsPoll.screenshots;
   private readonly screenshotsEffect = effect(() => {
-    if ((!this.phone() && !this.isHealthIncident()) || this.routeDetailTab() === 'evidence') this.screenshotsPoll.syncTo(this.detail()?.info ?? null);
+    this.screenshotsPoll.syncTo(this.activePane() === 'pictures' ? this.detail().info : null);
   });
 
   readonly artifactsService = inject(TaskArtifactsService);
   readonly artifacts = this.artifactsService.artifacts;
   private readonly artifactsEffect = effect(() => {
-    if ((!this.phone() && !this.isHealthIncident()) || this.routeDetailTab() === 'description') this.artifactsService.syncTo(this.detail()?.info ?? null);
+    this.artifactsService.syncTo(this.activePane() === 'brief' ? this.detail().info : null);
   });
 
   canStartJob(): boolean {
@@ -1064,7 +1028,7 @@ export class TaskDetailComponent implements OnDestroy {
     else if (thinkingChanged) thinkingPut();
   }
 
-  protected showError(err: unknown): string {
+  showError(err: unknown): string {
     const detail = err as { status?: number; statusText?: string; message?: string };
     const message =
       detail.status === 0
@@ -1129,7 +1093,8 @@ export class TaskDetailComponent implements OnDestroy {
     if (this.mutationsBlocked() || this.triageActingId() !== null) return;
     const { id, intent } = payload;
     if ((id === 'reissue-escalated' || id === 'accept-escalated') && !payload.reissueInstructions && !payload.operatorOverride) {
-      this.escalationSummaryRef?.openDecision(id);
+      this.selectPane('overview');
+      afterNextRender(() => this.overview()?.escalation()?.openDecision(id), { injector: this.injector });
       return;
     }
     switch (intent.kind) {
@@ -1160,7 +1125,7 @@ export class TaskDetailComponent implements OnDestroy {
         this.startEdit('prompt');
         return;
       case 'showActivity':
-        this.selectPane('runs');
+        this.selectPane('activity');
         return;
       case 'exclusive': this.triageExclusiveRequested.emit(intent.on); return;
     }
@@ -1214,7 +1179,7 @@ export class TaskDetailComponent implements OnDestroy {
   }
 
   openReviewAttempt(attemptId: string): void {
-    this.selectPane('runs');
+    this.selectPane('activity');
     this.reviewAttemptFocus.set(attemptId);
   }
 

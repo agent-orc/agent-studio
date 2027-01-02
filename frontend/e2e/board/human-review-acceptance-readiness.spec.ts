@@ -192,16 +192,19 @@ async function installRoutes(page: Page, fixtures: Fixture[], refuseOnAccept: st
     if (url.includes('/api/v1/studio/board') || url.includes('/api/tasks/grouped')) return json(route, grouped(live));
     if (url.includes('/api/v1/studio/runner/status') || url.includes('/api/runner/status')) return json(route, { projects: {} });
     if (url.includes('/api/tasks/archive')) return json(route, { items: [], total: 0, offset: 0, limit: 50 });
+    const reference = pathname.split('/tasks/')[1]?.split('/')[0];
+    const selected = lane.find(job => job.key === reference || job.id === reference) ?? lane[0];
+    const prompt = '# ' + selected.title;
     if (/^\/api\/v1\/projects\/[^/]+\/tasks\/[^/]+$/.test(pathname)) return json(route, {
-      info: card(FIXTURES[0]), promptMarkdown: '# Lane filter keeps its count',
+      info: selected, promptMarkdown: prompt,
       promptHistory: [], titleHistory: [], statusMarkdown: null, contextUsage: null,
       log: [], summaryState: null, reviewEvidence: [],
     });
     if (/^\/api\/tasks\/[^/]+\/core$/.test(pathname)) return json(route, {
       state: 'ready', projectId: 'PROJ-041', projectName: PROJECT,
-      id: 'lane-filter-count', taskKey: `${WATCH_PATH}::lane-filter-count`, key: 'AGT-4101',
-      watchPath: WATCH_PATH, folderPath: `${WATCH_PATH}/5-human-review/lane-filter-count`,
-      title: 'Lane filter keeps its count', kind: 'task', taskType: 'chore',
+      id: selected.id, taskKey: selected.taskKey, key: selected.key,
+      watchPath: WATCH_PATH, folderPath: selected.folderPath,
+      title: selected.title, kind: 'task', taskType: 'chore',
       lane: '5-human-review', archiveState: null, enteredLaneAt: '2026-11-09T06:00:00Z',
       order: 1, mode: 'coding', released: false, pendingIntent: false,
       coreVersion: '1', runtimeVersion: '1',
@@ -215,8 +218,7 @@ async function installRoutes(page: Page, fixtures: Fixture[], refuseOnAccept: st
         executionStatus: null, location: 'none', heartbeatAt: null,
         leaseState: 'none', leaseId: null },
       statusSummary: { state: 'ready', text: '', originalBytes: 0, hash: null, cursor: null },
-      prompt: { state: 'ready', text: '# Lane filter keeps its count',
-        originalBytes: 29, hash: null, cursor: null },
+      prompt: { state: 'ready', text: prompt, originalBytes: Buffer.byteLength(prompt), hash: null, cursor: null },
       timeline: { state: 'ready', events: [], cursor: null },
     });
     if (url.includes('/api/cli/quota')) return json(route, { at: '2026-11-09T06:00:00Z', ttlSeconds: 600, snapshots: [] });
@@ -490,7 +492,7 @@ test.describe('Human Review acceptance readiness', () => {
     await expect(concern.getByTestId('acceptance-readiness-reason'))
       .toHaveText('The requirement-fit review returned concerns: The explorer total still skips parked cards in the Delivery group.');
     await expect(concern.getByTestId('acceptance-readiness-missing')).toContainText('project-rows.ts');
-    await expect(concern.getByTestId('acceptance-review-report')).toHaveAttribute('href', /\/tasks\/AGT-4104\/review$/);
+    await expect(concern.getByTestId('acceptance-review-report')).toHaveAttribute('href', /\/tasks\/AGT-4104\/team$/);
     await expect(concern.getByTestId('acceptance-send-round')).toBeVisible();
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
@@ -507,14 +509,17 @@ test.describe('Human Review acceptance readiness', () => {
 
     await page.getByTestId('acceptance-filter-ready').click();
     await expect(groups).toHaveCount(1);
-    await expect(lane.getByTestId('lane-count-5-human-review')).toContainText('3');
+    await expect(lane.getByTestId('task-card')).toHaveCount(3);
     await page.getByTestId('acceptance-filter-not-ready').click();
     await expect(page.getByTestId('acceptance-accept-ready')).toBeDisabled();
-    await expect(lane.getByTestId('lane-count-5-human-review')).toContainText('6');
+    await expect(lane.getByTestId('task-card')).toHaveCount(6);
     await page.getByTestId('acceptance-filter-all').click();
 
+    await expect(lane.getByTestId('task-card')).toHaveCount(9);
     await concern.getByTestId('acceptance-review-report').click();
-    await expect.poll(() => page.evaluate(() => window.location.hash)).toContain('/tasks/AGT-4104/review');
+    await expect(page.getByTestId('task-pane-tab-team')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('task-header-key')).toContainText('AGT-4104');
+    await expect(page).toHaveURL(/\/tasks\/AGT-4104\/team$/);
   });
 
   test('accepts the ready cards through the batch move and shows each result', async ({ page }) => {

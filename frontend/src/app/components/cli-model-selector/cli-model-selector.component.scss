@@ -51,6 +51,9 @@
 }
 .model-picker {
   position: fixed;
+  box-sizing: border-box;
+  max-height: calc(100dvh - var(--studio-spacing-4));
+  overflow-y: auto;
   width: min(380px, calc(100vw - var(--studio-spacing-4)));
   min-width: min(300px, calc(100vw - var(--studio-spacing-4)));
   display: flex;

@@ -1,0 +1,13 @@
+@let info = card().detail().info;
+<section class="pane detail__padded">
+  <h2 class="detail__section-title">Pictures</h2>
+  @if (card().screenshotsPoll.loadError()) {
+    <p role="alert">Screenshots could not load. <button type="button" class="studio-button" (click)="card().screenshotsPoll.refresh()">Retry</button></p>
+  } @else if (card().screenshots().length) {
+    <app-screenshot-strip [screenshots]="card().screenshots()" variant="task" />
+  }
+  <app-task-picture-pairs #pairs [jobId]="info.id" [watchPath]="info.watchPath" [revision]="card().detail().statusMarkdown" />
+  @if (!card().screenshotsPoll.loadError() && !card().screenshots().length && !pairs.pairs().length && !pairs.failed()) {
+    <p>No pictures have been recorded for this card.</p>
+  }
+</section>

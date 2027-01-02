@@ -88,6 +88,7 @@ async function build(overrides: Overrides = {}) {
   fixture.componentRef.setInput('toolbar', overrides.toolbar === undefined ? toolbar() : overrides.toolbar);
   fixture.componentRef.setInput('mutationsBlocked', overrides.mutationsBlocked ?? false);
   fixture.componentRef.setInput('runControl', overrides.runControl ?? null);
+  fixture.componentInstance.moreInfo.set(true);
   fixture.detectChanges();
   return fixture;
 }
@@ -117,7 +118,7 @@ describe('TaskHeaderComponent - identity', () => {
 
   it('names the task by key and title as the view title, with its project', async () => {
     const fixture = await build();
-    expect(query(fixture, 'studio-view-title')?.textContent).toContain('AGT-1');
+    expect(query(fixture, 'task-header-key')?.textContent).toContain('AGT-1');
     expect(query(fixture, 'task-header-title')?.textContent?.trim()).toBe('A task');
     expect(query(fixture, 'task-header-project')?.textContent).toContain('demo');
   });
@@ -248,15 +249,15 @@ describe('TaskHeaderComponent - pager and lane', () => {
     expect(query(fixture, 'studio-lane-select')).toBeNull();
   });
 
-  it('hides the pager counter until the lane has been measured', async () => {
-    expect(query(await build(), 'studio-task-pager-position')).toBeNull();
+  it('keeps the picker available until the lane has been measured', async () => {
+    expect(query(await build(), 'studio-task-pager-position')?.textContent?.trim()).toBe('Cards');
     const measured = await build({ toolbar: toolbar({ pager: { position: 2, total: 7, laneState: '5-human-review' } }) });
-    expect(query(measured, 'studio-task-pager-position')?.textContent?.trim()).toBe('2 / 7');
+    expect(query(measured, 'studio-task-pager-position')?.textContent?.trim()).toBe('2 of 7');
   });
 
   it('renders an em dash when the open task has left the captured iteration', async () => {
     const fixture = await build({ toolbar: toolbar({ pager: { position: 0, total: 7, laneState: '5-human-review' } }) });
-    expect(query(fixture, 'studio-task-pager-position')?.textContent?.trim()).toBe('— / 7');
+    expect(query(fixture, 'studio-task-pager-position')?.textContent?.trim()).toBe('– of 7');
   });
 
   it('emits pager navigation and the way back', async () => {
@@ -349,7 +350,7 @@ describe('TaskHeaderComponent - actions', () => {
     expect(refusal!.compareDocumentPosition(primary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('leaves the refusal to the phone primary in the phone layout (AGT-3830)', async () => {
+  it('keeps the refusal available on the phone (AGT-3830)', async () => {
     vi.stubGlobal('matchMedia', (media: string) => ({
       matches: true, media, addEventListener: () => undefined, removeEventListener: () => undefined,
     }));
@@ -361,7 +362,7 @@ describe('TaskHeaderComponent - actions', () => {
         } } }),
       });
       expect(query(fixture, 'studio-triage-panel')).not.toBeNull();
-      expect(query(fixture, 'acceptance-refusal')).toBeNull();
+      expect(query(fixture, 'acceptance-refusal')).not.toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -375,9 +376,9 @@ describe('TaskHeaderComponent - actions', () => {
     expect(primary.textContent).toContain('Checking git status');
   });
 
-  it('owns its overflow menu and refuses to open it while mutations are blocked', async () => {
+  it('keeps link and log actions available while triage is blocked', async () => {
     const blocked = await build({ toolbar: toolbar({ triage: WITH_PRIMARY }), mutationsBlocked: true });
-    expect((query(blocked, 'studio-triage-overflow-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect((query(blocked, 'studio-triage-overflow-btn') as HTMLButtonElement).disabled).toBe(false);
     const fixture = await build({ toolbar: toolbar({ triage: WITH_PRIMARY }) });
     const button = query(fixture, 'studio-triage-overflow-btn') as HTMLButtonElement;
     button.click();

@@ -113,6 +113,35 @@ async function installRoutes(page: Page): Promise<void> {
   // the viewport without any setup.
   await page.route('**/api/**', (route) => route.fulfill(json([])).catch(() => undefined));
   await stubMockedStudioSession(page);
+  await page.route('**/api/workspaces/*/quota/admission**', route => route.fulfill(json({
+    workspace: { status: 'ok', codingAllowed: true, hostingAllowed: true }, projects: [],
+  })));
+  await page.route('**/api/operator/coding-capacity**', route => route.fulfill(json({ projects: [] })));
+  await page.route('**/api/deploy/run-hosts**', route => route.fulfill(json([])));
+  await page.route('**/api/**/milestones**', route => route.fulfill(json({
+    milestones: [], days: [], summary: { openCourseCorrections: [], teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] },
+  })));
+  await page.route('**/api/tasks/*/core**', route => {
+    const { info, statusMarkdown, promptMarkdown } = detailFor(PROGRESS[0]);
+    return route.fulfill(json({
+      ...info, state: 'ready', lane: info.state, key: info.id, projectId: PROJECT, coreVersion: '1',
+      pins: { cliType: info.cliType, model: info.model }, actions: { canMove: true },
+      blocking: { dependencies: [] }, runtime: { location: 'none' }, runtimeVersion: '1',
+      statusSummary: { state: 'ready', text: statusMarkdown, originalBytes: statusMarkdown.length, hash: 'status' },
+      prompt: { state: 'ready', text: promptMarkdown, originalBytes: promptMarkdown.length, hash: 'prompt' },
+      timeline: { state: 'ready', events: [] },
+    }));
+  });
+  await page.route('**/api/tasks/*/details/**', route => {
+    const url = new URL(route.request().url());
+    const resource = url.pathname.split('/').at(-1);
+    const { info, statusMarkdown, promptMarkdown } = detailFor(PROGRESS[0]);
+    const name = url.searchParams.get('name');
+    const data = resource === 'documents' ? { name, markdown: name === 'prompt' ? promptMarkdown : statusMarkdown } : {};
+    return route.fulfill(json({ id: info.id, taskKey: info.taskKey, coreVersion: '1', projectId: PROJECT, attemptId: null,
+      resource, version: '1', computedAt: null, state: 'ready', data, reason: null }));
+  });
+
   await page.route('**/healthz', route => route.fulfill({ body: 'Healthy' }));
   await page.route('**/api/v1/management/credential-inventory', route =>
     route.fulfill(json({ generatedAt: '2026-09-25T09:00:00Z', items: [] })));
@@ -332,7 +361,7 @@ test.describe('HUC-S6 board and task protocol rhythm', () => {
       const facts = page.getByTestId('overview-pipeline');
       const factsBox = await facts.boundingBox();
       expect(factsBox).not.toBeNull();
-      for (const control of await page.locator('[data-testid="studio-lane-select"], [data-testid="task-pane-tab-brief"]').all()) {
+      for (const control of await page.locator('[data-testid="studio-task-pager-position"], [data-testid="task-pane-tab-brief"]').all()) {
         if (!(await control.isVisible())) continue;
         const box = await control.boundingBox();
         expect(box).not.toBeNull();
@@ -401,9 +430,8 @@ test.describe('Phone touch targets', () => {
     await connectStudio(page);
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(DETAIL_ID)}&watchPath=${encodeURIComponent(WP)}`, { waitUntil: 'domcontentloaded' });
-    // AGT-5021: the pane tab row replaced the phone pane switcher; the panes
-    // that do not fit at 390 px sit in the row's More menu.
-    const panes = [['review', 'prompt'], ['brief', 'prompt']] as const;
+    // The full tab row scrolls horizontally at 390 px.
+    const panes = [['team', 'prompt'], ['brief', 'prompt']] as const;
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       const brief = page.getByTestId('task-pane-tab-brief');
@@ -419,7 +447,7 @@ test.describe('Phone touch targets', () => {
           await tapEdge(button, edge);
           await expect(button).toHaveAttribute('aria-selected', 'true');
           await expect(page.getByTestId('pane-' + pane)).toBeVisible();
-          await expect(page.getByTestId('detail-panes').locator('.pane:visible')).toHaveCount(1);
+          await expect(page.getByTestId('detail-panes')).toHaveAttribute('data-pane', option);
         }
       }
     }

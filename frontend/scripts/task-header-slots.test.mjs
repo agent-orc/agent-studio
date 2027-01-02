@@ -16,11 +16,12 @@ test('task header children are registered once and stay in slot order', () => {
   const detail = (layout?.children ?? parsed.nodes).find(node => node.name === 'div'
     && node.attributes?.some(attribute => attribute.name === 'class' && attribute.value === 'detail'));
   assert.ok(detail, 'task detail root must exist');
-  const contentIndex = detail.children.findIndex(node => node.branches?.some(branch =>
-    branch.children.some(child => child.name === 'div' && child.attributes?.some(
-      attribute => attribute.name === 'class' && attribute.value === 'detail__page'))));
-  assert.ok(contentIndex > 0, 'task detail content boundary must exist');
-
+  const branch = detail.children.flatMap(node => node.branches ?? [])
+    .find(node => node.children.some(child => child.name === 'app-pane-tabs'));
+  assert.ok(branch, 'the normal card must have one tab row');
+  const panel = branch.children.find(node => node.name === 'div' && node.attributes.some(
+    attribute => attribute.name === 'class' && attribute.value === 'detail__content'));
+  assert.ok(panel, 'task detail scroll region must exist');
   function slots(nodes) {
     return nodes.flatMap(node => {
       if (node.name) {
@@ -33,7 +34,8 @@ test('task header children are registered once and stay in slot order', () => {
       return [];
     });
   }
-  const rendered = slots(detail.children.slice(0, contentIndex));
+  const rendered = slots([...detail.children.filter(node => node.name === 'app-task-header'),
+    ...branch.children.filter(node => node !== panel)]);
 
   assert.ok(registered.length > 0, 'slot registry must contain task header slots');
   assert.equal(new Set(registered).size, registered.length, 'registry contains duplicate slots');

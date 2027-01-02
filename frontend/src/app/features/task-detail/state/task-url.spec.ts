@@ -30,8 +30,8 @@ describe('task URL contract', () => {
   });
 
   it('keeps the pane of the same task and drops it for another task', () => {
-    const current = new URL('http://localhost/#/tasks/agt-2124/review&filters=type%3Abug');
-    expect(taskUrl('AGT-2124', current)).toBe('/#/tasks/AGT-2124/review&filters=type%3Abug');
+    const current = new URL('http://localhost/#/tasks/agt-2124/team&filters=type%3Abug');
+    expect(taskUrl('AGT-2124', current)).toBe('/#/tasks/AGT-2124/team&filters=type%3Abug');
     expect(taskUrl('AGT-2125', current)).toBe('/#/tasks/AGT-2125&filters=type%3Abug');
   });
 

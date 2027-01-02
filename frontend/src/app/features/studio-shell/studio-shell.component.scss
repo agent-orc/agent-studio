@@ -1314,3 +1314,11 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
   }
 
 }
+
+.studio.studio--reading {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+  > .studio-main { grid-column: 1; }
+  > app-orchestrator-side-sheet-host { grid-column: 2; }
+  > .studio__nav, > .studio-statusbar, .studio-topbar { display: none; }
+}

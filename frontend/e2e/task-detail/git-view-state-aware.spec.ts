@@ -17,8 +17,8 @@ import { openPane } from '../helpers/task-panes';
  *
  * Committed-mode used to render an inline "COMMITTED N commits" strip
  * with hash cards here too, but that duplicated the Git pane. It was
- * replaced by a small numeric badge on the Git pane-toggle (see the
- * "Git pane-toggle commit badge" describe block below) so review-lane
+ * replaced by a small numeric badge on the Code tab (see the
+ * "Code tab changed files" describe block below) so review-lane
  * tasks no longer carry a redundant `COMMITTED 0 commits` strip.
  *
  * Each scenario is tested with fully-mocked API routes so there is no
@@ -456,37 +456,37 @@ test.describe('F55: Git View state-aware display', () => {
     );
 
     // Detail-view chrome (always present once the detail mounts) is the
-    // proxy for "task detail rendered". The Changes pane tab (AGT-5021)
-    // appears whether or not the Changes pane is open.
+    // proxy for "task detail rendered". The Code tab (AGT-5021)
+    // appears whether or not the Code tab is open.
     await dismissErrorDialog(page);
-    await expect(page.getByTestId('task-pane-tab-changes')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('task-pane-tab-code')).toBeVisible({ timeout: 10_000 });
 
     // The old inline view is gone — both the container and the commit cards.
     await expect(page.getByTestId('rgv-inline-committed')).toHaveCount(0);
     await expect(page.getByTestId('rgv-commit-card')).toHaveCount(0);
   });
 
-  test('the Changes pane tab carries a numeric commit badge', async ({ page }) => {
+  test('the Code tab carries a changed file count', async ({ page }) => {
     await installRoutes(page, '6-completed', true);
     await page.goto(
       `/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`,
     );
 
     await dismissErrorDialog(page);
-    await expect(page.getByTestId('task-pane-tab-changes')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('task-pane-tab-code')).toBeVisible({ timeout: 10_000 });
 
-    const badge = page.getByTestId('task-pane-tab-changes-badge');
+    const badge = page.getByTestId('task-pane-tab-code-badge');
     await expect(badge).toBeVisible({ timeout: 10_000 });
-    await expect(badge).toHaveText('3');
+    await expect(badge).toHaveText('6');
 
     if (RESULTS_DIR) {
       await page.screenshot({
-        path: path.join(RESULTS_DIR, 'studio-pane-toggle-git-badge-3.png'),
+        path: path.join(RESULTS_DIR, 'studio-pane-toggle-git-badge-6.png'),
       });
     }
   });
 
-  test('the Changes pane tab hides the badge when no commits exist', async ({ page }) => {
+  test('the Code tab hides the badge when no commits exist', async ({ page }) => {
     // Review-lane state with no commits — the prior inline view rendered a
     // misleading "COMMITTED 0 commits" strip; the new design must render
     // nothing on the toggle either.
@@ -496,9 +496,9 @@ test.describe('F55: Git View state-aware display', () => {
     );
 
     await dismissErrorDialog(page);
-    await expect(page.getByTestId('task-pane-tab-changes')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('task-pane-tab-code')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('rgv-inline-committed')).toHaveCount(0);
-    await expect(page.getByTestId('task-pane-tab-changes-badge')).toHaveCount(0);
+    await expect(page.getByTestId('task-pane-tab-code-badge')).toHaveCount(0);
   });
 
   test('Activity tab no longer renders the inline worktree git view', async ({ page }) => {
@@ -526,7 +526,8 @@ test.describe('F55: Git View state-aware display', () => {
     );
 
     await dismissErrorDialog(page);
-    await expect(page.getByRole('tabpanel', { name: 'Activity', exact: true })).toBeVisible();
+    await openPane(page, 'activity');
+    await expect(page.getByTestId('pane-protocol')).toBeVisible();
 
     await expect(page.getByTestId('rgv-inline-worktree')).toHaveCount(0);
     await expect(page.getByTestId('rgv-inline-idle')).toHaveCount(0);
@@ -684,7 +685,7 @@ test.describe('F55: Git View state-aware display', () => {
     const paneGit = page.getByTestId('pane-git');
     await expect(paneGit).toBeVisible({ timeout: 10_000 });
     await expect(paneGit).toHaveAttribute('data-active-job', 'false');
-    await expect(page.getByTestId('git-view-suppressed-non-active')).toBeVisible();
+    await expect(paneGit.getByTestId('git-view-suppressed-non-active')).toBeVisible();
     await expect(page.getByTestId('git-files-count')).toHaveCount(0);
   });
 });

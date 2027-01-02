@@ -1,0 +1,3 @@
+<app-older-brief-offer [task]="card().detail().info" (saved)="card().fileSaved.emit()" (failed)="card().showError($event)" />
+<app-brief-check-panel [task]="card().detail().info" (saved)="card().fileSaved.emit()" (failed)="card().showError($event)" />
+<app-task-prompt-section [card]="card()" heading="Brief and documents" />

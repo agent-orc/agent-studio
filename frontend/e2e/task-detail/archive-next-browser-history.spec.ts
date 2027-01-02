@@ -80,11 +80,27 @@ async function installRoutes(page: Page): Promise<void> {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
   await page.route('**/api/environment**', route => json(route, { isDev: false, devTools: {} }));
+  await page.route('**/api/v1/management/credential-inventory**', route => json(route, { items: [] }));
+  await page.route('**/api/workspaces/*/quota/admission**', route => json(route, {
+    workspaceId: 'workspace', workspace: { status: 'ok', codingAllowed: true, hostingAllowed: true }, projects: [],
+  }));
+  await page.route('**/api/usage/cockpit**', route => json(route, { workspaceId: null, clis: [], cost: null }));
+  await page.route('**/api/**/milestones**', route => json(route, {
+    milestones: [], days: [],
+    summary: { unreadCount: 0, openCourseCorrections: [], teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] },
+  }));
+  await page.route('**/api/product-state**', route => json(route, { paths: [], documents: [], cards: [], availability: 'complete' }));
+  await page.route('**/api/operator/coding-capacity**', route => json(route, { projects: [] }));
+  await page.route('**/api/deploy/run-hosts**', route => json(route, []));
+  await page.route('**/api/v1/projects', route => json(route, [{
+    id: 'fixture', name: PROJECT, displayName: PROJECT, shortCode: 'AH', rootPath: WATCH_PATH,
+    storageLocation: WATCH_PATH, sourceType: 'local-folder', workspaceId: 'workspace',
+  }]));
   await page.route('**/api/watch-paths**', route => json(route, [{
     id: 'fixture', name: PROJECT, shortCode: 'AH', path: WATCH_PATH,
     rootPath: WATCH_PATH, repositoryPath: WATCH_PATH,
   }]));
-  await page.route(/\/api\/(?:workspaces|v1\/workspaces(?:\?|$))/, route => json(route, [{
+  await page.route(/\/api\/(?:v1\/)?workspaces(?:\?|$)/, route => json(route, [{
     id: 'workspace', displayName: 'Workspace', sortOrder: 0, isDefault: true,
     color: null, createdAt: '2026-09-18T10:00:00Z', projects: [{
       sourceType: 'local-folder', id: 'fixture', displayName: PROJECT, shortCode: 'AH',
@@ -99,6 +115,29 @@ async function installRoutes(page: Page): Promise<void> {
     const reference = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-1) ?? '');
     const current = findTask(reference);
     return current ? json(route, detail({ ...current })) : json(route, { message: 'Not found' }, 404);
+  });
+  await page.route('**/api/tasks/*/core**', route => {
+    const reference = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2) ?? '');
+    const info = findTask(reference);
+    if (!info) return json(route, { message: 'Not found' }, 404);
+    return json(route, {
+      ...info, state: 'ready', lane: info.state, projectId: 'fixture', coreVersion: info.state,
+      pins: { cliType: info.cliType, model: info.model }, actions: { canMove: true },
+      blocking: { dependencies: [] }, runtime: { location: 'none' }, runtimeVersion: '1',
+      statusSummary: { state: 'ready', text: 'Delivered.', originalBytes: 10, hash: 'status' },
+      prompt: { state: 'ready', text: info.title, originalBytes: info.title.length, hash: 'prompt' },
+      timeline: { state: 'ready', events: [] },
+    });
+  });
+  await page.route('**/api/tasks/*/details/**', route => {
+    const url = new URL(route.request().url());
+    const info = findTask(decodeURIComponent(url.pathname.split('/').at(-3) ?? ''));
+    if (!info) return json(route, { message: 'Not found' }, 404);
+    const resource = url.pathname.split('/').at(-1);
+    const data = resource === 'documents' ? { name: url.searchParams.get('name'), markdown: '' }
+      : resource === 'overview' ? { relatedWikiPages: [], dependencies: [] } : {};
+    return json(route, { id: info.id, taskKey: info.taskKey, projectId: 'fixture', attemptId: null,
+      coreVersion: info.state, resource, version: '1', computedAt: null, state: 'ready', data, reason: null });
   });
   await page.route('**/api/tasks/archive**', route => json(route, { items: [], total: 0, offset: 0, limit: 50 }));
   await page.route('**/api/tasks', route => json(route, tasks));
@@ -143,38 +182,43 @@ test('Archive & Next reuses one task tab and browser Back restores review histor
   await expect(firstCard).toBeVisible();
   await firstCard.click();
 
+  // The card header replaces the view bar, so check the saved tab list.
+  const storedTasks = () => page.evaluate(() => {
+    const snapshot = JSON.parse(localStorage.getItem('atp.studio.tabs.v1') ?? '{}');
+    return snapshot.tabs?.filter((tab: { kind: string }) => tab.kind === 'task').length ?? 0;
+  });
   const pager = page.getByTestId('studio-task-pager-position');
   const archive = page.getByTestId('studio-triage-action-archive');
-  await expect(pager).toHaveText(/1\s*\/\s*3/);
+  await expect(pager).toHaveText(/1\s+of\s+3/);
   await expect(archive).toHaveText(/Archive & Next/);
   await dismissDevErrorDialog(page);
   const firstUrl = page.url();
 
   await archive.evaluate((button: HTMLButtonElement) => button.click());
-  await expect(page.getByRole('tab', { name: 'Archive history task 2' })).toHaveAttribute('aria-selected', 'true');
-  await expect(pager).toHaveText(/1\s*\/\s*2/);
+  await expect(page.getByTestId('task-header-title')).toContainText('Archive history task 2');
+  await expect(pager).toHaveText(/1\s+of\s+2/);
   await dismissDevErrorDialog(page);
   const secondUrl = page.url();
   expect(await page.evaluate(() => history.state?.studioTaskPager?.jobs?.length)).toBe(2);
 
   await archive.evaluate((button: HTMLButtonElement) => button.click());
-  await expect(page.getByRole('tab', { name: 'Archive history task 3' })).toHaveAttribute('aria-selected', 'true');
-  await expect(pager).toHaveText(/1\s*\/\s*1/);
-  await expect(page.getByTestId(/^studio-tab-task:/)).toHaveCount(1);
+  await expect(page.getByTestId('task-header-title')).toContainText('Archive history task 3');
+  await expect(pager).toHaveText(/1\s+of\s+1/);
+  await expect.poll(storedTasks).toBe(1);
   await dismissDevErrorDialog(page);
 
   await page.goBack();
   await expect(page).toHaveURL(secondUrl);
   expect(await page.evaluate(() => history.state?.studioTaskPager?.jobs?.length)).toBe(2);
-  await expect(page.getByRole('tab', { name: 'Archive history task 2' })).toHaveAttribute('aria-selected', 'true');
-  await expect(pager).toHaveText(/1\s*\/\s*2/);
-  await expect(page.getByTestId(/^studio-tab-task:/)).toHaveCount(1);
+  await expect(page.getByTestId('task-header-title')).toContainText('Archive history task 2');
+  await expect(pager).toHaveText(/1\s+of\s+2/);
+  await expect.poll(storedTasks).toBe(1);
 
   await page.goBack();
   await expect(page).toHaveURL(firstUrl);
-  await expect(page.getByRole('tab', { name: 'Archive history task 1' })).toHaveAttribute('aria-selected', 'true');
-  await expect(pager).toHaveText(/1\s*\/\s*3/);
-  await expect(page.getByTestId(/^studio-tab-task:/)).toHaveCount(1);
+  await expect(page.getByTestId('task-header-title')).toContainText('Archive history task 1');
+  await expect(pager).toHaveText(/1\s+of\s+3/);
+  await expect.poll(storedTasks).toBe(1);
 
   const resultsDir = process.env.JOB_RESULTS_DIR;
   if (resultsDir) {

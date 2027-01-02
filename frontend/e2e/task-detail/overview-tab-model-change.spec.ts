@@ -1,6 +1,6 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
-import { createJob, getJob, moveJob } from '../helpers/jobs';
+import { createJob, getJob } from '../helpers/jobs';
 
 /**
  * Regression spec for the operator complaint:
@@ -8,10 +8,10 @@ import { createJob, getJob, moveJob } from '../helpers/jobs';
  *   "Auf dem Overview vom Task-Detail kann ich das Modell nicht aendern.
  *    Der Dialog geht zwar auf, aber ich kann es nicht setzen."
  *
- * The Overview tab renders the same <app-chat-model-badge> as the chat
+ * The Related tab renders the same model selector as the chat
  * composer. The badge's Done button must drive the canonical
- * `PUT /api/tasks/{id}/model` round-trip via the overview-pane ->
- * prompt-pane -> task-detail event forwarding chain, AND the rendered
+ * `PUT /api/tasks/{id}/model` round-trip via the command-deck ->
+ * Related -> task-detail event forwarding chain, AND the rendered
  * badge text must reflect the new model after the parent re-fetches
  * the detail (no manual reload required).
  */
@@ -32,15 +32,8 @@ async function deleteJob(id: string, watchPath: string): Promise<void> {
   } catch { /* best-effort cleanup */ }
 }
 
-async function activateActivityTab(page: Page): Promise<void> {
-  const activityTab = page.getByTestId('inspector-tab-activity');
-  if (await activityTab.isVisible().catch(() => false)) {
-    await activityTab.click();
-  }
-}
-
-test.describe('Overview tab — model picker', () => {
-  test('clicking a model in the Overview picker persists immediately', async ({ page }, testInfo) => {
+test.describe('Related tab model picker', () => {
+  test('clicking a model in the Related picker persists immediately', async ({ page }, testInfo) => {
     // Operator expectation, per the bug report: "Klick anderes Modell ->
     // Overview zeigt neuen Wert + reload bestaetigt". The picker must
     // auto-commit on model click when no CLI change is pending - no Done
@@ -70,20 +63,25 @@ test.describe('Overview tab — model picker', () => {
       );
 
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
-      await activateActivityTab(page);
+      await page.getByTestId('studio-triage-overflow-btn').click();
+      await page.getByTestId('studio-triage-overflow-item-change-model').click();
+      await expect(page.getByTestId('task-pane-tab-related')).toHaveAttribute('aria-selected', 'true');
 
-      // Scope to the Overview-tab Agent block so we don't accidentally
+      // Scope to the Related tab Agent block so we don't accidentally
       // grab the chat-composer badge that lives in the protocol pane.
-      const overviewBadge = page.getByTestId('overview-agent').getByTestId('chat-compose-model');
-      await expect(overviewBadge).toBeVisible({ timeout: 10_000 });
-      await expect(overviewBadge).toContainText(/opus\s+4\.7/i);
+      const agentBadge = page.getByTestId('overview-agent').getByTestId('chat-compose-model');
+      await expect(agentBadge).toBeVisible({ timeout: 10_000 });
+      await expect(agentBadge).toContainText(/opus\s+4\.7/i);
 
-      await overviewBadge.click();
 
-      const picker = page.getByTestId('overview-agent').getByTestId('chat-model-picker');
+      const picker = page.getByTestId('chat-model-picker');
       await expect(picker).toBeVisible({ timeout: 5_000 });
 
-      const triggerBox = await overviewBadge.boundingBox();
+      await expect.poll(async () => {
+        const box = await picker.boundingBox();
+        return box ? box.y + box.height : Infinity;
+      }).toBeLessThanOrEqual(page.viewportSize()!.height - 7);
+      const triggerBox = await agentBadge.boundingBox();
       const pickerBox = await picker.boundingBox();
       expect(triggerBox).not.toBeNull();
       expect(pickerBox).not.toBeNull();
@@ -104,7 +102,6 @@ test.describe('Overview tab — model picker', () => {
 
       // Click a different model. Auto-commit fires; picker closes.
       const sonnetPill = page
-        .getByTestId('overview-agent')
         .getByTestId('chat-model-picker-model-claude-sonnet-4-6');
       await expect(sonnetPill).toBeVisible();
       await sonnetPill.click();
@@ -117,9 +114,9 @@ test.describe('Overview tab — model picker', () => {
       expect(res.url()).toContain(`/api/tasks/${encodeURIComponent(job.id)}/model`);
       expect(res.status()).toBe(200);
 
-      // Overview badge re-renders to the new model. The operator-visible
-      // bit: an open Overview tab updates without a manual reload.
-      await expect(overviewBadge).toContainText(/sonnet\s+4\.6/i, { timeout: 10_000 });
+      // Related badge re-renders to the new model. The operator-visible
+      // bit: the open Related tab updates without a manual reload.
+      await expect(agentBadge).toContainText(/sonnet\s+4\.6/i, { timeout: 10_000 });
 
       // And the backend actually persisted it.
       const persisted = await getJob(job.id, watchPath);
@@ -137,12 +134,21 @@ test.describe('Overview tab — model picker', () => {
       cliType: 'codex',
       agent: 'codex',
       model: 'gpt-5.6-sol',
+      mode: 'concept',
+      requiresIntegration: false,
       promptMarkdown: '# delivered model is read-only',
       targetState: '2-ready',
     });
 
     try {
-      await moveJob(job.id, watchPath, '6-completed');
+      await api(`/api/tasks/${encodeURIComponent(job.id)}/concept-dossier?watchPath=${encodeURIComponent(watchPath)}`, {
+        method: 'POST',
+        body: JSON.stringify({ noDossierNeeded: true, reason: 'Code-free model selection fixture.' }),
+      });
+      await api(`/api/tasks/${encodeURIComponent(job.id)}/move?watchPath=${encodeURIComponent(watchPath)}`, {
+        method: 'POST',
+        body: JSON.stringify({ targetState: '6-completed', operatorOverride: true, reason: 'Read-only model selection fixture.' }),
+      });
       const configWrites: string[] = [];
       page.on('request', (request) => {
         if (
@@ -154,15 +160,16 @@ test.describe('Overview tab — model picker', () => {
       });
 
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
-      const overviewBadge = page.getByTestId('overview-agent').getByTestId('chat-compose-model');
-      await expect(overviewBadge).toBeVisible({ timeout: 10_000 });
-      await expect(overviewBadge).toContainText(/5\.6-sol/i);
-      await expect(overviewBadge).toBeDisabled();
+      await page.getByTestId('task-pane-tab-related').click();
+      const agentBadge = page.getByTestId('overview-agent').getByTestId('chat-compose-model');
+      await expect(agentBadge).toBeVisible({ timeout: 10_000 });
+      await expect(agentBadge).toContainText(/5\.6-sol/i);
+      await expect(agentBadge).toBeDisabled();
 
       // Native click() on a disabled button is a no-op. This mirrors the
       // operator interaction while still allowing the negative assertion.
-      await overviewBadge.evaluate((button: HTMLButtonElement) => button.click());
-      await expect(page.getByTestId('overview-agent').getByTestId('chat-model-picker')).toHaveCount(0);
+      await agentBadge.evaluate((button: HTMLButtonElement) => button.click());
+      await expect(page.getByTestId('chat-model-picker')).toHaveCount(0);
       expect(configWrites).toEqual([]);
 
       await testInfo.attach('overview-delivered-agent-readonly.png', {

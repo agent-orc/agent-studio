@@ -63,18 +63,16 @@ describe('TaskDetailComponent pending follow-up line', () => {
     return fixture;
   }
 
-  it('honours an explicit result link and closes the result when switching cards', async () => {
+  it('honours the chosen tab across refresh and resolves an unsupported concept route', async () => {
     const fixture = await build(null, false, '5-human-review');
-    const expanded = fixture.componentInstance.resultExpanded;
-    expect(expanded()).toBe(false);
-    expanded.set(true);
-    const info = { id: 'AGT-2747', taskKey: 'ws::AGT-2747', watchPath: '/workspace', state: '5-human-review' };
-    fixture.componentRef.setInput('detail', { info: { ...info, title: 'Updated title' } });
-    expect(expanded()).toBe(true);
-    fixture.componentRef.setInput('detail', { info: { ...info, id: 'next', taskKey: 'ws::next' } });
-    expect(expanded()).toBe(false);
-    fixture.componentRef.setInput('routePane', 'result');
-    expect(expanded()).toBe(true);
+    const card = fixture.componentInstance;
+    expect(card.activePane()).toBe('overview');
+    card.selectPane('activity');
+    expect(card.activePane()).toBe('activity');
+    fixture.componentRef.setInput('detail', { info: { ...card.detail().info, title: 'Updated title' } });
+    expect(card.activePane()).toBe('activity');
+    fixture.componentRef.setInput('routePane', 'concept');
+    expect(card.activePane()).toBe('overview');
   });
 
   it('shows the line while an unconsumed intent sits on the card', async () => {

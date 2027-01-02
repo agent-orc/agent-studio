@@ -4,9 +4,7 @@ import type { CliType, PromptEnrichmentReport, TaskArtifact, TaskArtifactKind, T
 import type { CliModelInfo } from '../../../cli';
 import type { TaskRefinementEntry } from '../../../run-timeline';
 import type { TaskScreenshot } from '../../../screenshots/models/screenshots.model';
-import { ScreenshotStripComponent } from '../../../screenshots/components/screenshot-strip/screenshot-strip.component';
 import { ReviewEvidencePanelComponent } from '../protocol-pane/review-evidence-panel/review-evidence-panel.component';
-import { QualityPanelComponent } from './quality-panel/quality-panel.component';
 import { CodeReviewPanelComponent } from '../protocol-pane/code-review-panel/code-review-panel.component';
 import { PaneHeaderComponent } from '@studio/ui/components/pane-header/pane-header.component';
 import { PaneTabsComponent, type PaneTabDef } from '@studio/ui/components/pane-tabs/pane-tabs.component';
@@ -17,7 +15,6 @@ import { TaskTimelinePaneComponent } from '../../../task-timeline/components/tas
 import { CycleTimeTaskRunTimeComponent } from '../../../project-cycle-time';
 import type { ProtocolVerdict } from '../protocol-pane/protocol-verdict';
 import { TaskArtifactLinksDirective } from '../task-artifact-links/task-artifact-links.directive';
-import { TestEvidenceStatusComponent, visibleTestEvidence } from '../../../test-evidence';
 import { DetailKeyboardSurfaceDirective } from '../detail-keyboard-surface/detail-keyboard-surface.directive';
 import { buildPromptTabs, isPromptPaneTabId, nextPromptPaneTabForJobSwitch, type PromptPaneTabId } from './prompt-tabs.model';
 import { ConceptReviewTabComponent } from '../concept-review-tab/concept-review-tab.component';
@@ -44,7 +41,7 @@ interface EvidenceSection {
   selector: 'app-prompt-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DocsTabComponent, TaskInspectorTabComponent, OverviewPaneComponent, TaskTimelinePaneComponent, PaneHeaderComponent, PaneTabsComponent, ScreenshotStripComponent, ReviewEvidencePanelComponent, QualityPanelComponent, CodeReviewPanelComponent, TestEvidenceStatusComponent, TaskArtifactLinksDirective, DetailKeyboardSurfaceDirective, CycleTimeTaskRunTimeComponent, ConceptReviewTabComponent],
+  imports: [DocsTabComponent, TaskInspectorTabComponent, OverviewPaneComponent, TaskTimelinePaneComponent, PaneHeaderComponent, PaneTabsComponent, ReviewEvidencePanelComponent, CodeReviewPanelComponent, TaskArtifactLinksDirective, DetailKeyboardSurfaceDirective, CycleTimeTaskRunTimeComponent, ConceptReviewTabComponent],
   templateUrl: './prompt-pane.component.html',
   styleUrls: ['./prompt-pane.component.scss']
 })
@@ -113,7 +110,6 @@ export class PromptPaneComponent {
   readonly docFocusRequest = signal<{ kind?: TaskArtifactKind; fileName?: string; requestId: number } | null>(null);
   readonly docsTaskKey = signal<string | null>(null);
   readonly codeReviewTaskKey = signal<string | null>(null);
-  readonly evidenceTaskKey = signal<string | null>(null);
   private documentRequestId = 0;
 
   private lastJobKey: string | null = null;
@@ -131,14 +127,13 @@ export class PromptPaneComponent {
 
   /** The host loads each tab's resources (history, review evidence) from this. */
   private readonly announceTab = effect(() => {
-    if (!this.sectionHeading()) this.activeTabChange.emit(this.activeTab());
+    this.activeTabChange.emit(this.activeTab());
   });
 
   private rememberVisitedTabs = effect(() => {
     const key = this.job()?.taskKey;
     if (this.activeTab() === 'description' && key) this.docsTaskKey.set(key);
     if (this.activeTab() === 'code-review' && key) this.codeReviewTaskKey.set(key);
-    if (this.activeTab() === 'evidence' && key) this.evidenceTaskKey.set(key);
   });
 
   tabProblem(name: ResourceName): string | null {
@@ -192,10 +187,7 @@ export class PromptPaneComponent {
 
   /** Total visual-evidence count for the Evidence-tab badge. */
   readonly visualEvidenceCount = computed(() => this.screenshots().length);
-  readonly testEvidence = computed(() => {
-    const job = this.job();
-    return job ? visibleTestEvidence(job) : null;
-  });
+
 
   /** Total document count for the Docs-tab badge (only shown when > 1). */
   readonly filesCount = computed(() => this.artifacts().length);

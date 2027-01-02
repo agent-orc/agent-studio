@@ -176,6 +176,7 @@ test('the timeline names the move that took a delivery out of the queue', async 
       details: { from: '4-auto-review', to: '5e-escalated', movedBy: 'human:local-default',
         integrationBranch: 'develop', stage: 'pre-human-review' } },
   ]);
+  await page.getByTestId('task-pane-tab-activity').click();
   const timelineTab = page.getByRole('tab', { name: 'Timeline', exact: true });
   await timelineTab.click();
 
@@ -183,7 +184,7 @@ test('the timeline names the move that took a delivery out of the queue', async 
   await expect(entry).toHaveCount(1);
   await expect(entry).toContainText(summary);
   await capture(page, 'timeline-delivery-withdrawn', entry, async () => {
-    await page.getByTestId('task-pane-tab-runs').click();
+    await page.getByTestId('task-pane-tab-activity').click();
     await timelineTab.click();
   });
   expect(errors).toEqual([]);

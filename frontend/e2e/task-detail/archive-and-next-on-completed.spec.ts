@@ -87,7 +87,7 @@ async function plantCompletedTasks(wp: WatchPath, count: number): Promise<{ id: 
       body: JSON.stringify({ noDossierNeeded: true, reason: 'Code-free archive fixture.' }),
     });
     await api(`/api/tasks/${encodeURIComponent(created.id)}/move?watchPath=${encodeURIComponent(wp.path)}`, {
-      method: 'POST', body: JSON.stringify({ targetState: '6-completed' }),
+      method: 'POST', body: JSON.stringify({ targetState: '6-completed', operatorOverride: true, reason: 'Code-free archive fixture.' }),
     });
     tasks.push({ id: created.id, title });
   }
@@ -149,7 +149,7 @@ test.describe('Completed lane primary is "Archive & Next"', () => {
       await expect.poll(
         async () => {
           const txt = (await slimPagerPos.textContent())?.trim() ?? '';
-          const m = txt.match(/^(\d+)\s*\/\s*(\d+)$/);
+          const m = txt.match(/^(\d+)\s+of\s+(\d+)$/);
           if (!m) return false;
           return Number(m[1]) >= 1 && Number(m[2]) >= 2;
         },

@@ -1,3 +1,5 @@
+@use '../../../styles/work-panel' as work;
+
 :host {
   display: block;
   min-width: 0;
@@ -13,14 +15,6 @@
   background: color-mix(in srgb, var(--studio-fg-dim) 7%, var(--studio-bg-elevated));
   color: var(--studio-fg);
   min-width: 0;
-}
-
-.task-live--detail {
-  // The task canvas owns a horizontal inset. Cancel it so the status zone
-  // shares the full editor grid with the tab row and pane headers.
-  // stylelint-disable-next-line scale-unlimited/declaration-strict-value -- Negates the inherited task-canvas spacing token.
-  margin: 0 calc(var(--studio-spacing-3) * -1);
-  padding: var(--studio-spacing-2) var(--studio-spacing-3);
 }
 
 .task-live--active {
@@ -40,10 +34,9 @@
 }
 
 .task-live.task-live--detail {
-  border-width: 1px 0;
-  border-radius: 0;
-  border-color: var(--studio-border);
-  background: transparent;
+  @include work.panel;
+  margin: 0;
+  gap: var(--studio-spacing-1);
 }
 
 .task-live__current {
