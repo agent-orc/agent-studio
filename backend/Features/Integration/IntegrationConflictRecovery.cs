@@ -436,6 +436,20 @@ public sealed class IntegrationConflictRecovery
             && entry.Details.GetValueOrDefault(LaneChangeCauses.DetailKey) == LaneChangeCauses.IntegrationRecovery;
     }
 
+    /// <summary>
+    /// Deletes the receipt of <paramref name="deliverySha"/> once Git proves the
+    /// delivery integrated. Another delivery's receipt stays. False when the
+    /// receipt cannot be read.
+    /// </summary>
+    internal static bool Forget(string folder, string deliverySha)
+    {
+        var receipt = Read(folder, out var unreadable);
+        if (unreadable) return false;
+        if (string.Equals(receipt?.DeliverySha, deliverySha, StringComparison.OrdinalIgnoreCase))
+            File.Delete(Path.Combine(folder, FileName));
+        return true;
+    }
+
     private static IntegrationConflictReceipt? Read(string folder)
         => Read(folder, out _);
 

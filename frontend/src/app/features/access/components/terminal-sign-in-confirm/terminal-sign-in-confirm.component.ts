@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -26,7 +27,7 @@ import { TerminalSignInService, type TerminalSignInChoice } from '../../services
   selector: 'app-terminal-sign-in-confirm',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [OwnerStepUpComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, OwnerStepUpComponent, StatusIndicatorComponent],
   templateUrl: './terminal-sign-in-confirm.component.html',
   styleUrl: './terminal-sign-in-confirm.component.scss',
 })

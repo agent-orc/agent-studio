@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   afterRenderEffect, ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef,
@@ -17,7 +18,7 @@ import type { GraphOptions } from '../../core/navigation/graph-route-options';
 
 @Component({
   selector: 'app-focus-graph',
-  imports: [LoadingSurfaceComponent, SegmentedControlComponent],
+  imports: [AppTooltipDirective, LoadingSurfaceComponent, SegmentedControlComponent],
   templateUrl: './focus-graph.component.html',
   styleUrl: './focus-graph.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

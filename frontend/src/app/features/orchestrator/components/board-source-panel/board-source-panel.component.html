@@ -84,7 +84,7 @@
             <td>{{ d.lastSeenAt | date:'MMM d, HH:mm' }} · {{ d.occurrences | number }}x{{ d.present ? '' : ', gone' }}</td>
             <td>
               @if (d.explainedAt) {
-                <span class="board-source__muted" [title]="d.explanation ?? ''">explained by {{ d.explainedBy }}</span>
+                <span class="board-source__muted" [attr.tabindex]="d.explanation ? 0 : null" [appTooltip]="d.explanation ?? ''">explained by {{ d.explainedBy }}</span>
               } @else if (explaining() === d.fingerprint) {
                 <form class="board-source__explain" (submit)="$event.preventDefault(); saveExplanation()">
                   <input type="text" data-testid="board-source-explanation" aria-label="Explanation"

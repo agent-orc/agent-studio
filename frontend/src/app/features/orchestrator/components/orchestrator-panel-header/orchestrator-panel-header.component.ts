@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import {
   StudioIconComponent,
@@ -29,7 +30,7 @@ interface PanelContextIdentity {
 @Component({
   selector: 'app-orchestrator-panel-header',
   standalone: true,
-  imports: [StudioIconComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StudioIconComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './orchestrator-panel-header.component.html',
   styleUrl: './orchestrator-panel-header.component.scss',

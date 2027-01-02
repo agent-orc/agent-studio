@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { TechnicalDetailsComponent } from '../../../../components/technical-details/technical-details';
 import { laneName } from '../../../../models/lane-presentation';
@@ -14,7 +15,7 @@ import { decisionError } from '../decision-action.service';
  */
 @Component({
   selector: 'app-pending-release',
-  imports: [TechnicalDetailsComponent],
+  imports: [AppTooltipDirective, TechnicalDetailsComponent],
   host: { 'data-testid': 'pending-release' },
   templateUrl: './pending-release.html',
   styleUrl: './pending-release.scss',

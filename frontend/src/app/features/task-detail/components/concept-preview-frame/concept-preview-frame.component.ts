@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
 import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
@@ -17,7 +18,7 @@ import {
   selector: 'app-concept-preview-frame',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SegmentedControlComponent],
+  imports: [AppTooltipDirective, SegmentedControlComponent],
   templateUrl: './concept-preview-frame.component.html',
   styleUrl: './concept-preview-frame.component.scss',
 })

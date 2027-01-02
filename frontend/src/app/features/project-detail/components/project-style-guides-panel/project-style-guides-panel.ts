@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal } from '@angular/core';
 import { ProjectStyleGuide, ProjectStyleGuideCatalogue } from '../../../../models/project-docs.model';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
@@ -11,7 +12,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 @Component({
   selector: 'app-project-style-guides-panel',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-style-guides-panel.html',
   styleUrl: './project-style-guides-panel.scss',

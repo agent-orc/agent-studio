@@ -73,6 +73,10 @@ public sealed class TaskTransitionService
     /// </summary>
     public event Action<string, string, string, string>? OnJobMoved;
 
+    internal AgentStudio.Runner.ReviewedRoundBase PrepareReviewedRoundBase(
+        TaskInfo card, AgentStudio.Runner.ContinuationBaseRecord delivery)
+        => AgentStudio.Runner.ReviewedRoundBase.Prepare(_git, card, delivery);
+
     public TaskTransitionService(
         TaskScannerService scanner,
         TaskStateMachine states,
@@ -217,7 +221,8 @@ public sealed class TaskTransitionService
         bool requireCoveringPublicationProof = false,
         bool requireVerifiedPublication = false,
         Func<TaskInfo, IDisposable?>? acquireMoveGuard = null,
-        PreparedPublication? preparedPublication = null)
+        PreparedPublication? preparedPublication = null,
+        bool revokeRun = false)
     {
         // AGT-5318: self time of this span is the preflight; the lane write
         // and the follow-up work have spans of their own.
@@ -467,7 +472,7 @@ public sealed class TaskTransitionService
                 expectedSourceTaskJsonWriteTicks: expectedSourceTaskJsonWriteTicks,
                 recutArchive: recutArchive, operationId: operationId,
                 acquireMoveGuard: acquireMoveGuard, acceptedResearchFields: magazineFields,
-                designBlockers: designBlockers);
+                designBlockers: designBlockers, revokeRun: revokeRun);
             if (!archiveOverride || moved.Status != MoveJobStatus.Success)
                 return moved;
 
@@ -3052,7 +3057,8 @@ public sealed class TaskTransitionService
                 item.TargetIndex,
                 cause: string.IsNullOrWhiteSpace(cause) ? TimelineActors.Human("") : cause,
                 reason: item.Reason,
-                acquireMoveGuard: revisionGuard).ConfigureAwait(false);
+                acquireMoveGuard: revisionGuard,
+                revokeRun: RunDispositionPolicy.ParseMoveIntent(item.RunIntent) == RunMoveIntent.Revoke).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

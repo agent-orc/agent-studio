@@ -239,7 +239,7 @@
                           [cacTooltip]="copyAction().text" [attr.aria-label]="copyAction().text" (click)="copyProtocolMarkdown()">
                     @if (copyAction().icon; as icon) { <app-icon [name]="icon" /> }
                   </button>
-                  <button type="button" class="btn-icon" data-testid="protocol-more-actions"
+                  <button type="button" class="btn-icon" data-testid="protocol-more-actions" aria-label="More actions"
                           [cacTooltip]="'More actions'" (click)="openProtocolMenu($event)">⋯</button>
                 </div>
               }
@@ -527,7 +527,7 @@
                             class="btn-sm btn-sm--primary chat-compose__send"
                             data-testid="activity-chat-send"
                             aria-keyshortcuts="Control+Enter Meta+Enter"
-                            [attr.title]="pauseBeforeSend() ? 'Pause the current run and send this message' : 'Send message'"
+                            [cacTooltip]="pauseBeforeSend() ? 'Pause the current run and send this message' : 'Send message'"
                             [disabled]="!canSendChat()"
                             (click)="sendChat.emit()">
                       {{ chatSendLabel() }}

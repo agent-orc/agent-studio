@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
@@ -65,7 +66,7 @@ const PENDING_RETRIES = 5;
 @Component({
   selector: 'app-instruction-catalogue',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, PaneTabsComponent, ProductStateBadgeComponent, SegmentedControlComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, DecimalPipe, PaneTabsComponent, ProductStateBadgeComponent, SegmentedControlComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './instruction-catalogue.component.html',
   styleUrl: './instruction-catalogue.component.scss',

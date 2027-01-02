@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { browserTimeZone, formatZonedWithUtc } from '../../../../services/usage-time.util';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -19,7 +20,7 @@ interface SegmentRow {
 @Component({
   selector: 'app-token-analysis-quota',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './token-analysis-quota.html',
   styleUrl: './token-analysis-quota.scss',

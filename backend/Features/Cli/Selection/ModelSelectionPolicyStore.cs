@@ -176,6 +176,7 @@ public sealed class ModelSelectionPolicyStore(
     IConfiguration config, ProjectSettingsService projects, IModelSelectionLedger ledger,
     IAtomicJsonFileWriter? writer = null, ControlPlaneAuditLog? audit = null) : IQuotaChangePolicyStore
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private readonly object _lock = new();
     private ModelSelectionPolicy? _cached;
     private readonly IAtomicJsonFileWriter _writer = writer ?? new AtomicJsonFileWriter();
@@ -488,7 +489,7 @@ public sealed class ModelSelectionPolicyStore(
         Save(policy with { Revision = checked(policy.Revision + 1) });
 
     private string Root() => string.IsNullOrWhiteSpace(config["TaskRepository"])
-        ? LocalStateRoot.Combine("agent-taskboard") : config["TaskRepository"]!;
+        ? _localState.Combine("agent-taskboard") : config["TaskRepository"]!;
 
     private ModelSelectionPolicy Save(ModelSelectionPolicy policy)
     {

@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -208,18 +209,46 @@ test.describe('Human Review acceptance primary is landed-state aware', () => {
     const reason = `${JOB_ID} is a member of batch flight flight-1, which is isolating a red result. Continue, steer and requeue wait until isolation ends; eject the member to act on it now.`;
     await page.route(new RegExp(`/api/tasks/${JOB_ID}/failure/continue(\\?|$)`), (route) =>
       json(route, { available: false, reason, isolationActive: true }));
-    await page.route(new RegExp(`/api/v1/projects/[^/]+/tasks/${JOB_ID}(\\?|$)`), (route) => {
-      const current = detail(null);
-      return json(route, { ...current, info: {
-        ...current.info,
-        integration: { status: 'pending', integrationBranch: 'develop', deliveryRef: 'task/fixture', detail: 'Delivery pending.' },
-      } });
+    const current = detail(null);
+    const info = {
+      ...current.info,
+      integration: {
+        ...current.info.integration, deliveryRef: 'task/fixture', detail: 'Delivery pending.',
+        failure: { code: 'delivery-pending', label: 'Delivery pending', reason: 'Delivery pending.' },
+      },
+    };
+    await page.route(`**/api/tasks/${JOB_ID}/core**`, route => json(route, {
+      ...info, state: 'ready', lane: info.state, projectId: PROJECT, kind: 'task', taskType: 'chore',
+      mode: 'coding', order: 1, released: false, coreVersion: '1', runtimeVersion: '1',
+      pins: { modelExplicit: false, thinkingLevelExplicit: false, allowWebAccess: false, noBranchExpected: false },
+      actions: { canEdit: true, canMove: true, canDelete: true, canContinue: true },
+      blocking: { dependencyBlocked: false, dependencyState: 'ready', dependencies: [], dependsOn: [], blockedBy: [] },
+      runtime: { location: 'none', leaseState: 'none' },
+      statusSummary: { state: 'missing', originalBytes: 0 },
+      prompt: { state: 'ready', text: current.promptMarkdown, originalBytes: current.promptMarkdown.length },
+      timeline: { state: 'missing', events: [], originalBytes: 0 },
+    }));
+    await page.route(`**/api/tasks/${JOB_ID}/details/**`, route => {
+      const url = new URL(route.request().url());
+      const resource = url.pathname.split('/').pop();
+      const resources: Record<string, unknown> = {
+        overview: info,
+        documents: { name: url.searchParams.get('name'), markdown: '', summaryState: null },
+        review: { reviewProjection: null, evidence: [] },
+        skills: { receipts: [], unreadable: [] },
+        git: { integration: info.integration, commits: info.commits, provenance: info.provenance },
+      };
+      const data = resources[resource ?? ''] ?? {};
+      return json(route, { id: JOB_ID, taskKey: info.taskKey, projectId: PROJECT, attemptId: null,
+        resource, coreVersion: '1', version: '1', state: 'ready', data, reason: null });
     });
+    await page.route(new RegExp(`/api/(?:v1/projects/[^/]+/)?tasks/${JOB_ID}(\\?|$)`), route =>
+      json(route, { ...current, info }));
     await openJob(page);
     const action = page.getByTestId('dead-end-continue');
     await expect(action).toBeVisible();
     await expect(action).toBeDisabled();
-    await expect(action).toHaveAttribute('title', reason);
+    expect(await readStudioHint(action)).toBe(reason);
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await dismissDevErrorDialog(page);

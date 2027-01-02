@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../testing/studio-hint';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
@@ -183,7 +184,7 @@ describe('DecisionRecordViewComponent', () => {
     expect(rows[1].querySelector('a')).toBeNull();
 
     const link = rows[0].querySelector('a')!;
-    expect(link.getAttribute('title')).toBe(team);
+    expect(studioHint(link)).toBe(team);
     link.click();
     http.expectOne(`/api/versions/team/ws%3Aalpha/${team}`).flush({
       kind: 'team', id: 'ws:alpha', version: team, retained: true, content: '{"members":[]}', number: 7, atUtc,

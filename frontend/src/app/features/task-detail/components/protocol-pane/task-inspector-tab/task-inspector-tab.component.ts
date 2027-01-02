@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { SourceCitationsComponent } from '../../../../decision-records/source-citations/source-citations.component';
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
@@ -13,7 +14,7 @@ const ENRICHMENT_EXPANDED_KEY = 'taskboard.taskInspector.enrichmentExpanded';
   selector: 'app-task-inspector-tab',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SourceCitationsComponent, MarkdownViewComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, SourceCitationsComponent, MarkdownViewComponent, StatusIndicatorComponent],
   templateUrl: './task-inspector-tab.component.html',
   styleUrl: './task-inspector-tab.component.scss',
 })

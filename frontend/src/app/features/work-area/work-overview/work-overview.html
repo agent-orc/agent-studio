@@ -95,7 +95,7 @@
           <div class="work-live" data-testid="work-overview-deploy">
             <app-status-indicator tone="success" label="Live" [compact]="true" />
             <span>Deploy @if (release.version) { {{ release.version }}@if (release.commit) { · } }@if (release.commit) {
-              <span class="work-live__sha" [title]="release.commit">{{ release.commit.slice(0, 9) }}</span>
+              <span class="work-live__sha" tabindex="0" [appTooltip]="release.commit">{{ release.commit.slice(0, 9) }}</span>
             }</span>
             @if (release.sinceUtc && release.timeBasis !== 'build-baseline') {
               <span>{{ release.timeBasis === 'deploy' ? 'Since' : 'First observed' }}

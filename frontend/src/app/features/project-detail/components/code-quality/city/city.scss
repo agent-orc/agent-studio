@@ -1,0 +1,201 @@
+:host {
+  display: block;
+  --edge: 1px solid var(--studio-border);
+  font-variant-numeric: tabular-nums;
+}
+.questions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--studio-spacing-2);
+  margin-bottom: var(--studio-spacing-3);
+}
+.questions label,
+.tools,
+.key,
+.key span {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+.questions label {
+  position: relative;
+  cursor: pointer;
+  background: var(--studio-bg-surface);
+  border: var(--edge);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+  line-height: 1.35;
+  min-height: 44px;
+}
+.questions label:hover {
+  background: var(--studio-bg-elevated);
+}
+.questions label.active {
+  background: var(--studio-bg-selected);
+  border-color: var(--studio-accent);
+  color: var(--studio-fg-strong);
+}
+.questions label:focus-within {
+  outline: 2px solid var(--studio-fg);
+}
+.questions input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.questions b {
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-inline-start: auto;
+  font-size: var(--studio-font-size-lg);
+}
+.questions sui-studio-icon {
+  color: var(--studio-fg-muted);
+}
+.active sui-studio-icon {
+  color: var(--studio-accent-strong);
+}
+.map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  height: max(560px, calc(100dvh - 19rem));
+  overflow: hidden;
+}
+.stage {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-width: 0;
+  background: var(--studio-bg-editor);
+}
+.viewport {
+  position: relative;
+  min-height: 0;
+}
+.tools,
+.key {
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: var(--studio-spacing-2);
+  font-size: var(--studio-font-size-sm);
+}
+.tools {
+  justify-content: space-between;
+}
+.tools button[aria-current] {
+  background: var(--studio-bg-selected);
+  color: var(--studio-accent-strong);
+}
+.key {
+  color: var(--studio-fg-muted);
+  gap: var(--studio-spacing-2) var(--studio-spacing-4);
+}
+i {
+  display: inline-block;
+  width: 0.85rem;
+  height: 0.85rem;
+  background: var(--studio-city-ramp-2);
+}
+.good {
+  background: var(--studio-city-good-2);
+}
+.other {
+  background: var(--studio-city-ramp-0);
+  box-shadow: var(--studio-swatch-ring);
+}
+.arc,
+.uses,
+.used {
+  height: 0.2rem;
+  background: var(--studio-accent);
+}
+.uses {
+  background: var(--studio-chart-primary);
+}
+.used {
+  background: var(--studio-chart-watch);
+}
+.scale {
+  width: 3rem;
+  background: linear-gradient(to right, var(--studio-city-ramp-0), var(--studio-city-ramp-3));
+}
+aside {
+  padding: var(--studio-spacing-4);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-inline-start: var(--edge);
+  font-size: var(--studio-font-size-md);
+}
+h2 {
+  font-size: var(--studio-font-size-lg);
+  line-height: 1.35;
+  margin: 0;
+}
+h3 {
+  margin: var(--studio-spacing-3) 0 var(--studio-spacing-1);
+  font-size: var(--studio-font-size-md);
+}
+p {
+  color: var(--studio-fg-muted);
+  margin: 0 0 var(--studio-spacing-3);
+}
+table {
+  font-size: var(--studio-font-size-sm);
+  width: 100%;
+  text-align: right;
+}
+th:first-child {
+  text-align: start;
+}
+tbody th {
+  font-weight: 400;
+}
+.controls label {
+  display: grid;
+  grid-template-columns: 5rem 1fr;
+  align-items: center;
+  margin-bottom: var(--studio-spacing-2);
+}
+select {
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--studio-bg-elevated);
+  border: var(--edge);
+  padding: var(--studio-spacing-1);
+}
+@container (width < 940px) {
+  .questions {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .map {
+    grid-template-columns: 100%;
+    height: auto;
+  }
+  .stage {
+    height: 62dvh;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  aside {
+    overflow: visible;
+    overscroll-behavior: auto;
+    border-inline-start: none;
+    border-top: var(--edge);
+  }
+}
+@container (width < 500px) {
+  .questions label {
+    gap: var(--studio-spacing-1);
+    padding: var(--studio-spacing-1);
+    font-size: var(--studio-font-size-sm);
+  }
+  .questions b {
+    font-size: var(--studio-font-size-md);
+  }
+  .tools,
+  .key {
+    justify-content: center;
+    gap: var(--studio-spacing-1) var(--studio-spacing-2);
+  }
+}

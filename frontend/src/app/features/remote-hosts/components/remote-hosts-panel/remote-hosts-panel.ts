@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, ElementRef, Injector, OnDestroy, OnInit, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { TaskService } from '../../../../services/task.service';
 import { RemoteHostsService } from '../../services/remote-hosts.service';
@@ -60,6 +61,7 @@ import { buildEnvironmentMap, type EnvironmentSnapshot } from '../../models/envi
   selector: 'app-remote-hosts-panel',
   standalone: true,
   imports: [
+    AppTooltipDirective,
     RemoteHostCardComponent,
     AddHostWizardComponent,
     RunnerSetupDialogComponent,

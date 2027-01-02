@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
@@ -33,7 +34,7 @@ const PAGE_SIZE = 20;
 @Component({
   selector: 'app-off-stable-grades',
   standalone: true,
-  imports: [DatePipe, SectionHeaderComponent],
+  imports: [AppTooltipDirective, DatePipe, SectionHeaderComponent],
   templateUrl: './off-stable-grades.html',
   styleUrl: './off-stable-grades.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

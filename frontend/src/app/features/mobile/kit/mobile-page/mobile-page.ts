@@ -10,6 +10,7 @@ import { MobileHeaderActionsComponent } from '../mobile-header-actions/mobile-he
  */
 @Component({
   selector: 'app-mobile-page',
+  host: { '[attr.title]': 'null' },
   imports: [MobileHeaderActionsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './mobile-page.html',

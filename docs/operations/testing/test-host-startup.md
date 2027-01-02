@@ -68,7 +68,24 @@ folder. Child API processes inherit it. The process-exit cleanup and six-hour
 stale-suite cleanup therefore own instance state as well as fixture files.
 A child-process test deliberately testing platform state resolution must clear
 this override in that child's environment. Do not change it while hosts in the
-same test process are running: state resolution is cached for the process.
+same test process are running: this default is cached for the process. It
+applies to code that runs outside a `TestHostFactory` host, including hosts of
+the plain `WebApplicationFactory<Program>`.
+
+Each host from `TestHostFactory`, and each child from `WithWebHostBuilder`, has
+its own state directory `<suite-root>/host-<token>`. Host startup, requests,
+and services resolved from `factory.Services` or from its `CreateScope()` and
+`CreateAsyncScope()` use that directory instead of the process default. It is
+deleted when the host is disposed; a failed deletion does not fail the test.
+
+Tests that restart a host, or check sharing between two hosts, set
+`SharedStateRoot` to the same directory on each factory. The fixture owns that
+directory and deletes it; the host does not:
+
+```csharp
+using var shared = new TempWorkspace("restart");
+using var factory = new TestHostFactory { SharedStateRoot = shared.Path };
+```
 
 `LocalStateRootGuardTests` checks that resolved instance state stays inside the
 suite directory. `BatchGateStartupCostTests` exercises 50,000 and 200,000

@@ -145,10 +145,10 @@
                       <span>{{ item.ownerTitle ?? item.owner ?? 'Unassigned' }}</span>
                       @if (card.age !== null) {
                         <time [attr.datetime]="item.updatedAtUtc" [attr.aria-label]="card.age + ' days since update'"
-                              [attr.title]="card.age + ' days since update'">{{ card.age === 0 ? 'Today' : card.age + 'd' }}</time>
+                              tabindex="0" [appTooltip]="card.age + ' days since update'">{{ card.age === 0 ? 'Today' : card.age + 'd' }}</time>
                       }
                     </div>
-                    <p class="card-context" [attr.title]="card.area ? card.item.projectName + ' · ' + card.area : card.item.projectName">{{ card.item.projectName }}@if (card.area) { · {{ card.area }} }</p>
+                    <p class="card-context" tabindex="0" [appTooltip]="card.area ? card.item.projectName + ' · ' + card.area : card.item.projectName">{{ card.item.projectName }}@if (card.area) { · {{ card.area }} }</p>
                     <div class="card-footer">
                       <span>{{ item.openDecisionCount ?? 0 }} open {{ item.openDecisionCount === 1 ? 'decision' : 'decisions' }}</span>
                       @if (card.check; as detail) {

@@ -64,6 +64,10 @@ describe('AllProjectsComponent', () => {
     fixture.detectChanges();
     const edits = { dailyUpdateAloud: true, readMorningRoundAloud: true };
     expect(review.draft()).toEqual(edits);
+    const bar = root.querySelector('[aria-label="Draft changes"]')!;
+    expect(bar.textContent).toContain('1 change not saved');
+    expect(bar.textContent?.match(/Read updates aloud/g)).toHaveLength(1);
+    expect(bar.textContent).toContain('Project 1: Off → On.');
     root.querySelector<HTMLButtonElement>('[aria-label="Draft changes"] button')!.click();
     await fixture.whenStable();
     expect(review.project()).toEqual({ name: 'Project 1', id: 'readMorningRoundAloud' });
@@ -73,8 +77,76 @@ describe('AllProjectsComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     const preview = http.expectOne('/api/settings/preview');
     expect(preview.request.body).toEqual({ projectName: 'Project 1', changes: edits });
-    preview.flush({ version: 3, changes: [] });
-    await fixture.whenStable();
+    preview.flush({ version: 3, changes: speechIds.map(id => ({ id, projects: [{ project: 'Project 1', oldValue: false, newValue: true }] })) });
+    await vi.waitFor(() => expect(review.busy()).toBe(false));
+    fixture.detectChanges();
+    const dialog = document.querySelector('[data-testid="settings-preview-dialog"]')!;
+    expect(dialog.textContent).toContain('1 project will run differently.');
+    expect(dialog.textContent?.match(/Read updates aloud/g)).toHaveLength(1);
+    expect(Array.from(dialog.querySelectorAll('tbody td'), cell => cell.textContent?.trim())).toEqual(['Project 1', 'Off', 'On']);
+    http.verify();
+  });
+
+  it('names the speech value a project keeps when the combined standard changes', async () => {
+    const { fixture, root } = await render('standards');
+    const review = fixture.componentInstance.review;
+    const template = review.byId().get('testing')!;
+    review.snapshot.set({ version: 3, settings: speechIds.map((id, index) => ({
+      ...template, id, type: 'boolean', standard: false, following: index ? 2 : 3,
+      own: index ? [{ project: 'Project 1', value: false }] : [],
+    })) });
+    fixture.detectChanges();
+    root.querySelector<HTMLInputElement>('#standard-dailyUpdateAloud')!.click();
+    fixture.detectChanges();
+    const bar = root.querySelector('[aria-label="Draft changes"]')!;
+    expect(bar.textContent).toContain('1 change not saved');
+    expect(bar.textContent).toContain('Standards: Off → On.');
+    expect(bar.textContent).toMatch(/Applies to 3 projects\.\s+1 keeps its own value/);
+    root.querySelector<HTMLButtonElement>('[data-testid="settings-preview"]')!.click();
+    const changed = (names: string[]) => names.map(project => ({ project, oldValue: false, newValue: true }));
+    TestBed.inject(HttpTestingController).expectOne('/api/settings/preview').flush({ version: 3, changes: [
+      { id: speechIds[0], projects: changed(['Project 0', 'Project 1', 'Project 2']) },
+      { id: speechIds[1], projects: changed(['Project 0', 'Project 2']) },
+    ] });
+    await vi.waitFor(() => expect(review.busy()).toBe(false));
+    fixture.detectChanges();
+    const dialog = document.querySelector('[data-testid="settings-preview-dialog"]')!;
+    expect(dialog.textContent).toContain('3 projects will run differently.');
+    expect(dialog.querySelectorAll('table')).toHaveLength(1);
+    expect(dialog.textContent).toContain('Project 1 · Daily update On · Morning round Off');
+  });
+
+  it.each([
+    ['maxParallelism', 'maxParallelism', 6, 6],
+    ['batchGate-maximumSize', 'batchGate', 6, { enabled: true, maximumSize: 6 }],
+  ])('sends %s as a number after it was cleared and typed again', async (key, id, typed, saved) => {
+    const { fixture, root } = await render('standards');
+    const field = root.querySelector<HTMLInputElement>('#standard-' + key)!;
+    const preview = () => root.querySelector<HTMLButtonElement>('[data-testid="settings-preview"]')!;
+    for (const text of ['', String(typed)]) {
+      field.value = text;
+      field.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(preview().disabled).toBe(text === '');
+    }
+    preview().click();
+    const http = TestBed.inject(HttpTestingController);
+    expect(http.expectOne('/api/settings/preview').request.body.changes).toEqual({ [id]: saved });
+    http.verify();
+  });
+
+  it('never writes a batch rule into a project that inherits it', async () => {
+    const { fixture, root } = await render('overview');
+    const review = fixture.componentInstance.review;
+    review.snapshot.set({ version: 3, settings: review.snapshot()!.settings.map(row => row.id === 'testing'
+      ? { ...row, standard: 'strict', own: [{ project: 'Project 2', value: 'fast' }] } : row) });
+    fixture.detectChanges();
+    root.querySelector<HTMLButtonElement>('[data-testid="settings-suggestions"]')!.click();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Batches are on in 1 project but never run');
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.includes('Follow the standard'))!.click();
+    const http = TestBed.inject(HttpTestingController);
+    expect(http.expectOne('/api/settings/preview').request.body).toEqual({ projectName: 'Project 2', changes: { testing: null } });
     http.verify();
   });
 

@@ -54,7 +54,7 @@
               <h3>Place team</h3>
               @if (published(); as result) {
                 <p role="status">Published team version 1 in {{ result.label }}.</p>
-                <button type="button" class="btn" [title]="result.version" (click)="openTeam.emit(result.projectId)">Open placed team</button>
+                <button type="button" class="btn" [appTooltip]="result.version" (click)="openTeam.emit(result.projectId)">Open placed team</button>
               }
               @if (destinations().length) {
                 <form (submit)="$event.preventDefault(); place()">

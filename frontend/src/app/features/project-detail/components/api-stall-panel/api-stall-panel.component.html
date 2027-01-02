@@ -90,7 +90,7 @@
           <tbody>
             @for (cache of k.items; track cache.name) {
               <tr [attr.data-cache]="cache.name">
-                <td [attr.title]="cache.estimateMethod">{{ cacheLabel(cache.name) }}</td>
+                <td tabindex="0" [appTooltip]="cache.estimateMethod">{{ cacheLabel(cache.name) }}</td>
                 <td class="api-stalls__num">{{ cache.entries }}</td>
                 <td class="api-stalls__num">{{ mibExact(cache.estimatedBytes) }}</td>
                 <td class="api-stalls__num">{{ mib(cache.budgetBytes) }}</td>
@@ -128,7 +128,7 @@
           </thead>
           <tbody>
             @for (cache of boundedCaches(); track cache.owner + cache.cache) {
-              <tr [attr.title]="'Evicted entries are read again from ' + cache.onMiss">
+              <tr tabindex="0" [appTooltip]="'Evicted entries are read again from ' + cache.onMiss">
                 <td>{{ cache.owner }} {{ cache.cache }}</td>
                 <td class="api-stalls__num">{{ count(cache.entries) }}</td>
                 <td class="api-stalls__num">{{ size(cache.estimatedBytes) }}</td>

@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { grantsOf } from '../../models/access-view.model';
@@ -12,7 +13,7 @@ describe('AccessGrantsComponent', () => {
     fixture.detectChanges();
     return fixture.nativeElement as HTMLElement;
   }
-  const chips = (root: HTMLElement) => [...root.querySelectorAll('.chip')].map(chip => chip.getAttribute('title'));
+  const chips = (root: HTMLElement) => [...root.querySelectorAll('.chip')].map(chip => studioHint(chip));
 
   it('shows the role and its scope, and marks a role held through a group', () => {
     const root = mount({ grants: grantsOf('user', 'usr_dev', accessOverview(), ACCESS_PROJECTS) });
@@ -45,7 +46,7 @@ describe('AccessGrantsComponent', () => {
     fixture.detectChanges();
     await new Promise<void>(resolve => queueMicrotask(resolve));
     fixture.detectChanges();
-    expect(root.querySelector('.grants__more .chip')!.getAttribute('title')).toBe('+1');
+    expect(studioHint(root.querySelector('.grants__more .chip'))).toBe('+1');
   });
 
   it('says so when there is no role', () => {

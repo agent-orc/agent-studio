@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { PaneTabsComponent, StatusIndicatorComponent, type PaneTabDef } from '@studio/ui';
@@ -17,7 +18,7 @@ const TAB_IDS = ['active', 'drafts', 'archived'] as const;
 @Component({
   selector: 'app-chat-view',
   standalone: true,
-  imports: [DatePipe, PaneTabsComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, PaneTabsComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './chat-view.component.html',
   styleUrl: './chat-view.component.scss',

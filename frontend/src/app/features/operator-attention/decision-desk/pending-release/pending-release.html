@@ -6,7 +6,7 @@
 <dl class="facts">
   <div><dt>Freed directly</dt><dd data-testid="pending-release-freed">{{ facts.freedCount }} {{ facts.freedCount === 1 ? 'card' : 'cards' }}</dd></div>
   <div><dt>Held in Ready</dt><dd>{{ facts.readyCount }} {{ facts.readyCount === 1 ? 'card' : 'cards' }}</dd></div>
-  <div><dt>Waiting for</dt><dd><time [attr.datetime]="item().observedAt" [title]="item().observedAt">{{ age(item().observedAt) }}</time></dd></div>
+  <div><dt>Waiting for</dt><dd><time [attr.datetime]="item().observedAt" tabindex="0" [appTooltip]="item().observedAt">{{ age(item().observedAt) }}</time></dd></div>
 </dl>
 <section aria-labelledby="pending-release-waiting">
   <h3 id="pending-release-waiting">Waiting cards</h3>

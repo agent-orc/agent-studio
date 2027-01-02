@@ -1147,6 +1147,19 @@ public partial class TaskMutationService
         }
     }
 
+    /// <summary>Persists <see cref="DeliveryGenerationPolicy.WithPublishedGeneration"/>. An aligned chain is not written.</summary>
+    internal bool AdoptPublishedGenerationOnFolder(string folderPath)
+    {
+        var metadata = PrepareCommitMetadata(folderPath, []);
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (!Directory.Exists(folderPath) || ReadPersistedCommitChain(folderPath) is not { } persisted) return false;
+            var aligned = DeliveryGenerationPolicy.WithPublishedGeneration(persisted);
+            return aligned.SequenceEqual(persisted)
+                || WriteCommitState(folderPath, ApplyCommitMetadata(aligned.ToList(), metadata));
+        }
+    }
+
     /// <summary>
     /// AGT-2817 - persists the grounds on which the card claims completion.
     /// Written on every accepted move into <c>6-completed</c> and replaced, not
@@ -3889,6 +3902,20 @@ public partial class TaskMutationService
             _logger.LogWarning(ex, "Failed to discard pending intent at {Folder}", jobFolder);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Discards the waiting intent only when it is the one the caller names, in
+    /// one step with the check. True when nothing of it remains.
+    /// </summary>
+    internal bool DiscardPendingIntentWhen(string jobFolder, Func<PendingIntent, bool> matches)
+    {
+        using var pendingIntentLock = AcquireRoutingLock(jobFolder);
+        var path = Path.Combine(jobFolder, "pending-intent.json");
+        return !File.Exists(path)
+            || JsonSerializer.Deserialize<PendingIntent>(File.ReadAllText(path), TaskJsonFile.ReadOpts) is not { } intent
+            || !matches(intent)
+            || DiscardPendingIntent(jobFolder);
     }
 
     /// <summary>

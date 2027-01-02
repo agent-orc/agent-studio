@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -30,7 +31,7 @@ export function mirrorSyncTone(status: Pick<BoardSourceStatus, 'mirroring' | 'sy
 @Component({
   selector: 'app-board-source-panel',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, DecimalPipe, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './board-source-panel.component.html',
   styleUrl: './board-source-panel.component.scss',

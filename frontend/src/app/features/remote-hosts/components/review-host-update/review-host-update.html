@@ -9,9 +9,9 @@
     @if (drainedSince() || switchStartedAt()) {
       <p class="update__times">
         @if (drainedSince(); as since) { <span data-testid="review-host-drained-since">Drained since
-          <time [attr.datetime]="since" [attr.title]="since">{{ since | date:'short' }}</time></span> }
+          <time [attr.datetime]="since" tabindex="0" [appTooltip]="since">{{ since | date:'short' }}</time></span> }
         @if (switchStartedAt(); as switched) { <span data-testid="review-host-switch-started">Switch started at
-          <time [attr.datetime]="switched" [attr.title]="switched">{{ switched | date:'short' }}</time></span> }
+          <time [attr.datetime]="switched" tabindex="0" [appTooltip]="switched">{{ switched | date:'short' }}</time></span> }
       </p>
     }
     <ol class="update__steps" aria-label="Review host update progress">

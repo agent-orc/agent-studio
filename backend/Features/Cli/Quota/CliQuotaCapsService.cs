@@ -19,6 +19,7 @@ namespace AgentStudio.Cli;
 /// </summary>
 public sealed class CliQuotaCapsService : IQuotaCapTable
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     public const int DefaultCapPct = QuotaCapDefaults.CapPct;
     private const string FileName = "cli-quota-caps.json";
 
@@ -161,7 +162,7 @@ public sealed class CliQuotaCapsService : IQuotaCapTable
         if (!string.IsNullOrWhiteSpace(taskRepo))
             return Path.Combine(taskRepo, FileName);
 
-        return LocalStateRoot.Combine("agent-taskboard", FileName);
+        return _localState.Combine("agent-taskboard", FileName);
     }
 }
 

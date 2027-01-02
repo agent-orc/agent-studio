@@ -2669,9 +2669,23 @@ unreported claim expires with its lease and is queued again.
   `base { ref, sha, source, resultAttemptId }`. `ContinueJobRequest.BaseRef`
   names another of the card's refs (full or short form); a ref the card does
   not own is refused with `400 base-ref-not-on-card` before any write. A fix
-  round keeps its reviewed delivery unless `BaseRef` names another ref, and a
-  base another round already saved (salvage, older-brief starting point) is
-  kept and reported as `existing`. A round that starts locally, or that joins
+  round defaults to the reviewed delivery. An explicit `BaseRef` still selects
+  the named result. Salvage and older-brief starting points keep their existing
+  precedence.
+
+  On a delivered card the default for a gate repair or an operator follow-up
+  from Auto Review or Human Review compares the latest settled result with the
+  saved delivery. Git checks whether the saved commit is an ancestor of the
+  candidate in the project repository. A descendant replaces the saved ref,
+  SHA and attempt together before Ready and inherits `retainUntilIntegrated`.
+  The same commit keeps its saved base. A delivery outside that history or
+  an unavailable check keeps the saved base and reports `existing`. The
+  `continuation_base_recorded` row names the selected commit in `sha`, the
+  proposed commit in `candidateSha` and the reason in `ancestry`
+  (`not-ancestor` or `ancestry-check-failed`). Review finding rounds and
+  integration recovery check their graded delivery against the same protection.
+
+  A round that starts locally, or that joins
   a run still live on the card, keeps today's checkout and names no base; an
   explicit `BaseRef` there is refused with `409 base-ref-not-applicable`. The
   runner treats the base like a salvage base: required, with the integration
@@ -4260,7 +4274,9 @@ therefore move to Ready while its claim remains live. Board and detail
 execution projections continue to show that live lease outside Progress.
 Manual operator moves with a live remote claim instead require an explicit
 `runIntent` value: `revoke` fences and stops the old attempt; `steer` is admitted
-only when a queued follow-up exists. An edited authored brief changes the
+only when a queued follow-up exists. Without a live claim, `revoke` can also
+[take back a queued integration round](../../operations/setup/studio-op.md#take-back-a-queued-integration-round)
+whose delivery is already integrated. An edited authored brief changes the
 claim's brief version. A later result against that older version is parked for
 the three operator choices described in the
 [fencing contract](../../concepts/platform-architecture/fencing-leases-and-authority.md).

@@ -258,7 +258,9 @@ test('a person who is not the Owner gets the message, and nothing is read', asyn
     await expect(page.getByTestId('round-setup')).toHaveCount(0);
   }
   await page.waitForLoadState('networkidle');
-  expect(traffic.sent.filter(request => /\/projects|\/workspaces|\/operator\/|\/usage\//.test(request.path))).toEqual([]);
+  // The frame of every sub-app reads the review dates itself; the setup page reads nothing.
+  const sentByPage = traffic.sent.filter(({ method, path }) => !(method === 'GET' && path === '/api/operator/sub-apps/reviews'));
+  expect(sentByPage.filter(request => /\/projects|\/workspaces|\/operator\/|\/usage\//.test(request.path))).toEqual([]);
 });
 
 for (const theme of ['light', 'dark'] as const) {

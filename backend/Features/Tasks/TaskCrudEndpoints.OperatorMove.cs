@@ -156,7 +156,8 @@ public static partial class TaskCrudEndpoints
                 operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof,
                 expectedSourceEnteredLaneAt: fenceSourceGeneration ? card.EnteredLaneAt : null,
                 requireVerifiedPublication: requireVerifiedPublication,
-                preparedPublication: preparedPublication);
+                preparedPublication: preparedPublication,
+                revokeRun: intent == RunMoveIntent.Revoke);
             checks.Dispose();
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);

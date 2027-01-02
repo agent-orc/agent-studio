@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
@@ -95,7 +96,7 @@ describe('EnvironmentHostListComponent', () => {
     expect(row.dataset['status']).toBe('online');
     const held = row.querySelector('[data-testid="remote-host-role-held"]') as HTMLElement;
     expect(held.textContent?.trim()).toBe('Held: provider-auth:codex');
-    expect(held.getAttribute('title'))
+    expect(studioHint(held))
       .toBe('provider-auth:codex · probe indeterminate: codex login status timed out after 30s');
   });
 });

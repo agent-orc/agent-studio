@@ -59,7 +59,7 @@
 } @else if (activeRail() === 'code-quality') {
   <div class="project-area" data-testid="project-shell-panel-code-quality">
     @defer (on immediate) {
-      <app-code-quality [projectName]="projectName()" />
+      <app-code-quality (followUp)="qualityFollowUp.emit($event)" [projectName]="projectName()" />
     }
   </div>
 } @else if (activeRail() === 'improvements') {

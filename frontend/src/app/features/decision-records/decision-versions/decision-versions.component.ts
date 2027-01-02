@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -23,7 +24,7 @@ interface OpenedVersion {
 @Component({
   selector: 'app-decision-versions',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [LoadingSurfaceComponent, DisclosureMarkerComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, LoadingSurfaceComponent, DisclosureMarkerComponent, StatusIndicatorComponent],
   templateUrl: './decision-versions.component.html',
   styleUrl: './decision-versions.component.scss',
 })

@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, Injector, computed, effect, inject, input, signal } from '@angular/core';
 import { HostAliasService } from '../identity-chip/host-alias.service';
 import type { TaskInfo, TaskLiveStatus } from '../../models/task.model';
@@ -67,7 +68,7 @@ const STALE_AFTER_MS = 10 * 60 * 1000;
   selector: 'app-task-live-status',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [PickupHoldComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, PickupHoldComponent, StatusIndicatorComponent],
   templateUrl: './task-live-status.component.html',
   styleUrl: './task-live-status.component.scss',
 })

@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, output } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { formatCompactDateTime } from '../../../../services/format.util';
@@ -27,7 +28,7 @@ export function gitCommitChipStatusTone(chip: Pick<GitCommitChip, 'tone'>): Stat
 @Component({
   selector: 'app-project-git-history',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-git-history.component.html',
   styleUrl: './project-git-history.component.scss',

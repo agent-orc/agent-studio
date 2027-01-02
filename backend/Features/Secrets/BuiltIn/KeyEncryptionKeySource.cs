@@ -71,6 +71,7 @@ public interface IKeyEncryptionKeySource
 /// </summary>
 public sealed class ConfiguredKeyEncryptionKeySource : IKeyEncryptionKeySource
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     public const string DefaultEnvironmentVariable = "AGENT_STUDIO_SECRETS_KEK";
 
     private readonly IConfiguration _configuration;
@@ -193,10 +194,10 @@ public sealed class ConfiguredKeyEncryptionKeySource : IKeyEncryptionKeySource
         catch (FormatException) { throw new SecretKeyUnavailableException($"The key-encryption key in {origin} is not valid base64."); }
     }
 
-    private static string DefaultKeyFilePath()
+    private string DefaultKeyFilePath()
     {
         if (OperatingSystem.IsWindows())
-            return LocalStateRoot.Combine("AgentStudio", "keys", "secrets.kek");
+            return _localState.Combine("AgentStudio", "keys", "secrets.kek");
         var config = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } xdg
             ? xdg
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");

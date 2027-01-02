@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import type { TaskInfo } from '../../../models/task.model';
@@ -9,7 +10,7 @@ import { BatchPanelComponent } from '../batch-panel/batch-panel';
 @Component({
   selector: 'app-batch-lane-indicator',
   standalone: true,
-  imports: [DatePipe, BatchPanelComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, BatchPanelComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './batch-lane-indicator.html',
   styleUrl: './batch-lane-indicator.scss',

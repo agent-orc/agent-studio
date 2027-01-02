@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, inject, input, output } from '@angular/core';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import {
@@ -12,6 +13,7 @@ import { compactGitRef } from '../../../git/models/git-ref-label';
 
 @Component({
   selector: 'app-project-git-tree',
+  imports: [AppTooltipDirective],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-git-tree.component.html',

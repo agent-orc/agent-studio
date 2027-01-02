@@ -1,8 +1,10 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input } from '@angular/core';
 import { TagRegistryStore } from '../../services/tag-registry.store';
 
 @Component({
   selector: 'app-tag-chips',
+  imports: [AppTooltipDirective],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './tag-chips.component.html',

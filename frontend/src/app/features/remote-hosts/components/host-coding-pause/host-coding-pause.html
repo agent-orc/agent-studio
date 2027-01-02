@@ -2,7 +2,7 @@
   <div class="pause__head">
     <app-status-indicator tone="warning" [label]="label()" [wrap]="true" testId="remote-host-coding-pause-state" />
     <button type="button" class="btn" data-testid="remote-host-action-resume"
-      title="End the pause now, and a drain if there is one. The host takes new coding work again."
+      appTooltip="End the pause now, and a drain if there is one. The host takes new coding work again."
       (click)="resumed.emit()" [disabled]="!!busy()">{{ busy() === 'resume' ? 'Resuming…' : 'Resume' }}</button>
   </div>
   <p>{{ pause().reason }}</p>

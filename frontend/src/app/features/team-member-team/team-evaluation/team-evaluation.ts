@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { HttpClient } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
@@ -18,7 +19,7 @@ interface ComparisonRow {
 
 @Component({
   selector: 'app-team-evaluation',
-  imports: [LoadingSurfaceComponent, StatusIndicatorComponent, DatePipe],
+  imports: [AppTooltipDirective, LoadingSurfaceComponent, StatusIndicatorComponent, DatePipe],
   templateUrl: './team-evaluation.html',
   styleUrl: './team-evaluation.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
