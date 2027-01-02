@@ -14,6 +14,7 @@ internal static class TasksRegistration
         registrations.AddSingleton<TaskKeyResolver>();
         registrations.AddSingleton<ScreenshotIndexService>();
         registrations.AddSingleton<PicturePairService>();
+        registrations.AddSingleton<CardPicturesReader>();
         // F21: TaskStateMachine, TaskMutationService, and TaskAccessService share
         // the per-project lane mutex. See docs/system/architecture/runner-lanes/progress-lane-writers.md.
         registrations.AddSingleton<LaneMutexRegistry>();

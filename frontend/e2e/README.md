@@ -647,7 +647,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `watchdog-notification-operator-copy.spec.ts` | watchdog Suspicious notification reads in operator-friendly English |
 | `workspace-banner-long-message.spec.ts` | workspace banner clamps long auto-review verdict and keeps project below body |
 
-### `task-detail/` - 92 specs
+### `task-detail/` - 93 specs
 
 | Spec | Summary |
 |------|---------|
@@ -712,6 +712,8 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `prompt-pane-header-polish.spec.ts` | F52: prompt-pane sub-header padding, title wrap, meta-row polish |
 | `prompt-save.spec.ts` | Prompt editor - Ctrl+S save & visual feedback |
 | `protocol-image-flow.spec.ts` | Protocol image flow |
+| `pictures-tab.spec.ts` | Pictures tab and Result - scenes, variants, keyboard, full screen, address, one large request, empty states, 390 px |
+| `pictures-from-files.spec.ts` | Pictures tab and Result - real files and `picture-pairs.json` through the backend |
 | `protocol-no-screenshot-strip.spec.ts` | F38: protocol pane no longer renders the screenshot strip |
 | `protocol-pane-chrome-cleanup.spec.ts` | Protocol pane chrome cleanup (F54) |
 | `protocol-pane-cool.spec.ts` | Protocol pane - cool header + pill toggle |
@@ -761,7 +763,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `task-description-image-lightbox.spec.ts` | Task description image lightbox |
 | `undo-toast-bottom-right.spec.ts` | Move/Undo toast docks bottom-right; top-right corner stays free |
 | `unified-dialog-screenshots.spec.ts` | Unified confirm + notify visuals |
-| `visual-evidence-strip-and-reel.spec.ts` | Visual evidence: per-task strip + lightbox + workspace reel |
+| `visual-evidence-strip-and-reel.spec.ts` | Visual evidence: workspace reel with its lightbox |
 
 ### `usage-cockpit/` - 2 specs
 

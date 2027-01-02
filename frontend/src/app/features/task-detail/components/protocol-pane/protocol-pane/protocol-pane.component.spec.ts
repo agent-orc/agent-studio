@@ -10,7 +10,6 @@ import { CliOutputPollService } from '../../../../polling/services/cli-output-po
 import { SessionEventsPollService } from '../../../../polling/services/session-events-poll.service';
 import { RunTimelinePollService } from '../../../../polling/services/run-timeline-poll.service';
 import { TaskPipelinePollService } from '../../../../polling/services/task-pipeline-poll.service';
-import { ScreenshotsPollService } from '../../../../polling/services/screenshots-poll.service';
 import { PlanPollService } from '../../../../polling/services/plan-poll.service';
 import { LayoutPanesService } from '../../../services/layout-panes.service';
 import { deriveComposeMode, outcomeIssueExplanation } from './protocol-pane-view-model';
@@ -66,7 +65,6 @@ describe('ProtocolPaneComponent (smoke)', () => {
         SessionEventsPollService,
         RunTimelinePollService,
         TaskPipelinePollService,
-        ScreenshotsPollService,
         PlanPollService,
       ],
     }).compileComponents();

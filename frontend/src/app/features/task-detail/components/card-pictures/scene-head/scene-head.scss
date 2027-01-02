@@ -1,0 +1,49 @@
+@use '../picture-button' as b;
+
+:host {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+  min-width: 0;
+}
+
+.name { min-width: 0; }
+
+.title,
+.text { margin: 0; overflow-wrap: anywhere; }
+
+.title {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.text {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.4;
+}
+
+.steps { display: flex; flex: none; align-items: center; gap: var(--studio-spacing-2); }
+
+.place {
+  min-width: 48px;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.step { @include b.button; line-height: 0; }
+
+/* A phone gives the description the full width below the title and the steps. */
+@media (max-width: 599px) {
+  :host { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--studio-spacing-1) var(--studio-spacing-3); }
+  .name { display: contents; }
+  .title { grid-area: 1 / 1; }
+  .steps { grid-area: 1 / 2; }
+  .text { grid-area: 2 / 1 / auto / -1; }
+}

@@ -1,0 +1,12 @@
+@let scene = pictures().scene();
+<div class="name">
+  <p class="title" role="heading" [attr.aria-level]="level()" data-testid="scene-title">{{ scene?.title }}</p>
+  <p class="text" data-testid="scene-text">{{ text() }}</p>
+</div>
+<div class="steps" role="group" aria-label="Pictures">
+  <button type="button" class="step" aria-label="Previous picture" data-testid="scene-previous"
+    [disabled]="pictures().index() === 0" (click)="pictures().step(-1)"><app-studio-icon name="chevronLeft" [size]="16" aria-hidden="true" /></button>
+  <span class="place" role="status" data-testid="scene-place">{{ pictures().index() + 1 }} of {{ pictures().scenes().length }}</span>
+  <button type="button" class="step" aria-label="Next picture" data-testid="scene-next"
+    [disabled]="pictures().index() + 1 === pictures().scenes().length" (click)="pictures().step(1)"><app-studio-icon name="chevronRight" [size]="16" aria-hidden="true" /></button>
+</div>

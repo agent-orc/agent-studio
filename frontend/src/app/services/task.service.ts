@@ -111,7 +111,7 @@ import type {
   PipelineHealthSnapshot,
   OperatorSweepProjection,
 } from '../features/task-pipeline';
-import type { TaskPicturePairsResponse, TaskScreenshotsResponse, WorkspaceScreenshotsResponse } from '../features/screenshots';
+import type { TaskScreenshotsResponse, WorkspaceScreenshotsResponse } from '../features/screenshots';
 import type { ExecutiveSummaryResponse } from '../features/summary';
 import type {
   AgentWorkSummary,
@@ -3426,14 +3426,6 @@ export class TaskService {
     return this.http.get<TaskScreenshotsResponse>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/screenshots`,
       { params },
-    );
-  }
-
-  /** Matching before and after pictures of a card, with their marks (AGT-5597). */
-  getPicturePairs(jobId: string, watchPath?: string | null) {
-    return this.http.get<TaskPicturePairsResponse>(
-      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/picture-pairs`,
-      this.withWatchPath(watchPath ?? undefined),
     );
   }
 

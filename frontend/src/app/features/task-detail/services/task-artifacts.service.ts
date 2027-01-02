@@ -57,8 +57,7 @@ function isUserRelevantArtifact(artifact: TaskArtifact): boolean {
  *
  * Polls on a slow cadence so the count stays live while a run generates
  * fresh aspect / code-review files, instead of freezing at the value
- * captured when the task was first opened. Mirrors
- * {@link ScreenshotsPollService}; provided locally on
+ * captured when the task was first opened. Provided locally on
  * `TaskDetailComponent` (no global state).
  */
 @Injectable()
@@ -67,7 +66,7 @@ export class TaskArtifactsService extends TaskBackgroundPoller<TaskArtifactsResp
 
   // Files change only when the runner writes a new `.md` into the job
   // root, so a 10 s cadence keeps the count fresh without hammering the
-  // backend — same trade-off as the sibling screenshots poll.
+  // backend.
   protected readonly intervalMs = 10_000;
 
   readonly artifacts = signal<TaskArtifact[]>([]);

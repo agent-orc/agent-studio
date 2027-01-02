@@ -1,0 +1,18 @@
+:host { display: block; min-width: 0; }
+
+.stage {
+  container-type: size;
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}
+
+.stage[data-size='fit'] { overflow: hidden; }
+
+/* Automatic margins centre the picture and, unlike centred alignment, keep its start in reach when it is larger than the stage. */
+.picture { flex: none; margin: auto; }

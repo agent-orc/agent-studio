@@ -5,10 +5,9 @@ import { of } from 'rxjs';
 import type { TaskInfo } from '../../../models/task.model';
 import { TaskService } from '../../../services/task.service';
 import { RunTimelinePollService } from './run-timeline-poll.service';
-import { ScreenshotsPollService } from './screenshots-poll.service';
 
-/** AGT-5638: the conversation is built from both, so an unchanged answer must not renew them. */
-describe('polls that feed the conversation', () => {
+/** AGT-5638: the conversation is built from it, so an unchanged answer must not renew it. */
+describe('the poll that feeds the conversation', () => {
   const task = { id: 'card', watchPath: '/demo', state: '5-human-review', execution: null } as unknown as TaskInfo;
   let count = 1;
 
@@ -18,12 +17,10 @@ describe('polls that feed the conversation', () => {
       providers: [
         provideZonelessChangeDetection(),
         RunTimelinePollService,
-        ScreenshotsPollService,
         {
           provide: TaskService,
           useValue: {
             getRunTimeline: () => of({ runs: Array.from({ length: count }, (_, index) => ({ index })) }),
-            getJobScreenshots: () => of({ screenshots: Array.from({ length: count }, (_, i) => ({ fileName: `${i}.png` })) }),
           },
         },
       ],
@@ -43,18 +40,5 @@ describe('polls that feed the conversation', () => {
     count = 2;
     poll.refresh();
     expect(poll.timeline()?.runs).toHaveLength(2);
-  });
-
-  it('keeps the screenshots until the answer changes', () => {
-    setup();
-    const poll = TestBed.inject(ScreenshotsPollService);
-    poll.syncTo(task);
-    const first = poll.screenshots();
-    poll.refresh();
-    expect(first).toHaveLength(1);
-    expect(poll.screenshots()).toBe(first);
-    count = 2;
-    poll.refresh();
-    expect(poll.screenshots()).toHaveLength(2);
   });
 });

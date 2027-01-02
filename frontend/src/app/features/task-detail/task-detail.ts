@@ -7,6 +7,7 @@ import { TaskCodeTabComponent } from './tabs/code/code';
 import { TaskTestsTabComponent } from './tabs/tests/tests';
 import { CardTestsService } from './services/card-tests.service';
 import { cardRead } from './services/card-read';
+import { CardPictures } from './components/card-pictures/card-pictures.state';
 import { cardNow } from './components/card-now/card-now.model';
 import type { CardFiguresView } from '../../models/card-figures.model';
 import { TaskDeliveryTabComponent } from './tabs/delivery/delivery';
@@ -58,7 +59,6 @@ import { TaskTimelinePollService } from '../polling/services/task-timeline-poll.
 import { AgentWorkSummaryPollService } from '../polling/services/agent-work-summary-poll.service';
 import { PlanPollService } from '../polling/services/plan-poll.service';
 import { TaskPipelinePollService } from '../polling/services/task-pipeline-poll.service';
-import { ScreenshotsPollService } from '../polling/services/screenshots-poll.service';
 import { GitPaneService } from './services/git-pane.service';
 import { shouldShowFailureToast } from './services/run-outcome.util';
 import { CliOutputPollService } from '../polling/services/cli-output-poll.service';
@@ -114,7 +114,6 @@ import { HealthIncidentCardComponent } from './components/health-incident-card/h
     AgentWorkSummaryPollService,
     PlanPollService,
     TaskPipelinePollService,
-    ScreenshotsPollService,
     GitPaneService,
     CliOutputPollService,
     TaskArtifactsService,
@@ -231,12 +230,14 @@ export class TaskDetailComponent implements OnDestroy {
       // All tests in the changed test files. No count until they are read.
       tests: figures?.tests && figures.tests.delivery !== 'none' ? figures.tests.tests : undefined,
       team: this.detail().reviewEvidence?.length || undefined,
-      pictures: this.screenshotsPoll.count(),
+      pictures: this.pictures.scenes().length || undefined,
     });
   });
   /** One read for the tiles of Overview and the counts beside Code and Tests (AGT-5867). */
   readonly figures = cardRead<CardFiguresView, CardFiguresView>(() => this.detail().info,
     (project, card) => this.isHealthIncident() ? null : `/api/tasks/${card}/figures?project=${project}`, answer => answer.delivery ? answer : null);
+  /** The pictures of the card, shared by Overview, the Pictures tab and its count (AGT-5869). */
+  readonly pictures = new CardPictures(computed(() => this.detail().info), this.phone, computed(() => this.isHealthIncident()));
   /** What happens with the card now: the state in the head and the first panel of Overview. */
   readonly now = computed(() => cardNow({ info: this.detail().info, running: this.effectiveRunActive(),
     escalated: this.isEscalated(), delivery: this.figures.value()?.delivery ?? null }));
@@ -522,7 +523,6 @@ export class TaskDetailComponent implements OnDestroy {
     if (isJobSwitch) {
       this.outputRead?.unsubscribe();
       this.outputLoadedFor = null;
-      this.screenshotsPoll.prepareTask(d.info.taskKey);
       this.artifactsService.prepareTask(d.info.taskKey);
       this.reviewAttemptFocus.set(null);
       this.errorMsg.set(null);
@@ -727,7 +727,7 @@ export class TaskDetailComponent implements OnDestroy {
   readonly pipeline = this.taskPipelinePoll.pipeline;
   private readonly cardToChat = publishCardToChat({
     detail: this.detail, activePane: this.activePane, effectiveRunActive: this.effectiveRunActive, isEscalated: this.isEscalated,
-    gitCommitCount: this.gitCommitCount, pipeline: this.pipeline, pictures: computed(() => this.screenshots().length),
+    gitCommitCount: this.gitCommitCount, pipeline: this.pipeline, pictures: computed(() => this.pictures.scenes().length),
   });
   readonly runDuration = computed(() => {
     if (this.effectiveRunActive() && this.elapsedTime()) return this.elapsedTime();
@@ -796,12 +796,6 @@ export class TaskDetailComponent implements OnDestroy {
     pipelineExecution: this.taskPipelinePoll.pipeline()?.execution ?? null,
     activityOutcome: classifyLatestActivityOutcome(this.cliOutput()),
   }));
-
-  readonly screenshotsPoll = inject(ScreenshotsPollService);
-  readonly screenshots = this.screenshotsPoll.screenshots;
-  private readonly screenshotsEffect = effect(() => {
-    this.screenshotsPoll.syncTo(this.activePane() === 'pictures' ? this.detail().info : null);
-  });
 
   readonly artifactsService = inject(TaskArtifactsService);
   readonly artifacts = this.artifactsService.artifacts;

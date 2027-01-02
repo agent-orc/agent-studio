@@ -187,7 +187,7 @@ async function mockCard(page: Page, c: Card): Promise<void> {
     pipeline: { id: 'fixture', displayName: 'Fixture', version: 1, pre: [], core: [], post: [], allSteps: [] },
     execution: null, executions: [], config: {}, cost: null }));
   await page.route(`${at}/artifacts**`, route => json(route, { files: [] }));
-  await page.route(`${at}/screenshots**`, route => json(route, { error: 'offline' }, 503));
+  await page.route(`${at}/pictures?**`, route => json(route, { error: 'offline' }, 503));
   await page.route(`${at}/code-review/list**`, route => json(route, { entries: [] }));
   await page.route(`${at}/provenance**`, route => json(route, { branch: null, base: null, transitions: [],
     merge: null, landedState: 'on-branch-only', ladder: null, commits: [] }));
@@ -333,7 +333,7 @@ test.describe('Frame of the card page (AGT-5859)', () => {
       if (CHECKED) {
         await expect(alert).toBeVisible();
         const edges = await page.getByTestId('pane-pictures').evaluate(panel => [
-          panel.querySelector('h2')!, panel.querySelector('[role="alert"] p')!, panel.querySelector('button')!,
+          panel.querySelector('[role="alert"] p')!, panel.querySelector('button')!,
         ].map(element => {
           const style = getComputedStyle(element);
           const inset = element.tagName === 'BUTTON' ? 0 : parseFloat(style.paddingLeft);
@@ -341,7 +341,7 @@ test.describe('Frame of the card page (AGT-5859)', () => {
         }));
         expect(new Set(edges).size, `one left edge: ${edges.join(', ')}`).toBe(1);
       } else {
-        await expect(page.getByText('Screenshots could not load.')).toBeVisible();
+        await expect(page.getByText('The pictures could not be read.')).toBeVisible();
       }
       await expectFrame(page, width);
       await picture(page, 'pictures-error', width);
@@ -386,9 +386,9 @@ test.describe('Frame of the card page (AGT-5859)', () => {
     await mockApplication(page);
     let release = (): void => undefined;
     const counted = new Promise<void>(resolve => { release = resolve; });
-    await page.route(`**/api/tasks/${DONE.id}/screenshots**`, async route => { await counted; await json(route, { screenshots:
-      Array.from({ length: 24 }, (_, index) => ({ name: `shot-${index}.png`, relativePath: `results/shot-${index}.png`,
-        url: 'data:,', sizeBytes: 1, modifiedAt: NOW })) }); });
+    await page.route(`**/api/tasks/${DONE.id}/pictures?**`, async route => { await counted; await json(route, { scenes:
+      Array.from({ length: 24 }, (_, index) => ({ id: `shot-${index}`, title: `Shot ${index}`, description: null, pictures: [{ path: `results/shot-${index}.png`, url: 'data:,',
+        stage: 'after', device: 'desktop', viewWidth: 1440, theme: 'light', width: 1440, height: 900, sizeBytes: 1, seen: 'yes', takenAt: NOW, attempt: 1, source: 'real', marks: [] }] })) }); });
     await openCard(page, DONE, 1440);
     const left = (id: string) => page.getByTestId(`task-pane-tab-${id}`).evaluate(tab => tab.getBoundingClientRect().left);
     // Selected first: the selected label is bolder, and only the count is measured here.

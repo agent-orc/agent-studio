@@ -1474,7 +1474,7 @@ baseline evidence, even under a name such as `baseline/board/after-390-dark.png`
 Markers are case insensitive whole parts separated by slashes, dashes,
 underscores or dots. An unmarked image counts as an after view. At least one readable after image is required;
 include both light and dark themes and a narrow viewport when those surfaces
-change. The Result of the card compares matching views and takes numbered marks
+change. The gallery of the card groups matching views and takes numbered marks
 from `results/picture-pairs.json`; see
 [Before and after pictures](../contracts/protocol-style.md#417-before-and-after-pictures).
 
@@ -1484,6 +1484,16 @@ themes and widths. A visual concern or block cites both the screenshot and the
 affected region. If a frontend template or style changed without a readable
 screenshot, or only before screenshots, the executor guarantees a `concerns`
 verdict naming the missing after evidence. Nonvisual changes skip this aspect.
+
+The verdict of the visual review records the delivered pictures it judged
+(AGT-5869): `pictures` in the aspect verdict, and `reviewedPictures` in the
+frontmatter of a remote review report. They are the attached pictures of the
+passes that answered. A pass that failed adds none, so an empty list means that
+nobody judged a picture, and a verdict carried over from an earlier round has no
+list of its own. The gallery of a card shows this as
+"Seen by the reviewer". For a review from before this record it reads the
+pictures the reviewer named in `evidence_checked`; without them it says "Not
+recorded".
 
 #### Approved design on the card
 

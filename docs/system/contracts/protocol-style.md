@@ -203,13 +203,14 @@ Bare filenames in `status.md` (e.g. `![](../foo.png)` with no folder prefix) are
 
 ### 4.1.5 Screenshot strip and workspace reel
 
-Two endpoints expose the harvested files for the inline strip in the
-protocol pane and the workspace-wide visual evidence reel:
+These endpoints expose the harvested files for the gallery of a card and the
+workspace-wide visual evidence reel. The gallery reads them as scenes, see
+[the route](#417-before-and-after-pictures):
 
 | Endpoint | Purpose |
 |----------|---------|
 | `GET /api/tasks/{id}/results/{**path}?watchPath=...` | Guarded, task-relative artifact server for top-level and nested `results/` files. HTML renders inline under a response sandbox only when a Studio page frames it (`Sec-Fetch-Dest: iframe` from the same origin) and is a download otherwise; known preview types retain their MIME type and unknown types retain download behavior. |
-| `GET /api/tasks/{id}/screenshots?watchPath=...` | Recursive walk over `<job>/results/`, ordered oldest-first, captioned by spec/folder name with optional pass-fail status from `results/playwright/index.json`. Each entry carries original file size and dimensions from a bounded PNG, JPEG, GIF, or WebP header read. Drives the per-task strip + lightbox above the protocol body. |
+| `GET /api/tasks/{id}/screenshots?watchPath=...` | Recursive walk over `<job>/results/`, ordered oldest-first, captioned by spec/folder name with optional pass-fail status from `results/playwright/index.json`. Each entry carries original file size and dimensions from a bounded PNG, JPEG, GIF, or WebP header read. Verbose debug, the artifact gallery of a conversation and product feedback read it. |
 | `GET /api/tasks/{id}/screenshot?path=<rel>&watchPath=...` | Compatibility image server used by screenshot listings. Path-traversal-guarded; only image content types are served. |
 | `GET /api/workspace/screenshots?windowHours=N&projectFilter=...` | Newest-first reel across every watched job whose `results/` folder was touched inside the window. Drives the workspace "Visual evidence" overlay (`#/workspace/screenshots`). |
 
@@ -286,8 +287,7 @@ after picture.
 | Theme | The last `light` or `dark` in the path. A picture that names no theme pairs only with one that names none. |
 | View | The rest of the path below `results/`, without the source label of section 4.4. |
 
-A picture without a partner stays single and appears only in the screenshot
-list. A `--composite` picture is never paired.
+A picture without a partner stays single. A `--composite` picture is never paired.
 
 **File.** A coding run that changes the interface also writes
 `results/picture-pairs.json`
@@ -336,8 +336,25 @@ null), `before` and `after` (`path`, `url`, and the pixel `width` and `height`
 or null), and `marks` ordered by number. A card without a pair answers with an
 empty list.
 
-**View.** `PictureComparisonComponent` in `frontend/src/app/features/screenshots`
-has three modes:
+**Scenes of a card (AGT-5869).** `GET /api/tasks/{id}/pictures?project=...&watchPath=...`
+needs the same permission as the card. It answers `200` with `scenes`, and `404`
+for an unknown card. A card without a picture answers with an empty list.
+
+| Field | Meaning |
+|-------|---------|
+| `scenes[]` | One scene per view. A picture whose name tells no view is a scene of its own. First comes the scene whose before and after pair has the largest marked area, then the others by title. |
+| `id`, `title`, `description` | The id is stable while the view keeps its name and stands in the address of the gallery. The description is the text after the change from the marks, or null. |
+| `pictures[]` | `path`, `url`, `stage`, `device` (`phone` up to 600 px, else `desktop`), `viewWidth`, `theme`, the pixel `width` and `height`, `sizeBytes`, `source` and the `marks` of its pair. What the name does not tell is null. The latest attempt comes first. |
+| `takenAt`, `attempt` | The time of the file, and the latest attempt of the agent that had started by then. Null means before the first attempt. |
+| `seen` | `yes` when a visual review that ended after the picture was taken judged it. `not-recorded` when such a review does not say which pictures it judged. Else `no`. See [the record of the review](../domains/review.md#screenshot-backed-visual-review). |
+
+`CardPicturesReader` uses the pairs above and the name rule of this section. The
+Pictures tab of a card and the Result on its Overview show the scenes, see
+[the task-detail README](../../../frontend/src/app/features/task-detail/README.md#pictures-and-result-agt-5869).
+
+**Comparison.** An entry of the Journal compares two pictures with
+`PictureComparisonComponent` in `frontend/src/app/features/screenshots`. It has
+three modes:
 
 | Mode | Behaviour |
 |------|-----------|

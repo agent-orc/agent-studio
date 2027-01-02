@@ -82,6 +82,7 @@ internal static class ReviewReportRedaction
             Summary = CredentialRedactor.Redact(verdict.Summary),
             EvidenceChecked = Text(verdict.EvidenceChecked),
             Missing = Text(verdict.Missing),
+            Pictures = TextList(verdict.Pictures),
             Expected = TextList(verdict.Expected),
             ExpectedIn = Text(verdict.ExpectedIn),
             Diagnosis = RedactDiagnosis(verdict.Diagnosis),

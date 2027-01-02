@@ -1,0 +1,4 @@
+<div class="stage" data-testid="picture-stage" [attr.data-size]="size()" [attr.tabindex]="size() === 'actual' ? 0 : null"
+  [attr.role]="size() === 'actual' ? 'region' : null" [attr.aria-label]="size() === 'actual' ? 'Picture in its actual size' : null">
+  <app-picture-frame class="picture" data-testid="picture-large" [picture]="picture()" [label]="label()" [marks]="picture().marks" [style.width]="width()" />
+</div>

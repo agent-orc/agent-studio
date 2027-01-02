@@ -262,6 +262,25 @@ public sealed class RemoteReviewReportEvidenceTests : IDisposable
         foreach (var name in names) Assert.Contains("Assertion for " + name, prompt);
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("review_earlier", false)]
+    public async Task Grade_keeps_the_pictures_its_own_round_judged(string? carriedOverFrom, bool recorded)
+    {
+        Directory.CreateDirectory(_root);
+        var names = new[] { "results/board/after-1440-light.png", "results/board/after \"new\", 390.png" };
+        var request = Request(new string('a', 40), []) with
+        {
+            Verdicts = [new("visual-review", "pass", "review", "Clean.", CarriedOverFrom: carriedOverFrom) { Pictures = names }],
+        };
+
+        await RemoteReviewReportEvidence.WriteAsync(_root, "pictures", "subject", request, new string('c', 64),
+            new DateTime(2026, 12, 28, 4, 0, 0, DateTimeKind.Utc), default);
+
+        var fact = Assert.Single(AgentStudio.TestRuns.TaskScopedTestEvidenceReader.ReadRemoteReviewAttempts(Job(_root)));
+        Assert.Equal(recorded ? names : null, fact.ReviewedPictures);
+    }
+
     [Fact]
     public async Task Grade_reports_each_aspect_cache_usage_and_review_total()
     {
@@ -759,7 +778,7 @@ public sealed class RemoteReviewReportEvidenceTests : IDisposable
             BaselineReusedFromAttemptId: reusedFromAttemptId,
             BaselineReusedAgeSeconds: reusedAgeSeconds);
 
-    private static ReviewReportRequest Request(
+    internal static ReviewReportRequest Request(
         string head,
         IReadOnlyList<ReviewCommandEvidenceDto> commands)
         => new(

@@ -1,0 +1,41 @@
+@use '../picture-number' as n;
+
+:host { display: block; min-width: 0; }
+
+.marks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mark {
+  display: grid;
+  grid-template-columns: 20px repeat(2, minmax(0, 1fr));
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  align-items: start;
+
+  @media (max-width: 699px) {
+    grid-template-columns: 20px minmax(0, 1fr);
+
+    .text { grid-column: 2; }
+  }
+}
+
+.number { @include n.number; }
+
+.text {
+  margin: 0;
+  font-size: var(--studio-font-size-md);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.stage {
+  margin-inline-end: var(--studio-spacing-1);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+}

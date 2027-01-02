@@ -1,9 +1,3 @@
-/** Matching pictures from before and after a change, from `GET /api/tasks/{id}/picture-pairs`. */
-export interface TaskPicturePairsResponse {
-  jobId: string;
-  pairs: PicturePair[];
-}
-
 /** Same view, width and theme, once before and once after. */
 export interface PicturePair {
   view: string;
@@ -25,7 +19,7 @@ export interface PairedPicture {
   height: number | null;
 }
 
-interface PictureMark {
+export interface PictureMark {
   number: number;
   /** In percent of the picture. */
   rect: { x: number; y: number; width: number; height: number };

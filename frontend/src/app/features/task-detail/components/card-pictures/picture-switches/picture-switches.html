@@ -1,0 +1,3 @@
+@for (item of switches(); track item.side) {
+  <app-segmented-control [ariaLabel]="item.name" [options]="item.options" [value]="item.value" (valueChange)="pictures().choose(item.side, $event)" />
+}

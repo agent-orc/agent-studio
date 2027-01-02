@@ -177,6 +177,9 @@ public sealed class TaskResultEndpointTests(TaskResultEndpointTests.ArtifactHost
         await Expect(Url("picture-pairs", files), reader.SessionToken, false, HttpStatusCode.OK);
         await Expect(Url("picture-pairs", files), owner.SessionToken, false, HttpStatusCode.OK);
         await Expect(Url("picture-pairs", files), token, true, HttpStatusCode.OK);
+        await Expect(Url("pictures", files), null, false, HttpStatusCode.Unauthorized);
+        await Expect(Url("pictures", files), outsider.SessionToken, false, HttpStatusCode.Forbidden);
+        await Expect(Url("pictures", files), reader.SessionToken, false, HttpStatusCode.OK);
         await Expect(Url("results", files), reader.SessionToken, false, HttpStatusCode.OK);
         var prefix = $"/api/tasks/{files.TaskId}/results/";
         var query = "?watchPath=" + Uri.EscapeDataString(files.Watch);
@@ -206,6 +209,7 @@ public sealed class TaskResultEndpointTests(TaskResultEndpointTests.ArtifactHost
     [InlineData("/api/tasks/{jobId}/attachments/{fileName}")]
     [InlineData("/api/tasks/{jobId}/screenshot")]
     [InlineData("/api/tasks/{jobId}/picture-pairs")]
+    [InlineData("/api/tasks/{jobId}/pictures")]
     public async Task ArtifactReadProtocols_KeepDeclaredProjectReadAndObserveClassification(string pattern)
     {
         foreach (var method in new[] { "GET", "HEAD", "OPTIONS" })
@@ -226,6 +230,7 @@ public sealed class TaskResultEndpointTests(TaskResultEndpointTests.ArtifactHost
         "screenshot" => "screenshot?path=nested%2Fproof.png&",
         "attachments" => "attachments/proof.png?",
         "picture-pairs" => "picture-pairs?",
+        "pictures" => "pictures?",
         _ => "results/nested/proof.png?",
     }) + "watchPath=" + Uri.EscapeDataString(files.Watch);
 

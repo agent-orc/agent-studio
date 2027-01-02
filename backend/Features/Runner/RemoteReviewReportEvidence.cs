@@ -48,6 +48,19 @@ internal static class RemoteReviewReportEvidence
         return fileName;
     }
 
+    /// <summary>The grade file keeps the judged pictures of every round; the aspect file has only the last one (AGT-5869).</summary>
+    internal const string ReviewedPicturesField = "reviewedPictures";
+    internal const string PictureSeparator = " | ";
+
+    /// <summary>A carried verdict judged nothing in this round; its own round has the pictures.</summary>
+    private static string[]? ReviewedPictures(Contract.ReviewReportRequest request)
+    {
+        var recorded = request.Verdicts
+            .Where(verdict => verdict.Pictures is not null && string.IsNullOrWhiteSpace(verdict.CarriedOverFrom)).ToArray();
+        return recorded.Length == 0 ? null
+            : recorded.SelectMany(verdict => verdict.Pictures!).Distinct(StringComparer.Ordinal).ToArray();
+    }
+
     private static string Render(
         string attemptId,
         string subjectId,
@@ -84,6 +97,8 @@ internal static class RemoteReviewReportEvidence
             text.AppendLine($"qualityStudioCodeQualityMode: {Yaml(request.QualityStudioCodeQualityMode)}");
         text.AppendLine($"actualHead: {Yaml(request.Workspace.ActualHead)}");
         text.AppendLine($"reportSha256: {Yaml(reportSha256)}");
+        if (ReviewedPictures(request) is { } pictures)
+            text.AppendLine($"{ReviewedPicturesField}: {Yaml(string.Join(PictureSeparator, pictures))}");
         if (!string.IsNullOrWhiteSpace(request.BriefSha256))
             text.AppendLine($"briefSha256: {Yaml(request.BriefSha256)}");
         if (request.Environment.Worker is { } workerProvenance)

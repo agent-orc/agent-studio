@@ -459,6 +459,7 @@ public sealed partial class AspectRunnerService
             string? visualBasePrompt = null;
             string? firstResponse = null;
             ReviewVerdictDto? firstVisual = null;
+            var secondPassJudged = false;
             if (def.Id == "visual-review")
             {
                 CaptureVisualReviewVersions(inputs.Project, inputs.JobId, reviewAttempt,
@@ -534,6 +535,7 @@ public sealed partial class AspectRunnerService
                 var finding = TryReadFinding(def, response, prompt, inputs.ChangedPaths);
                 if (firstVisual is not null)
                 {
+                    secondPassJudged = ok && finding is not null;
                     finding = VisualReviewEvidence.Combine(firstVisual, ok ? finding : null);
                     ok = true;
                     durationMs += firstDurationMs;
@@ -566,7 +568,10 @@ public sealed partial class AspectRunnerService
                 }
                 if (finding is not null)
                 {
-                    verdict = BuildVerdict(def, response, ReviewContentClaimCheck.Apply(finding, inputs));
+                    verdict = BuildVerdict(def, response, ReviewContentClaimCheck.Apply(finding, inputs)) with
+                    {
+                        Pictures = visualEvidence?.Judged(inputs.JobFolderPath, secondPassJudged),
+                    };
                     break;
                 }
 
@@ -611,6 +616,9 @@ public sealed partial class AspectRunnerService
             if (skillPrompt.Versions.Count > 0 && !verdict.IsInfraFailure)
                 RecordReviewSkillFindings(inputs.Project, inputs.JobId, inputs.JobId, reviewAttempt, def.Id,
                     AgentStudio.TaskServer.Contracts.ReviewFindingIdentity.ReadSkillFindings(response));
+
+            // A call without a readable answer judged no picture (AGT-5869).
+            if (visualEvidence is not null && verdict.Pictures is null) verdict = verdict with { Pictures = [] };
 
             if (visualEvidence is { Delivered.Length: 0 }
                 && verdict.Status != AspectStatus.Block)

@@ -28,6 +28,8 @@ const questions = (page: Page) => page.getByTestId('card-chat-question');
 
 async function chooseRecipient(page: Page, id: string): Promise<void> {
   await recipient(page).click();
+  // The list grows when the team arrives; until then its rows still move.
+  await expect(page.locator('[data-testid^="card-chat-recipients-item-"]').nth(3)).toBeVisible();
   await page.getByTestId(`card-chat-recipients-item-${id}`).click();
 }
 
@@ -92,10 +94,8 @@ test('the chip follows the selection and can go back to the whole card', async (
   expect(calls.sent[1]['contextEnvelope']).not.toHaveProperty('focus');
 
   await openPane(page, 'pictures');
-  await page.getByRole('listitem').filter({ hasText: PICTURE.caption }).click();
-  await expect(page.getByTestId('card-chat-about')).toHaveText(`About ${PICTURE.caption}`);
-  await page.keyboard.press('Escape');
-  await expect(about(page)).toHaveText(`About ${PICTURE.caption}`);
+  await page.getByTestId('picture-comment').click();
+  await expect(about(page)).toHaveText(`About ${PICTURE.caption}, after, desktop, light`);
   expect(calls.runs).toEqual([]);
 });
 

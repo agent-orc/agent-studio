@@ -17,6 +17,11 @@ internal static class LocalVisualScreenshotEvidence
         public DesignComparison? Comparison { get; init; }
         public List<CliOneShotImage> Mockups { get; init; } = [];
         public IReadOnlyList<string> Omitted { get; init; } = [];
+
+        /// <summary>The pictures attached to the calls that answered, as paths below the card folder.</summary>
+        internal IReadOnlyList<string> Judged(string jobFolderPath, bool secondPass) =>
+            [.. Delivered.Concat(secondPass ? Next?.Delivered ?? [] : [])
+                .Select(path => Path.GetRelativePath(jobFolderPath, path).Replace('\\', '/'))];
     }
 
     internal static Selection Select(string jobFolderPath, string? repositoryPath, DateTime? runStartedUtc = null,

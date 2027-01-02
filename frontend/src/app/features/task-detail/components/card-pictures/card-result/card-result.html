@@ -1,0 +1,34 @@
+<section class="result" aria-labelledby="card-result-title" data-testid="card-result">
+  <header class="head">
+    <h2 class="title" id="card-result-title">Result</h2>
+    @if (pictures().scenes().length) {
+      <a class="link" data-testid="card-result-pictures" [href]="href()" (click)="open($event)">{{ count() }}</a>
+    }
+  </header>
+  @if (pictures().shown(); as shown) {
+    <div class="scene">
+      <app-scene-head [pictures]="pictures()" [level]="3" />
+      <div class="switches"><app-picture-switches [pictures]="pictures()" /></div>
+      <button type="button" class="open" data-testid="card-result-open" [attr.aria-label]="'Open in the gallery: ' + label()" (click)="openGallery.emit()">
+        <app-picture-stage class="stage" [picture]="shown" [label]="label()" />
+      </button>
+    </div>
+  } @else if (pictures().loadState() === 'error') {
+    <p class="sentence" role="alert">The pictures could not be read. <button type="button" class="link" (click)="pictures().refresh()">Retry</button></p>
+  } @else if (pictures().loadState() === 'idle' || !emptyReason()) {
+    <p class="sentence">Loading the pictures…</p>
+  } @else {
+    <p class="sentence" data-testid="card-result-empty">{{ emptyReason() }}</p>
+  }
+  <div class="done">
+    @if (done().length) {
+      <h3 class="done__title">What was done</h3>
+      <ul class="done__list" data-testid="card-result-done">
+        @for (line of done(); track $index) { <li>{{ line }}</li> }
+      </ul>
+    } @else {
+      <p class="note">The result document does not exist yet.</p>
+    }
+    <button type="button" class="link" data-testid="card-result-full" (click)="openResult.emit()">Full result</button>
+  </div>
+</section>
