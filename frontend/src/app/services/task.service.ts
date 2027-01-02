@@ -9,6 +9,7 @@ import { Subject, catchError, finalize, forkJoin, map, of, switchMap, take, tap,
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
 import { ReadStatus } from '../utils/first-load';
 import { sortLaneLikeBoard } from './lane-sort.util';
+import type { CardStructureView } from '../models/card-structure.model';
 import type { CardTestsView } from '../models/card-tests.model';
 import type { ShortBriefResponse } from '../models/short-brief';
 import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
@@ -1155,13 +1156,22 @@ export class TaskService {
   }
 
   /** What the card tested (AGT-5863). Git facts that are not stored yet answer 202 and are asked for again. */
-  getCardTests(jobId: string, project: string, attempt = 0): Observable<CardTestsView> {
-    return this.http.get<CardTestsView>(`${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/tests`,
+  getCardTests(jobId: string, project: string): Observable<CardTestsView> {
+    return this.readWarmingCard<CardTestsView>(jobId, 'tests', project);
+  }
+
+  /** The parts a card touches and what is new in it (AGT-5862), asked for again like the tests. */
+  getCardStructure(jobId: string, project: string): Observable<CardStructureView> {
+    return this.readWarmingCard<CardStructureView>(jobId, 'code-structure', project);
+  }
+
+  private readWarmingCard<T>(jobId: string, resource: string, project: string, attempt = 0): Observable<T> {
+    return this.http.get<T>(`${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/${resource}`,
       { params: new HttpParams().set('project', project), observe: 'response' },
     ).pipe(switchMap(response => response.status === 202
       ? attempt < 30
-        ? timer(1000).pipe(switchMap(() => this.getCardTests(jobId, project, attempt + 1)))
-        : throwError(() => new Error('Card tests still warming'))
+        ? timer(1000).pipe(switchMap(() => this.readWarmingCard<T>(jobId, resource, project, attempt + 1)))
+        : throwError(() => new Error(`The ${resource} of the card are still warming`))
       : [response.body!]));
   }
 

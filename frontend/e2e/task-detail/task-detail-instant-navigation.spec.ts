@@ -113,6 +113,7 @@ async function mockApplication(page: Page, includePeer = false, benchmark = fals
     v: 1, tabs: [{ kind: 'board', projectName: '__all__' }], activeKey: 'board:__all__',
   })));
   await page.route('**/api/**', route => json(route, []));
+  await page.route('**/token-usage/analysis/cards/*/cost', route => json(route, { error: 'unavailable' }, 503));
   await stubMockedStudioSession(page);
   await page.route('**/api/v1/management/credential-inventory**', route => json(route, { items: [] }));
   await page.route('**/api/deploy/run-hosts**', route => json(route, []));
@@ -436,6 +437,7 @@ test('paints complete bounded core before large documents resolve in both themes
     await expect(page.getByTestId('task-core')).toHaveCount(0);
     await openPane(page, 'cost');
     await expect(page.getByTestId('task-resource-status')).toContainText('Usage information unavailable');
+    await expect(page.getByTestId('card-cost-empty')).toContainText('could not be read');
     await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
   } finally {
     releaseDocuments();

@@ -48,7 +48,10 @@ public sealed class ProjectTokenReceiptReader
         TaskTokenSummary? Summary,
         TokenLedgerCollapseCount Collapsed,
         bool Failed,
-        string? SummaryDigest = null);
+        string? SummaryDigest = null)
+    {
+        public string Folder { get; init; } = "";
+    }
 
     public ProjectTokenReceiptReadResult Read(string watchPath)
     {
@@ -65,6 +68,7 @@ public sealed class ProjectTokenReceiptReader
         var entries = new List<OrchestratorLogEntry>();
         var summaries = new Dictionary<string, TaskTokenSummary>(StringComparer.Ordinal);
         var seenTaskIds = new HashSet<string>(StringComparer.Ordinal);
+        var folders = new Dictionary<string, string>(StringComparer.Ordinal);
         var failed = 0;
         var collapsed = TokenLedgerCollapseCount.None;
 
@@ -78,6 +82,7 @@ public sealed class ProjectTokenReceiptReader
                     continue;
                 }
                 if (!seenTaskIds.Add(receipt.JobId!)) continue;
+                folders[receipt.JobId!] = receipt.Folder;
                 if (receipt.Summary is not { } normalized) continue;
 
                 collapsed = collapsed.Add(receipt.Collapsed);
@@ -96,13 +101,16 @@ public sealed class ProjectTokenReceiptReader
                 SourceAvailable: false,
                 FailedTaskCount: failed,
                 Warning: "The task receipt source could not be enumerated. Token values may be incomplete.",
-                CollapsedDuplicates: collapsed);
+                CollapsedDuplicates: collapsed) { Folders = folders };
         }
 
         var warning = failed > 0
             ? $"Token receipts for {failed} task{(failed == 1 ? "" : "s")} could not be read. Values may be incomplete."
             : null;
-        return new ProjectTokenReceiptReadResult(entries, summaries, true, failed, warning, collapsed);
+        return new ProjectTokenReceiptReadResult(entries, summaries, true, failed, warning, collapsed)
+        {
+            Folders = folders,
+        };
     }
 
     internal (string JobId, string Digest)[] ReadCostVersion(string watchPath)
@@ -151,7 +159,7 @@ public sealed class ProjectTokenReceiptReader
             return known;
         }
 
-        var parsed = ParseReceipt(folder, file);
+        var parsed = ParseReceipt(folder, file) with { Folder = folder };
         _parsed[path] = parsed;
         return parsed;
     }
@@ -303,6 +311,7 @@ public sealed class ProjectTokenReceiptReader
                     UsageNormalization = call.UsageNormalization,
                     PinnedModel = call.PinnedModel,
                     ModelMismatch = call.ModelMismatch,
+                    CountsOnlyAdded = call.CountsOnlyAdded,
                 },
             };
         }
@@ -354,4 +363,8 @@ public sealed record ProjectTokenReceiptReadResult(
     bool SourceAvailable,
     int FailedTaskCount,
     string? Warning,
-    TokenLedgerCollapseCount CollapsedDuplicates = default);
+    TokenLedgerCollapseCount CollapsedDuplicates = default)
+{
+    /// <summary>Folder of each read task, for facts that lie beside its receipt.</summary>
+    public IReadOnlyDictionary<string, string> Folders { get; init; } = new Dictionary<string, string>();
+}

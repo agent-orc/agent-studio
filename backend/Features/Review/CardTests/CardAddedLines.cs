@@ -33,6 +33,23 @@ internal sealed partial class CardAddedLines
     /// <summary>False when a patch was not stored completely, so the card's lines are unknown.</summary>
     internal bool IsComplete(string path) => !_files.TryGetValue(path, out var file) || file.Created || !file.Incomplete;
 
+    /// <summary>True when every patch of the file was stored completely.</summary>
+    internal bool HasEveryLine(string path) => !_files.TryGetValue(path, out var file) || !file.Incomplete;
+
+    /// <summary>The lines the card added to the file as it is now, in line order, trimmed.</summary>
+    internal IReadOnlyList<(int Line, string Text)> AddedTo(string path)
+        => _files.TryGetValue(path, out var file) ? file.Added.OrderBy(added => added.Line).ToList() : [];
+
+    /// <summary>The trimmed lines of the file before the card that the card took out of it.</summary>
+    internal IEnumerable<string> RemovedFrom(string path)
+        => _files.TryGetValue(path, out var file) ? file.RemovedOriginals.Where(line => line.Value > 0).Select(line => line.Key) : [];
+
+    /// <param name="patches">The stored patch sections of the file in this commit.</param>
+    internal void ApplyPatches(GitCommitFileFact change, IReadOnlyList<GitPatchFile> patches)
+        // A change without a patch section has no changed lines, such as a pure rename.
+        => Apply(change, patches.Any(part => part.Truncated) || patches.Count == 0 && change.Added + change.Removed > 0
+            ? null : string.Concat(patches.Select(part => part.Patch)));
+
     /// <param name="patch">The file's unified patch in this commit, or null when it was not stored completely.</param>
     internal void Apply(GitCommitFileFact change, string? patch)
     {

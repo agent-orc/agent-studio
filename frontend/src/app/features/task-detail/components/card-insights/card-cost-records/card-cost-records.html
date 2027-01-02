@@ -1,0 +1,39 @@
+@if (view(); as shown) {
+  <section class="cr" aria-labelledby="card-records-title" data-testid="card-cost-records">
+    <header class="cr__head">
+      <h2 class="cr__title" id="card-records-title">Each record</h2>
+      @if (!shown.empty) { <span class="cr__note">in tokens</span> }
+    </header>
+    @if (shown.empty; as empty) {
+      <p class="cr__sentence" data-testid="card-records-empty">{{ empty }}</p>
+    } @else {
+      @if (shown.contained) {
+        <p class="cr__sentence" data-testid="card-records-contained">A crossed out record is contained in a later one, which continued the same conversation, so its tokens count once.</p>
+      }
+      <div class="cr__scroll" role="region" aria-labelledby="card-records-title" tabindex="0">
+        <table class="cr__table">
+          <thead>
+            <tr><th scope="col">Counted</th><th scope="col">Model</th><th scope="col">Written</th><th scope="col">New input</th><th scope="col">Read again</th><th scope="col">Cost</th></tr>
+          </thead>
+          @for (group of shown.groups; track group.name) {
+            <tbody [attr.data-group]="group.name">
+              <tr class="cr__group"><th scope="rowgroup" colspan="6">{{ group.name }}</th></tr>
+              @for (row of group.rows; track $index) {
+                <tr data-testid="card-record" [class.cr__contained]="row.contained">
+                  @if (row.contained) {
+                    <td><s>{{ row.counted }}</s><span class="cr__what"><s>{{ row.what }}</s></span></td>
+                    <td><s>{{ row.model }}</s></td><td><s>{{ row.written }}</s></td><td><s>{{ row.newInput }}</s></td><td><s>{{ row.readAgain }}</s></td><td><s>{{ row.cost }}</s></td>
+                  } @else {
+                    <td>{{ row.counted }}<span class="cr__what">{{ row.what }}</span></td>
+                    <td>{{ row.model }}</td><td>{{ row.written }}</td><td>{{ row.newInput }}</td><td>{{ row.readAgain }}</td><td>{{ row.cost }}</td>
+                  }
+                </tr>
+              }
+              <tr class="cr__sum" data-testid="card-records-sum"><th scope="row" colspan="5">Sum of {{ group.name.toLowerCase() }}</th><td>{{ group.sum }}</td></tr>
+            </tbody>
+          }
+        </table>
+      </div>
+    }
+  </section>
+}

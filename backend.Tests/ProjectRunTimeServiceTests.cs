@@ -220,14 +220,14 @@ public sealed class ProjectRunTimeServiceTests : IDisposable
             new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
             NullLogger<ProjectCycleTimeService>.Instance, runTime: store);
 
-        Assert.Equal(0, service.BuildTask("Demo", "AGT-5", T0.AddHours(2))!.Value.Response!.Task.Stages!.TestGate);
+        Assert.Equal(0, service.BuildTask("Demo", "AGT-5", T0.AddHours(2))!.Value.Response!.Task!.Stages!.TestGate);
 
         store.Append(ReviewRunTimeBuilder.Build("rev_5", "AGT-5", watch, RunTimeBreakdownTests.Report("Pass",
             RunTimeBreakdownTests.Command("b", "verification", "tool", "sh", ["-lc", "dotnet build x"], T0.AddMinutes(33), T0.AddMinutes(38), 0),
             RunTimeBreakdownTests.Command("t", "verification", "tool", "sh", ["-lc", "dotnet test x"], T0.AddMinutes(38), T0.AddMinutes(42), 0)),
             null, T0.AddHours(1)));
 
-        var stages = service.BuildTask("Demo", "AGT-5", T0.AddHours(2))!.Value.Response!.Task.Stages!;
+        var stages = service.BuildTask("Demo", "AGT-5", T0.AddHours(2))!.Value.Response!.Task!.Stages!;
         Assert.Equal(9 * 60, stages.TestGate);
     }
 

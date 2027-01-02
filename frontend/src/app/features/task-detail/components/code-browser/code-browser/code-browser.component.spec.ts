@@ -143,6 +143,23 @@ describe('CodeBrowserComponent', () => {
     expect(text('code-landed')).toBe('On develop through AGT-5631');
   });
 
+  it('limits the list to the files of the part in the address, and drops an unknown part', async () => {
+    const structure = { delivery: 'ready', parts: [{ id: 'server/src/Git', name: 'Git' }],
+      files: [{ path: 'src/fresh.ts', part: 'server/src/Git' }, { path: 'src/card.ts', part: 'server/src/Other' }] };
+    open('/files/src/fresh.ts?part=server%2Fsrc%2FGit');
+    http.expectOne(request => request.url.endsWith('/code-structure')).flush(structure);
+    await new Promise(resolve => setTimeout(resolve));
+    fixture.detectChanges();
+    expect(text('code-part-note')).toContain('Files of Git');
+    expect(all('git-tree-file').map(row => row.dataset['path'])).toEqual(['src/fresh.ts']);
+    click('code-part-all');
+    expect(all('git-tree-file')).toHaveLength(6);
+    fixture.componentInstance.state.openPart('server/src/Gone');
+    fixture.detectChanges();
+    expect(all('git-tree-file')).toHaveLength(6);
+    expect(all('code-part-note')).toHaveLength(0);
+  });
+
   it('lists the commits with their kind, and one opens its files', () => {
     open('/commits');
     answer('/commits', { commits: [{ sha: SHA, shortSha: 'aaaaaaa', subject: 'merge develop', kind: 'joined',

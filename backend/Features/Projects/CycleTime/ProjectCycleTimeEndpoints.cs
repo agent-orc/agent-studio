@@ -6,7 +6,9 @@ namespace AgentStudio.Projects;
 /// summary (matrix, dwell, bounce causes, top loops), and the per-task rows
 /// behind them; <c>detail=transitions</c> adds every task's transition list.
 /// <c>GET /api/projects/{projectName}/cycle-time/tasks/{taskKey}</c>: one task
-/// with its full transition list, independent of the window. The project handle
+/// with its full transition list, independent of the window, and the division of its
+/// time into building, review, waiting and waiting for a person. An open card answers
+/// with <c>task: null</c> and its phases up to now. The project handle
 /// accepts the watch-path name, the registry id (<c>PROJ-NNN</c>), or the short code.
 /// <c>GET .../cycle-time/run-time?window=1d|7d|30d|all[&amp;until=ISO]</c>: where the
 /// time inside coding runs, reviews and integration checks goes, aggregated from

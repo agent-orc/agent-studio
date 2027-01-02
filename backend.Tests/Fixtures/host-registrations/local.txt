@@ -615,6 +615,8 @@ AgentStudio.Reports.ReportStore`1<AgentStudio.Drift.DriftReport> | Singleton | A
 AgentStudio.Review.AcceptanceHintReader | Singleton | AgentStudio.Review.AcceptanceHintReader
 AgentStudio.Review.AspectRunnerService | Singleton | AgentStudio.Review.AspectRunnerService
 AgentStudio.Review.AttemptAuthorityService | Singleton | AgentStudio.Review.AttemptAuthorityService
+AgentStudio.Review.CardIntegrationReader | Singleton | AgentStudio.Review.CardIntegrationReader
+AgentStudio.Review.CardStructureReader | Singleton | AgentStudio.Review.CardStructureReader
 AgentStudio.Review.CardTestsReader | Singleton | AgentStudio.Review.CardTestsReader
 AgentStudio.Review.CheckReviewProtocolCompatibilityHandler | Transient | AgentStudio.Review.CheckReviewProtocolCompatibilityHandler
 AgentStudio.Review.ClaimHostQuotaHandler | Transient | AgentStudio.Review.ClaimHostQuotaHandler
@@ -1079,6 +1081,7 @@ AgentStudio.TestRuns.TestRunService | Singleton | AgentStudio.TestRuns.TestRunSe
 AgentStudio.TestRuns.TestRunStore | Singleton | AgentStudio.TestRuns.TestRunStore
 AgentStudio.Tokens.BetterCandidateUsageReportService | Singleton | AgentStudio.Tokens.BetterCandidateUsageReportService
 AgentStudio.Tokens.BusAdHocUsageReader | Singleton | AgentStudio.Tokens.BusAdHocUsageReader
+AgentStudio.Tokens.CardCostService | Singleton | AgentStudio.Tokens.CardCostService
 AgentStudio.Tokens.ContextUsageParser | Singleton | AgentStudio.Tokens.ContextUsageParser
 AgentStudio.Tokens.ITokenAggregator | Singleton | AgentStudio.Tokens.TokenAggregationService
 AgentStudio.Tokens.ITokenPriceProvider | Singleton | AgentStudio.Tokens.TokenEconomyPriceProvider

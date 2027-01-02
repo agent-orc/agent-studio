@@ -328,6 +328,17 @@ describe('ActivityLogViewComponent — conversation history window', () => {
   });
 });
 
+describe('ActivityLogViewComponent, a turn that grows', () => {
+  it('shows the lines an agent turn gained', async () => {
+    const line = (text: string): CliOutputLine => ({ timestamp: '2026-12-28T11:20:00Z', stream: 'stdout', text });
+    const fixture = await renderConversation([line('First line')]);
+    fixture.componentRef.setInput('lines', [line('First line'), line('Second line')]);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('First line');
+    expect(fixture.nativeElement.textContent).toContain('Second line');
+  });
+});
+
 describe('ActivityLogViewComponent runtime sentinels', () => {
   it('renders known markers as verdict and terminal UI while retaining raw trace text', async () => {
     const marker = '[[ASPECT_VERDICT: status=concerns; summary=One issue remains; evidence_checked=a.ts,b.spec.ts; missing=none]] [[TASK_DONE]]';

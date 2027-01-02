@@ -1,0 +1,77 @@
+@use '../card-insights' as ci;
+
+:host { @include ci.host; }
+.ct { @include ci.panel; }
+.ct__head { @include ci.head; }
+.ct__title { @include ci.title; }
+.ct__note { @include ci.note; }
+.ct__sentence { @include ci.sentence; }
+.ct__chart { padding: var(--studio-spacing-1) var(--studio-spacing-4) var(--studio-spacing-3); }
+
+.ct__row, .ct__axis {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 72px;
+  column-gap: var(--studio-spacing-3);
+  align-items: center;
+}
+
+.ct__row { min-height: 32px; }
+.ct__label { color: var(--studio-fg-strong); }
+.ct__total { text-align: right; font-variant-numeric: tabular-nums; }
+
+.ct__track {
+  position: relative;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--studio-card-muted-bg);
+}
+
+.ct__bar {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  border-radius: 3px;
+  background: ci.$waiting;
+}
+
+.ct__bar--work { background: ci.$work; }
+
+/* The cut through a shortened pause: two lines in the colour of the panel. */
+.ct__bar--short, .ct__mark {
+  background: linear-gradient(105deg, ci.$waiting calc(50% - 5px), var(--studio-card-bg) calc(50% - 5px) calc(50% - 2px),
+    ci.$waiting calc(50% - 2px) calc(50% + 2px), var(--studio-card-bg) calc(50% + 2px) calc(50% + 5px), ci.$waiting calc(50% + 5px));
+}
+
+.ct__mark {
+  display: inline-block;
+  width: 28px;
+  height: 10px;
+  margin-right: var(--studio-spacing-1);
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+
+.ct__ticks {
+  position: relative;
+  grid-column: 2;
+  height: 20px;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.ct__tick { position: absolute; bottom: 0; white-space: nowrap; }
+.ct__tick--start { left: 0; }
+.ct__tick--end { right: 0; }
+.ct__tick--day { padding-left: var(--studio-spacing-1); border-left: 1px solid var(--studio-border); }
+
+@container (max-width: #{ci.$phone}) {
+  .ct__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--studio-spacing-1);
+    padding-block: var(--studio-spacing-1);
+  }
+
+  .ct__track { grid-row: 2; grid-column: 1 / -1; }
+  .ct__ticks { grid-column: 1 / -1; }
+}

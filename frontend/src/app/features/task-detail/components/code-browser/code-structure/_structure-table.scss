@@ -1,0 +1,31 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../../card-tests/card-tests-panel' as tests;
+
+/* Shared by the two tables of the Structure view: names that open a file, and the "Show all" row. */
+@mixin table {
+  @include tests.panel;
+
+  table { min-width: 680px; }
+  .scroll:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+  .folder { display: block; font-size: var(--studio-font-size-sm); overflow-wrap: anywhere; }
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--studio-link-ink);
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+
+    &:hover { text-decoration: underline; }
+    &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+  }
+  .more {
+    padding: var(--studio-spacing-2);
+    border-top: 1px solid var(--studio-border);
+    font-size: var(--studio-font-size-sm);
+
+    button { @include m.disclosure-control; }
+  }
+}

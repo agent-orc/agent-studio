@@ -1,0 +1,10 @@
+@use '../structure-table' as structure;
+
+@include structure.table;
+
+table { min-width: 480px; }
+.link { font-family: var(--font-mono, monospace); }
+.group th { background: var(--studio-bg-hover); color: var(--studio-fg-strong); }
+.group .note { margin-left: var(--studio-spacing-1); }
+.place { width: 45%; text-align: right; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

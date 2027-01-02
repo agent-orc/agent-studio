@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import type { CardStructureView } from '../../src/app/models/card-structure.model';
 import { mockConnectedHub, stubMockedStudioSession } from './mocked-shell';
 
 /** A mocked card with a change of many files, for the Code tab (AGT-5861). */
@@ -135,10 +136,10 @@ function sample(file: FixtureFile, count: number): string[] {
   return Array.from({ length: count }, (_, index) => index ? `  readonly value${index} = ${index};` : `export class ${file.path.split('/').pop()!.replace(/\W/g, '')} {`);
 }
 
-function contentOf(path: string): string {
+function contentOf(path: string, files: FixtureFile[]): string {
   if (path === BOARD_FILE) return BOARD_LINES.join('\n') + '\n';
   if (path === LARGE_FILE) return LARGE_LINES.join('\n') + '\n';
-  return sample(FILES.find(file => file.path === path)!, 12).join('\n') + '\n';
+  return sample(files.find(file => file.path === path)!, 12).join('\n') + '\n';
 }
 
 export interface CodeCardOptions {
@@ -146,10 +147,15 @@ export interface CodeCardOptions {
   repaired?: boolean;
   /** Called with the body of each chat message. */
   onChat?: (body: unknown) => void;
+  /** Another change than FILES. */
+  files?: FixtureFile[];
+  /** What the Structure view reads (AGT-5862). */
+  structure?: CardStructureView;
 }
 
 /** Answers every request of the shell and of the Code tab from the data above. */
 export async function installCodeCard(page: Page, options: CodeCardOptions = {}): Promise<void> {
+  const changed = options.files ?? FILES;
   const json = (route: Route, body: unknown, status = 200): Promise<void> =>
     route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route('**/api/**', route => json(route, []));
@@ -187,22 +193,29 @@ export async function installCodeCard(page: Page, options: CodeCardOptions = {})
     ladder: { branch: 'task/code', branchTip: HEAD_SHA, integrationBranch: 'develop', integrationHead: BASE_SHA, mergedToIntegration: false,
       releaseBranch: 'main', releaseHead: BASE_SHA, releasedToRelease: false } }));
 
-  const sum = (key: 'added' | 'removed'): number => FILES.reduce((total, file) => total + file[key], 0);
+  const sum = (key: 'added' | 'removed'): number => changed.reduce((total, file) => total + file[key], 0);
   const landed = options.repaired ? { sha: REPAIR_SHA, repairKey: 'FIX-5631', branch: 'develop' } : null;
-  await on('commits/files', () => ({ files: FILES, added: sum('added'), removed: sum('removed'), baseSha: BASE_SHA,
+  await on('commits/files', () => ({ files: changed, added: sum('added'), removed: sum('removed'), baseSha: BASE_SHA,
     headSha: landed?.sha ?? HEAD_SHA, landed }));
-  await on('commits/diff', url => ({ diff: diffOf(FILES.find(file => file.path === url.searchParams.get('path'))!), emptyReason: null }));
+  await on('commits/diff', url => ({ diff: diffOf(changed.find(file => file.path === url.searchParams.get('path'))!), emptyReason: null }));
+  // The tab row reads the tests of every card with commits.
+  await on('tests', () => ({ delivery: 'ready', headSha: HEAD_SHA, files: [], rounds: [],
+    totals: { newTests: 0, filesWithNewTests: 0, tests: 0, testFiles: 0, coveredLines: 0, lines: 0 },
+    develop: { state: 'not-integrated', branch: 'develop', repairCard: null, tipSha: null, result: null, passed: null, failed: null,
+      machine: null, durationSeconds: null, finishedAt: null, failedChecks: [] },
+    coverage: { measured: false, commit: null, measuredAt: null, olderThanChange: false, files: [] } }));
+  if (options.structure) await on('code-structure', () => options.structure);
   const records = [...COMMITS].reverse().map(({ at, files, ...commit }) => ({ ...commit, authorDateUtc: at, filesChanged: files }));
   await on('commits', () => ({ commits: landed ? [{ sha: REPAIR_SHA, shortSha: REPAIR_SHA.slice(0, 7), subject: 'Integrate FIX-5631',
-    authorDateUtc: '2026-12-28T06:10:00Z', filesChanged: FILES.length, added: sum('added'), removed: sum('removed'), kind: 'repaired' }, ...records] : records }));
+    authorDateUtc: '2026-12-28T06:10:00Z', filesChanged: changed.length, added: sum('added'), removed: sum('removed'), kind: 'repaired' }, ...records] : records }));
   await page.route(new RegExp(`${task}/commits/([0-9a-f]{40})/(files|diff|file)(\\?|$)`, 'i'), route => {
     const url = new URL(route.request().url());
     const [, sha, kind] = /commits\/([0-9a-f]{40})\/(\w+)/.exec(url.pathname)!;
     const path = url.searchParams.get('path') ?? '';
-    if (kind === 'files') return json(route, { sha, files: FILES.slice(0, 4) });
-    if (kind === 'diff') return json(route, { diff: diffOf(FILES.find(file => file.path === path)!), emptyReason: null });
+    if (kind === 'files') return json(route, { sha, files: changed.slice(0, 4) });
+    if (kind === 'diff') return json(route, { diff: diffOf(changed.find(file => file.path === path)!), emptyReason: null });
     return path === TOO_LARGE_FILE ? json(route, { error: 'File content exceeds the history limit.' }, 413)
-      : json(route, { sha, path, isBinary: false, content: contentOf(path) });
+      : json(route, { sha, path, isBinary: false, content: contentOf(path, changed) });
   });
 
   // Nothing is measured for the new file, so its facts stay out.

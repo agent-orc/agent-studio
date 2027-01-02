@@ -105,6 +105,19 @@ public record TaskTokenCall
     /// on rows written before markers existed.
     /// </summary>
     public string? UnpricedReason { get; init; }
+    /// <summary>
+    /// True when the receipt writer already took the earlier attempts of the
+    /// conversation off these counters (AGT-5646), so a reader must not do it
+    /// again. Null on every other row and on rows written before the mark.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CountsOnlyAdded { get; init; }
+    /// <summary>
+    /// How a record of a continued conversation is counted. Filled when the
+    /// summary is built from the ledger; stored receipts never carry it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.TaskServer.Contracts.RunnerWire.ContinuedUsage? Continued { get; init; }
 }
 
 /// <summary>Closed vocabulary of <see cref="TaskTokenCall.UnpricedReason"/>.</summary>

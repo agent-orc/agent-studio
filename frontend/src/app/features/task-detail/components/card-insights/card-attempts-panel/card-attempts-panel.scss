@@ -1,0 +1,33 @@
+@use '../card-insights' as ci;
+
+:host { @include ci.host; }
+.ca { @include ci.panel; }
+.ca__head { @include ci.head; }
+.ca__title { @include ci.title; }
+.ca__note { @include ci.note; }
+.ca__sentence { @include ci.sentence; }
+.ca__scroll { @include ci.scroll; }
+
+.ca__table {
+  @include ci.table;
+
+  .ca__num { text-align: right; }
+}
+
+/* The button covers its row, so the whole row opens the log. */
+.ca__row { position: relative; }
+.ca__row:hover { background: var(--studio-bg-hover); }
+
+.ca__open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--studio-accent-3-strong);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+
+  &::after { content: ''; position: absolute; inset: 0; }
+  &:focus-visible { outline: none; }
+  &:focus-visible::after { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}

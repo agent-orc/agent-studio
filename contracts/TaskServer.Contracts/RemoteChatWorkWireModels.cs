@@ -231,4 +231,22 @@ public record OrchestratorTokenUsage
     public bool ModelMismatch { get; init; }
     public DateTime? FirstEventAt { get; init; }
     public DateTime? FirstTextAt { get; init; }
+    /// <summary>True when the receipt writer already took the earlier runs of the conversation off these counters.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CountsOnlyAdded { get; init; }
+    /// <summary>Set by the ledger reader when this record restates an earlier run of its conversation, or is restated itself.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ContinuedUsage? Continued { get; init; }
 }
+
+/// <summary>
+/// How one usage record of a continued conversation is counted. A record that
+/// holds the tokens of the run before it counts with the difference only; the
+/// counters it was written with stay here. Derived on read, never persisted.
+/// </summary>
+/// <param name="Recorded">The counters as recorded when this record was reduced; null when it counts in full.</param>
+/// <param name="ContainedInLater">True when the next run of the conversation holds this record once more.</param>
+public sealed record ContinuedUsage(RecordedUsage? Recorded, bool ContainedInLater);
+
+/// <summary>The four token counters of a usage record as its CLI reported them.</summary>
+public sealed record RecordedUsage(long InputTokens, long OutputTokens, long CacheReadTokens, long CacheCreationTokens);

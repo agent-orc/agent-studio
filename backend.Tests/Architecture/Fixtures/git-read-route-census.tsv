@@ -423,6 +423,7 @@
 /api/projects/{projectName}/testing	free	-	-	-
 /api/projects/{projectName}/throughput	free	-	-	-
 /api/projects/{projectName}/token-usage/analysis/cards/{jobId}	free	-	-	-
+/api/projects/{projectName}/token-usage/analysis/cards/{jobId}/cost	free	-	-	-
 /api/projects/{projectName}/token-usage/by-phase	free	-	-	-
 /api/projects/{projectName}/token-usage/expensive	free	-	-	-
 /api/projects/{projectName}/token-usage/heatmap	free	-	-	-
@@ -587,6 +588,7 @@
 /api/tasks/{jobId}/claude/session-info	free	-	-	-
 /api/tasks/{jobId}/code-review/list	free	-	-	-
 /api/tasks/{jobId}/code-review/{fileName}	free	-	-	-
+/api/tasks/{jobId}/code-structure	reachable	measured-zero	-	-
 /api/tasks/{jobId}/commit	free	-	-	-
 /api/tasks/{jobId}/commit/diff	free	-	-	-
 /api/tasks/{jobId}/commits	free	-	-	-

@@ -113,6 +113,8 @@ export interface TokenAnalysisResponse {
   quota: TokenAnalysisQuotaWindow[];
   freshness: TokenAnalysisFreshness;
   disclaimer: string;
+  /** What the continued-conversation rule took out of the window (AGT-5866); absent from an older server. */
+  continuedConversations?: { cards: number; records: number; removedCostUsd: number; shareOfCost: number | null };
 }
 
 export interface TokenAnalysisEvent {

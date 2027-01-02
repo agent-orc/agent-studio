@@ -447,7 +447,7 @@
   }
   @if (section() === 'cost') {
   <app-pipeline-token-usage [summary]="pipelinePoll.pipeline()?.tokensByModel ?? null"
-    [showTaskTotal]="showAllRunsTaskTotal()" [analysisProject]="job().projectName" [analysisJobId]="job().id" [ledgerCard]="job().key ?? null" />
+    [showTaskTotal]="false" [analysisProject]="job().projectName" [analysisJobId]="job().id" [ledgerCard]="job().key ?? null" />
   }
   @if (selectedTokenRow(); as tokenRow) {
     <app-overview-step-token-modal

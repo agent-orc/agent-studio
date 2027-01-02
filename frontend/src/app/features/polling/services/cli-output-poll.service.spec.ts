@@ -185,6 +185,7 @@ describe('CliOutputPollService interval and end of run', () => {
     vi.advanceTimersByTime(5000);
     expect(getJobOutputAfter).toHaveBeenCalledTimes(2);
     expect(first).toHaveLength(2000);
+    expect(poll.trimmedLines()).toBe(100);
     expect(poll.output()).toBe(first);
   });
 

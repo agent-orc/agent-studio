@@ -1,0 +1,47 @@
+@use '../card-insights' as ci;
+
+:host { @include ci.host; }
+.cp { @include ci.panel; }
+.cp__head { @include ci.head; }
+.cp__title { @include ci.title; }
+.cp__note { @include ci.note; }
+.cp__sentence { @include ci.sentence; }
+
+.cp__each {
+  margin: 0;
+  padding: 0 var(--studio-spacing-4) var(--studio-spacing-3);
+
+  strong { color: var(--studio-fg-strong); font-size: var(--studio-font-size-xl); font-weight: 600; }
+}
+
+.cp__list { margin: 0; padding: 0; list-style: none; }
+
+.cp__row {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr) 104px;
+  gap: var(--studio-spacing-4);
+  align-items: center;
+  min-height: 36px;
+  padding-inline: var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border);
+}
+
+.cp__row--head { min-height: 32px; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 500; }
+.cp__card { display: flex; gap: var(--studio-spacing-3); min-width: 0; white-space: nowrap; }
+.cp__key { flex: none; min-width: 72px; color: var(--studio-accent-3-strong); font-weight: 600; }
+.cp__name { overflow: hidden; text-overflow: ellipsis; }
+.cp__row--this .cp__key, .cp__row--this .cp__name, .cp__row--this .cp__cost { color: var(--studio-fg-strong); font-weight: 600; }
+
+.cp__track { display: flex; align-items: center; gap: var(--studio-spacing-2); }
+/* The widest bar leaves room for its amount. */
+.cp__bar { flex: none; width: calc((100% - 72px) * var(--share)); min-width: 2px; height: 14px; border-radius: 3px; background: ci.$work-light; }
+.cp__row--this .cp__bar { background: ci.$work; }
+.cp__cost { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cp__num { text-align: right; font-variant-numeric: tabular-nums; }
+
+@container (max-width: #{ci.$phone}) {
+  .cp__row { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--studio-spacing-1); padding-block: var(--studio-spacing-2); }
+  .cp__track { grid-row: 2; grid-column: 1 / -1; }
+  .cp__row--head { padding-block: 0; }
+  .cp__row--head > :nth-child(2) { display: none; }
+}

@@ -82,10 +82,11 @@ internal static class TokenLedgerDuplicates
             call.CacheReadTokens,
             call.CacheCreationTokens);
 
-    public static string? UsageIdentity(TaskTokenCall call)
+    public static string? UsageIdentity(TaskTokenCall call) => UsageIdentity(call.ParticipantId);
+
+    public static string? UsageIdentity(string? participant)
     {
         const string marker = ":usage:";
-        var participant = call.ParticipantId;
         var index = participant?.IndexOf(marker, StringComparison.Ordinal) ?? -1;
         return index < 0 ? null : participant![(index + marker.Length)..];
     }
