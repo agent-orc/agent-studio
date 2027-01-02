@@ -138,6 +138,7 @@
             }
           }
           <div #conversationHost class="sheet__conversation" [class.sheet__conversation--card]="card.view() !== null" data-testid="orchestrator-conversation" [attr.data-dossier-reference-scope]="effectiveProject()">
+            @if (card.opening().length) { <app-card-chat-opening [statements]="card.opening()" /> }
             <cac-conversation-view appConversationScrollFocus
               variant="embedded"
               [events]="conversationEvents()"

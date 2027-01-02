@@ -94,6 +94,12 @@ internal static class ReviewReportRedaction
             }).ToArray(),
             FindingRechecks = verdict.FindingRechecks?.Where(item => item is not null)
                 .Select(item => item with { Evidence = Text(item.Evidence), Reason = Text(item.Reason) }).ToArray(),
+            Conditions = verdict.Conditions?.Where(item => item is not null).Select(item => item with
+            {
+                Proof = Text(item.Proof),
+                Reference = Text(item.Reference),
+                Text = Text(item.Text),
+            }).ToArray(),
             SkillFindings = verdict.SkillFindings?.Where(item => item is not null).Select(item => item with
             {
                 Subject = Text(item.Subject)!,

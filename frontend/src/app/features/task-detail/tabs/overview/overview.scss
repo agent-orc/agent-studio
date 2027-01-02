@@ -3,3 +3,5 @@
 /* The notices inside the panel. One without content takes no room. */
 app-card-now * { display: block; margin-top: var(--studio-spacing-3); }
 app-card-now :empty, app-archived-task-notice:empty { display: none; }
+
+.team-failed { margin: 0; color: var(--studio-fg-muted); }

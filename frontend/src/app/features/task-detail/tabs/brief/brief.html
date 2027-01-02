@@ -13,7 +13,7 @@
 <app-brief-check-panel [task]="task()" (saved)="card().fileSaved.emit()" (failed)="card().showError($event)" />
 @switch (shown()) {
   @case ('loading') { <app-loading-surface kind="list" label="Loading the brief…" /> }
-  @case ('short') { @if (brief(); as short) { <app-short-brief [brief]="short" [orders]="orders().length" /> } }
+  @case ('short') { @if (brief(); as short) { <app-short-brief [brief]="short" [orders]="orders().length" [conditions]="conditions()" /> } }
   @case ('full') {
     <app-brief-sections [task]="task()" [markdown]="markdown()" [orders]="orders()" />
     <app-task-prompt-section [card]="card()" heading="Documents and prompt record" />

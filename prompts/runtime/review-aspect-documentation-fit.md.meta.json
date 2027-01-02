@@ -1,7 +1,15 @@
 {
   "owner": "documentation-editor",
-  "lastReviewedAt": "2026-12-07T00:00:00+00:00",
-  "reviewedBy": "AGT-4807",
-  "status": "current",
-  "findings": []
+  "lastReviewedAt": "2027-01-02T00:00:00+00:00",
+  "reviewedBy": "AGT-5870",
+  "status": "needs-review",
+  "findings": [
+    {
+      "code": "live-probe-pending",
+      "severity": "warning",
+      "message": "The list of acceptance conditions needs the next stable-driven billable prompt probe.",
+      "projectName": null,
+      "stepId": "aspect-requirement-fit"
+    }
+  ]
 }

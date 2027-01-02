@@ -3,6 +3,7 @@ import type { ChatQueuedFollowUp, ChatSubmitEvent } from 'coding-agent-chat/core
 import { orchestratorContextErrorMessage } from './orchestrator-context-key.util';
 import type { OrchestratorThreadTimeline } from './orchestrator-thread-timeline';
 import type { CardChatView, CardFocus } from '../../../../models/card-focus.model';
+import type { CardStatement } from '../../../../models/card-team.model';
 import type { ContinueMode, ContinueTaskResponse } from '../../../../models/task.model';
 import { CardChatService } from '../../../../services/card-chat.service';
 import { TaskService } from '../../../../services/task.service';
@@ -19,6 +20,7 @@ interface CardChatHost {
   turns: Signal<readonly OrchestratorChatTurn[]>;
   queued: Signal<readonly ChatQueuedFollowUp[]>;
   sending: Signal<boolean>;
+  loading: Signal<boolean>;
   /** The Agent is the recipient of the next message. */
   toAgent: () => boolean;
   submit: (event: ChatSubmitEvent) => void;
@@ -45,6 +47,8 @@ export class CardChat {
   readonly view: Signal<CardChatView | null>;
   /** The tab's questions nobody asked in this conversation yet. */
   readonly questions: Signal<readonly string[]>;
+  /** What the team says, while nothing is written here yet. It is shown, never stored as a message. */
+  readonly opening: Signal<readonly CardStatement[]>;
   private readonly offers = signal<ReadonlyMap<string, AgentMessage>>(new Map());
   private readonly tasks = inject(TaskService);
   private readonly page = inject(CardChatService).view;
@@ -56,6 +60,8 @@ export class CardChat {
       const card = this.page();
       return card && !host.embedded() && !host.pageContext() && host.effectiveJobKey() === card.taskKey ? card : null;
     });
+    this.opening = computed(() => host.loading() || host.turns().length > 0 || timeline.turns(host.contextKey()).length > 0
+      ? [] : this.view()?.opening ?? []);
     this.questions = computed(() => {
       const asked = new Set([...host.turns(), ...timeline.turns(host.contextKey())]
         .filter(turn => turn.role === 'user').map(turn => turn.text.trim()));

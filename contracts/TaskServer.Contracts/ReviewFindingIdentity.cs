@@ -257,7 +257,7 @@ public static class ReviewFindingIdentity
         => !string.IsNullOrWhiteSpace(text) && text.Length <= MaximumFieldLength
             && !text.Any(char.IsControl);
 
-    private static IEnumerable<T> ReadLines<T>(string output, string prefix)
+    internal static IEnumerable<T> ReadLines<T>(string output, string prefix)
     {
         foreach (var line in output.Split('\n').Select(line => line.Trim()))
         {

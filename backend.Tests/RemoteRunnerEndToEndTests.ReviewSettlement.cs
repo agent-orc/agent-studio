@@ -672,8 +672,8 @@ public sealed partial class RemoteRunnerEndToEndTests
     /// The shape <c>RemoteReviewPlanBuilder</c> gives a current subject, cut to
     /// the one semantic aspect a test reports on.
     /// </summary>
-    private static Contract.ReviewPlanDto AgentAspectPlan(string aspect) => new(
-        [
+    private static Contract.ReviewPlanDto AgentAspectPlan(params string[] aspects) => new(
+        aspects.Select(aspect =>
             new Contract.ReviewCommandDto(
                 $"aspect-{aspect}",
                 aspect,
@@ -681,9 +681,8 @@ public sealed partial class RemoteRunnerEndToEndTests
                 [],
                 ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
                 Prompt: $"Review the {aspect} aspect of the delivery.",
-                CliType: CliTypes.Codex),
-        ],
-        [aspect],
+                CliType: CliTypes.Codex)).ToArray(),
+        aspects,
         LibraryVersion: Contract.ReviewLibraryStepPolicy.Version);
 
     /// <summary>

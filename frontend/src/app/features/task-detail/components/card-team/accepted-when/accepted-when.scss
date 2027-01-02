@@ -1,0 +1,29 @@
+@use '../card-team' as team;
+@use '../../card-insights/card-insights' as ci;
+
+@include team.base;
+
+.list { margin: 0; padding: 0; list-style: none; }
+
+.item {
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border);
+}
+
+.item__row {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--studio-spacing-1) var(--studio-spacing-4);
+  align-items: baseline;
+}
+
+/* The box below an objection holds what the review said. */
+.item__condition--objection, .item__objection { grid-column: 2 / -1; }
+
+.item__condition { color: var(--studio-fg-strong); overflow-wrap: anywhere; }
+.item__proof { color: var(--studio-fg-muted); overflow-wrap: anywhere; }
+
+@container (max-width: #{ci.$phone}) {
+  .item__row { grid-template-columns: minmax(0, 1fr); }
+  .item__condition--objection, .item__objection { grid-column: auto; }
+}

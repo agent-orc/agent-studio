@@ -438,6 +438,7 @@ public static partial class QuickChangePolicy
         "backend/Features/Tasks/TaskSkillReceiptReader.cs",
         "backend/Features/Tasks/TaskStateMachine.cs",
         "backend/Features/Tasks/TaskTransitionService.cs",
+        "backend/Features/Tasks/Team/CardConditionStore.cs",
         "backend/Features/Tasks/TimelineLog.cs",
         "backend/Features/TeamMembers/DesignWalk/DesignWalkCapture.cs",
         "backend/Features/TeamMembers/FleetOperator/OperatorDecisionBrief.cs",

@@ -1,0 +1,40 @@
+@use '../card-team' as team;
+@use '../../card-insights/card-insights' as ci;
+
+@include team.base;
+
+.list { margin: 0; padding: 0; list-style: none; }
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-2) var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border);
+}
+
+/* Who speaks and what they say stand in two columns that line up from row to row. */
+.item__words {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
+  gap: var(--studio-spacing-3);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.item__headline { overflow-wrap: anywhere; }
+.item__state { flex: none; }
+
+.recommends {
+  margin: 0;
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border);
+  color: var(--studio-fg-strong);
+  font-weight: 600;
+}
+
+@container (max-width: #{ci.$phone}) {
+  .item { align-items: flex-start; }
+  .item__words { grid-template-columns: minmax(0, 1fr); gap: var(--studio-spacing-1); }
+}

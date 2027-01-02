@@ -1,0 +1,22 @@
+<div class="objection" [attr.data-testid]="'condition-objection-' + condition().number">
+  <p class="objection__title">{{ condition().check ? 'Objection, checked again' : 'Objection' }}</p>
+  @if (named()) { <p class="objection__condition">{{ condition().text }}</p> }
+  <p>@if (conditions().round; as round) {Review round {{ round }}, }{{ said() }}</p>
+  @if (condition().check; as check) {
+    <p data-testid="condition-check">{{ check.by }}, {{ check.at | date: 'd MMM, HH:mm' }}: {{ check.reason }}</p>
+  } @else if (answering()) {
+    <form class="answer" (submit)="$event.preventDefault(); save()">
+      <label [attr.for]="fieldId()">Why is the condition met?</label>
+      <textarea [id]="fieldId()" class="answer__field" rows="3" [attr.maxlength]="limit" [value]="reason()" [disabled]="saving()"
+                data-testid="condition-check-reason" (input)="onReason($event)"></textarea>
+      @if (error(); as message) { <p class="answer__problem" role="alert">{{ message }}</p> }
+      <div class="answer__actions">
+        <button type="submit" class="btn btn--primary" data-testid="condition-check-save" [disabled]="saving() || !reason().trim()"
+                [appPendingButton]="saving()" pendingLabel="Saving…">Save the answer</button>
+        <button type="button" class="btn btn--ghost" [disabled]="saving()" (click)="cancel()">Cancel</button>
+      </div>
+    </form>
+  } @else if (mayCheck()) {
+    <button type="button" class="objection__answer" data-testid="condition-check-open" (click)="answering.set(true)">Answer the objection</button>
+  }
+</div>

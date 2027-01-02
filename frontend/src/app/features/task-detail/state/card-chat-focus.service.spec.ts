@@ -13,7 +13,7 @@ const EVERYTHING: CardQuestionFacts = {
 };
 
 function card(tab: TaskDetailPane, taskKey = 'FIX-20'): OpenCard {
-  return { taskKey, taskId: taskKey, watchPath: '/tmp/fixture', running: false, tab, facts: EVERYTHING };
+  return { taskKey, taskId: taskKey, watchPath: '/tmp/fixture', running: false, tab, facts: EVERYTHING, opening: [] };
 }
 
 describe('CardChatFocusService', () => {

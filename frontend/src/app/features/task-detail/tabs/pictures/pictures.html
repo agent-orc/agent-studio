@@ -7,10 +7,10 @@
       <button type="button" class="studio-button" (click)="card().screenshotsPoll.refresh()">Retry</button>
     </div>
   } @else if (card().screenshots().length) {
-    <app-screenshot-strip [screenshots]="card().screenshots()" variant="task"
+    <app-screenshot-strip [screenshots]="card().screenshots()" variant="task" [proves]="proves()"
       (viewed)="focus.select({ kind: 'picture', pictureId: $event.relativePath, caption: $event.caption })" />
   }
-  <app-task-picture-pairs #pairs [jobId]="info.id" [watchPath]="info.watchPath" [revision]="card().detail().statusMarkdown" />
+  <app-task-picture-pairs #pairs [jobId]="info.id" [watchPath]="info.watchPath" [revision]="card().detail().statusMarkdown" [proves]="proves()" />
   @if (!card().screenshotsPoll.loadError() && !card().screenshots().length && !pairs.pairs().length && !pairs.failed()) {
     <p>No pictures have been recorded for this card.</p>
   }

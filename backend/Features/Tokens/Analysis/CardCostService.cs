@@ -48,6 +48,15 @@ public sealed class CardCostService(
             CardCostFold.Runs(rows), rows.Where(row => row.Run is null).Sum(row => row.Call.EstimatedApiCostUsd));
     }
 
+    /// <summary>The median of the other cards the project finished in the last <see cref="ComparedDays"/> days; null without one.</summary>
+    internal CardCostMedian? ReadMedian(TaskInfo task)
+    {
+        var cards = scanner.ScanAllAutomationJobsWithArchive()
+            .Where(card => WatchPathComparison.PathsEqual(card.WatchPath, task.WatchPath));
+        return CardCostFold.Median(Finished(cards, tokens.WorkspacePerJob(task.ProjectName, task.WatchPath))
+            .Where(card => card.JobId != task.Id).Select(card => card.CostUsd));
+    }
+
     private (TaskTokenSummary? Summary, IReadOnlyList<CardCostRow> Rows, bool Started) Usage(string projectName, string watchPath,
         TaskInfo task, IReadOnlyDictionary<string, TaskTokenSummary> sums)
     {
@@ -60,17 +69,22 @@ public sealed class CardCostService(
     private IReadOnlyList<CardCostNeighbour> Compared(TaskInfo task, decimal cost, IReadOnlyList<TaskInfo> cards,
         IReadOnlyDictionary<string, TaskTokenSummary> sums)
     {
-        var since = clock.GetUtcNow().UtcDateTime.AddDays(-ComparedDays);
         var byId = cards.GroupBy(card => card.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
-        var finished = byId.Values
+        return CardCostFold.Nearest(Candidate(task, cost), Finished(byId.Values, sums))
+            .Select(card => new CardCostNeighbour(card.JobId, card.Key, card.Title, card.CostUsd,
+                CardCostFold.Per100Lines(card.CostUsd, ChangedLines(byId[card.JobId])), card.JobId == task.Id))
+            .ToList();
+    }
+
+    /// <summary>The cards finished within <see cref="ComparedDays"/> whose models all have a price.</summary>
+    private IEnumerable<CardCostCandidate> Finished(IEnumerable<TaskInfo> cards, IReadOnlyDictionary<string, TaskTokenSummary> sums)
+    {
+        var since = clock.GetUtcNow().UtcDateTime.AddDays(-ComparedDays);
+        return cards.DistinctBy(card => card.Id, StringComparer.Ordinal)
             .Where(card => card.State is TaskStates.Completed or TaskStates.Archive && card.EnteredLaneAt.ToUniversalTime() >= since)
             .Select(card => (Card: card, Summary: Summary(sums, card)))
             .Where(item => item.Summary is { AllModelsPriced: true })
             .Select(item => Candidate(item.Card, item.Summary!.EstimatedApiCostUsd));
-        return CardCostFold.Nearest(Candidate(task, cost), finished)
-            .Select(card => new CardCostNeighbour(card.JobId, card.Key, card.Title, card.CostUsd,
-                CardCostFold.Per100Lines(card.CostUsd, ChangedLines(byId[card.JobId])), card.JobId == task.Id))
-            .ToList();
     }
 
     private static CardCostCandidate Candidate(TaskInfo card, decimal cost)

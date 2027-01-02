@@ -48,13 +48,13 @@ internal static class ReviewContentClaimCheck
         return git.FetchFencedDeliveryForInspection(repository, branch, resultSha, ct);
     }
 
-    private static ReviewContentFile ReadFile(string repository, string sha, string path)
+    internal static ReviewContentFile ReadFile(string repository, string sha, string path)
     {
         var read = GitService.ReadTextFilesAtRevision(repository, sha, [path]);
         return read.Failure is { } failure ? new(null, failure) : new(read.Files[path]);
     }
 
-    private static string? Brief(string folder)
+    internal static string? Brief(string folder)
     {
         try
         {

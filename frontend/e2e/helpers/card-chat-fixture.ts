@@ -1,5 +1,6 @@
 import type { Page, Route } from '@playwright/test';
 import { deliveredCardTests } from '../../src/app/features/task-detail/components/card-tests/testing/card-tests-fixtures';
+import type { CardTeamView } from '../../src/app/models/card-team.model';
 import { waitingDelivery } from './delivery-tab-fixture';
 import { stubMockedStudioSession } from './mocked-shell';
 import { connections } from './related-tab-fixture';
@@ -42,6 +43,8 @@ export interface CardChatOptions {
   running?: boolean;
   /** Members the recipient preview offers; the full team by default. */
   team?: typeof TEAM;
+  /** What the team says about the card; nothing without it. */
+  statements?: CardTeamView;
   /** Answer of the turns route for the next send, such as a refused focus. */
   refuse?: { status: number; code: string; error: string };
 }
@@ -239,6 +242,7 @@ export async function installCardChat(page: Page, options: CardChatOptions = {})
         version: '1', computedAt: DONE, state: 'ready', data: data[resource] ?? null, reason: null });
     }
     if (rest === '/core') return json(route, { error: 'Not in this fixture.' }, 404);
+    if (rest === '/team' && options.statements) return json(route, options.statements);
     if (rest === '/tests') return json(route, deliveredCardTests());
     if (rest === '/short-brief') return json(route, { brief: null, changed: false, waiting: false, canRequest: false, gaveUp: false });
     if (rest === '/pipeline') return json(route, pipeline(entry.card.id));

@@ -1,0 +1,27 @@
+@let conditions = team().conditions;
+<section class="team-panel" aria-labelledby="accepted-when-title" data-testid="accepted-when">
+  <header class="team-panel__head">
+    <h2 class="team-panel__title" id="accepted-when-title">Accepted when</h2>
+    @if (conditions.items.length) { <span class="team-panel__note" data-testid="accepted-when-note">{{ note() }}</span> }
+  </header>
+  @if (conditions.items.length) {
+    <ol class="list">
+      @for (item of conditions.items; track item.number) {
+        @let word = state(item.state);
+        <li class="item" [attr.data-testid]="'accepted-when-' + item.number">
+          <div class="item__row">
+            <app-status-indicator class="item__state" [tone]="word.tone" [label]="word.label" [compact]="true" testId="condition-state" />
+            <span class="item__condition" [class.item__condition--objection]="objects(item)">{{ item.text }}</span>
+            @if (!objects(item)) { <span class="item__proof">{{ proof(item) }}</span> }
+            @if (objects(item)) {
+              <app-condition-objection class="item__objection" [info]="info()" [conditions]="conditions" [condition]="item"
+                [mayCheck]="team().mayCheck" (checked)="checked.emit()" />
+            }
+          </div>
+        </li>
+      }
+    </ol>
+  } @else {
+    <p class="team-panel__sentence" data-testid="accepted-when-empty">The brief names no condition.</p>
+  }
+</section>

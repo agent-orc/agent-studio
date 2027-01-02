@@ -71,6 +71,8 @@ public sealed record AspectVerdict(
     public string? EvidenceChecked { get; init; }
     public string? Missing { get; init; }
     public string? ReviewClassification { get; init; }
+    /// <summary>AGT-5870: the checked conditions of the requirement-fit aspect; null when the reviewer was not asked for them.</summary>
+    public IReadOnlyList<ReviewConditionDto>? Conditions { get; init; }
 
     /// <summary>
     /// True when this verdict is a POST-STEP INFRA failure - the aspect's
@@ -128,7 +130,8 @@ public sealed record AspectDocument(
     IReadOnlyDictionary<string, string>? Metrics,
     string? EvidenceChecked = null,
     string? ReviewClassification = null,
-    string? Missing = null);
+    string? Missing = null,
+    IReadOnlyList<ReviewConditionDto>? Conditions = null);
 
 /// <summary>
 /// Pure helpers for the aspect-runner pipeline: parsing the fast-model
@@ -316,7 +319,8 @@ public static class AspectVerdictParsing
             Metrics: metrics is { Count: > 0 } ? metrics : null,
             EvidenceChecked: verdict.EvidenceChecked,
             ReviewClassification: verdict.ReviewClassification,
-            Missing: verdict.Missing);
+            Missing: verdict.Missing,
+            Conditions: verdict.Conditions);
         return RenderJson(doc);
     }
 

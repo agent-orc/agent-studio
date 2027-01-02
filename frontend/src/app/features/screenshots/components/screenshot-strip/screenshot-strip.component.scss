@@ -105,6 +105,8 @@
   font-variant-numeric: tabular-nums;
 }
 
+.strip__caption-proves { color: var(--studio-fg); white-space: normal; overflow-wrap: anywhere; }
+
 .strip__caption-project {
   color: var(--studio-accent-3-strong);
   font-size: var(--studio-compat-type-10);
@@ -198,6 +200,8 @@
   text-align: center;
   max-width: 100%;
 }
+
+.lightbox__proves { margin: 0; overflow-wrap: anywhere; }
 
 .lightbox__caption-main {
   display: inline-flex;

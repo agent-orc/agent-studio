@@ -1,12 +1,16 @@
 import type { Page, Request } from '@playwright/test';
 import type { CardFiguresView } from '../../src/app/models/card-figures.model';
 import { cardFigures } from '../../src/app/features/task-detail/components/card-figures/testing/card-figures-fixtures';
+import type { CardTeamView } from '../../src/app/models/card-team.model';
+import { cardTeam } from '../../src/app/features/task-detail/components/card-team/testing/card-team-fixtures';
 import { json, mockDeliveryTab, resource, TASK_ID, TASK_REF, waitingDelivery } from './delivery-tab-fixture';
 
 /** A fully mocked card for Overview (AGT-5867). It is the card of the Delivery fixture, in any lane. */
 export interface OverviewFixture {
   info?: Record<string, unknown>;
   figures?: CardFiguresView;
+  /** What the team says; a function is asked at each read. */
+  team?: CardTeamView | (() => CardTeamView);
   /** What the server answers to Accept and to Send back. */
   decision?: (request: Request) => { status: number; body: unknown };
 }
@@ -24,6 +28,7 @@ export async function mockOverviewTab(page: Page, fixture: OverviewFixture = {})
   await page.route('**/api/v1/studio/board**', route => json(route, { ...lanes, [LANE_LISTS[String(info.state)]]: [info] }));
   const api = `**/api/tasks/${TASK_ID}`;
   await page.route(`${api}/figures**`, route => json(route, fixture.figures ?? cardFigures()));
+  await page.route(`${api}/team**`, route => json(route, typeof fixture.team === 'function' ? fixture.team() : fixture.team ?? cardTeam()));
   await page.route(`${api}/code-review/list**`, route => json(route, { entries: [] }));
   await page.route(`${api}/details/overview**`, route => json(route, resource('overview', { decision: null, planningSpawn: null, conceptDossier: null,
     olderBriefDelivery: null, relatedWikiPages: [], creationSource: 'operator', completionClaim: null, needsInput: null,

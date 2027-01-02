@@ -41,6 +41,15 @@ describe('cardRead', () => {
     http.verify();
   });
 
+  it('reads again on request and keeps the value until the answer', () => {
+    const { read, http } = start(TaskState.Completed);
+    http.expectOne('/api/a%20b/one').flush({ n: 1 });
+    read.reload();
+    expect(read.value()).toBe(1);
+    http.expectOne('/api/a%20b/one').flush({ n: 2 });
+    expect(read.value()).toBe(2);
+  });
+
   it('drops the answer of the card before', () => {
     const { info, read, http } = start(TaskState.Progress);
     const before = http.expectOne('/api/a%20b/one');

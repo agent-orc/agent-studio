@@ -273,6 +273,7 @@ public sealed class RemotePipelineReviewEvidenceProjector
             status == AspectStatus.Pass ? null : $"{definition.ConcernNamespace}:concerns")
         {
             EvidenceChecked = remoteVerdict?.EvidenceChecked,
+            Conditions = remoteVerdict?.Conditions,
         };
         var markdownName = $"aspect-{aspectId}.md";
         var jsonName = $"aspect-{aspectId}.json";

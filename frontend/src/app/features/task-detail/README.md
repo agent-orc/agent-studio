@@ -14,6 +14,20 @@ Overview starts with `CardNowComponent` (`components/card-now/`): what happens n
 
 `CardTestsComponent` (`components/card-tests/`) shows `GET /api/tasks/{id}/tests`: three figures, then the panels Checks in each round, Tests by file and Coverage of each changed file. Evidence with its report links and the quality panel stay below. `CardTestsService` holds the view for the open card. It asks again while the server answers 202 and keeps the earlier rows when a refresh fails. It reads when the tab opens. The number beside the tab comes from the figures of Overview. Every empty panel gives its reason in one sentence, and a value that was not recorded is "–". Test and file names link to the Code tab. See [the read](../../../../../docs/system/domains/review.md#tests-of-a-card-agt-5863).
 
+The panel What proves each condition names the test, file, picture or command behind each acceptance condition.
+
+## Team tab
+
+`GET /api/tasks/{id}/team` is read once per card (`TaskDetailComponent.team`), and again while the card is in work. Every place below shows the same answer, so they never disagree. The server builds the statements; this feature only gives a state its word and symbol, in `components/card-team/card-team-text.ts`. See [the read](../../../../../docs/system/domains/review.md#statements-and-conditions-of-a-card-agt-5870).
+
+- *Team* (`tabs/team`): `card-statements` with "Ask" per member, `review-checks` with one column per round, `review-round` with the chosen round in words, then the findings with acknowledge and follow-up. The number beside the tab is the number of statements.
+- *Overview*: `team-says` and `accepted-when`. `condition-objection` is the box for a condition the review did not prove. It keeps the words of the review beside the later check, here and on Team. Who may accept the card can answer there; the page then reads the team again.
+- *Brief*: a line of "Accepted when" gets its state while the short brief has as many lines as there are conditions.
+- *Pictures*: a picture that is the proof of a condition says "Proves".
+- *Chat*: `card-chat-publisher.ts` passes the first objection and the review lead to the side sheet, which shows them while the conversation is empty. They are not messages. "Ask" goes through `CardChatService.ask`.
+
+A condition without a stored answer says "Not recorded". The fixtures in `components/card-team/testing/` serve the unit and the browser tests.
+
 ## Public API
 
 Imports via `from './features/job-detail'`. See [`index.ts`](./index.ts).

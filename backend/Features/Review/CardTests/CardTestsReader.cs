@@ -111,21 +111,10 @@ public sealed class CardTestsReader(
         return files;
     }
 
-    /// <summary>Every settled review attempt, oldest first. The journal has the commands; the grade report outlives it.</summary>
     private static List<CardTestRound> Rounds(TaskInfo card)
-    {
-        if (string.IsNullOrWhiteSpace(card.FolderPath)) return [];
-        var rounds = RemoteReviewSettlementJournal.AttemptIds(card.FolderPath)
-            .Select(id => RemoteReviewSettlementJournal.Read(card.FolderPath, id).Entry)
-            .OfType<RemoteReviewSettlementEntry>()
-            .Select(entry => CardTestRounds.FromReport(entry.AttemptId, entry.Report,
-                new DateTimeOffset(DateTime.SpecifyKind(entry.ReceivedAtUtc, DateTimeKind.Utc))))
-            .ToList();
-        var known = rounds.Select(round => round.AttemptId).ToHashSet(StringComparer.Ordinal);
-        rounds.AddRange(TaskScopedTestEvidenceReader.ReadRemoteReviewAttempts(card)
-            .Where(fact => known.Add(fact.AttemptId)).Select(CardTestRounds.FromGrade));
-        return rounds.OrderBy(round => round.FinishedAt).Select((round, index) => round with { Number = index + 1 }).ToList();
-    }
+        => CardReviewAttempts.Read(card).Select(attempt => (attempt.Report is { } report
+            ? CardTestRounds.FromReport(attempt.AttemptId, report, attempt.FinishedAt)
+            : CardTestRounds.FromGrade(attempt.Grade!)) with { Number = attempt.Number }).ToList();
 
     private CardDevelopCheck Develop(TaskInfo card, GitPublishedFacts facts, CardIntegration integration, List<GitFactWork> misses)
     {

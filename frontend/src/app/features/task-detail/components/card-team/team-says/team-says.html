@@ -1,0 +1,24 @@
+<section class="team-panel" aria-labelledby="team-says-title" data-testid="team-says">
+  <header class="team-panel__head">
+    <h2 class="team-panel__title" id="team-says-title">What the team says</h2>
+    <a class="team-panel__link" [href]="href()" data-testid="team-says-all" (click)="open($event)">All reviews</a>
+  </header>
+  @if (team().statements.length) {
+    <ul class="list">
+      @for (item of team().statements; track item.memberId) {
+        @let word = state(item);
+        <li class="item" [attr.data-testid]="'team-says-' + item.roleId">
+          <app-member-picture [member]="item" [size]="28" />
+          <span class="item__words">
+            <span class="who"><strong>{{ item.name }}</strong>, {{ item.role }}</span>
+            <span class="item__headline">{{ item.headline }}</span>
+          </span>
+          <app-status-indicator class="item__state" [tone]="word.tone" [label]="word.label" [compact]="true" testId="card-statement-state" />
+        </li>
+      }
+    </ul>
+    @if (recommendation(); as text) { <p class="recommends" data-testid="team-says-recommendation">{{ text }}</p> }
+  } @else {
+    <p class="team-panel__sentence" data-testid="team-says-empty">No quality lead, review lead, release manager or cost controller is on the team of this project.</p>
+  }
+</section>

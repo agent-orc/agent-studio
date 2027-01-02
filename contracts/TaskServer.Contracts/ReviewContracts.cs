@@ -1020,6 +1020,14 @@ public sealed record ReviewVerdictDto(
     /// <summary>Repository path of the delivered file that should contain <see cref="Expected"/>.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ExpectedIn { get; init; }
+
+    /// <summary>
+    /// One answer per acceptance condition of the brief, from the requirement-fit aspect (AGT-5870).
+    /// Null from an executor that does not know the list; empty when its reviewer listed nothing.
+    /// See <see cref="ReviewConditionPolicy"/>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ReviewConditionDto>? Conditions { get; init; }
 }
 
 public sealed record NonBlockingReviewResult(

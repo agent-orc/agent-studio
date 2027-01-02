@@ -6,6 +6,7 @@ import { provideRouter } from '@angular/router';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardChatView } from '../../../../models/card-focus.model';
+import type { CardStatement } from '../../../../models/card-team.model';
 import type { ChatRecipientMember, ChatRecipientResponse } from '../../models/orchestrator.model';
 import { CardChatService } from '../../../../services/card-chat.service';
 import { OrchestratorPanelStateService } from '../../state/orchestrator-panel-state.service';
@@ -18,7 +19,7 @@ const quinn: ChatRecipientMember = { instanceId: 'quinn', handle: '@quinn', name
 const TEAM: ChatRecipientResponse = { recipient: riley, reason: 'multiple', candidates: [riley, quinn] };
 const VIEW: CardChatView = {
   taskKey: 'FIX-20', taskId: 'card-20', watchPath: '/tmp/fixture', running: false, tab: 'tests',
-  focus: { kind: 'tab', tab: 'tests' }, about: 'Tests', roleId: 'quality-lead', questions: ['What is not tested?', 'Did a test fail?'], askAboutWholeCard: () => undefined,
+  focus: { kind: 'tab', tab: 'tests' }, about: 'Tests', roleId: 'quality-lead', questions: ['What is not tested?', 'Did a test fail?'], opening: [], askAboutWholeCard: () => undefined,
 };
 
 /** AGT-5860: the side sheet beside a card page. */
@@ -68,6 +69,32 @@ describe('OrchestratorSideSheetComponent beside a card', () => {
     await t.settle();
   };
   const continues = (http: HttpTestingController) => http.match(request => /\/(start|stop|continue)$/.test(new URL(request.url, 'http://x').pathname));
+
+  it('begins an empty conversation with the statements of the team and stores none of them', async () => {
+    const opening: CardStatement[] = [{ roleId: 'quality-lead', role: 'Quality lead', memberId: 'quinn', name: 'Quinn', portraitUrl: null, state: 'objection',
+      objections: 1, headline: 'One condition is open.', text: 'It has no test.', source: { label: 'Review round 1', at: null }, revision: '1' }];
+    const t = await open({ opening });
+    expect(t.texts('card-chat-opening-quality-lead')[0]).toContain('One condition is open.');
+    expect(t.sheet.turns()).toEqual([]);
+    TestBed.resetTestingModule();
+
+    const written = await open({ opening }, [{ id: 'one', ts: '2026-12-28T10:00:00Z', role: 'user', text: 'Why?' }]);
+    expect(written.texts('card-chat-opening')).toEqual([]);
+  });
+
+  it('addresses the member the card page asked for, on that card only', async () => {
+    const t = await open();
+    const chat = TestBed.inject(CardChatService);
+    chat.ask('riley');
+    await t.settle();
+    expect(t.texts('card-chat-recipient-name')).toEqual(['Riley, Review lead']);
+    expect(chat.asked()).toBeNull();
+
+    chat.ask('quinn');
+    t.page.set({ ...VIEW, taskKey: 'FIX-21' });
+    await t.settle();
+    expect(chat.asked()).toEqual({ taskKey: 'FIX-20', memberId: 'quinn' });
+  });
 
   it('sends a suggested question to the named member with what it is about, and then stops offering it', async () => {
     const t = await open();

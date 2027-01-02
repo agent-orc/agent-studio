@@ -10,6 +10,8 @@ import { CardNowComponent } from '../../components/card-now/card-now';
 import { cardWay } from '../../components/card-now/card-way/card-way.model';
 import { CardFiguresComponent } from '../../components/card-figures/card-figures';
 import { cardFigureTiles } from '../../components/card-figures/card-figures.model';
+import { AcceptedWhenComponent } from '../../components/card-team/accepted-when/accepted-when';
+import { TeamSaysComponent } from '../../components/card-team/team-says/team-says';
 import { CardWaitingLineComponent } from '../../../../components/card-waiting-line/card-waiting-line';
 import { TaskState } from '../../../../models/task.model';
 import { ReviewCapabilityBlockersComponent } from '../../../../components/review-capability-blockers/review-capability-blockers';
@@ -25,7 +27,7 @@ import { TaskPromptSectionComponent } from '../prompt/prompt';
   imports: [
     TaskProtocolSectionComponent, EscalationSummaryComponent, ParkedBlockerComponent,
     DecisionCardPanelComponent, DecisionBlockedNoticeComponent, CauseBreakerRecheckComponent,
-    CardNowComponent, CardFiguresComponent, CardWaitingLineComponent, ReviewCapabilityBlockersComponent, TaskLiveStatusComponent,
+    AcceptedWhenComponent, TeamSaysComponent, CardNowComponent, CardFiguresComponent, CardWaitingLineComponent, ReviewCapabilityBlockersComponent, TaskLiveStatusComponent,
     RemoteDispatchRejectionComponent, ArchivedTaskNoticeComponent, TaskPromptSectionComponent,
   ],
   templateUrl: './overview.html',

@@ -141,6 +141,7 @@ public static class ContributorAccessPolicy
                 && cardState is (TaskStates.Backlog or TaskStates.Ready);
         if (HttpMethods.IsPost(method) && path.StartsWith("/api/tasks/", StringComparison.OrdinalIgnoreCase))
             return path.EndsWith("/preview-comments", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith("/conditions/check", StringComparison.OrdinalIgnoreCase) && cardState == TaskStates.HumanReview
                 || (path.EndsWith("/move", StringComparison.OrdinalIgnoreCase)
                     || path.EndsWith("/state", StringComparison.OrdinalIgnoreCase))
                 && cardState is (TaskStates.Backlog or TaskStates.Ready or TaskStates.HumanReview);

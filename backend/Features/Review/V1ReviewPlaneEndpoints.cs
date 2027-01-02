@@ -1010,8 +1010,11 @@ public static class V1ReviewPlaneEndpoints
             // The journal of an accepted report already holds the checked verdicts.
             else if (reviewTask is not null)
             {
+                var git = context.RequestServices.GetRequiredService<GitService>();
                 request = ReviewContentClaimCheck.Apply(request, reviewTask, currentReview.Subject.ExpectedResultSha,
-                    currentReview.Subject.ResultRef, context.RequestServices.GetRequiredService<GitService>(), logger, ct);
+                    currentReview.Subject.ResultRef, git, logger, ct);
+                request = ReviewConditionCheck.Apply(request, reviewTask, currentReview.Subject.ExpectedResultSha,
+                    currentReview.Subject.ResultRef, git, ct);
             }
             if (reviewTask is not null && !acceptedReplay)
             {

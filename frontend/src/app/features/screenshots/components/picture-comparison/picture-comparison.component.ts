@@ -25,6 +25,8 @@ const PAGE_STEP = 10;
 })
 export class PictureComparisonComponent {
   readonly pairs = input.required<readonly PicturePair[]>();
+  /** Acceptance conditions a picture proves, by its path. */
+  readonly proves = input<ReadonlyMap<string, readonly string[]>>(new Map());
 
   readonly modes: readonly SegmentedOption<ComparisonMode>[] = [
     { value: 'slider', label: 'Slider', testid: 'picture-mode-slider' },

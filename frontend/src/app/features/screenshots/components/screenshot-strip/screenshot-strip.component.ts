@@ -63,6 +63,9 @@ export class ScreenshotStripComponent {
   /** 'task' = per-task strip in protocol pane; 'reel' = workspace reel. */
   readonly variant = input<'task' | 'reel'>('task');
 
+  /** Acceptance conditions a picture proves, by its relative path. */
+  readonly proves = input<ReadonlyMap<string, readonly string[]>>(new Map());
+
   readonly openTask = output<TaskScreenshot>();
   /** The picture the person opened or paged to in the lightbox. */
   readonly viewed = output<TaskScreenshot>();

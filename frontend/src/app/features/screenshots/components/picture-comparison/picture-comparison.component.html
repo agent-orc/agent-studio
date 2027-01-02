@@ -67,6 +67,9 @@
       }
     }
 
+    @for (condition of proves().get(current.after.path); track $index) {
+      <p class="comparison__proves" data-testid="picture-proves">Proves: {{ condition }}</p>
+    }
     @if (current.marks.length > 0) {
       <ol class="comparison__marks" data-testid="picture-marks">
         @for (mark of current.marks; track mark.number) {

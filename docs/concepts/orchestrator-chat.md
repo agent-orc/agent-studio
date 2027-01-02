@@ -363,6 +363,13 @@ gets the focus as its first explicit context block. For a line that block has
 the line itself and the 20 lines before and after it. Two queued messages share
 a turn only when they have the same focus.
 
+**How an empty conversation begins (AGT-5870).** It starts with the first team
+statement that has an objection, followed by the statement of the review lead.
+Both come from `GET /api/tasks/{id}/team`; no model call makes them and they are
+not stored in the thread. "Ask" beside a statement on the Team tab selects that
+member as the recipient. The statements are described in the
+[review domain](../system/domains/review.md).
+
 **Suggested questions.** Up to three stand above the recipient. Their texts are
 fixed in `features/task-detail/state/card-questions.model.ts`; no model writes
 them. A question appears only when the card has the data for its answer, and it

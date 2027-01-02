@@ -732,4 +732,11 @@ public static class TimelineEventKinds
     /// <c>environmentId</c>, <c>checkId</c> and <c>change</c>.
     /// </summary>
     public const string EnvironmentHealthUpdated = "environment_health_updated";
+
+    /// <summary>
+    /// AGT-5870: someone with the right to accept the card checked an acceptance condition that its
+    /// review left open. Details carry <c>attemptId</c>, <c>number</c>, <c>condition</c> and <c>by</c>;
+    /// the summary is the reason.
+    /// </summary>
+    public const string ConditionChecked = "condition_checked";
 }

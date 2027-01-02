@@ -1,0 +1,30 @@
+<section class="team-panel" aria-labelledby="card-statements-title" data-testid="card-statements">
+  <header class="team-panel__head">
+    <h2 class="team-panel__title" id="card-statements-title">Statements</h2>
+    @if (note(); as text) { <span class="team-panel__note" data-testid="card-statements-note">{{ text }}</span> }
+  </header>
+  @if (statements().length) {
+    <ul class="list">
+      @for (item of statements(); track item.memberId) {
+        @let word = state(item);
+        <li class="item" [attr.data-testid]="'card-statement-' + item.roleId">
+          <app-member-picture class="item__picture" [member]="item" [size]="36" />
+          <div class="item__body">
+            <div class="item__top">
+              <span class="who"><strong>{{ item.name }}</strong>, {{ item.role }}</span>
+              <app-status-indicator [tone]="word.tone" [label]="word.label" testId="card-statement-state" />
+            </div>
+            <p class="item__headline">{{ item.headline }}</p>
+            @if (item.text && item.text !== item.headline) { <p class="item__text">{{ item.text }}</p> }
+            <p class="item__foot">
+              <span class="team-panel__note">Source: {{ item.source.label }}@if (item.source.at; as at) {, {{ at | date: 'd MMM, HH:mm' }}}</span>
+              <button type="button" class="team-panel__link" data-testid="card-statement-ask" (click)="ask.emit(item.memberId)">Ask {{ item.name }}</button>
+            </p>
+          </div>
+        </li>
+      }
+    </ul>
+  } @else {
+    <p class="team-panel__sentence" data-testid="card-statements-empty">No quality lead, review lead, release manager or cost controller is on the team of this project.</p>
+  }
+</section>

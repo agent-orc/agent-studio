@@ -23,6 +23,9 @@ export class TaskPicturePairsComponent {
   /** The current report. A new delivery replaces it, and its pictures are read again. */
   readonly revision = input<string | null>(null);
 
+  /** Acceptance conditions a picture proves, by its path. */
+  readonly proves = input<ReadonlyMap<string, readonly string[]>>(new Map());
+
   readonly pairs = signal<readonly PicturePair[]>([]);
   readonly failed = signal(false);
 

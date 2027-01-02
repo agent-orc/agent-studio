@@ -1,0 +1,18 @@
+<ul class="opening" aria-label="What the team says" data-testid="card-chat-opening">
+  @for (item of statements(); track item.memberId) {
+    @let word = state(item);
+    <li class="opening__item" [attr.data-testid]="'card-chat-opening-' + item.roleId">
+      <app-member-picture [member]="item" [size]="28" />
+      <div class="opening__body">
+        <p class="opening__who"><strong>{{ item.name }}</strong>, {{ item.role }}</p>
+        <app-status-indicator [tone]="word.tone" [label]="word.label" [compact]="true" testId="card-statement-state" />
+        <p class="opening__headline">{{ item.headline }}</p>
+        @if (item.text && item.text !== item.headline) {
+          <button type="button" class="opening__more" [attr.aria-expanded]="isOpen(item.memberId)" [attr.aria-controls]="'card-opening-' + item.memberId"
+                  data-testid="card-chat-opening-more" (click)="toggle(item.memberId)"><app-disclosure-marker [open]="isOpen(item.memberId)" />More</button>
+          <p class="opening__text" [id]="'card-opening-' + item.memberId" [hidden]="!isOpen(item.memberId)">{{ item.text }}</p>
+        }
+      </div>
+    </li>
+  }
+</ul>

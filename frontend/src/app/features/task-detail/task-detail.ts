@@ -9,6 +9,7 @@ import { CardTestsService } from './services/card-tests.service';
 import { cardRead } from './services/card-read';
 import { cardNow } from './components/card-now/card-now.model';
 import type { CardFiguresView } from '../../models/card-figures.model';
+import type { CardTeamView } from '../../models/card-team.model';
 import { TaskDeliveryTabComponent } from './tabs/delivery/delivery';
 import { TaskPicturesTabComponent } from './tabs/pictures/pictures';
 import { TaskTeamTabComponent } from './tabs/team/team';
@@ -230,13 +231,16 @@ export class TaskDetailComponent implements OnDestroy {
       code,
       // All tests in the changed test files. No count until they are read.
       tests: figures?.tests && figures.tests.delivery !== 'none' ? figures.tests.tests : undefined,
-      team: this.detail().reviewEvidence?.length || undefined,
+      team: this.team.value()?.statements.length || undefined,
       pictures: this.screenshotsPoll.count(),
     });
   });
   /** One read for the tiles of Overview and the counts beside Code and Tests (AGT-5867). */
   readonly figures = cardRead<CardFiguresView, CardFiguresView>(() => this.detail().info,
     (project, card) => this.isHealthIncident() ? null : `/api/tasks/${card}/figures?project=${project}`, answer => answer.delivery ? answer : null);
+  /** What the team says and what proves each condition, for Overview, Brief, Tests, Pictures, Team and the chat (AGT-5870). */
+  readonly team = cardRead<CardTeamView, CardTeamView>(() => this.detail().info,
+    (project, card) => this.isHealthIncident() ? null : `/api/tasks/${card}/team?project=${project}`, answer => answer.conditions ? answer : null);
   /** What happens with the card now: the state in the head and the first panel of Overview. */
   readonly now = computed(() => cardNow({ info: this.detail().info, running: this.effectiveRunActive(),
     escalated: this.isEscalated(), delivery: this.figures.value()?.delivery ?? null }));
@@ -728,6 +732,7 @@ export class TaskDetailComponent implements OnDestroy {
   private readonly cardToChat = publishCardToChat({
     detail: this.detail, activePane: this.activePane, effectiveRunActive: this.effectiveRunActive, isEscalated: this.isEscalated,
     gitCommitCount: this.gitCommitCount, pipeline: this.pipeline, pictures: computed(() => this.screenshots().length),
+    team: this.team.value,
   });
   readonly runDuration = computed(() => {
     if (this.effectiveRunActive() && this.elapsedTime()) return this.elapsedTime();

@@ -420,6 +420,14 @@ which may not read the usage of a card. While Git facts are missing the reply
 is 202 with `state: "warming"`: `code`, `tests` and `coverage` are null until
 they are complete, the other figures are final. Ask again after a moment.
 
+### What the team says about a card
+
+`GET /api/tasks/{id}/team` answers the statements of the team, the state of each
+acceptance condition and what every review round checked (AGT-5870).
+`POST /api/tasks/{id}/conditions/check` answers an objection to a condition and
+needs the right to accept the card. Fields, rules and refusals:
+[statements and conditions](review.md#statements-and-conditions-of-a-card-agt-5870).
+
 ### Card connections
 
 `GET /api/tasks/{id}/details/connections?project=<project>` answers the cards
