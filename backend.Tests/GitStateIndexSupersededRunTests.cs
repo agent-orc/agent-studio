@@ -75,6 +75,7 @@ public sealed class GitStateIndexSupersededRunTests : IDisposable
         var cache = new TaskListGitProjectionCache();
         var calls = 0;
         var outcomes = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var reasons = new System.Collections.Concurrent.ConcurrentQueue<string?>();
         // Every run moves the branch while it computes, as a busy batch gate does.
         Task<TaskListGitProjection> Build(IReadOnlyCollection<TaskInfo> _)
         {
@@ -88,7 +89,11 @@ public sealed class GitStateIndexSupersededRunTests : IDisposable
                 Debounce: TimeSpan.FromMilliseconds(20), SweepInterval: TimeSpan.FromMinutes(5),
                 SlowRunWarnMs: TimeSpan.FromSeconds(5)),
             new FakeTimeProvider(new DateTimeOffset(2026, 11, 12, 13, 0, 0, TimeSpan.Zero)));
-        service.RunCompleted += report => outcomes.Enqueue(report.Outcome);
+        service.RunCompleted += report =>
+        {
+            if (report.Outcome == "superseded") reasons.Enqueue(report.Error);
+            outcomes.Enqueue(report.Outcome);
+        };
 
         await service.StartAsync(CancellationToken.None);
         try
@@ -102,6 +107,8 @@ public sealed class GitStateIndexSupersededRunTests : IDisposable
             var untilPublished = outcomes.TakeWhile(outcome => outcome != "published").ToArray();
             Assert.Equal(Enumerable.Repeat("superseded", GitStateIndexService.MaxConsecutiveSupersededRuns - 1),
                 untilPublished);
+            // Each superseded run names the input that moved (AGT-5882).
+            Assert.All(reasons, reason => Assert.StartsWith("changed during the run: refs", reason));
             Assert.NotNull(cache.ReadFreshness([new TaskInfo { Id = "X", WatchPath = jobs }]).GitStateAt);
         }
         finally

@@ -1001,17 +1001,17 @@ public sealed class GitStateIndexService : BackgroundService
             after = CaptureInput(state, tasksAfter, effectiveConfig.Signature);
         lock (state.Gate)
         {
-            var superseded = state.Disposed || after != input
-                || !GitConfigSignature.SourcesUnchanged(effectiveConfig)
-                || invalidation != state.InvalidationVersion;
-            if (superseded)
+            if (state.Disposed) return "disposed";
+            var changed = ChangedInputs(input, after, GitConfigSignature.SourcesUnchanged(effectiveConfig),
+                invalidation != state.InvalidationVersion);
+            if (changed.Count > 0)
             {
-                if (state.Disposed) return "disposed";
                 state.RerunRequested = true;
                 state.RerunTrigger = "superseded";
                 if (++state.SupersededRuns < MaxConsecutiveSupersededRuns)
                 {
                     _projectionCache.MarkFailed(state.WatchPath, "superseded");
+                    run.Error = "changed during the run: " + string.Join(", ", changed);
                     return "superseded";
                 }
                 _logger.LogWarning(
@@ -1308,6 +1308,25 @@ public sealed class GitStateIndexService : BackgroundService
         => _scanner.ScanAllJobsWithArchiveForBackgroundIndex()
             .Where(task => WatchPathComparison.PathsEqual(task.WatchPath, state.WatchPath))
             .ToArray();
+
+    /// <summary>
+    /// The inputs that moved while a run computed. Any of them supersedes the
+    /// run, and its log line names them (AGT-5882).
+    /// </summary>
+    private static List<string> ChangedInputs(RepoInput before, RepoInput after, bool configSourcesUnchanged,
+        bool invalidated)
+    {
+        var changed = new List<string>();
+        if (before.Refs != after.Refs || before.RefFingerprint != after.RefFingerprint) changed.Add("refs");
+        if (before.SettingsVersion != after.SettingsVersion) changed.Add("settings");
+        if (before.DurableTasks != after.DurableTasks) changed.Add("task files");
+        else if (before.Tasks != after.Tasks) changed.Add("task versions");
+        if (!configSourcesUnchanged) changed.Add("git config files");
+        if (invalidated) changed.Add("refresh request");
+        // A field added to the input later still supersedes the run.
+        if (changed.Count == 0 && before != after) changed.Add("input");
+        return changed;
+    }
 
     private RepoInput CaptureInput(RepoState state, TaskInfo[] tasks, string configSignature)
     {

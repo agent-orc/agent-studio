@@ -201,6 +201,10 @@ public sealed class QuickWarmCopyTests : IDisposable
         Assert.Equal("", await CheckAsync(Commit("quick without the setting"), enabled: false));
 
         await Task.WhenAll(_keepers).WaitAsync(TimeSpan.FromSeconds(30));
+        // The stand-in returns after kill -9 while the host still has to end the
+        // process. The real script waits for that itself. Nothing else ends the
+        // process within this limit: it sleeps for 600 seconds.
+        await WaitForAsync(() => !Alive(pid));
         Assert.False(Alive(pid));
     }
 
