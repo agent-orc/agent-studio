@@ -1,5 +1,8 @@
 import type { Page, Route } from '@playwright/test';
+import { deliveredCardTests } from '../../src/app/features/task-detail/components/card-tests/testing/card-tests-fixtures';
+import { waitingDelivery } from './delivery-tab-fixture';
 import { stubMockedStudioSession } from './mocked-shell';
+import { connections } from './related-tab-fixture';
 import { installStreamedTurnBridge } from './streamed-chat-turns';
 
 /**
@@ -92,6 +95,23 @@ function usage(attempt: number, totalTokens: number, totalCostUsd: number) {
     anyModelUnknown: false, tokenUsageAvailable: true };
 }
 
+/** What the Cost tab reads. The parts add up to the cost of the card. */
+function cost(card: typeof CARD) {
+  const record = (at: string, part: string, run: number | null, step: string | null, written: number, newInput: number, readAgain: number, costUsd: number) =>
+    ({ at, part, run, step, model: 'GPT-6.2 Sol', written, newInput, readAgain, costUsd, containedInLater: false, containsEarlier: false });
+  return {
+    jobId: card.id, started: true, costUsd: 6.42, costComplete: true, subscription: true, costPer100LinesUsd: 3.06, changedLines: 210,
+    parts: [{ part: 'build', costUsd: 4.3 }, { part: 'repairs', costUsd: 1.5 }, { part: 'reviews', costUsd: 0.62 }],
+    records: [record('2026-12-20T09:18:00Z', 'build', 1, null, 24000, 280000, 1500000, 4.3), // fixed-date: card fixture
+      record(DONE, 'repairs', 2, null, 9000, 90000, 480000, 1.5)],
+    reviews: [record(DONE, 'reviews', null, 'aspect-code-quality', 5000, 42000, 120000, 0.62)],
+    reviewsCostUsd: 0.62, comparedDays: 30,
+    compared: [['card-9', 'FIX-9', 'Move the filter into the head', 9.8, 3.4], [card.id, card.key, 'Show the team with its own looks', 6.42, 3.06],
+      ['card-12', 'FIX-12', 'Show dates on cards', 5.1, 1.9], ['card-15', 'FIX-15', 'Say why a run waits', 3.7, 4.2]]
+      .map(([jobId, key, title, costUsd, costPer100LinesUsd]) => ({ jobId, key, title, costUsd, costPer100LinesUsd, thisCard: jobId === card.id })),
+  };
+}
+
 function pipeline(id: string) {
   const steps = [['core-agent-run', 'Agent execution', 'core'], ['post-semantic-review', 'Review evidence', 'aspect']]
     .map(([step, label, kind]) => ({ id: step, label, displayName: label, kind, runMode: 'sequential', dependsOn: [], idempotent: false, stub: false }));
@@ -182,6 +202,12 @@ export async function installCardChat(page: Page, options: CardChatOptions = {})
       return route.fulfill({ contentType: 'image/svg+xml', body: picture(url.searchParams.get('label') ?? '', '#dbe7f5') });
     }
 
+    const costCard = /\/token-usage\/analysis\/cards\/([^/]+)\/cost$/.exec(path);
+    if (costCard) return json(route, cost(costCard[1] === OTHER_CARD.id || costCard[1] === OTHER_CARD.key ? OTHER_CARD : CARD));
+    if (/\/cycle-time\/tasks\//.test(path)) {
+      return json(route, { project: PROJECT, capturedAt: DONE, task: null, taskKey: CARD.key, state: '5-human-review', phases: null });
+    }
+
     // A link names the card by key, every later call by id.
     const named = /\/tasks\/([^/]+)(.*)$/.exec(path);
     const entry = cards.find(({ card }) => named?.[1] === card.id || named?.[1] === card.key);
@@ -207,11 +233,14 @@ export async function installCardChat(page: Page, options: CardChatOptions = {})
         documents: { name, markdown: name === 'prompt' ? prompt : status, summaryState: null },
         overview: { decision: null, planningSpawn: null, conceptDossier: null, olderBriefDelivery: null, relatedWikiPages: [], creationSource: 'human',
           completionClaim: null, parkedBlocker: null, needsInput: null, references: entry.info.references, waitsOn: null },
+        connections: connections(), delivery: waitingDelivery(), skills: { receipts: [] },
       };
       return json(route, { id: entry.card.id, taskKey: entry.info.taskKey, projectId: PROJECT, attemptId: null, coreVersion: '1', resource,
         version: '1', computedAt: DONE, state: 'ready', data: data[resource] ?? null, reason: null });
     }
     if (rest === '/core') return json(route, { error: 'Not in this fixture.' }, 404);
+    if (rest === '/tests') return json(route, deliveredCardTests());
+    if (rest === '/short-brief') return json(route, { brief: null, changed: false, waiting: false, canRequest: false, gaveUp: false });
     if (rest === '/pipeline') return json(route, pipeline(entry.card.id));
     if (rest === '/plan') return json(route, { hasPlan: false, source: null, snapshotCount: 0, activeItemId: null, softEstimateMedian: null, items: [], unassignedSubActions: [] });
     if (rest === '/agent-work-summary') return json(route, { calls: 0, toolCalls: 0, toolCounts: [], recovered: false });
@@ -245,6 +274,3 @@ export async function installCardChat(page: Page, options: CardChatOptions = {})
   await installStreamedTurnBridge(page);
   return calls;
 }
-
-const cardUrl = (card: typeof CARD, pane?: string): string =>
-  `/#/tasks/${card.key}${pane ? `?pane=${pane}` : ''}`;

@@ -1,7 +1,7 @@
 <button
   #trigger
   type="button"
-  class="model-selector"
+  [class]="triggerLabel() ? 'studio-button model-selector-button' : 'model-selector'"
   [class.model-selector--disabled]="effectiveDisabledReason() !== null"
   [class.model-selector--open]="pickerOpen()"
   [attr.data-testid]="triggerTestid()" [attr.data-model]="model() || null" [attr.data-thinking-level]="thinkingLevel() || null"
@@ -12,12 +12,14 @@
   [disabled]="effectiveDisabledReason() !== null"
   (click)="openPicker($event)"
   (contextmenu)="openPicker($event)">
+  @if (triggerLabel(); as label) { {{ label }} } @else {
   <span class="model-selector__icon" aria-hidden="true">@if (cliIcon(); as icon) { <app-icon [name]="icon" /> } @else { · }</span>
   <span class="model-selector__name">{{ displayName() }} </span>
   @if (thinkingLevel(); as level) {
     <span class="model-selector__level">{{ level }}</span>
   }
   <span class="model-selector__caret" aria-hidden="true">▾</span>
+  }
 </button>
 
 @if (pickerOpen()) {

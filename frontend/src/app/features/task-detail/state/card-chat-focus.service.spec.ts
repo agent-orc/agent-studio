@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { TASK_DETAIL_PANES, type TaskDetailPane } from '../../../core/navigation/task-detail-pane';
-import { CardFocusService, type OpenCard } from './card-focus.service';
+import { CardChatFocusService, type OpenCard } from './card-chat-focus.service';
 import { TAB_ROLES, cardQuestions, type CardQuestionFacts } from './card-questions.model';
 
 const NOTHING: CardQuestionFacts = {
@@ -16,9 +16,9 @@ function card(tab: TaskDetailPane, taskKey = 'FIX-20'): OpenCard {
   return { taskKey, taskId: taskKey, watchPath: '/tmp/fixture', running: false, tab, facts: EVERYTHING };
 }
 
-describe('CardFocusService', () => {
-  let service: CardFocusService;
-  beforeEach(() => service = TestBed.inject(CardFocusService));
+describe('CardChatFocusService', () => {
+  let service: CardChatFocusService;
+  beforeEach(() => service = TestBed.inject(CardChatFocusService));
 
   it('is about the whole card on Overview and about the tab elsewhere', () => {
     service.showCard(card('overview'));
