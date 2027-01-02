@@ -14,6 +14,9 @@
   transition: transform 0.12s ease;
 }
 
+// Without this the SVG sits on a text baseline, and the chevron moves when it turns.
+app-studio-icon { display: grid; }
+
 :host(.studio-disclosure__marker--open) {
   transform: rotate(90deg);
 }

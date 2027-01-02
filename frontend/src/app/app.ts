@@ -919,7 +919,7 @@ export class App implements OnInit, OnDestroy {
     // "acting" highlight via a closure so the ViewChild can resolve
     // lazily at call time. The closure is fine to register here because
     // it doesn't dereference jobDetailRef until invoked.
-    this.triage.setClearActingCallback(() => this.jobDetailRef?.clearTriageActing());
+    this.triage.setClearActingCallback(taskKey => this.jobDetailRef?.clearTriageActing(taskKey));
 
     // Studio-shell mirror: keep BoardFiltersService.activeProjects in
     // lock-step with the project the active tab is contextually "in" —

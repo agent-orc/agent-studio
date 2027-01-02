@@ -196,6 +196,12 @@ describe('ParkedBlockerComponent', () => {
     expect((second.nativeElement as HTMLElement).querySelector('[data-testid="parked-blocker-question"]')).toBeNull();
   });
 
+  it('shows no status without a word when nothing was recorded about the recall', () => {
+    const el = render(park({ recallStatus: undefined }));
+    expect(el.querySelector('[data-testid="parked-blocker-recall"]')).toBeNull();
+    expect(text(el, 'parked-blocker-since')).toContain('3 days');
+  });
+
   it('shows when it was parked, the park type, the question, the options, and the document', () => {
     const el = render(park());
 
