@@ -527,6 +527,174 @@ class AgentCheckTests(unittest.TestCase):
         selected = self.run_author_fixture(checkout, "--test", "runner", "AddedTests")
         self.assertEqual(selected["exitCode"], 0)
 
+    def make_reading_checkout(self, record=None):
+        """An author checkout whose base holds documents, a frontend and the record of their guard readers."""
+        checkout = self.make_author_checkout()
+        (checkout / "sample/Source.cs").write_text("// Base source.\n")
+        record = record if record is not None else {
+            "frontend": {"backend.Tests": ["ScreenTests"]},
+            "docs": {"backend.Tests": ["GuideTests"], "runner.Tests": ["Outer+RunbookTests"]},
+            "root": {"backend.Tests": ["ReadmeTests"]},
+            "undetermined": {"backend.Tests": ["TreeTests"]},
+        }
+        for path, text in {
+            "backend.Tests/Architecture/agent-check-guard-readers.json": json.dumps(record), "README.md": "Base.\n",
+            "frontend/src/app.ts": "// Base.\n", "docs/guide.md": "Base.\n", "docs/routes/list.json": "{}\n",
+            "sample/Sample.csproj": '<Project><ItemGroup><Content Include="..\\docs\\routes\\*.json" /></ItemGroup></Project>',
+            "runner.Tests/AgentRunner.Tests.csproj":
+                '<Project><ItemGroup><ProjectReference Include="../consumer/Consumer.csproj" /></ItemGroup></Project>',
+        }.items():
+            (checkout / path).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / path).write_text(text)
+        git = ["git", "-C", checkout]
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "-c", "user.name=Agent check fixture", "-c", "user.email=fixture@example.invalid",
+                        "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                        "commit", "-qm", "Add documents and a frontend"], check=True)
+        return checkout
+
+    def assert_reduced(self, receipt, places, guard_classes):
+        self.assertEqual(receipt["exitCode"], 0, receipt["diagnostics"])
+        self.assertEqual(receipt["checkScope"], "reduced")
+        self.assertEqual(receipt["changedPlaces"], places)
+        self.assertEqual(receipt["guardClasses"], guard_classes)
+        self.assertIn("were left out", receipt["checkScopeReason"])
+        self.assertIn(f".NET checks reduced to {sum(map(len, guard_classes.values()))} guard classes for "
+                      f"{', '.join(places)}", self.summary)
+        self.assertEqual([step["name"] for step in receipt["steps"][-2:]], ["lint", "repository-lint"])
+        filters = {step["command"][2]: step["command"][5] for step in receipt["steps"]
+                   if step["name"] == "test" and "testClass" not in step}
+        self.assertEqual(filters, {
+            project: "(Category!=MachineBound)&((FullyQualifiedName~.Architecture.|Category=Guard)&("
+                     + "|".join(f"FullyQualifiedName~.{name}." for name in names) + "))"
+            for project, names in guard_classes.items()})
+
+    def assert_full(self, receipt, reason):
+        self.assertEqual(receipt["exitCode"], 0, receipt["diagnostics"])
+        self.assertEqual(receipt["checkScope"], "full")
+        self.assertIn(reason, receipt["checkScopeReason"])
+        self.assertNotIn("reduced", self.summary)
+        guards = [step["command"][2] for step in receipt["steps"] if step["name"] == "test"
+                  and step["command"][5] == "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard)"]
+        self.assertEqual(guards, ["backend.Tests/OrchestratorApi.Tests.csproj", *agent_check.OTHER_PROJECTS.values()])
+
+    def test_author_runs_only_the_recorded_readers_of_a_changed_place(self):
+        backend, runner = "backend.Tests/OrchestratorApi.Tests.csproj", "runner.Tests/AgentRunner.Tests.csproj"
+        checkout = self.make_reading_checkout()
+        cases = [
+            (["frontend/src/app.ts"], ["frontend"], {backend: ["ScreenTests", "TreeTests"]}),
+            (["docs/guide.md"], ["docs"], {backend: ["GuideTests", "TreeTests"], runner: ["Outer+RunbookTests"]}),
+            (["README.md"], ["root"], {backend: ["ReadmeTests", "TreeTests"]}),
+            (["frontend/src/new.ts", "docs/guide.md"], ["frontend", "docs"],
+             {backend: ["GuideTests", "ScreenTests", "TreeTests"], runner: ["Outer+RunbookTests"]}),
+        ]
+        for changed, places, guard_classes in cases:
+            with self.subTest(changed=changed):
+                for path in changed:
+                    (checkout / path).write_text("Changed.\n")
+                receipt = self.run_author_fixture(checkout)
+                self.assert_reduced(receipt, places, guard_classes)
+                self.assertEqual(receipt["steps"][0]["name"], "build")
+                self.assertEqual(receipt["buildScope"], "project-graph")
+                # Only the test projects in use and what they reference.
+                self.assertEqual(receipt["projects"], sorted([backend, *([runner, "consumer/Consumer.csproj",
+                                 "sample/Sample.csproj"] if runner in guard_classes else [])]))
+                subprocess.run(["git", "-C", checkout, "checkout", "-q", "."], check=True)
+                subprocess.run(["git", "-C", checkout, "clean", "-qfd"], check=True)
+
+    def test_author_keeps_every_check_for_other_paths_and_project_inputs(self):
+        checkout = self.make_reading_checkout()
+        cases = [
+            ("sample/Source.cs", "sample/Source.cs is not"), ("frontend/Tool.cs", "frontend/Tool.cs is not"),
+            ("scripts/tool.mjs", "scripts/tool.mjs is not"), ("prompts/run.md", "prompts/run.md is not"),
+            ("LICENSE", "LICENSE is not"), ("docs/routes/list.json", "takes docs/routes/list.json as an input"),
+        ]
+        for path, reason in cases:
+            with self.subTest(path=path):
+                (checkout / path).parent.mkdir(exist_ok=True)
+                (checkout / path).write_text("// Changed.\n")
+                (checkout / "frontend/src/app.ts").write_text("// Changed.\n")
+                self.assert_full(self.run_author_fixture(checkout), reason)
+                subprocess.run(["git", "-C", checkout, "checkout", "-q", "."], check=True)
+                subprocess.run(["git", "-C", checkout, "clean", "-qfd"], check=True)
+
+    def test_author_full_and_recovery_keep_every_check_for_a_document(self):
+        checkout = self.make_reading_checkout()
+        (checkout / "docs/guide.md").write_text("Changed.\n")
+        full = self.run_author_fixture(checkout, "--full")
+        self.assert_full(full, "--full")
+        self.assertEqual(full["buildScope"], "solution")
+        stale = self.run_author_fixture(checkout, EDIT_INPUT="docs/guide.md")
+        self.assertEqual((stale["exitCode"], stale["checkScope"]), (1, "reduced"))
+        retry = self.run_author_fixture(checkout)
+        self.assert_full(retry, "interrupted check")
+        self.assertEqual(retry["buildScope"], "solution")
+        self.assertIn("--no-incremental", retry["steps"][0]["command"])
+        self.assertEqual(self.run_author_fixture(checkout)["checkScope"], "reduced")
+
+    def test_author_without_a_dotnet_test_skips_the_build_and_keeps_its_marker(self):
+        checkout = self.make_reading_checkout({"frontend": {}, "docs": {}, "root": {}, "undetermined": {}})
+        (checkout / "frontend/src/app.ts").write_text("// Changed.\n")
+        info = checkout.stat()
+        key = hashlib.sha256(os.fsencode(checkout) + f":{info.st_dev}:{info.st_ino}".encode()).hexdigest()
+        marker = Path("/tmp") / f"agent-check-outputs-{os.getuid()}" / key
+        # The lint step sets the marker, as a check that stopped during its build would leave it.
+        receipt = self.run_author_fixture(checkout, EDIT_INPUT=str(marker))
+        self.assert_reduced(receipt, ["frontend"], {})
+        self.assertEqual((receipt["buildScope"], receipt["projects"]), ("none", []))
+        self.assertEqual([step["name"] for step in receipt["steps"]], ["lint", "repository-lint"])
+        self.assertIn("no .NET build", self.summary)
+        self.assertEqual(marker.read_bytes(), b"\n")
+        self.assert_full(self.run_author_fixture(checkout), "interrupted check")
+
+        named = self.run_author_fixture(checkout, "--test", "runner", "NamedTests")
+        self.assert_reduced(named, ["frontend"], {})
+        self.assertEqual([step["name"] for step in named["steps"]], ["build", "test", "lint", "repository-lint"])
+        self.assertEqual(named["steps"][1]["testClass"], "NamedTests")
+        self.assertEqual(named["projects"], ["consumer/Consumer.csproj", "runner.Tests/AgentRunner.Tests.csproj",
+                                             "sample/Sample.csproj"])
+
+    def test_author_keeps_a_reduced_guard_run_without_a_match_red(self):
+        checkout = self.make_reading_checkout()
+        (checkout / "frontend/src/app.ts").write_text("// Changed.\n")
+        receipt = self.run_author_fixture(checkout, EMPTY_GUARDS="1")
+        self.assertEqual((receipt["exitCode"], receipt["checkScope"]), (1, "reduced"))
+
+    def test_project_inputs_cover_wildcards_properties_and_commands(self):
+        checkout = self.results / "inputs"
+        (checkout / "app").mkdir(parents=True)
+        (checkout / "app/App.csproj").write_text(
+            '<Project><ItemGroup><None Include="../docs/a/**/*.md;..\\docs\\one.md" /><Content Update="$(Root)shared/?.txt" />'
+            '<EmbeddedResource Include="$(MSBuildThisFileDirectory)../docs/two.md" /></ItemGroup><!-- docs/comment.md -->'
+            '<Target Name="T"><Exec Command="git log -- docs/stamp.md" /></Target></Project>')
+        taken = {Path(path) for path in ("docs/a/b/c.md", "docs/a/d.md", "docs/one.md", "docs/two.md",
+                                         "docs/stamp.md", "frontend/shared/x.txt")}
+        other = {Path(path) for path in ("docs/a/b.txt", "docs/comment.md", "docs/b/c.md", "frontend/shared/xy.txt")}
+        cwd = os.getcwd()
+        os.chdir(checkout)
+        try:
+            self.assertEqual(agent_check.scope.project_inputs(taken | other, {Path("app/App.csproj")}), taken)
+        finally:
+            os.chdir(cwd)
+
+    def test_recorded_classes_of_a_split_backend_run_in_the_project_that_declares_them(self):
+        checkout = self.split_checkout()
+        folder = checkout / "backend.Tests/Guards"
+        folder.rename(checkout / "backend.Tests/Files")
+        (checkout / agent_check.scope.GUARD_READERS).parent.mkdir()
+        (checkout / agent_check.scope.GUARD_READERS).write_text(json.dumps(
+            {"frontend": {"backend.Tests": ["LayerTests", "LeaseTests"]}, "undetermined": {}}))
+        cwd = os.getcwd()
+        os.chdir(checkout)
+        try:
+            with patch.object(agent_check, "ROOT", checkout):
+                _, classes = agent_check.guard_tests(["frontend"])
+        finally:
+            os.chdir(cwd)
+        self.assertEqual({str(project): names for project, names in classes.items()}, {
+            "backend.Tests/Files/OrchestratorApi.Guards.Tests.csproj": ["LayerTests"],
+            "backend.Tests/Runner/OrchestratorApi.Runner.Tests.csproj": ["LeaseTests"]})
+
     def test_playwright_failures_keep_each_browser_and_its_first_assertion(self):
         # Substitute only the package manager. The wrapper still launches the
         # frontend-e2e command and summarizes its failed command log.

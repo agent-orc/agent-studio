@@ -56,6 +56,18 @@ The guard filter `FullyQualifiedName~.Architecture.|Category=Guard` runs with ev
 
 `ArchitectureTestSelectionGuardTests` checks the five .NET test projects of the review plan and names each test that reads the repository without one of the two traits. A new private helper that climbs to the repository root is recognized; the scan itself is in [RepositoryReadingTestScanner.cs](../../../backend.Tests/Architecture/RepositoryReadingTestScanner.cs).
 
+The self-check of an author (`scripts/agent-check.sh verify`) runs fewer guards when every changed path is a file in `frontend/` or `docs/` or Markdown in the repository root. It then runs only the guard classes that [agent-check-guard-readers.json](../../../backend.Tests/Architecture/agent-check-guard-readers.json) records for the changed places:
+
+| Key of the record | Guard classes | Run for a change in |
+|---|---|---|
+| `frontend`, `docs` | Read files in that folder | That folder |
+| `root` | Read files directly in the repository root | Markdown in the root |
+| `undetermined` | Read the repository, but the scan cannot tell where | Any of the three |
+
+A .NET file, a path that a .NET project takes as an input, any other path, `--full` and the rebuild after an interrupted check run every guard. The review, the integration check and develop do not use the record.
+
+`GuardReaderRecordTests` fails when a guard class reads one of these places and the record does not name it, or when the record names a class without guard tests. The message lists each missing entry. Build the path from the repository root with literals or constants so that the scan can resolve it; a class that hands the root to a process or to product code belongs under `undetermined`. The scan cannot see a test that reads the repository only through product code which finds the root itself. Record such a class by hand.
+
 ### Why a card's tests did not find a fault
 
 When the full check on develop confirms a regression, the incident stores one
