@@ -6,6 +6,7 @@ import type { CardDelivery } from '../../../../models/card-delivery.model';
 import { TaskService } from '../../../../services/task.service';
 import { BatchDetailComponent } from '../../../batch-gate/batch-detail/batch-detail';
 import { QuickChangePanelComponent } from '../../components/quick-change-panel/quick-change-panel.component';
+import { GitPaneComponent } from '../../components/git-pane/git-pane/git-pane.component';
 import { ReleaseGateSectionComponent } from '../../components/release-gate-section/release-gate-section.component';
 import { GitPaneService } from '../../services/git-pane.service';
 import { LayoutPanesService } from '../../services/layout-panes.service';
@@ -22,7 +23,7 @@ async function setup() {
   const layout = { openPane: vi.fn() };
   TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), { provide: TaskService, useValue: { getCardDelivery, getTaskDependents } },
     { provide: GitPaneService, useValue: git }, { provide: LayoutPanesService, useValue: layout }] });
-  TestBed.overrideComponent(TaskDeliveryTabComponent, { remove: { imports: [BatchDetailComponent, QuickChangePanelComponent, ReleaseGateSectionComponent] },
+  TestBed.overrideComponent(TaskDeliveryTabComponent, { remove: { imports: [BatchDetailComponent, QuickChangePanelComponent, GitPaneComponent, ReleaseGateSectionComponent] },
     add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] } });
   await TestBed.compileComponents();
   const info = signal<{ id: string; projectName: string; state: string; key?: string }>({ id: 'a', projectName: 'P', state: '5-human-review' });
@@ -34,7 +35,7 @@ describe('TaskDeliveryTabComponent', () => {
   it('keeps the panels while the same card moves, clears them for another card and offers a retry', async () => {
     const { replies, getCardDelivery, info } = await setup();
     const fixture = TestBed.createComponent(TaskDeliveryTabComponent);
-    fixture.componentRef.setInput('card', { detail: () => ({ info: info() }) });
+    fixture.componentRef.setInput('card', { detail: () => ({ info: info() }), isActiveJob: () => false });
     await fixture.whenStable();
     const host = fixture.nativeElement as HTMLElement;
     const panels = () => ['steps', 'chart', 'stops', 'deploys'].filter(id => host.querySelector(`[data-testid="delivery-${id}"]`));
@@ -64,7 +65,7 @@ describe('TaskDeliveryTabComponent', () => {
   it('says that the delivery could not be loaded when the reply carries none, and keeps the rest of the tab', async () => {
     const { replies, info } = await setup();
     const fixture = TestBed.createComponent(TaskDeliveryTabComponent);
-    fixture.componentRef.setInput('card', { detail: () => ({ info: info() }) });
+    fixture.componentRef.setInput('card', { detail: () => ({ info: info() }), isActiveJob: () => false });
     await fixture.whenStable();
     replies[0].next(undefined as unknown as CardDelivery);
     await fixture.whenStable();
@@ -77,7 +78,7 @@ describe('TaskDeliveryTabComponent', () => {
     const { getTaskDependents, info } = await setup();
     info.set({ id: 'a', key: 'AGT-1', projectName: 'P', state: '5-human-review' });
     const fixture = TestBed.createComponent(TaskDeliveryTabComponent);
-    fixture.componentRef.setInput('card', { detail: () => ({ info: info() }) });
+    fixture.componentRef.setInput('card', { detail: () => ({ info: info() }), isActiveJob: () => false });
     await fixture.whenStable();
     const gate = () => (fixture.nativeElement as HTMLElement)
       .querySelector('app-release-gate-section') as HTMLElement & { dependents: { id: string }[] };

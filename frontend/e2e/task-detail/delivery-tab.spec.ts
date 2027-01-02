@@ -115,7 +115,7 @@ test('opens a file of a stop on the Code tab and a card from its key', async ({ 
   await capture(page, 'after-1440-light-files');
   await stop.getByRole('button', { name: 'RunnerPlanes.cs' }).click();
   await expect(page.getByTestId('task-pane-tab-code')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId('git-diff-col')).toContainText('RunnerPlanes.cs');
+  await expect(page.getByTestId('code-file-name')).toContainText('RunnerPlanes.cs');
   await page.getByTestId('task-pane-tab-delivery').click();
   await page.getByRole('link', { name: 'AGT-6998' }).click();
   await expect(page).toHaveURL(/#\/tasks\/AGT-6998/);

@@ -11,6 +11,36 @@ export interface GitFileChange {
   path: string;
   added: number;
   removed: number;
+  /** The former path of a moved file. */
+  oldPath?: string | null;
+  binary?: boolean;
+  /** The stored diff of this file stops at the per-file limit. */
+  truncated?: boolean;
+}
+
+/** The change of a card against its base (`GET /tasks/{id}/commits/files`). */
+export interface TaskChange {
+  files: GitFileChange[];
+  added?: number;
+  removed?: number;
+  /** Null when the commits of the card share no single base. */
+  baseSha?: string | null;
+  /** The commit whose file contents show the result. */
+  headSha?: string | null;
+  /** Set when a repair card brought the change to the integration branch. */
+  landed?: { sha: string; repairKey: string | null; branch: string | null } | null;
+}
+
+/** One row of `GET /tasks/{id}/commits`. */
+export interface TaskCommitRecord {
+  sha: string;
+  shortSha: string;
+  authorDateUtc: string;
+  subject: string;
+  filesChanged: number;
+  added: number;
+  removed: number;
+  kind?: 'built' | 'joined' | 'repaired';
 }
 
 export interface GitStatus {
@@ -25,7 +55,7 @@ export interface GitStatus {
    * True when the live status was read from the task's own `task/<id>`
    * worktree (ASS-1731) rather than the project's main checkout. Drives the
    * header location label so the user can see *where* the shown tree lives:
-   * `task/<id> (Worktree)` vs `<branch> (Haupt-Checkout)`. Defaults false for
+   * `task/<id> (Worktree)` vs `<branch> (main checkout)`. Defaults false for
    * sequential runs and after the worktree is torn down.
    */
   isWorktree: boolean;

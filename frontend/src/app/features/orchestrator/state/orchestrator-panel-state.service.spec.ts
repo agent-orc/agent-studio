@@ -34,6 +34,24 @@ describe('OrchestratorPanelStateService', () => {
     expect(panel.open()).toBe(true);
   });
 
+  it('opens the dock without a text for each request, and stays closed after a later handoff was taken', () => {
+    const panel = TestBed.inject(OrchestratorPanelStateService);
+    const handoff = TestBed.inject(ChatComposerHandoffService);
+    for (let times = 0; times < 2; times++) {
+      handoff.opened.update(count => count + 1);
+      TestBed.tick();
+      expect(panel.open()).toBe(true);
+      expect(handoff.pending()).toBeNull();
+      panel.setOpen(false);
+    }
+    handoff.address('@quinn');
+    TestBed.tick();
+    handoff.take();
+    panel.setOpen(false);
+    TestBed.tick();
+    expect(panel.open()).toBe(false);
+  });
+
   it('closes on navigation, but not before the composer took a waiting text (AGT-5397)', () => {
     const panel = TestBed.inject(OrchestratorPanelStateService);
     const handoff = TestBed.inject(ChatComposerHandoffService);

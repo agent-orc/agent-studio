@@ -84,6 +84,7 @@ import { UiPreferencesService } from '../../../../core/workspace/ui-preferences.
 import { PlanStripComponent } from '../../../plan-strip';
 import { OrchestratorTaskPlanStore } from '../../state/orchestrator-task-plan.store';
 import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
+import { CardFocusService } from '../../../../services/card-focus.service';
 import { ConversationScrollFocusDirective } from '../../../../directives/conversation-scroll-focus.directive';
 
 /**
@@ -195,6 +196,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   readonly chatActivity = inject(OrchestratorChatActivityService);
   private readonly uiPreferences = inject(UiPreferencesService);
   private readonly studioPanels = inject(StudioPanelStateService);
+  private readonly cardFocus = inject(CardFocusService);
   /** Shared with the left sidebar Chats panel: sessions, unread state, open key. */
   readonly sessionsStore = inject(OrchestratorChatSessionsStore);
   readonly open = computed(() => this.embedded() ? !!this.thread() : this.panelState.open());
@@ -1032,6 +1034,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   private async composeSend(contextKey: string, text: string, choice?: ChoiceBody,
     images: readonly ChatDraftAttachment[] = []) {
     const included = this.automaticContextIncluded();
+    const focus = included ? this.cardFocus.focusOf(this.effectiveJobKey()) : null;
     const project = this.effectiveProject();
     const selection = this.composerModel.sendSelection();
     const snapshot = {
@@ -1040,6 +1043,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
         activeJobId: this.effectiveJobId(), activeTaskKey: this.effectiveJobKey(),
         activeJobTitle: this.effectiveJobTitle(), activeJobState: this.effectiveJobState(),
         pageContext: this.pageContext(), observedSurface: this.chatLocation()?.surface ?? null,
+        affectedComponent: focus && this.cardFocus.label(),
       } : null,
       explicitReferences: this.contextAttachments().map(source => ({ ...source.reference })),
       cliType: selection?.cliType || null, model: selection?.model || null, thinkingLevel: selection?.thinkingLevel ?? null,
@@ -1050,6 +1054,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     if (images.length > 0 && project) body.attachments = await this.attachmentIntake()?.uploadImages(project, images);
     const accepted = () => {
       this.chatRecipient()?.sent();
+      if (focus) this.cardFocus.recordQuestion(focus, text);
       if (this.contextKey() === contextKey) {
         if (resetsInclusion) this.contextDismissed.set(false);
         this.contextAttachments.set([]);
@@ -1072,16 +1077,10 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     if (this.contextKey() === turn.contextKey) this.refreshChat(true, false);
   }
 
-  /**
-   * Slice E: route an inline event-card action click. Currently the
-   * only consumer is the bug-confirmation card's "Open task" button,
-   * which opens the kanban detail panel for the newly-filed job in the
-   * same tab via the host's existing `openDetail` flow.
-   */
+  /** "Open task" on a bug confirmation card opens the newly filed task in the same tab. */
   onChatEventAction(action: { eventId: string }): void {
     const target = this.bugEventTargets.get(action.eventId);
-    if (!target) return;
-    this.openJobDetail.emit(target);
+    if (target) this.openJobDetail.emit(target);
   }
 
   hasChatEventAction(eventId: string): boolean {

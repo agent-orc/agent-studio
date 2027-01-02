@@ -1,0 +1,19 @@
+/// A small bordered button of the Code tab.
+@mixin button {
+  flex: none;
+  min-height: 28px;
+  padding: var(--studio-spacing-0) var(--studio-spacing-3);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-compat-radius-7);
+  background: var(--studio-card-bg);
+  color: var(--studio-fg);
+  font: inherit;
+  font-size: var(--studio-font-size-sm);
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover:not(:disabled) { background: var(--studio-bg-hover); color: var(--studio-fg-strong); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+  &:disabled { color: var(--studio-fg-dim); cursor: default; opacity: 0.6; }
+  &[aria-pressed='true'] { background: var(--studio-bg-selected); color: var(--studio-fg-strong); }
+}

@@ -1,0 +1,38 @@
+<section class="commits" aria-labelledby="code-commits-title" data-testid="code-commits">
+  <header class="commits__head">
+    <h3 class="commits__title" id="code-commits-title">Commits</h3>
+    <p class="commits__note">A commit that joins the change with develop also counts the files of the other cards.</p>
+  </header>
+  @if (failed()) {
+    <div class="commits__message" role="status" data-testid="code-commits-error">
+      The lines of the commits could not be loaded.
+      <button type="button" class="code-button" (click)="git.loadCommitRecords()">Try again</button>
+    </div>
+  }
+  @if (rows().length) {
+    <div class="commits__scroll" tabindex="0" role="region" aria-label="Commits of this card">
+      <table class="commits__table">
+        <thead>
+          <tr>
+            <th scope="col">Commit</th><th scope="col">What</th><th scope="col">When</th>
+            <th scope="col" class="commits__number">Files</th><th scope="col" class="commits__number">Lines</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of rows(); track row.sha) {
+            <tr data-testid="code-commit-row">
+              <td><button type="button" class="commits__sha" [attr.aria-label]="'Show the files of commit ' + row.short"
+                (click)="state.showCommit(row.sha)">{{ row.short }}</button></td>
+              <td>{{ row.what }}<span class="commits__subject">{{ row.subject }}</span></td>
+              <td class="commits__when">{{ row.when }}</td>
+              <td class="commits__number">{{ row.files ?? '–' }}</td>
+              <td class="commits__number">{{ row.lines ?? '–' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="commits__message">This card has no commit yet.</p>
+  }
+</section>

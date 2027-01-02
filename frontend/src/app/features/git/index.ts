@@ -7,6 +7,8 @@ export type {
   TaskHygieneContext,
   TaskCommitInfo,
   TaskCommitDetail,
+  TaskChange,
+  TaskCommitRecord,
   LandedState,
   TaskProvenanceTransition,
   TaskProvenanceMerge,

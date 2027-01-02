@@ -193,31 +193,23 @@ internal static class GitCardFactJoins
     }
 
     /// <summary>
-    /// The diff objects behind a card's default diff, for the producer to write
-    /// at publication: the selected commit of a one-commit chain, or every
-    /// active commit plus the aggregate when the chain has several, matching
-    /// <c>applyCommitDefault</c> of the Studio's Git pane.
+    /// The diff objects behind the Code tab of a card, for the producer to
+    /// write at publication: the change of the card (<see cref="GitCardChange"/>)
+    /// and each active commit, which the tab and the recorded-commit view open.
     /// </summary>
-    internal static IReadOnlyList<GitFactWork> DefaultDiffWork(TaskInfo info, IReadOnlyList<string> activeShas)
+    internal static IReadOnlyList<GitFactWork> DefaultDiffWork(TaskInfo info, IReadOnlyList<string> activeShas,
+        GitRepositoryFactCatalog catalog)
     {
-        var chain = info.Commits.Count > 0
-            ? info.Commits
-            : info.Commit is null ? [] : new List<TaskCommitInfo> { info.Commit };
-        if (chain.Count == 0) return [];
-        var active = chain.Where(commit => !TaskCommitSupersession.IsSuperseded(commit)).ToList();
-        if (active.Count > 1)
-        {
-            var work = activeShas.Select(sha => (GitFactWork)new GitCommitDiffWork(sha)).ToList();
-            if (activeShas.Count > 0) work.Add(new GitAggregateDiffWork(activeShas));
-            return work;
-        }
-        var selected = active.FirstOrDefault() ?? chain[^1];
-        var single = new List<GitFactWork>();
-        if (IsShaOrRef(selected.Sha)) single.Add(new GitCommitDiffWork(selected.Sha));
-        if (info.Commit is { Sha: { Length: > 0 } recorded } && IsShaOrRef(recorded)
-            && !string.Equals(recorded, selected.Sha, StringComparison.OrdinalIgnoreCase))
-            single.Add(new GitCommitDiffWork(recorded));
-        return single;
+        if (info.Commits.Count == 0 && info.Commit is null) return [];
+        var misses = new List<GitFactWork>();
+        var change = GitCardChange.Resolve(info, activeShas, catalog, misses);
+        // A commit the base search still needs is asked for by the first read of the tab.
+        if (misses.Count > 0 || change is null) return [];
+        var work = change.Commits.Where(IsShaOrRef).Select(sha => (GitFactWork)new GitCommitDiffWork(sha)).ToList();
+        work.Add(change.DiffWork(catalog));
+        if (info.Commit is { Sha: { Length: > 0 } recorded } && IsShaOrRef(recorded))
+            work.Add(new GitCommitDiffWork(recorded));
+        return work.DistinctBy(item => item.Key).ToList();
     }
 
     private static List<GitCommitInfo> Infos(IEnumerable<string> shas, GitPublishedFacts facts,

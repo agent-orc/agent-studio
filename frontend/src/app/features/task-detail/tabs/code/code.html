@@ -1,5 +1,6 @@
 @if (card().detail().info.mode === 'concept') {
   <p class="pane detail__empty">Concept cards have no code changes.</p>
 } @else {
-  <app-git-pane [wide]="!card().phone()" [isRunning]="card().isRunning()" [isActiveJob]="card().isActiveJob()" />
+  <app-code-browser [task]="card().detail().info.key || card().detail().info.id" [project]="card().detail().info.projectName"
+    [phone]="card().phone()" [isActiveJob]="card().isActiveJob()" (openEditor)="card().openInVsCode()" />
 }

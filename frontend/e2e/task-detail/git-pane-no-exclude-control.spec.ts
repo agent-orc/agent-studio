@@ -190,7 +190,7 @@ test.describe('Git pane — Exclude-commit override removed', () => {
   test('renders the commit chain with no exclude / include / add-commit controls', async ({ page }) => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
-    await openPane(page, 'changes');
+    await openPane(page, 'delivery');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
     // Defensively dismiss any unrelated error-dialog overlay (e.g. a

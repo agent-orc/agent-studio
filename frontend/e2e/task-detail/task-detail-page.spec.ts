@@ -188,7 +188,7 @@ test('the card loads evidence on demand and sends a follow-up from Activity', as
     expect(errors).toEqual([]);
     await openPane(page, 'overview');
     await page.getByTestId('task-summary-tile-proof').click();
-    await expect(detail.getByTestId('pane-git')).toBeVisible();
+    await expect(detail.getByTestId('code-panel')).toBeVisible();
     await openPane(page, 'overview');
     await page.getByTestId('task-summary-tile-cost').click();
     await expect(page.getByTestId('task-pane-tab-cost')).toHaveAttribute('aria-selected', 'true');

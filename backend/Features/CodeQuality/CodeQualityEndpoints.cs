@@ -23,11 +23,11 @@ public static class CodeQualityEndpoints
         });
 
         app.MapGet("/api/projects/{projectName}/code-quality/files", (
-            string projectName, int? page, int? pageSize, ProjectRegistry registry, CodeQualityService service) =>
+            string projectName, int? page, int? pageSize, string? path, ProjectRegistry registry, CodeQualityService service) =>
         {
             var project = Resolve(projectName, registry);
             if (project is null) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
-            var response = service.Files(project.DisplayName, page ?? 1, pageSize ?? 50);
+            var response = service.Files(project.DisplayName, page ?? 1, pageSize ?? 50, path);
             return response is null
                 ? Results.Ok(new { measured = false, reason = "no measurement has been recorded for this project yet" })
                 : Results.Ok(response);

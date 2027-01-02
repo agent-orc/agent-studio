@@ -217,11 +217,9 @@ export class TaskDetailComponent implements OnDestroy {
   readonly activePane = computed(() => resolveTaskPane(this.chosenPane(), this.detail()));
   readonly paneTabs = computed(() => {
     const commitFiles = changedFileCount(this.detail().info);
-    const allFilesLoaded = this.git.commitFilesState() === 'loaded'
-      && (this.git.isAggregate() || this.git.commitChain().length === 1);
     const worktreeFiles = this.git.viewMode() === 'worktree' && this.isActiveJob()
       ? this.gitStatus()?.files.length : undefined;
-    const code = allFilesLoaded ? this.git.commitFiles().length : commitFiles ?? worktreeFiles;
+    const code = this.git.change()?.files.length ?? commitFiles ?? worktreeFiles;
     return buildTaskPaneTabs(this.availablePanes(), {
       code,
       // All tests in the changed test files. No count until they are read.

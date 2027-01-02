@@ -11,6 +11,8 @@ import { copyTextToClipboard } from './clipboard.util';
 export class ChatComposerHandoffService {
   private readonly _pending = signal<string | null>(null);
   readonly pending = this._pending.asReadonly();
+  /** Counts the requests to open the composer without a text (AGT-5861). */
+  readonly opened = signal(0);
 
   /** Queue `text` for the composer and copy it to the clipboard. */
   deliver(text: string): void {

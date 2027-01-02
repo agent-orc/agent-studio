@@ -1,21 +1,15 @@
 <section class="pane pane--git"
-         [class.pane--git-split]="wide()"
          data-testid="pane-git"
          [attr.data-active-job]="isActiveJob() ? 'true' : 'false'">
-  @if (sectionHeading(); as heading) {
-    <h2 class="detail__section-title">{{ heading }}</h2>
-  }
   <header class="pane__header">
     <h3 class="pane__title">{{ paneTitle() }}</h3>
-    @if (git.viewMode() === 'worktree' && isActiveJob()) {
-      <button class="btn-sm" (click)="git.refresh()" [disabled]="git.loading()" [cacTooltip]="'Refresh git status'">↻</button>
-    }
   </header>
-  <div class="pane__body git-view"
-       [class.git-view--split]="wide()"
-       data-testid="git-view-body">
+  <div class="pane__body git-view" data-testid="git-view-body">
     @if (git.viewMode() === 'commit') {
-      @if (git.provenance() || git.commitChain().length > 1 || git.commitDetail()?.commit) {
+      @if (!git.provenance() && git.provenanceLoaded()) {
+        <p class="git-view__empty">No delivery gates are recorded for this card.</p>
+      }
+      @if (git.provenance() || git.commitChain().length > 1 || git.shownCommit()) {
         <div class="git-view__head"
              [class.git-view__head--collapsed]="headCollapsed()"
              data-testid="git-commit-head">
@@ -95,7 +89,7 @@
           [filesCount]="git.commitFiles().length"
           (selectSha)="selectCommitFromHistory($event)" />
       }
-      @if (git.commitDetail()?.commit; as c) {
+      @if (git.shownCommit(); as c) {
         <div class="git-view__commit-header"
              [class.git-view__commit-header--collapsed]="commitHeaderCollapsed()"
              data-testid="git-commit-header">
@@ -139,195 +133,8 @@
           }
         </div>
       }
-      @if (git.commitFilesState() === 'loading') {
-        <div class="git-view__empty" data-testid="git-files-loading" role="status" aria-live="polite" aria-busy="true">
-          {{ git.isAggregate() ? 'Loading files across these commits…' : 'Loading files for this commit…' }}
-        </div>
-      } @else if (git.commitFilesState() === 'error') {
-        <div class="git-view__empty" data-testid="git-files-error" role="status" aria-live="polite">
-          <p>{{ git.isAggregate() ? 'Could not load files across these commits.' : 'Could not load files for this commit.' }}</p>
-          <button type="button" class="btn-sm" data-testid="git-files-retry" (click)="git.retryCommitFiles()">
-            Retry files
-          </button>
-        </div>
-      } @else if (git.commitFilesState() === 'loaded') {
-        @if (git.commitFiles().length) {
-          <div class="git-view__split-body">
-            <div class="git-view__tree-col" data-testid="git-tree-col">
-              <app-git-file-tree
-                [files]="git.commitFiles()"
-                [selected]="git.selectedDiffPath()"
-                [fill]="wide()"
-                (selectRequest)="git.selectDiffPath($event)" />
-            </div>
-
-            <div class="git-view__splitter"
-                 appResizableSplitter
-                 splitterStorageKey="taskboard.gitPane.treeWidth"
-                 splitterCssProperty="--git-tree-width"
-                 [splitterDefaultSize]="300"
-                 [splitterMinSize]="200"
-                 [splitterMinOppositeSize]="320"
-                 data-testid="git-tree-splitter"
-                 aria-label="Resize file tree column"
-                 ></div>
-
-            @if (git.selectedDiffPath()) {
-              <ng-container [ngTemplateOutlet]="diffPanel" />
-            } @else if (wide()) {
-              <div class="git-view__diff-col git-view__diff-col--empty" data-testid="git-diff-col">
-                <div class="git-view__empty">Select a file on the left to view its diff.</div>
-              </div>
-            }
-          </div>
-        } @else {
-          <div class="git-view__empty" data-testid="git-files-empty">{{ git.isAggregate() ? 'No files recorded across these commits.' : 'No files recorded for this commit.' }}</div>
-        }
-      } @else {
-        <div class="git-view__empty">Loading commit…</div>
-      }
-    } @else if (!isActiveJob()) {
-      <div class="git-view__empty" data-testid="git-view-suppressed-non-active">
-        <p>No committed evidence yet for this task.</p>
-        <p class="git-view__empty-hint">
-          Working-tree changes belong to whichever task the agent is currently editing.
-          They are only shown on the active task.
-        </p>
-      </div>
-    } @else if (git.status(); as g) {
-      @if (g.error) {
-        <div class="git-view__empty">{{ g.error }}</div>
-      } @else if (!g.isRepo) {
-        <div class="git-view__empty">Not a git repository.</div>
-      } @else {
-        <div class="git-view__summary">
-          <span class="git-view__branch">⎇ {{ g.branch || '(detached)' }}</span>
-          <span class="git-view__location"
-                data-testid="git-run-location"
-                [class.git-view__location--worktree]="g.isWorktree"
-                [cacTooltip]="g.isWorktree
-                  ? 'Live changes read from the task worktree.'
-                  : 'Live changes read from the main checkout.'">
-            {{ g.isWorktree ? '(Worktree)' : '(Haupt-Checkout)' }}
-          </span>
-          <span class="git-view__count" data-testid="git-files-count">{{ g.filesChanged }} files</span>
-          <span class="git-view__diffstat">+{{ g.totalAdded }} / −{{ g.totalRemoved }}</span>
-        </div>
-        @if (g.files.length === 0) {
-          <div class="git-view__empty">Working tree clean.</div>
-        } @else {
-          <div class="git-view__split-body">
-            <div class="git-view__tree-col" data-testid="git-tree-col">
-              <app-git-file-tree
-                [files]="g.files"
-                [selected]="git.selectedDiffPath()"
-                [fill]="wide()"
-                (selectRequest)="git.selectDiffPath($event)" />
-            </div>
-
-            <div class="git-view__splitter"
-                 appResizableSplitter
-                 splitterStorageKey="taskboard.gitPane.treeWidth"
-                 splitterCssProperty="--git-tree-width"
-                 [splitterDefaultSize]="300"
-                 [splitterMinSize]="200"
-                 [splitterMinOppositeSize]="320"
-                 data-testid="git-tree-splitter"
-                 aria-label="Resize file tree column"
-                 ></div>
-
-            @if (git.selectedDiffPath()) {
-              <ng-container [ngTemplateOutlet]="diffPanel" />
-            } @else if (wide()) {
-              <div class="git-view__diff-col git-view__diff-col--empty" data-testid="git-diff-col">
-                <div class="git-view__empty">Select a file on the left to view its diff.</div>
-              </div>
-            }
-          </div>
-
-        }
-      }
     } @else {
-      <div class="git-view__empty">{{ git.loading() ? 'Loading…' : 'No data — press ↻ to refresh.' }}</div>
+      <p class="git-view__empty">No delivery gates are recorded for this card.</p>
     }
   </div>
 </section>
-
-<!--
-  Shared diff / preview panel for the selected file. Rendered in both the
-  commit-mode and worktree-mode split bodies via [ngTemplateOutlet] so the
-  toolbar + diff + preview markup lives in exactly one place. For .md/.html
-  files a Preview toggle swaps the diff for a rendered view (AGT-2008):
-  markdown through the shared <cac-markdown> surface, html through a
-  script-enabled, opaque-origin sandboxed iframe.
--->
-<ng-template #diffPanel>
-  <div class="git-view__diff-col" data-testid="git-diff-col">
-    <div class="git-view__diff-wrap"
-         [class.git-view__diff-wrap--maximized]="diffMaximized()"
-         [class.git-view__diff-wrap--inline]="wide()"
-         data-testid="git-diff-wrap">
-      <div class="git-view__diff-toolbar">
-        <span class="git-view__diff-path">{{ git.selectedDiffPath() }}</span>
-        @if (selectedIsPreviewable()) {
-          <app-segmented-control [options]="previewOptions" [value]="previewActive() ? 'preview' : 'diff'"
-            ariaLabel="File view" (valueChange)="setPreviewMode($event)" />
-        }
-        @if (!previewActive()) {
-          <app-segmented-control [options]="diffViewOptions" [value]="diffViewMode()"
-            ariaLabel="Diff layout" (valueChange)="setDiffViewMode($event)" />
-        }
-        @if (!wide()) {
-          <button class="pane__maximize"
-                  data-testid="git-diff-maximize"
-                  (click)="toggleDiffMaximize()"
-                  [cacTooltip]="diffMaximized() ? 'Restore diff' : 'Maximize diff'">
-            {{ diffMaximized() ? '⤡' : '⤢' }}
-          </button>
-        }
-      </div>
-      @if (previewActive()) {
-        <div class="git-view__preview" data-testid="git-preview">
-          @if (git.previewLoading()) {
-            <div class="git-view__diff--placeholder">(loading preview…)</div>
-          } @else if (git.previewError(); as err) {
-            <div class="git-view__preview-note" data-testid="git-preview-error">{{ err }}</div>
-          } @else if (git.previewIsBinary()) {
-            <div class="git-view__preview-note">Binary file — no text preview available.</div>
-          } @else if (previewKind() === 'markdown') {
-            <cac-markdown class="git-view__preview-body"
-                          data-testid="git-preview-markdown"
-                          [source]="git.previewContent()" />
-          } @else if (previewKind() === 'html' && previewHtmlDoc(); as doc) {
-            <iframe class="git-view__preview-frame"
-                    data-testid="git-preview-html"
-                    aria-label="HTML preview" appTooltip="HTML preview"
-                    sandbox="allow-scripts"
-                    [srcdoc]="doc"></iframe>
-          } @else {
-            <div class="git-view__diff--placeholder">(loading preview…)</div>
-          }
-        </div>
-      } @else if (diffGated()) {
-        <div class="git-view__diff git-view__diff--gated" data-testid="git-diff-gated">
-          <div class="git-view__gated-meta">
-            @if (selectedFileStatus(); as st) {
-              <span class="git-view__gated-status" [attr.data-status]="st">{{ st }}</span>
-            }
-            <span class="git-view__gated-name">{{ git.selectedDiffPath() }}</span>
-            <span class="git-view__gated-size">{{ diffSizeLabel() }}</span>
-          </div>
-          <p class="git-view__gated-hint">Large file - not rendered automatically to keep the editor fast.</p>
-          <div class="git-view__gated-actions">
-            <button type="button" class="btn-sm" data-testid="git-diff-show" (click)="revealCurrentDiff()">Show diff</button>
-            <button type="button" class="btn-sm" data-testid="git-diff-show-all" (click)="revealAll()">Show all large diffs</button>
-          </div>
-        </div>
-      } @else if (diffHtml(); as dh) {
-        <div class="git-view__diff" data-testid="git-diff" [innerHTML]="dh"></div>
-      } @else {
-        <div class="git-view__diff git-view__diff--placeholder" data-testid="git-diff">(loading…)</div>
-      }
-    </div>
-  </div>
-</ng-template>

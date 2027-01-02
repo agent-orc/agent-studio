@@ -30,6 +30,19 @@ public sealed record TaskCommitRecord
     public string Attribution { get; init; } = CommitAttributionKinds.Legacy;
     /// <summary>Confidence of an automatic attribution (0..1); null otherwise.</summary>
     public double? Confidence { get; init; }
+    /// <summary>What the commit is for the card (one of <see cref="TaskCommitKinds"/>).</summary>
+    public string Kind { get; init; } = TaskCommitKinds.Built;
+}
+
+/// <summary>What a commit of a card is, for the commit table of the Code tab.</summary>
+public static class TaskCommitKinds
+{
+    /// <summary>Work of the card.</summary>
+    public const string Built = "built";
+    /// <summary>A merge; it also counts the files of the other cards it brings in.</summary>
+    public const string Joined = "joined";
+    /// <summary>The commit of a repair card that landed this card's change.</summary>
+    public const string Repaired = "repaired";
 }
 
 public sealed record TaskCommitsAggregate

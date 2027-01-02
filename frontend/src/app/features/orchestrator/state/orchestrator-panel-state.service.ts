@@ -30,6 +30,10 @@ export class OrchestratorPanelStateService {
     effect(() => {
       if (this.handoff.pending()) untracked(() => this._open.set(true));
     });
+    // "Ask about this line" on a card opens it without a text.
+    effect(() => {
+      if (this.handoff.opened()) untracked(() => this._open.set(true));
+    });
   }
 
   setOpen(open: boolean): void {

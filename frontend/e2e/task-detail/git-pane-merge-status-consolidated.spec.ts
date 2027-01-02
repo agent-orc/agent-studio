@@ -163,7 +163,7 @@ test.describe('Task-Review merge-status shown once', () => {
   test('git pane shows the landed ladder once, without the develop pill or membership chip', async ({ page }) => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
-    await openPane(page, 'changes');
+    await openPane(page, 'delivery');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
     // The single on-develop status line survives — and, crucially for a

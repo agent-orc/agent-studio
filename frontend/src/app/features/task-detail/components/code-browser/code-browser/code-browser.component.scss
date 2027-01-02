@@ -1,0 +1,75 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../code-controls' as controls;
+
+.code-button { @include controls.button; }
+
+:host {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--studio-spacing-3);
+  min-width: 0;
+  min-height: 0;
+  container: code-browser / inline-size;
+}
+
+.code-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+}
+.code-bar__sums {
+  margin: var(--studio-spacing-0);
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+  font-variant-numeric: tabular-nums;
+}
+.code-bar__editor { margin-left: auto; }
+
+.code-note {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-2);
+  margin: var(--studio-spacing-0);
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+}
+.code-note__sha { font-family: var(--font-mono, monospace); }
+
+.code-panel {
+  @include m.deck-panel(var(--studio-spacing-0));
+  display: grid;
+  flex: 1 1 auto;
+  grid-template: minmax(0, 1fr) / 228px minmax(0, 1fr);
+  min-height: 360px;
+  overflow: hidden;
+}
+.code-panel--single { grid-template-columns: minmax(0, 1fr); }
+// The list and the file fill the window together.
+.code-panel--maximized {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  border-radius: 0;
+}
+.code-panel__tree { border-right: 1px solid var(--studio-card-border); }
+.code-panel__tree,
+.code-panel__file { min-width: 0; min-height: 0; }
+.code-panel__notice {
+  grid-column: 1 / -1;
+  padding: var(--studio-spacing-4);
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-md);
+  p { margin: var(--studio-spacing-0) var(--studio-spacing-0) var(--studio-spacing-2); }
+}
+
+@container code-browser (max-width: 599px) {
+  // With the list open, the panel grows and the page below the tabs scrolls.
+  .code-panel { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr); min-height: 720px; }
+  .code-panel--single { grid-template-rows: minmax(0, 1fr); min-height: 360px; }
+  .code-panel__tree { border-right: 0; border-bottom: 1px solid var(--studio-card-border); }
+}
