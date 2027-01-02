@@ -38,13 +38,15 @@ internal static class TaskGitFactReads
 
     /// <summary>
     /// Whether <paramref name="sha"/> belongs to the job: its recorded commit,
-    /// or a commit of its aggregate. Null when the aggregate is still warming.
+    /// a commit of its aggregate, or the commit of the repair card that landed it. Null when the aggregate is still warming.
     /// </summary>
     internal static bool? IsKnownCommit(TaskInfo info, GitPublishedFacts facts, string sha, ICollection<GitFactWork> misses)
     {
         if (string.IsNullOrWhiteSpace(sha)) return false;
         if (info.Commit != null && string.Equals(info.Commit.Sha, sha, StringComparison.OrdinalIgnoreCase)) return true;
         if (info.Commits.Any(commit => string.Equals(commit.Sha, sha, StringComparison.OrdinalIgnoreCase))) return true;
+        if (GitCardChange.LandedRecord(info) is { } landed
+            && string.Equals(landed.IntegrationSha, sha, StringComparison.OrdinalIgnoreCase)) return true;
         var aggregate = Aggregate(info, facts, misses);
         if (aggregate.Commits.Any(commit => string.Equals(commit.Sha, sha, StringComparison.OrdinalIgnoreCase))) return true;
         return misses.Count > 0 ? null : false;
@@ -70,21 +72,48 @@ internal static class TaskGitFactReads
     }
 
     /// <summary>
-    /// The aggregate diff of an ordered commit set from its aggregate object:
-    /// each member commit's patch, concatenated commit by commit like
-    /// <see cref="GitService.GetAggregateCommitDiffResult"/> did.
+    /// What the card changes against its base. Null for a card without commits,
+    /// and while a commit the base needs is still queued in <paramref name="misses"/>.
     /// </summary>
-    internal static string? AggregateDiff(GitCardFactReader reader, GitPublishedFacts facts,
-        IReadOnlyList<GitCommitFact> members, string? path, ICollection<GitFactWork> misses, out bool tooLarge)
+    internal static GitCardChange? Change(TaskInfo info, GitPublishedFacts facts, ICollection<GitFactWork> misses)
+    {
+        var aggregate = Aggregate(info, facts, misses);
+        return misses.Count > 0 ? null
+            : GitCardChange.Resolve(info, GitCardFactJoins.ActiveShas(info, aggregate), facts.Catalog, misses);
+    }
+
+    /// <summary>The body of <c>GET /commits/files</c>, or null and queued work while an object is not written yet.</summary>
+    internal static TaskChangeFiles? ChangeFiles(GitCardFactReader reader, GitPublishedFacts facts, GitCardChange change,
+        ICollection<GitFactWork> misses)
+    {
+        if (ChangeObject(reader, facts, change, misses) is not { } manifest) return null;
+        var files = manifest.Files
+            .Select(file => new TaskChangeFile(file.Status, file.Path, file.OldPath, file.Added, file.Removed,
+                file.Binary, file.Truncated))
+            .OrderBy(file => file.Path, StringComparer.OrdinalIgnoreCase).ToList();
+        return new TaskChangeFiles
+        {
+            Files = files,
+            Added = files.Sum(file => file.Added),
+            Removed = files.Sum(file => file.Removed),
+            BaseSha = change.BaseSha,
+            HeadSha = change.HeadSha,
+            Landed = change.Landed is { } record
+                ? new TaskChangeLanding(change.HeadSha, record.RepairCardKey, record.IntegrationBranch) : null,
+        };
+    }
+
+    /// <summary>
+    /// The unified diff of the card's change, all files or one path. A change
+    /// without one base concatenates the patch of each commit.
+    /// </summary>
+    internal static string? ChangeDiff(GitCardFactReader reader, GitPublishedFacts facts, GitCardChange change,
+        string? path, ICollection<GitFactWork> misses, out bool tooLarge)
     {
         tooLarge = false;
-        var key = GitDiffObjectKey.Aggregate(facts.RepoId, members.Select(member => member.Sha).ToList());
-        var manifest = reader.DiffObject(facts, key.ObjectId);
-        if (manifest is null)
-        {
-            misses.Add(new GitAggregateDiffWork(members.Select(member => member.Sha).ToList()));
-            return null;
-        }
+        if (ChangeObject(reader, facts, change, misses) is not { } manifest) return null;
+        tooLarge = manifest.State == GitDiffObjectManifest.TooLarge;
+        if (change.IsNet) return Join(reader.DiffPatches(facts, manifest.ObjectId, NormalizePath(path)));
         var parts = new StringBuilder();
         foreach (var member in manifest.Members)
         {
@@ -96,6 +125,49 @@ internal static class TaskGitFactReads
             parts.AppendLine();
         }
         return parts.ToString();
+    }
+
+    private static GitDiffObjectManifest? ChangeObject(GitCardFactReader reader, GitPublishedFacts facts,
+        GitCardChange change, ICollection<GitFactWork> misses)
+    {
+        var manifest = reader.DiffObject(facts, change.DiffKey(facts.RepoId, facts.Catalog).ObjectId);
+        if (manifest is null) misses.Add(change.DiffWork(facts.Catalog));
+        return manifest;
+    }
+
+    /// <summary>
+    /// The commit list of <c>GET /commits</c> with the kind of each commit, and
+    /// the commit of a repair card that landed the change.
+    /// </summary>
+    internal static TaskCommitsAggregate WithKinds(TaskInfo info, GitPublishedFacts facts, TaskCommitsAggregate aggregate,
+        ICollection<GitFactWork> misses)
+    {
+        var commits = aggregate.Commits
+            .Select(commit => facts.Catalog.ResolveCommit(commit.Sha) is { IsMerge: true }
+                ? commit with { Kind = TaskCommitKinds.Joined } : commit)
+            .ToList();
+        if (GitCardChange.LandedRecord(info) is { } record)
+        {
+            var landed = GitCardFactJoins.Facts([record.IntegrationSha!], facts, misses).FirstOrDefault();
+            if (landed is not null)
+            {
+                commits.RemoveAll(commit => string.Equals(commit.Sha, landed.Sha, StringComparison.OrdinalIgnoreCase));
+                commits.Insert(0, new TaskCommitRecord
+                {
+                    Sha = landed.Sha, ShortSha = landed.ShortSha, AuthorDateUtc = landed.AuthorDateUtc,
+                    Author = landed.Author, Subject = landed.Subject, FilesChanged = landed.Files.Count,
+                    Added = landed.Added, Removed = landed.Removed, Kind = TaskCommitKinds.Repaired,
+                });
+            }
+        }
+        return aggregate with
+        {
+            Count = commits.Count,
+            TotalAdded = commits.Sum(commit => commit.Added),
+            TotalRemoved = commits.Sum(commit => commit.Removed),
+            TotalFilesChanged = commits.Sum(commit => commit.FilesChanged),
+            Commits = commits,
+        };
     }
 
     /// <summary>The tree diff object of <c>base..head</c>, or null and a queued object.</summary>
@@ -132,4 +204,29 @@ internal static class TaskGitFactReads
 
     private static string? NormalizePath(string? path)
         => string.IsNullOrWhiteSpace(path) ? null : path.Replace('\\', '/').TrimStart('/');
+}
+
+/// <summary>
+/// One file of the card's change. <c>Status</c> is the Git name status
+/// (<c>A</c>, <c>M</c>, <c>D</c>, <c>R100</c>); <c>OldPath</c> is set for a move.
+/// </summary>
+public sealed record TaskChangeFile(
+    string Status, string Path, string? OldPath, int Added, int Removed, bool Binary, bool Truncated);
+
+/// <summary>The commit that brought the change to the integration branch through a repair card.</summary>
+public sealed record TaskChangeLanding(string Sha, string? RepairKey, string? Branch);
+
+/// <summary>
+/// The change of a card against its base: files, sums and the commit whose
+/// file contents show the result. <c>BaseSha</c> is null when the commits of the
+/// card share no single base; the files are then summed over its commits.
+/// </summary>
+public sealed record TaskChangeFiles
+{
+    public IReadOnlyList<TaskChangeFile> Files { get; init; } = [];
+    public int Added { get; init; }
+    public int Removed { get; init; }
+    public string? BaseSha { get; init; }
+    public string? HeadSha { get; init; }
+    public TaskChangeLanding? Landed { get; init; }
 }

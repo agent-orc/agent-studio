@@ -310,7 +310,7 @@ public sealed partial class MergeIntoDevelopRunner
                     CommitShas = commits.Select(commit => commit.Sha).ToList(),
                     FenceRefs = [original.SourceRef, repaired.SourceRef],
                     Actor = TimelineActors.System,
-                    Evidence = $"Explicitly linked repair {repair.Key ?? repair.Id} published the same change. {evidence}",
+                    Evidence = TaskIntegrationRecord.SupersedingRepairEvidence(repair.Key ?? repair.Id, evidence),
                 };
             }
         }

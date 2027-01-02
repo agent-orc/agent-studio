@@ -3964,6 +3964,32 @@ release branches on demand.
   producer epoch; a publish under an older epoch fails with
   `stale-source-producer`.
 
+## The change of a card (AGT-5861)
+
+The Code tab reads the change of a card against its base. The three routes
+below answer from the published Git facts and start no Git process. Facts that
+are not written yet answer `202` with `state: "warming"`; the client asks again.
+
+| Route | Result |
+| --- | --- |
+| `GET /api/tasks/{jobId}/commits/files` | `files` (`status`, `path`, `oldPath`, `added`, `removed`, `binary`, `truncated`), the sums `added` and `removed`, `baseSha`, `headSha` and `landed` (`sha`, `repairKey`, `branch`) |
+| `GET /api/tasks/{jobId}/commits/diff?path=` | The `diff` of the same change for all files or one path. `emptyReason` says why it is empty |
+| `GET /api/tasks/{jobId}/commits` | The commits with their lines. `kind` is `built`, `joined` for a merge, or `repaired` |
+
+- The base is the parent of the card's first commit. When the card joined
+  the integration branch, the base is the joined commit of that branch. Files of
+  other cards stay out however often the card joined.
+- When a repair card landed the change, a superseding repair record names the
+  landed commit. The files and the diff then come from that commit, `landed`
+  names the repair card, and `/commits` lists the commit first as `repaired`.
+  A later delivery round of the card shows its own change again.
+- When the commits share no single base, `baseSha` is null. The files are then
+  summed over the commits that are not merges, and the diff holds one
+  section for each commit.
+- `headSha` is the commit whose file contents show the result. The browser reads
+  a whole file from `/commits/{sha}/file`. Files over 256 KB answer `413`, and
+  a patch over the limit ends with a truncation line.
+
 ## Board state source (AGT-2726)
 
 Git-derived board and task-detail state (merge signal, integration status,

@@ -252,10 +252,10 @@ describe('GitPaneService.loadCodeReviews (defensive shape guard)', () => {
 
   it('coerces a malformed (bare-array) listing body to an empty list so the badge computed never throws', () => {
     service.setJob(job);
-    // A single-commit job pins the detail view to that commit, so `commitReview`
-    // reaches its `codeReviews().find(...)` call rather than short-circuiting.
+    // A card with one commit names it in the header, so `commitReview` reaches
+    // its `codeReviews().find(...)` call rather than short-circuiting.
     http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/provenance')).flush(null);
-    http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/commit')).flush({ commit, files: [] });
+    http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/commits/files')).flush({ files: [] });
     // The footgun: a bare array whose `.entries` is a function.
     http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/code-review/list')).flush([]);
 
@@ -269,7 +269,7 @@ describe('GitPaneService.loadCodeReviews (defensive shape guard)', () => {
   it('keeps a well-formed { entries } listing and matches the shown commit', () => {
     service.setJob(job);
     http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/provenance')).flush(null);
-    http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/commit')).flush({ commit, files: [] });
+    http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/commits/files')).flush({ files: [] });
     http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/code-review/list')).flush({
       entries: [
         { fileName: 'r.md', verdict: 'pass', summary: 'ok', model: 'm', cliType: 'claude', commit: commit.sha, runAt: '2026-06-08T11:00:00Z' },
@@ -329,18 +329,18 @@ describe('GitPaneService commit file request ownership', () => {
     expect(a.cancelled).toBe(true);
     expectB();
   });
-  for (const mode of ['aggregate', 'commit', 'snapshot'] as const) {
+  /** Open the card again, so the change of the card is read again. */
+  const reopen = (next: TaskInfo = job) => {
+    service.setJob(null);
+    service.setJob(next);
+    drainMetadata();
+    return aggregate();
+  };
+  for (const mode of ['aggregate', 'commit'] as const) {
     const start = () => {
-      if (mode === 'snapshot') {
-        service.setJob({ ...job, commits: [commits[0]], commit: commits[0] });
-        drainMetadata();
-        return http.expectOne(r => r.url.endsWith('/commit'));
-      }
+      if (mode === 'aggregate') return reopen();
       service.selectChainCommit(commits[0].sha);
-      if (mode === 'commit') return perSha(0);
-      perSha(0).flush({ files: [] });
-      service.selectAllCommits();
-      return aggregate();
+      return perSha(0);
     };
 
     for (const populated of [false, true]) {
@@ -385,8 +385,7 @@ describe('GitPaneService commit file request ownership', () => {
         pending.flush({ state: 'warming', files: [] });
         expect(service.commitFilesState()).toBe('loading');
         vi.advanceTimersByTime(delay);
-        pending = mode === 'aggregate' ? aggregate()
-          : mode === 'snapshot' ? http.expectOne(r => r.url.endsWith('/commit')) : perSha(0);
+        pending = mode === 'aggregate' ? aggregate() : perSha(0);
       }
       pending.flush({ state: 'warming', files: [] });
       expect(service.commitFilesState()).toBe('error');
@@ -394,26 +393,75 @@ describe('GitPaneService commit file request ownership', () => {
     });
   }
 
-  it('cancels an aggregate request after selecting a commit', () => {
-    service.selectChainCommit(commits[0].sha);
-    perSha(0).flush({ files: [] });
-    service.selectAllCommits();
-    const stale = aggregate();
+  for (const order of ['before', 'after'] as const) {
+    it(`keeps the read of the change when a commit is selected and it answers ${order} the commit`, () => {
+      const change = reopen();
+      service.selectChainCommit(commits[1].sha);
+      const commit = perSha(1);
+      expect(change.cancelled).toBe(false);
+      if (order === 'before') {
+        change.flush({ files: files('all') });
+        expect(service.commitFilesState()).toBe('loading');
+        expect(service.selectedDiffPath()).toBeNull();
+      }
+      commit.flush({ files: files('b') });
+      drainDiff();
+      if (order === 'after') change.flush({ files: files('all') });
+      expectB();
+      expect(service.change()?.files).toEqual(files('all'));
+      expect(service.commitFilesState()).toBe('loaded');
+    });
+  }
+
+  it('keeps the commit shown when the read of the change fails, and reads it again for the whole change', () => {
+    const change = reopen();
     service.selectChainCommit(commits[1].sha);
     perSha(1).flush({ files: files('b') });
     drainDiff();
-    expect(stale.cancelled).toBe(true);
+    change.flush('failed', { status: 500, statusText: 'Failed' });
     expectB();
-    expect(service.aggregateFiles()).toEqual([]);
+    expect(service.commitFilesState()).toBe('loaded');
+    service.selectAllCommits();
+    expect(service.commitFilesState()).toBe('loading');
+    aggregate().flush({ files: files('all') });
+    drainDiff();
+    expect(service.selectedDiffPath()).toBe('all.ts');
+  });
+
+  it('waits for the running read of the change after leaving a commit', () => {
+    const change = reopen();
+    service.selectChainCommit(commits[1].sha);
+    const stale = perSha(1);
+    service.selectAllCommits();
+    http.expectNone(r => r.url.endsWith('/commits/files'));
+    expect(stale.cancelled).toBe(true);
+    expect(service.commitFilesState()).toBe('loading');
+    change.flush({ files: files('all') });
+    drainDiff();
+    expect(service.commitFiles()).toEqual(files('all'));
     expect(service.commitFilesState()).toBe('loaded');
   });
 
-  it('cancels a per-SHA request after selecting aggregate mode', () => {
+  it('opens the first file worth reading on another card that also changed the last opened file', () => {
+    const both = [...files('small'), { status: 'M', path: 'large.ts', added: 90, removed: 0 }];
+    reopen().flush({ files: both });
+    drainDiff();
+    service.openFile('small.ts');
+    drainDiff();
+    service.setJob({ ...job, id: 'other-job' });
+    drainMetadata();
+    aggregate().flush({ files: both });
+    drainDiff();
+    expect(service.selectedDiffPath()).toBe('large.ts');
+  });
+
+  it('cancels a per-SHA request and shows the loaded change without a second read', () => {
+    reopen().flush({ files: files('all') });
+    drainDiff();
     service.selectChainCommit(commits[0].sha);
     const stale = perSha(0);
     service.selectAllCommits();
-    aggregate().flush({ files: files('all') });
-    drainDiff();
+    http.expectNone(r => r.url.endsWith('/commits/files'));
     expect(stale.cancelled).toBe(true);
     expect(service.selectedCommitSha()).toBeNull();
     expect(service.commitDetail()).toBeNull();
@@ -441,35 +489,16 @@ describe('GitPaneService commit file request ownership', () => {
     });
   }
 
-  for (const mode of ['aggregate', 'snapshot'] as const) {
-    it(`cancels a ${mode} request after leaving and reopening the same task`, () => {
-      let stale;
-      let reopened = job;
-      if (mode === 'snapshot') {
-        reopened = { ...job, commits: [commits[0]], commit: commits[0] };
-        service.setJob(reopened);
-        drainMetadata();
-        stale = http.expectOne(r => r.url.endsWith('/commit'));
-      } else {
-        service.selectChainCommit(commits[0].sha);
-        perSha(0).flush({ files: [] });
-        service.selectAllCommits();
-        stale = aggregate();
-      }
-      service.setJob(null);
-      service.setJob(reopened);
-      drainMetadata();
-      const current = mode === 'snapshot' ? http.expectOne(r => r.url.endsWith('/commit')) : aggregate();
-      current.flush({ commit: commits[0], files: files('current') });
-      drainDiff();
-      expect(stale.cancelled).toBe(true);
-      expect(service.selectedCommitSha()).toBe(mode === 'snapshot' ? commits[0].sha : null);
-      expect(service.commitDetail()?.commit ?? null).toEqual(mode === 'snapshot' ? commits[0] : null);
-      expect(service.commitFiles()).toEqual(files('current'));
-      expect(service.selectedDiffPath()).toBe('current.ts');
-      expect(service.commitFilesState()).toBe('loaded');
-    });
-  }
+  it('cancels a read of the change after leaving and reopening the same task', () => {
+    const stale = reopen();
+    reopen().flush({ files: files('current') });
+    drainDiff();
+    expect(stale.cancelled).toBe(true);
+    expect(service.selectedCommitSha()).toBeNull();
+    expect(service.commitFiles()).toEqual(files('current'));
+    expect(service.selectedDiffPath()).toBe('current.ts');
+    expect(service.commitFilesState()).toBe('loaded');
+  });
 
   it('rejects an older request when the same SHA is selected again', () => {
     service.selectChainCommit(commits[0].sha);
@@ -507,8 +536,8 @@ describe('GitPaneService commit file request ownership', () => {
     expect(service.selectedDiffPath()).toBeNull();
     service.setJob({ ...job, commits: [commits[1]] }, true);
     drainMetadata();
-    http.expectOne(r => r.url.endsWith('/commit')).flush({ commit: commits[1], files: [] });
-    expect(service.commitDetail()?.commit).toEqual(commits[1]);
+    aggregate().flush({ files: [] });
+    expect(service.shownCommit()).toEqual(commits[1]);
     expect(service.commitFilesState()).toBe('loaded');
   });
 
@@ -542,7 +571,7 @@ describe('GitPaneService superseded delivery rounds', () => {
 
   afterEach(() => http.verify());
 
-  it('uses only current commits for the default and aggregate decision', () => {
+  it('names the one current commit in the header while the change of the card is shown', () => {
     const oldRound = {
       sha: 'a'.repeat(40),
       shortSha: 'aaaaaaa',
@@ -570,24 +599,24 @@ describe('GitPaneService superseded delivery rounds', () => {
     } as unknown as TaskInfo);
 
     http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/provenance')).flush(null);
-    http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/commit')).flush({ commit: replacement, files: [] });
+    http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/commits/files')).flush({ files: [] });
     http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/code-review/list')).flush({ entries: [] });
 
     expect(service.commitChain()).toHaveLength(2);
     expect(service.activeCommitChain()).toEqual([replacement]);
-    expect(service.isAggregate()).toBe(false);
-    expect(service.selectedCommitSha()).toBe(replacement.sha);
+    expect(service.isAggregate()).toBe(true);
+    expect(service.selectedCommitSha()).toBeNull();
+    expect(service.shownCommit()).toEqual(replacement);
   });
 });
 
 /**
- * md/html preview (AGT-2008): the git-pane fetches a file's full text so it
- * can render a formatted preview instead of the diff. The source ref follows
- * the current view — the working tree in worktree mode, the newest task commit
- * in the aggregated commit view — and results are cached so toggling
- * Diff <-> Preview is instant.
+ * The full text of a file, for the whole file and the rendered preview. The
+ * source follows the current view: the working tree, the selected commit, or
+ * the commit that holds the result of the card. Results are cached, so
+ * switching between the changes and the whole file is instant.
  */
-describe('GitPaneService.loadPreview', () => {
+describe('GitPaneService.loadFile', () => {
   let service: GitPaneService;
   let http: HttpTestingController;
 
@@ -620,19 +649,19 @@ describe('GitPaneService.loadPreview', () => {
     http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/git/diff') && r.params.get('path') === 'docs/start/README.md')
       .flush(utf8Buffer('DIFF'));
 
-    service.loadPreview('docs/start/README.md');
+    service.loadFile('docs/start/README.md');
     const fileReq = http.expectOne(
       (r) => r.url.endsWith('/api/tasks/job-x/git/file') && r.params.get('path') === 'docs/start/README.md',
     );
     fileReq.flush({ content: '# Hello', isBinary: false });
-    expect(service.previewContent()).toBe('# Hello');
-    expect(service.previewIsBinary()).toBe(false);
-    expect(service.previewLoading()).toBe(false);
+    expect(service.fileContent()).toBe('# Hello');
+    expect(service.fileIsBinary()).toBe(false);
+    expect(service.fileLoading()).toBe(false);
 
     // Second call is served from cache — no new round-trip.
-    service.loadPreview('docs/start/README.md');
+    service.loadFile('docs/start/README.md');
     http.expectNone((r) => r.url.endsWith('/api/tasks/job-x/git/file'));
-    expect(service.previewContent()).toBe('# Hello');
+    expect(service.fileContent()).toBe('# Hello');
   });
 
   it('flags a binary blob and shows no text', async () => {
@@ -646,13 +675,13 @@ describe('GitPaneService.loadPreview', () => {
     http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/git/diff') && r.params.get('path') === 'logo.html')
       .flush(utf8Buffer('DIFF'));
 
-    service.loadPreview('logo.html');
+    service.loadFile('logo.html');
     http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/git/file')).flush({ content: '', isBinary: true });
-    expect(service.previewIsBinary()).toBe(true);
-    expect(service.previewContent()).toBe('');
+    expect(service.fileIsBinary()).toBe(true);
+    expect(service.fileContent()).toBe('');
   });
 
-  it('previews the newest task commit in the aggregated multi-commit view', async () => {
+  it('reads the newest task commit while the change of the card has no head commit', async () => {
     const older = { sha: 'a'.repeat(40), shortSha: 'aaaaaaa', message: 'first', filesChanged: 1, files: ['README.md'], at: '2026-06-01T10:00:00Z' };
     const newer = { sha: 'b'.repeat(40), shortSha: 'bbbbbbb', message: 'second', filesChanged: 1, files: ['README.md'], at: '2026-06-02T10:00:00Z' };
     const job = { id: 'job-x', watchPath: '/wp', commits: [older, newer] } as unknown as TaskInfo;
@@ -665,13 +694,13 @@ describe('GitPaneService.loadPreview', () => {
       http.expectOne((r) => r.url.endsWith('/api/tasks/job-x/commits/diff') && r.params.get('path') === 'README.md').flush({ diff: 'DIFF' });
     });
 
-    service.loadPreview('README.md');
-    // Preview must hit the NEWEST commit's blob, not the oldest.
+    service.loadFile('README.md');
+    // The read must hit the NEWEST commit's blob, not the oldest.
     const req = http.expectOne(
       (r) => r.url.endsWith(`/api/tasks/job-x/commits/${'b'.repeat(40)}/file`) && r.params.get('path') === 'README.md',
     );
     req.flush({ content: '# newest', isBinary: false });
-    expect(service.previewContent()).toBe('# newest');
+    expect(service.fileContent()).toBe('# newest');
   });
 });
 
@@ -724,7 +753,7 @@ describe('GitPaneService request ownership', () => {
       const oldMetadata = metadata(taskA);
       request(taskA, '/commits/files').flush({ files: files(1) });
       const oldDiff = request(taskA, '/commits/diff');
-      service.loadPreview(path);
+      service.loadFile(path);
       const oldPreview = request(taskA, `${commitRoute(1)}/file`);
       service.refresh();
       const oldStatus = request(taskA, '/git/status');
@@ -735,7 +764,7 @@ describe('GitPaneService request ownership', () => {
       currentMetadata.provenance.flush({ landedState: 'released-to-main' });
       request(taskB, '/commits/files').flush({ files: files(2) });
       request(taskB, '/commits/diff').flush({ diff: 'diff B' });
-      service.loadPreview(path);
+      service.loadFile(path);
       request(taskB, `${commitRoute(1)}/file`).flush({ content: 'preview B' });
       service.refresh();
       request(taskB, '/git/status').flush({ branch: 'branch-b', files: files(2) });
@@ -758,31 +787,30 @@ describe('GitPaneService request ownership', () => {
       expect(service.commitFiles()).toEqual(files(2));
       expect(service.selectedDiffPath()).toBe(path);
       expect(service.diffText()).toBe('diff B');
-      expect(service.previewContent()).toBe('preview B');
-      expect(service.previewIsBinary()).toBe(false);
-      expect(service.previewError()).toBeNull();
+      expect(service.fileContent()).toBe('preview B');
+      expect(service.fileIsBinary()).toBe(false);
+      expect(service.fileError()).toBeNull();
       expect(service.status()?.branch).toBe('branch-b');
       expect(service.codeReviews()).toEqual([{ id: 'review-b' }]);
       expect(service.provenance()?.landedState).toBe('released-to-main');
       expect(service.loading()).toBe(false);
       expect(errorDialog.show).not.toHaveBeenCalled();
       service.selectDiffPath(path);
-      service.selectDiffPath(path);
-      service.loadPreview(path);
+      service.loadFile(path);
       expect(service.diffText()).toBe('diff B');
-      expect(service.previewContent()).toBe('preview B');
+      expect(service.fileContent()).toBe('preview B');
       expect(cancelled).toEqual([true, true, true, true, true]);
     });
   }
 
-  it('cancels old file lists and rejects old README responses after SHA reselection', () => {
+  it('rejects old README responses after SHA reselection and keeps the change of the card', () => {
     service.setJob(taskA);
     flushMetadata(taskA);
-    const oldFiles = request(taskA, '/commits/files');
+    const change = request(taskA, '/commits/files');
     service.selectChainCommit(commits[0].sha);
     request(taskA, `${commitRoute(0)}/files`).flush({ files: files(1) });
     const oldDiff = request(taskA, `${commitRoute(0)}/diff`);
-    service.loadPreview(path);
+    service.loadFile(path);
     const oldPreview = request(taskA, `${commitRoute(0)}/file`);
 
     service.selectChainCommit(commits[1].sha);
@@ -791,23 +819,23 @@ describe('GitPaneService request ownership', () => {
     service.selectChainCommit(commits[0].sha);
     request(taskA, `${commitRoute(0)}/files`).flush({ files: files(3) });
     request(taskA, `${commitRoute(0)}/diff`).flush({ diff: 'reselected SHA' });
-    service.loadPreview(path);
+    service.loadFile(path);
     request(taskA, `${commitRoute(0)}/file`).flush({ content: 'reselected preview' });
 
-    const cancelled = [oldFiles.cancelled, oldDiff.cancelled, oldPreview.cancelled];
-    if (!oldFiles.cancelled) oldFiles.flush({ files: files(4) });
+    const cancelled = [oldDiff.cancelled, oldPreview.cancelled];
+    change.flush({ files: files(4) });
     if (!oldDiff.cancelled) oldDiff.flush({ diff: 'old diff' });
     if (!oldPreview.cancelled) oldPreview.flush({ content: 'old preview' });
     expect(service.commitDetail()?.commit?.sha).toBe(commits[0].sha);
     expect(service.commitFiles()).toEqual(files(3));
+    expect(service.change()?.files).toEqual(files(4));
     expect(service.diffText()).toBe('reselected SHA');
-    expect(service.previewContent()).toBe('reselected preview');
+    expect(service.fileContent()).toBe('reselected preview');
     service.selectDiffPath(path);
-    service.selectDiffPath(path);
-    service.loadPreview(path);
+    service.loadFile(path);
     expect(service.diffText()).toBe('reselected SHA');
-    expect(service.previewContent()).toBe('reselected preview');
-    expect(cancelled).toEqual([true, true, true]);
+    expect(service.fileContent()).toBe('reselected preview');
+    expect(cancelled).toEqual([true, true]);
   });
 
   it('reloads aggregate data for a changed range even when README stays selected', () => {
@@ -832,11 +860,12 @@ describe('GitPaneService request ownership', () => {
     flushMetadata(taskA);
     request(taskA, '/commits/files').flush({ files: files(1) });
     fail(request(taskA, '/commits/diff'));
-    service.loadPreview(path);
+    service.loadFile(path);
     fail(request(taskA, `${commitRoute(1)}/file`));
-    expect(service.diffText()).toBe('(failed to load diff)');
-    expect(service.previewError()).toBe('Failed to load preview.');
-    expect(service.previewLoading()).toBe(false);
+    expect(service.diffState()).toBe('error');
+    expect(service.diffReason()).toBe('failed');
+    expect(service.fileError()).toBe('failed');
+    expect(service.fileLoading()).toBe(false);
     service.refresh();
     const oldStatus = request(taskA, '/git/status');
     service.refresh();
@@ -847,14 +876,13 @@ describe('GitPaneService request ownership', () => {
     fail(status);
     expect(service.loading()).toBe(false);
     expect(errorDialog.show).toHaveBeenCalledWith(expect.anything(), { title: 'Git status failed', source: 'Task task-a' });
-    service.selectDiffPath(path);
-    service.selectDiffPath(path);
+    service.retryDiff();
     request(taskA, '/commits/diff').flush({ diff: 'retried diff' });
-    service.loadPreview(path);
+    service.loadFile(path);
     request(taskA, `${commitRoute(1)}/file`).flush({ content: 'retried preview' });
     expect(service.diffText()).toBe('retried diff');
-    expect(service.previewContent()).toBe('retried preview');
-    expect(service.previewError()).toBeNull();
+    expect(service.fileContent()).toBe('retried preview');
+    expect(service.fileError()).toBeNull();
   });
 });
 
@@ -897,5 +925,102 @@ describe('GitPaneService.setJob inside an effect', () => {
 
     expect(runs).toBe(2);
     http.match(() => true).forEach(request => request.flush(null));
+  });
+});
+
+/** The change of a card against its base (AGT-5861). */
+describe('GitPaneService change of the card', () => {
+  const own = { sha: 'a'.repeat(40), shortSha: 'aaaaaaa', message: 'feat: own', filesChanged: 1, files: ['src/a.ts'], at: '2026-12-28T04:33:00Z' };
+  const card = { id: 'card', watchPath: '/wp', commits: [own], commit: own } as TaskInfo;
+  const landed = { sha: 'c'.repeat(40), shortSha: 'ccccccc', message: 'fix: repair', at: '2026-12-29T04:33:00Z', repairKey: 'AGT-5631' };
+  const changed = [
+    { status: 'M', path: 'README.md', added: 90, removed: 0 },
+    { status: 'M', path: 'src/a.ts', added: 4, removed: 1 },
+  ];
+  let service: GitPaneService;
+  let http: HttpTestingController;
+  const expectUrl = (suffix: string) => http.expectOne(r => r.url.endsWith(`/api/tasks/card${suffix}`));
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({ providers: [GitPaneService,
+      provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+      provideRouter([])] }).compileComponents();
+    service = TestBed.inject(GitPaneService);
+    http = TestBed.inject(HttpTestingController);
+  });
+  afterEach(() => http.verify());
+
+  const openCard = (body: object) => {
+    service.setJob(card);
+    expectUrl('/provenance').flush(null);
+    expectUrl('/code-review/list').flush({ entries: [] });
+    expectUrl('/commits/files').flush(body);
+  };
+
+  it('opens the source file with the most added lines and reads the whole file from the head commit', () => {
+    openCard({ files: changed, headSha: 'd'.repeat(40) });
+    expect(service.selectedDiffPath()).toBe('src/a.ts');
+    expectUrl('/commits/diff').flush({ diff: 'DIFF' });
+    expect(service.diffState()).toBe('loaded');
+    service.loadFile('src/a.ts');
+    expectUrl(`/commits/${'d'.repeat(40)}/file`).flush({ content: 'text', isBinary: false });
+    expect(service.fileContent()).toBe('text');
+  });
+
+  it('opens the file the address asks for once its list is there', () => {
+    service.openFile('README.md');
+    service.setJob(card);
+    service.openFile('README.md');
+    expectUrl('/provenance').flush(null);
+    expectUrl('/code-review/list').flush({ entries: [] });
+    expect(service.selectedDiffPath()).toBeNull();
+    expectUrl('/commits/files').flush({ files: changed });
+    expect(service.selectedDiffPath()).toBe('README.md');
+    expectUrl('/commits/diff').flush({ diff: 'DIFF' });
+  });
+
+  it('keeps the change of the card while its landed commit is shown', () => {
+    openCard({ files: changed, landed });
+    expectUrl('/commits/diff').flush({ diff: 'DIFF' });
+    service.selectChainCommit('f'.repeat(40));
+    expect(service.selectedCommitSha()).toBeNull();
+    service.selectChainCommit(landed.sha);
+    expectUrl(`/commits/${landed.sha}/files`).flush({ sha: landed.sha, files: [] });
+    expect(service.files()).toEqual([]);
+    expect(service.change()?.files).toEqual(changed);
+  });
+
+  it('gives the reason of the server when a diff is empty or a file is too large', () => {
+    openCard({ files: changed });
+    expectUrl('/commits/diff').flush({ diff: '', emptyReason: 'The diff is over the limit.' });
+    expect(service.diffState()).toBe('loaded');
+    expect(service.diffReason()).toBe('The diff is over the limit.');
+    service.loadFile('src/a.ts');
+    expectUrl(`/commits/${own.sha}/file`).flush(
+      { error: 'File content exceeds the history limit.' }, { status: 413, statusText: 'Too large' });
+    expect(service.fileError()).toBe('File content exceeds the history limit.');
+    expect(service.fileContent()).toBeNull();
+  });
+
+  it('reads the lines and kinds of the commits once', () => {
+    openCard({ files: [] });
+    service.loadCommitRecords();
+    service.loadCommitRecords();
+    expectUrl('/commits').flush({ commits: [{ ...own, kind: 'built' }] });
+    service.loadCommitRecords();
+    expect(service.commitRecordsState()).toBe('loaded');
+    expect(service.commitRecords()).toHaveLength(1);
+  });
+
+  it('opens the first changed file of the working tree of a running card', () => {
+    service.setJob({ id: 'card', watchPath: '/wp' } as TaskInfo);
+    expectUrl('/provenance').flush(null);
+    expectUrl('/code-review/list').flush({ entries: [] });
+    service.refresh();
+    expectUrl('/git/status').flush({ branch: 'task/card', files: changed });
+    expect(service.files()).toEqual(changed);
+    expect(service.selectedDiffPath()).toBe('src/a.ts');
+    expectUrl('/git/diff').flush(utf8Buffer('DIFF'));
+    expect(service.diffText()).toBe('DIFF');
   });
 });

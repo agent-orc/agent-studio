@@ -35,6 +35,14 @@ describe('task URL contract', () => {
     expect(taskUrl('AGT-2125', current)).toBe('/#/tasks/AGT-2125&filters=type%3Abug');
   });
 
+  it('keeps the file and line of the code pane for the same task only', () => {
+    const current = new URL('http://localhost/#/tasks/agt-2124/code/files/src/a.ts?line=42&filters=type%3Abug');
+    expect(taskUrl('AGT-2124', current)).toBe('/#/tasks/AGT-2124/code/files/src/a.ts?line=42&filters=type%3Abug');
+    expect(taskUrl('AGT-2125', current)).toBe('/#/tasks/AGT-2125&filters=type%3Abug');
+    expect(taskReferenceFromUrl(current)).toBe('agt-2124');
+    expect(taskReferenceFromUrl(new URL('http://localhost/#/tasks/AGT-2124/code/commits/x'))).toBeNull();
+  });
+
   it('reads the hash route and retains query compatibility', () => {
     expect(taskReferenceFromUrl(new URL('http://localhost/#/tasks/AGT-2124?view=timeline%3Aactivity')))
       .toBe('AGT-2124');

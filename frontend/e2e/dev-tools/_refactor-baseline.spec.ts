@@ -80,7 +80,7 @@ test.describe('@baseline refactor visual capture', () => {
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
       await expect(page.getByTestId('pane-prompt')).toBeVisible({ timeout: 10_000 });
       await openPane(page, 'changes');
-      await expect(page.getByTestId('pane-git')).toBeVisible();
+      await expect(page.getByTestId('code-panel')).toBeVisible();
       await page.waitForTimeout(800);
       await page.screenshot({ path: shot('03-detail-three-panes'), fullPage: true });
 

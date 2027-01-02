@@ -135,10 +135,10 @@ export async function mockDeliveryTab(page: Page, delivery: { document: boolean 
   await on(`${api}/provenance**`, { branch: 'task/AGT-7010', base: 'base0000', transitions: [], merge: null, landedState: 'merged-to-develop', commits: [],
     ladder: { branch: 'task/AGT-7010', branchTip: SHA, integrationBranch: 'develop', integrationHead: SHA, mergedToIntegration: true,
       releaseBranch: 'main', releaseHead: 'mainhead', releasedToRelease: false } });
-  await on(new RegExp(`/api/tasks/${TASK_ID}/commits?(/[0-9a-f]+/files)?(\\?|$)`), { commit: info.commit,
+  await on(new RegExp(`/api/tasks/${TASK_ID}/commits?(/(?:[0-9a-f]+/)?files)?(\\?|$)`), { commit: info.commit,
     files: FILES.map(path => ({ status: 'M', path, added: 12, removed: 3 })) });
   await page.route(new RegExp(`/api/tasks/${TASK_ID}/commits?/.*diff(\\?|$)`), route =>
-    route.fulfill({ contentType: 'text/plain', body: 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n' }));
+    json(route, { diff: 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n' }));
   await on(new RegExp(`/api/tasks/(?:${TASK_REF}|${TASK_ID})/core(\\?|$)`), {
     state: 'ready', projectId: 'fixture', projectName: 'fixture', id: TASK_ID, taskKey: TASK_KEY, key: TASK_REF, watchPath: WATCH_PATH,
     folderPath: info.folderPath, title: TITLE, kind: 'task', taskType: 'feature', lane: info.state, archiveState: null,

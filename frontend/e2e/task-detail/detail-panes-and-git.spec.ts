@@ -28,7 +28,7 @@ test.describe('Detail view — 3-pane layout + Git view', () => {
       await expect(page.getByTestId('pane-prompt')).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId('pane-protocol')).toBeVisible();
       // Git pane is hidden by default — keeps the layout calm for new users.
-      await expect(page.getByTestId('pane-git')).toHaveCount(0);
+      await expect(page.getByTestId('code-panel')).toHaveCount(0);
 
       // The Git toggle must have a visible glyph. Past regression: the bare
       // ⎇ (U+2387) character isn't in Segoe UI on Windows and rendered as
@@ -40,7 +40,7 @@ test.describe('Detail view — 3-pane layout + Git view', () => {
       // Show Git via the toolbar.
       await gitToggle.click();
       await openPane(page, 'changes');
-      await expect(page.getByTestId('pane-git')).toBeVisible();
+      await expect(page.getByTestId('code-panel')).toBeVisible();
 
       // Hide the prompt pane.
       await page.getByTestId('pane-toggle-prompt').click();
@@ -50,7 +50,7 @@ test.describe('Detail view — 3-pane layout + Git view', () => {
       await page.reload();
       await expect(page.getByTestId('task-header')).toBeVisible({ timeout: 10_000 });
       await openPane(page, 'changes');
-      await expect(page.getByTestId('pane-git')).toBeVisible();
+      await expect(page.getByTestId('code-panel')).toBeVisible();
       await expect(page.getByTestId('pane-prompt')).toHaveCount(0);
 
       // Restore prompt for the next user — leaves localStorage in a sane state.
@@ -85,10 +85,10 @@ test.describe('Detail view — 3-pane layout + Git view', () => {
 
       // Open the git pane — this triggers the initial load.
       await openPane(page, 'changes');
-      await expect(page.getByTestId('pane-git')).toBeVisible();
+      await expect(page.getByTestId('code-panel')).toBeVisible();
 
       // Wait for the initial load to complete.
-      const gitContent = page.getByTestId('git-files-count').or(page.locator('.git-view__empty'));
+      const gitContent = page.getByTestId('git-files').or(page.getByTestId('code-notice'));
       await expect(gitContent.first()).toBeVisible({ timeout: 10_000 });
       const callsAfterOpen = statusCallCount;
 
@@ -120,13 +120,13 @@ test.describe('Detail view — 3-pane layout + Git view', () => {
       await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 10_000 });
 
       await openPane(page, 'changes');
-      await expect(page.getByTestId('pane-git')).toBeVisible();
+      await expect(page.getByTestId('code-panel')).toBeVisible();
 
       // Either we get a file count (repo dirty) or "Working tree clean" / "Not a
       // git repository" / loading state. All three are acceptable end-states; we
       // just need to confirm the panel rendered without erroring.
-      const count = page.getByTestId('git-files-count');
-      const empty = page.locator('.git-view__empty');
+      const count = page.getByTestId('git-files');
+      const empty = page.getByTestId('code-notice');
       await expect(count.or(empty).first()).toBeVisible({ timeout: 10_000 });
     } finally {
       await api(`/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watchPath)}`, { method: 'DELETE' });

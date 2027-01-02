@@ -1,0 +1,54 @@
+<header class="file-head">
+  <div class="file-head__row">
+    <button type="button" class="code-button" data-testid="code-list-toggle" [attr.aria-expanded]="listOpen()"
+      (click)="listOpen.set(!listOpen())"><app-disclosure-marker [open]="listOpen()" [size]="10" /> List of files</button>
+    <h3 class="file-head__title" data-testid="code-file-name">
+      <span class="file-head__name">{{ name() }}</span>&ngsp;
+      @if (folder(); as folder) { <span class="file-head__folder" [cacTooltip]="folder">{{ folder }}</span> }
+    </h3>
+    <div class="file-head__steps">
+      <button type="button" class="code-button" data-testid="code-previous" [disabled]="state.position().index <= 0" (click)="state.step(-1)">Previous file</button>
+      <span class="file-head__position" data-testid="code-position">{{ position() }}</span>
+      <button type="button" class="code-button" data-testid="code-next" [disabled]="state.position().index + 1 >= state.position().count" (click)="state.step(1)">Next file</button>
+      <button type="button" class="code-button" data-testid="git-diff-maximize"
+        (click)="state.maximized.set(!state.maximized())">{{ state.maximized() ? 'Make smaller' : 'Full window' }}</button>
+    </div>
+  </div>
+  <div class="file-head__row file-head__facts" data-testid="code-facts">
+    @if (mark(); as mark) { <span class="file-head__mark" data-testid="code-mark">{{ mark }}</span> }
+    @if (lines(); as lines) { <span>{{ lines }}</span> }
+    @if (facts.coverage(); as coverage) {
+      <span class="file-head__coverage" data-testid="code-coverage" tabindex="0" [cacTooltip]="coverage.source">
+        <span class="file-head__bar" aria-hidden="true"><span [style.width.%]="coverage.percent"></span></span>{{ coverage.text }}
+      </span>
+    }
+    @if (facts.changes(); as changes) { <span data-testid="code-changes" tabindex="0" [cacTooltip]="changes.source">{{ changes.text }}</span> }
+    @if (facts.usedBy(); as usedBy) { <span data-testid="code-used-by" tabindex="0" [cacTooltip]="usedBy.source">{{ usedBy.text }}</span> }
+    @if (state.modes().length) {
+      <app-segmented-control class="file-head__modes" [options]="state.modes()" [value]="state.mode()" ariaLabel="What to show"
+        (valueChange)="state.showMode($event)" />
+    }
+  </div>
+</header>
+@if (state.loading()) {
+  <p class="file-note" role="status" data-testid="code-loading">The file is loading.</p>
+} @else if (state.reason(); as reason) {
+  <div class="file-note" role="status" data-testid="code-reason">
+    <p>{{ reason }}</p>
+    @if (state.failed()) { <button type="button" class="code-button" data-testid="code-file-retry" (click)="retry()">Try again</button> }
+  </div>
+} @else if (state.mode() === 'preview') {
+  <div class="file-preview" data-testid="git-preview" tabindex="0" role="region" aria-label="Preview">
+    @if (markdown(); as markdown) {
+      <cac-markdown class="file-preview__text" data-testid="git-preview-markdown" [source]="markdown" />
+    } @else if (page(); as page) {
+      <iframe class="file-preview__page" data-testid="git-preview-html" aria-label="HTML preview" appTooltip="HTML preview"
+        sandbox="allow-scripts" [srcdoc]="page"></iframe>
+    } @else {
+      <p class="file-note">The file is empty.</p>
+    }
+  </div>
+} @else {
+  <app-code-lines class="file-lines" [rows]="state.rows()" [place]="place()" [language]="language()" [line]="state.location().line"
+    [questions]="state.questions()" (lineChange)="state.selectLine($event)" (ask)="state.ask()" />
+}

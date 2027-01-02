@@ -1,0 +1,118 @@
+@use '../code-controls' as controls;
+
+.code-button { @include controls.button; }
+
+:host {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lines,
+.lines__probe {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--studio-font-size-sm);
+  line-height: 20px;
+  tab-size: 4;
+}
+.lines__probe { position: absolute; visibility: hidden; pointer-events: none; }
+.lines {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  color: var(--studio-fg);
+
+  &:focus-visible { outline: none; }
+  &:focus-visible .line--active { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}
+.lines__space { position: relative; overflow: hidden; }
+.lines__shown { position: absolute; inset: 0 0 auto; }
+
+.line {
+  display: grid;
+  grid-template-columns: 6ch 2ch minmax(0, 1fr);
+  cursor: pointer;
+
+  &:hover { background: var(--studio-bg-hover); }
+}
+.line__number {
+  padding-right: var(--studio-spacing-2);
+  color: var(--studio-fg-dim);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+.line__sign { text-align: center; user-select: none; }
+.line__body { min-width: 0; padding-right: var(--studio-spacing-3); }
+.line__text {
+  display: block;
+  min-height: 20px;
+  padding: var(--studio-spacing-0);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.line--added { background: var(--diff-add-bg); color: var(--diff-add-text); }
+.line--added .line__number,
+.line--added .line__sign { color: var(--diff-add-fg); }
+.line--removed { background: var(--diff-rem-bg); color: var(--diff-rem-text); }
+.line--removed .line__number,
+.line--removed .line__sign { color: var(--diff-rem-fg); }
+.line--selected,
+.line--selected:hover {
+  background: color-mix(in srgb, var(--studio-accent) 24%, var(--studio-card-bg));
+  color: var(--studio-fg-strong);
+}
+.line--selected .line__number { color: var(--studio-fg-strong); font-weight: 700; }
+.line__question {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-1);
+  padding-bottom: var(--studio-spacing-1);
+  color: var(--studio-fg-strong);
+  font-family: var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.line-gap {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+  min-height: 30px;
+  padding-right: var(--studio-spacing-3);
+  background: var(--diff-hunk-bg);
+  color: var(--diff-hunk-fg);
+}
+// The text starts where the code starts, after the number and the sign.
+.line-gap::before { content: ''; flex: 0 0 calc(8ch - var(--studio-spacing-3)); }
+.line-gap > span { flex: none; }
+.line-gap__context { min-width: 0; padding: var(--studio-spacing-0); border: 0; background: none; color: inherit; font: inherit; overflow-wrap: anywhere; }
+
+.lines-selected {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-2) var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-card-border);
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-sm);
+}
+
+// Colours of the code, from the shared palette; both themes set it.
+:host ::ng-deep .line__text {
+  .hljs-comment, .hljs-quote { color: var(--syntax-comment); font-style: italic; }
+  .hljs-keyword, .hljs-selector-tag, .hljs-section { color: var(--syntax-keyword); }
+  .hljs-built_in, .hljs-type { color: var(--syntax-type); }
+  .hljs-string, .hljs-attr, .hljs-template-tag, .hljs-template-variable { color: var(--syntax-string); }
+  .hljs-number, .hljs-literal { color: var(--syntax-number); }
+  .hljs-title { color: var(--syntax-title); }
+  .hljs-variable, .hljs-name, .hljs-attribute { color: var(--syntax-variable); }
+}

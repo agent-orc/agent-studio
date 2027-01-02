@@ -48,6 +48,12 @@ public sealed class GitFactsBoardFixture : IDisposable
 
     /// <summary>An Auto Review card whose delivery commit is on develop (Git facts S3, AGT-3323).</summary>
     public const string IntegratedAutoReview = "agt-9005";
+
+    /// <summary>A card whose branch merged develop twice; its own work is a new, a moved, a deleted and a binary file (AGT-5861).</summary>
+    public const string JoinedTwice = "agt-9006";
+
+    /// <summary>A card whose delivery reached develop through the repair card AGT-9008 (AGT-5861).</summary>
+    public const string LandedByRepair = "agt-9007";
     public const string WikiPage = "docs/guide/getting-started.md";
 
     /// <summary>Lane to folder count; with the duplicate folders the board has 3,000.</summary>
@@ -156,6 +162,8 @@ public sealed class GitFactsBoardFixture : IDisposable
         Write(Code, "docs/index.md", "# Facts wiki\n\nStart at [getting started](guide/getting-started.md).\n");
         Write(Code, WikiPage, "# Getting started\n\nFirst version.\n");
         Write(Code, "docs/guide/operations.md", "# Operations\n\nRunbook.\n");
+        Write(Code, "legacy/old-name.txt", "one\ntwo\nthree\nfour\nfive\n");
+        Write(Code, "legacy/remove.txt", "gone\n");
         Directory.CreateDirectory(Path.Combine(Code, "moves"));
         Write(Code, "moves/.keep", "");
         Commit(Code, "chore: seed repository");
@@ -193,6 +201,11 @@ public sealed class GitFactsBoardFixture : IDisposable
         PendingCommit = Commit(Code, "feat(AGT-9003): pending work");
         Git(Code, "checkout", "-q", "develop");
 
+        BuildJoinedCard();
+        BuildRepairedCard();
+        // The cards name their commits; two more branches would raise the frozen Git call counts.
+        Git(Code, "branch", "-q", "-D", "task/" + JoinedTwice, "task/" + LandedByRepair);
+
         Git(Code, "branch", "task/" + InProgress);
         for (var index = 1; index <= PackedTaskBranches; index++)
             Git(Code, "branch", $"task/agt-{20_000 + index}", _deliveries[index % _deliveries.Count]);
@@ -206,6 +219,47 @@ public sealed class GitFactsBoardFixture : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(WorktreePath)!);
         Git(Code, "worktree", "add", "-q", WorktreePath, "task/" + InProgress);
         Write(WorktreePath, "src/Facts/InProgress.cs", "namespace Facts; public sealed class InProgress { }\n");
+    }
+
+    /// <summary>The commits of <see cref="JoinedTwice"/>, oldest first: work, join, work, join.</summary>
+    public string[] JoinedCommits { get; private set; } = [];
+    public string RepairedCommit { get; private set; } = "";
+    public string RepairLanding { get; private set; } = "";
+
+    private void BuildJoinedCard()
+    {
+        var branch = "task/" + JoinedTwice;
+        Git(Code, "checkout", "-q", "-b", branch);
+        Write(Code, "src/Facts/Joined.cs", "namespace Facts;\npublic sealed class Joined { }\n");
+        Directory.Move(Path.Combine(Code, "legacy", "old-name.txt"), Path.Combine(Code, "legacy", "new-name.txt"));
+        var work = Commit(Code, "feat(AGT-9006): add joined model");
+        var firstJoin = JoinDevelop(branch, "src/Facts/OtherCardOne.cs");
+        File.Delete(Path.Combine(Code, "legacy", "remove.txt"));
+        File.WriteAllBytes(Path.Combine(Code, "src", "Facts", "logo.bin"), [0, 1, 2, 0, 255]);
+        var more = Commit(Code, "feat(AGT-9006): remove the legacy file");
+        var secondJoin = JoinDevelop(branch, "src/Facts/OtherCardTwo.cs");
+        JoinedCommits = [work, firstJoin, more, secondJoin];
+        Git(Code, "checkout", "-q", "develop");
+    }
+
+    private string JoinDevelop(string branch, string otherFile)
+    {
+        Git(Code, "checkout", "-q", "develop");
+        Write(Code, otherFile, "// other card\n");
+        Commit(Code, "feat: work of another card in " + otherFile);
+        Git(Code, "checkout", "-q", branch);
+        Merge("develop", "Merge develop into " + branch);
+        return Git(Code, "rev-parse", "HEAD").Trim();
+    }
+
+    private void BuildRepairedCard()
+    {
+        Git(Code, "checkout", "-q", "-b", "task/" + LandedByRepair);
+        Write(Code, "src/Facts/Repaired.cs", "namespace Facts; public sealed class Draft { }\n");
+        RepairedCommit = Commit(Code, "feat(AGT-9007): add repaired model");
+        Git(Code, "checkout", "-q", "develop");
+        Write(Code, "src/Facts/Repaired.cs", "namespace Facts; public sealed class Repaired { }\n");
+        RepairLanding = Commit(Code, "fix(AGT-9008): land the change of AGT-9007");
     }
 
     private readonly Dictionary<string, string> _plainCards = new(StringComparer.Ordinal);
@@ -229,6 +283,8 @@ public sealed class GitFactsBoardFixture : IDisposable
                     (TaskStates.HumanReview, 0) => IntegratedReview,
                     (TaskStates.Escalated, 0) => EscalatedWithFiles,
                     (TaskStates.Escalated, 1) => EscalatedBare,
+                    (TaskStates.Escalated, 2) => JoinedTwice,
+                    (TaskStates.Escalated, 3) => LandedByRepair,
                     (TaskStates.Progress, 0) => InProgress,
                     (TaskStates.AutoReview, 0) => IntegratedAutoReview,
                     (TaskStates.Archive, < DuplicateIds) => $"dup-{index + 1}",
@@ -278,6 +334,9 @@ public sealed class GitFactsBoardFixture : IDisposable
                 "src/Facts/Review.cs")).ToArray<object>(),
             EscalatedWithFiles => [Card(EscalatedCommit, "feat(AGT-9002): add escalation", "src/Facts/Escalation.cs")],
             EscalatedBare => [Card(PendingCommit, "feat(AGT-9003): pending work", "src/Facts/Pending.cs")],
+            JoinedTwice => JoinedCommits.Select((sha, index) => Card(sha, $"AGT-9006 commit {index + 1}",
+                "src/Facts/Joined.cs")).ToArray<object>(),
+            LandedByRepair => [Card(RepairedCommit, "feat(AGT-9007): add repaired model", "src/Facts/Repaired.cs")],
             _ when delivered => [Card(_deliveries[serial % _deliveries.Count], $"feat({key}): delivery",
                 $"deliveries/d{serial % _deliveries.Count + 1:D3}.txt")],
             _ => [],
@@ -297,6 +356,22 @@ public sealed class GitFactsBoardFixture : IDisposable
             ["commit"] = commits.Length > 0 ? commits[^1] : null,
             ["createdAt"] = Stamp(),
         };
+        if (id == LandedByRepair)
+            card["integrationRecords"] = new[]
+            {
+                new TaskIntegrationRecord
+                {
+                    Id = TaskIntegrationRecord.SupersedingRepairPrefix + "attempt-1-develop-" + RepairLanding,
+                    Classification = IntegrationRecordClasses.IntegratedVerified,
+                    RecordedAtUtc = Clock.GetUtcNow().UtcDateTime,
+                    IntegrationBranch = "develop",
+                    SourceSha = RepairedCommit,
+                    IntegrationSha = RepairLanding,
+                    DeliveryEpoch = "attempt-1",
+                    CommitShas = [RepairedCommit],
+                    Evidence = TaskIntegrationRecord.SupersedingRepairEvidence("AGT-9008", "Gate build passed."),
+                },
+            };
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(card));
         File.WriteAllText(Path.Combine(folder, "prompt.md"), $"# {key}\n\nFixture card.\n");
     }

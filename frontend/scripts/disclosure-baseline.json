@@ -9,6 +9,8 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/task-detail/components/code-browser/code-file-tree/code-file-tree.component.html",
+    "src/app/features/task-detail/components/code-browser/code-file-view/code-file-view.component.html",
     "src/app/features/task-detail/components/card-tests/card-test-rounds/card-test-rounds.html",
     "src/app/features/task-detail/components/card-tests/card-test-files/card-test-files.html",
     "src/app/features/task-detail/components/card-tests/card-test-coverage/card-test-coverage.html",
@@ -256,10 +258,6 @@
     "src/app/features/task-detail/components/task-header/task-header.component.html": {
       "kind": "popup-trigger",
       "reason": "Task header triage overflow: aria-haspopup=\"menu\" trigger that opens an overlay menu, not an in-place body (AGT-5021). Menu grammar, see chapter 02."
-    },
-    "src/app/features/task-detail/components/git-pane/git-file-tree/git-file-tree.component.html": {
-      "kind": "tree-chevron",
-      "reason": "role=\"treeitem\" file tree following the navigation tree chevron contract (chapter 08)."
     },
     "src/app/features/task-detail/components/git-pane/git-pane/git-pane.component.html": {
       "kind": "staged-adoption",

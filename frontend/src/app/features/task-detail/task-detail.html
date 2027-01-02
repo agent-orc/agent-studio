@@ -1,4 +1,4 @@
-<app-related-layout class="detail-relations" [fill]="true" [project]="detail().info.projectName"
+<app-related-layout class="detail-relations" [class.detail-relations--window]="activePane() === 'code'" [fill]="true" [project]="detail().info.projectName"
   [focus]="isHealthIncident() ? null : 'card:' + (detail().info.key ?? detail().info.id)">
 <div class="detail" [attr.data-dossier-item-project]="detail().info.projectName" [attr.data-pane]="activePane()">
   <app-task-header

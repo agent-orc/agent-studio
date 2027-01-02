@@ -174,7 +174,7 @@ test.describe('Header toolbar polish', () => {
       await openPane(page, 'changes');
       await expect(changes).toHaveAttribute('aria-selected', 'true');
       await expect(brief).toHaveAttribute('aria-selected', 'false');
-      await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('code-panel')).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId('pane-prompt')).toHaveCount(0);
       await expect(page.getByTestId('pane-protocol')).toHaveCount(0);
 

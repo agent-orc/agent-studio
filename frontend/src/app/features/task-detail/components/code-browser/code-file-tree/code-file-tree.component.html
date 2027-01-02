@@ -1,0 +1,34 @@
+<div class="tree-filter">
+  <input type="search" class="tree-filter__field" placeholder="Find a file" aria-label="Find a file" autocomplete="off"
+    data-testid="code-search" [value]="query()" (input)="query.set($any($event.target).value)" (keydown)="onSearchKey($event)" />
+  <select class="tree-filter__field" aria-label="Area" data-testid="code-area" (change)="setArea($any($event.target).value)">
+    <option value="" [selected]="area() === null">All areas {{ files().length }}</option>
+    @for (option of areas(); track option.area) {
+      <option [value]="option.area" [selected]="area() === option.area">{{ option.label }}</option>
+    }
+  </select>
+</div>
+@if (rows().length) {
+  <ul class="tree" role="tree" aria-label="Changed files" tabindex="-1" data-testid="git-files" (click)="onTreeClick($event)" (keydown)="onTreeKey($event)">
+    @for (row of rows(); track row.path) {
+      <li class="tree__row" role="treeitem" [class.tree__row--folder]="!row.file" [class.tree__row--selected]="row.file && selected() === row.path"
+        [style.--tree-depth]="row.depth" [attr.aria-level]="row.depth + 1" [attr.aria-expanded]="row.file ? null : isOpen(row)"
+        [attr.aria-selected]="row.file ? selected() === row.path : null" [attr.tabindex]="tabRow() === row.path ? 0 : -1"
+        [attr.data-path]="row.path" [attr.data-testid]="row.file ? 'git-tree-file' : 'git-tree-folder'">
+        @if (!row.file) { <app-disclosure-marker [open]="isOpen(row)" [size]="10" /> }
+        <span class="tree__name" [cacTooltip]="row.path">{{ row.label }}</span>
+        @if (row.mark) { <span class="tree__mark">{{ row.mark }}</span> }
+        @if (row.file; as file) {
+          @if (file.added || file.removed) {
+            <span class="tree__lines">
+              @if (file.added) { <span>+{{ file.added }}</span> }
+              @if (file.removed) { <span>−{{ file.removed }}</span> }
+            </span>
+          }
+        }
+      </li>
+    }
+  </ul>
+} @else {
+  <p class="tree-empty" role="status" data-testid="code-tree-empty">No file matches this search.</p>
+}

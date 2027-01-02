@@ -130,12 +130,6 @@
       "styles": 703,
       "total": 1471
     },
-    "src/app/features/task-detail/components/git-pane/git-pane/git-pane.component.ts": {
-      "typeScript": 541,
-      "template": 382,
-      "styles": 866,
-      "total": 1789
-    },
     "src/app/features/task-detail/components/prompt-pane/overview-pane/overview-pane.component.ts": {
       "typeScript": 1180,
       "template": 500,

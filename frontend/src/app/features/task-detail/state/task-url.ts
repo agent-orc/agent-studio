@@ -1,6 +1,6 @@
 import type { TaskInfo } from '../../../models/task.model';
 import { routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
-import { taskPaneFromPath, taskPanePath, type TaskDetailPane } from '../../../core/navigation/task-detail-pane';
+import { codeTailOfTask, isTaskPaneTail, taskPaneFromPath, taskPanePath, type TaskDetailPane } from '../../../core/navigation/task-detail-pane';
 
 export type TaskUrlHistoryMode = 'push' | 'replace';
 
@@ -15,14 +15,16 @@ export function taskUrlKey(info: Pick<TaskInfo, 'key' | 'displayKey' | 'id'>): s
 /**
  * Build a shareable task URL while retaining unrelated query/hash state. The
  * pane of the same task stays in the path (AGT-5021); another task opens on
- * its own default pane.
+ * its own default pane. The Code pane also keeps its file and line (AGT-5861).
  */
 export function taskUrl(reference: string, current: URL): string {
   const next = new URL(current.href);
   next.searchParams.delete('task');
   next.searchParams.delete('job');
   next.searchParams.delete('watchPath');
-  const hash = withRouteSegment(next.hash, taskPanePath(reference, paneOfTask(next.hash, reference)));
+  const tail = codeTailOfTask(routeSegmentOf(next.hash) ?? '', reference);
+  const pane = tail ? 'code' : paneOfTask(next.hash, reference);
+  const hash = withRouteSegment(next.hash, taskPanePath(reference, pane) + tail);
   return `${next.pathname}${next.search}${hash}`;
 }
 
@@ -61,7 +63,7 @@ export function taskReferenceFromUrl(current: URL): string | null {
   if (route?.startsWith('/tasks/')) {
     const path = route.split('?', 1)[0];
     const [raw, pane, ...rest] = path.slice('/tasks/'.length).split('/');
-    if (raw && !rest.length && (pane === undefined || taskPaneFromPath(pane))) return safeDecode(raw);
+    if (raw && (pane === undefined || (taskPaneFromPath(pane) && isTaskPaneTail(pane, rest)))) return safeDecode(raw);
   }
   return current.searchParams.get('task')?.trim() || null;
 }

@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import type { TaskDetailComponent } from '../../task-detail';
-import { GitPaneComponent } from '../../components/git-pane/git-pane/git-pane.component';
+import { CodeBrowserComponent } from '../../components/code-browser/code-browser/code-browser.component';
 
 @Component({
   selector: 'app-task-code-tab',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [GitPaneComponent],
+  imports: [CodeBrowserComponent],
   templateUrl: './code.html',
   styleUrl: './code.scss',
 })

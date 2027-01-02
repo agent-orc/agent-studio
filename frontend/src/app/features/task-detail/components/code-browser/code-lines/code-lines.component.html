@@ -1,0 +1,40 @@
+<span #probe class="lines__probe" aria-hidden="true">0000000000</span>
+<div #scroller class="lines" role="listbox" tabindex="0" aria-label="Lines of code" data-testid="code-lines"
+  [attr.aria-activedescendant]="activeId()" (scroll)="onScroll()" (focus)="onFocus()" (click)="onClick($event)" (keydown)="onKey($event)">
+  <div class="lines__space" role="presentation" [style.height.px]="visible().height">
+    <div class="lines__shown" role="presentation" [style.transform]="'translateY(' + visible().top + 'px)'">
+      @for (item of shown(); track item.index) {
+        @let row = item.row;
+        @if (row.kind === 'line') {
+          <div class="line" role="option" data-testid="code-line" [id]="'code-line-' + item.index" [attr.data-index]="item.index"
+            [class.line--added]="row.sign === '+'" [class.line--removed]="row.sign === '-'" [class.line--active]="activeIndex() === item.index"
+            [class.line--selected]="selectedIndex() === item.index" [attr.aria-selected]="selectedIndex() === item.index"
+            [attr.aria-posinset]="item.index + 1" [attr.aria-setsize]="rows().length">
+            <span class="line__number">{{ row.newNumber ?? row.oldNumber }}</span>
+            <span class="line__sign">{{ row.sign === '-' ? '−' : row.sign }}</span>
+            <span class="line__body">
+              @if (item.html; as html) { <code class="line__text" [innerHTML]="html"></code> } @else { <code class="line__text">{{ item.text }}</code> }
+              @for (question of item.questions; track $index) {
+                <span class="line__question" data-testid="code-line-question"><app-studio-icon name="message" [size]="12" /> Asked: {{ question }}</span>
+              }
+            </span>
+          </div>
+        } @else {
+          <div class="line-gap" role="option" aria-disabled="true" aria-selected="false" data-testid="code-gap" [attr.data-index]="item.index">
+            @if (row.kind === 'note') { {{ row.text }} } @else {
+              @if (row.lines) { <span>{{ row.lines }} unchanged {{ row.lines === 1 ? 'line' : 'lines' }}</span> }
+              @if (row.context) { <code class="line-gap__context">{{ row.context }}</code> }
+            }
+          </div>
+        }
+      }
+    </div>
+  </div>
+</div>
+@if (selectedLabel(); as label) {
+  <div class="lines-selected" data-testid="code-selected-line">
+    <span>{{ label }} is selected.</span>
+    <button type="button" class="code-button" data-testid="code-ask" (click)="ask.emit()">Ask about this line</button>
+    <button type="button" class="code-button" data-testid="code-clear-line" (click)="lineChange.emit(null)">Clear</button>
+  </div>
+}

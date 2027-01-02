@@ -159,7 +159,8 @@ public static class TaskGitEndpoints
             var published = TaskGitFactReads.Facts(facts, info, settings);
             if (published is null) return GitFactsResults.Warming(new TaskCommitsAggregate(), null);
             var misses = new List<GitFactWork>();
-            var aggregate = TaskGitFactReads.Aggregate(info, published, misses);
+            var aggregate = TaskGitFactReads.WithKinds(info, published,
+                TaskGitFactReads.Aggregate(info, published, misses), misses);
             return TaskGitFactReads.Queue(facts, info, misses)
                 ? GitFactsResults.Warming(aggregate, published)
                 : GitFactsResults.Ok(aggregate, published);
@@ -225,6 +226,9 @@ public static class TaskGitEndpoints
             });
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep);
 
+        // The change of the card against its base (AGT-5861): a card that joined
+        // the integration branch lists only its own files, and a card landed by
+        // a repair card lists the landed files.
         group.MapGet("/{jobId}/commits/files", (
             string jobId, string? project, string? watchPath,
             TaskScannerService scanner, GitCardFactReader facts, ProjectSettingsService settings,
@@ -235,18 +239,17 @@ public static class TaskGitEndpoints
             if (info == null) return Results.NotFound(new { error = "Job not found" });
 
             var published = TaskGitFactReads.Facts(facts, info, settings);
-            if (published is null) return GitFactsResults.Warming(new { files = Array.Empty<GitFileChange>() }, null);
+            if (published is null) return GitFactsResults.Warming(new TaskChangeFiles(), null);
             var misses = new List<GitFactWork>();
-            var aggregate = TaskGitFactReads.Aggregate(info, published, misses);
-            var commits = GitCardFactJoins.Facts(GitCardFactJoins.ActiveShas(info, aggregate), published, misses);
-            if (TaskGitFactReads.Queue(facts, info, misses))
-                return GitFactsResults.Warming(new { files = Array.Empty<GitFileChange>() }, published);
-            return GitFactsResults.Ok(new { files = GitCardFactJoins.AggregateFiles(commits) }, published);
+            var change = TaskGitFactReads.Change(info, published, misses);
+            var files = change is null ? null : TaskGitFactReads.ChangeFiles(facts, published, change, misses);
+            return TaskGitFactReads.Queue(facts, info, misses)
+                ? GitFactsResults.Warming(new TaskChangeFiles(), published)
+                : GitFactsResults.Ok(files ?? new TaskChangeFiles(), published);
         });
 
-        // The default diff of a multi-commit card (git-pane applyCommitDefault):
-        // served from the aggregate diff object the producer writes at
-        // publication. A missing object answers warming and is queued with
+        // The diff of the same change, from the diff object the producer writes
+        // at publication. A missing object answers warming and is queued with
         // priority.
         group.MapGet("/{jobId}/commits/diff", (
             string jobId, string? project, string? path, string? watchPath,
@@ -261,14 +264,13 @@ public static class TaskGitEndpoints
             var published = TaskGitFactReads.Facts(facts, info, settings);
             if (published is null) return GitFactsResults.Warming(warming, null);
             var misses = new List<GitFactWork>();
-            var aggregate = TaskGitFactReads.Aggregate(info, published, misses);
-            var members = GitCardFactJoins.Facts(GitCardFactJoins.ActiveShas(info, aggregate), published, misses);
-            if (misses.Count == 0 && members.Count == 0)
+            var change = TaskGitFactReads.Change(info, published, misses);
+            if (misses.Count == 0 && change is null)
                 return GitFactsResults.Ok(TaskGitFactReads.DiffJson("", "This task has no attributed commits."), published);
             var tooLarge = false;
-            var diff = misses.Count > 0
+            var diff = change is null
                 ? null
-                : TaskGitFactReads.AggregateDiff(facts, published, members, path, misses, out tooLarge);
+                : TaskGitFactReads.ChangeDiff(facts, published, change, path, misses, out tooLarge);
             if (TaskGitFactReads.Queue(facts, info, misses) || diff is null) return GitFactsResults.Warming(warming, published);
             return GitFactsResults.Ok(TaskGitFactReads.DiffJson(diff, tooLarge
                 ? TaskGitFactReads.TooLargeReason
