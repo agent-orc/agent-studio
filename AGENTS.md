@@ -150,6 +150,15 @@ apply only under `frontend/`.
   every backend test project; once backend.Tests is split into area projects
   (see [backend test projects](docs/operations/testing/backend-test-projects.md)),
   `backend-<area>` names one of them.
+- Run `scripts/agent-check.sh verify --base <ref> --test <project> <class>` as
+  the self-check before delivery. When every changed path is a file in
+  `frontend/` or `docs/` or Markdown in the repository root, and no .NET
+  project takes it as an input, it runs only the guard classes that
+  [`backend.Tests/Architecture/agent-check-guard-readers.json`](backend.Tests/Architecture/agent-check-guard-readers.json)
+  records as readers of these places, plus each `--test` class. It builds only
+  the projects these tests need, or nothing. Any other path and `--full` run
+  every guard. Both lints always run. The receipt names the scope and its
+  reason ([which tests are guards](docs/areas/gates-and-review/guide.md#which-tests-are-guards)).
 - Use `scripts/agent-check.sh frontend-lint` for frontend lint,
   `scripts/agent-check.sh frontend-specs <paths>` for Angular unit specs, and
   `scripts/agent-check.sh frontend-e2e <paths>` for focused Playwright specs.

@@ -541,7 +541,31 @@ def machine_bound_count(project, test_class, log, deadline, flight, output_lock)
     return code, timed_out, cpu, count
 
 
-def author_tests(request, projects, changed, solution):
+def named_class(test_filter):
+    """The class of a --test filter, or None for a guard filter."""
+    return None if GUARD_FILTER in test_filter else test_filter.removeprefix("FullyQualifiedName~")
+
+
+def guard_tests(places):
+    """Guard filters per project: every guard, or only the recorded readers of the changed places.
+
+    The second value names the recorded classes per project for the receipt.
+    """
+    if places is None:
+        return [(project, GUARD_FILTER) for project in guard_projects()], {}
+    classes = {}
+    for folder, names in scope.recorded_guards(places).items():
+        candidates = [project for project in guard_projects() if Path(folder) in project.parents]
+        if not candidates:
+            raise ValueError(f"{scope.GUARD_READERS} names the unknown test folder {folder}")
+        for name in names:
+            project = candidates[0] if len(candidates) == 1 else declaring_project(candidates, name.split("+")[-1])
+            classes.setdefault(project, []).append(name)
+    return [(project, f"({GUARD_FILTER})&({'|'.join(f'FullyQualifiedName~.{name}.' for name in names)})")
+            for project, names in sorted(classes.items())], classes
+
+
+def author_tests(request, projects, changed, solution, places=None):
     focused = set()
     aliases = project_aliases()
     for name, test_class in request["tests"]:
@@ -564,12 +588,12 @@ def author_tests(request, projects, changed, solution):
     if changed_tests is None or changed_tests - selected:
         missing = ", ".join(map(str, sorted(changed_tests - selected))) if changed_tests else "unmapped tests"
         raise ValueError(f"Supply required --test filters for changed test projects: {missing}")
-    guards = [(project, GUARD_FILTER) for project in guard_projects()]
+    guards, guard_classes = guard_tests(places)
     required_projects = selected | {project for project, _ in guards}
     for project in sorted(required_projects):
         if not scope.default_test_build(solution, project):
             raise ValueError(f"The solution must build {project} in Debug|Any CPU for --no-build tests")
-    return sorted(focused) + guards, required_projects
+    return sorted(focused) + guards, required_projects, guard_classes
 
 
 def mark_outputs_dirty(output_lock):
@@ -694,12 +718,24 @@ def run_author(request, results, flight, output_lock):
                 raise ValueError("Worktree inputs changed before verification started.")
             solution = scope.SOLUTION.read_text(encoding="utf-8-sig")
             projects = scope.solution_projects(solution)
-            tests, test_projects = author_tests(request, projects, changed, solution)
             output_lock.seek(0)
             recovery = bool(output_lock.read(1))
-            build_scope, selected = scope.build_scope(
-                solution, projects, changed, inputs, test_projects, request["full"] or recovery,
-            )
+            places, full_reason = scope.read_scope(changed, inputs, request["full"], recovery)
+            tests, test_projects, guard_classes = author_tests(request, projects, changed, solution, places)
+            if places is None:
+                build_scope, selected = scope.build_scope(
+                    solution, projects, changed, inputs, test_projects, request["full"] or recovery,
+                )
+                receipt.update(checkScope="full", checkScopeReason=full_reason)
+            else:
+                build_scope, selected = scope.tests_scope(solution, projects, test_projects)
+                receipt.update(
+                    checkScope="reduced", changedPlaces=places,
+                    guardClasses={str(project): names for project, names in sorted(guard_classes.items())},
+                    checkScopeReason=f"Every changed path lies in {', '.join(places)} and no .NET project takes one as an "
+                                     f"input. Guard classes that {scope.GUARD_READERS} does not record for these places "
+                                     "do not read the changed files, so they and the build for them were left out.",
+                )
             receipt.update(head=head, mergeBase=base, buildScope=build_scope, projects=list(map(str, sorted(selected))))
             target = scope.SOLUTION if build_scope == "solution" else scope.write_filter(scratch, ROOT, selected)
             compiler_id = attempt_compiler()
@@ -707,20 +743,20 @@ def run_author(request, results, flight, output_lock):
                      "-p:UseRazorBuildServer=false" if compiler_id else "--disable-build-servers"]
             if recovery:
                 build.append("--no-incremental")
-            checks = [("build", build, None, None)]
+            builds = build_scope != "none"
+            checks = [("build", build, None, None)] if builds else []
             for i, (project, test_filter) in enumerate(tests):
                 reports = scratch / str(i)
                 command = dotnet_test(project, test_filter) + [
                     "--logger", "trx", "--results-directory", str(reports),
                 ]
-                test_class = test_filter.removeprefix("FullyQualifiedName~") if test_filter != GUARD_FILTER else None
-                checks.append(("test", command, reports, test_class))
+                checks.append(("test", command, reports, named_class(test_filter)))
             checks.append(("lint", CHECKS["frontend-lint"][1], None, None))
             checks.append(("repository-lint", REPOSITORY_LINT, None, None))
             build_failed = False
             # If this worker is killed or inputs drift during the check, the
             # next verification must replace potentially mixed build outputs.
-            if not recovery:
+            if builds and not recovery:
                 mark_outputs_dirty(output_lock)
             code = 0
             for name, command, reports, test_class in checks:
@@ -770,14 +806,15 @@ def run_author(request, results, flight, output_lock):
                     details.extend(failure_details(log_lines(start, log.tell(), log_path)))
                 if timed_out:
                     break
-            named_count = sum(test_filter != GUARD_FILTER for _, test_filter in tests)
+            named_count = sum(named_class(test_filter) is not None for _, test_filter in tests)
             if named_count and sum("skipReason" in step for step in steps) == named_count:
                 receipt["allNamedTestsSkipped"] = True
                 code = code or 1
                 details.insert(0, "No named test ran. All named filters matched only MachineBound tests.")
             if scope.snapshot(request["base"])[2] != fingerprint:
                 raise ValueError("Worktree inputs changed during verification. Run verification again.")
-            if not timed_out and (not recovery or not build_failed):
+            # A skipped build proves nothing about the outputs, so it leaves their marker alone.
+            if builds and not timed_out and (not recovery or not build_failed):
                 output_lock.truncate(0)
         except (ValueError, OSError, subprocess.CalledProcessError, ET.ParseError) as error:
             details.append(str(error))
@@ -820,6 +857,11 @@ def finish_author(author, result, results, label):
                 pending_path.unlink(missing_ok=True)
                 if records is not None:
                     (records / pending_path.name).unlink(missing_ok=True)
+    if receipt.get("checkScope") == "reduced":
+        count = sum(map(len, receipt["guardClasses"].values()))
+        label += f" | .NET checks reduced to {count} guard classes for {', '.join(receipt['changedPlaces'])}"
+        if receipt.get("buildScope") == "none":
+            label += ", no .NET build"
     for step in receipt["steps"]:
         if "skipReason" in step:
             label += f" | Skipped {step['testClass']} ({step['excludedTests']} {step['skipReason']})"

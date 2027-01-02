@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { cardFigures, emptyCardFigures } from '../../src/app/features/task-detail/components/card-figures/testing/card-figures-fixtures';
 import { unreviewedCardTeam } from '../../src/app/features/task-detail/components/card-team/testing/card-team-fixtures';
 import { TASK_ID, TASK_REF } from '../helpers/delivery-tab-fixture';
-import { mockOverviewTab, type OverviewFixture } from '../helpers/overview-tab-fixture';
+import { mockOverviewTab, mockWatchdogEvidence, NEXT_TITLE, WATCHDOG_STOP, type OverviewFixture } from '../helpers/overview-tab-fixture';
 import { dismissDevErrorDialog, setSettledTheme } from '../helpers/theme';
 
 /** AGT-5867: Overview says what happens now and who has to act, and links six figures. Fully mocked. */
@@ -52,11 +52,7 @@ for (const [width, theme] of [[1440, 'light'], [390, 'light'], [1440, 'dark'], [
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
     for (const id of ['detail-panes', 'card-now', 'card-figure-delivery'])
       expect(await page.getByTestId(id).evaluate(element => element.scrollWidth - element.clientWidth), id).toBeLessThanOrEqual(0);
-    await capture(page, `after-${width}-${theme}`);
-    if (width === 390) {
-      await page.getByTestId('card-figures').evaluate(element => element.scrollIntoView());
-      await capture(page, `after-figures-${width}-${theme}`);
-    }
+    await capture(page, `human-review-after-${width}-${theme}`);
   });
 }
 
@@ -89,7 +85,6 @@ test('sends the card back with a text, and keeps the text when the server refuse
   await page.getByTestId('human-review-send-back-open').click();
   const field = page.getByLabel('What should change?');
   await field.fill('Use the quiet tone.');
-  await capture(page, 'send-back-1440-light');
   await page.getByRole('button', { name: 'Send back to the agent' }).click();
   await expect(page.getByTestId('human-review-error')).toHaveText(message);
   await expect(field).toHaveValue('Use the quiet tone.');
@@ -99,13 +94,51 @@ test('sends the card back with a text, and keeps the text when the server refuse
   expect(notes).toEqual([{ note: 'Use the quiet tone.' }, { note: 'Use the quiet tone.' }]);
 });
 
+for (const nextOffBoard of [false, true]) {
+  test(`a draft stays with its card when the person moves to the next one${nextOffBoard ? ' and the page keeps its panel' : ''}`, async ({ page }) => {
+    await open(page, { next: true, nextOffBoard });
+    await page.getByTestId('human-review-send-back-open').click();
+    await page.getByLabel('What should change?').fill('Only for the first card.');
+    await page.getByTestId('studio-task-next').click();
+    await expect(page.getByTestId('studio-view-title')).toContainText(NEXT_TITLE);
+    await expect(headline(page)).toHaveText('You decide: accept or send back');
+    await expect(page.getByTestId('human-review-send-back-form')).toHaveCount(0);
+    await page.getByTestId('human-review-send-back-open').click();
+    await expect(page.getByLabel('What should change?')).toHaveValue('');
+    await expect(page.getByTestId('human-review-send-back')).toBeDisabled();
+  });
+}
+
+for (const refused of [false, true]) {
+  test(`a decision ${refused ? 'refused' : 'taken'} after the person moved on leaves the next card alone`, async ({ page }) => {
+    let answer = () => { /* set by the route */ };
+    await open(page, { next: true, nextOffBoard: true });
+    await page.route(`**/api/tasks/${TASK_ID}/human-review/send-back**`, async route => {
+      await new Promise<void>(resolve => { answer = resolve; });
+      await route.fulfill({ status: refused ? 409 : 200, contentType: 'application/json',
+        body: JSON.stringify(refused ? { error: 'batch-isolation', message: 'The gate isolates this card.' } : { decision: 'send-back', state: '2-ready' }) });
+    });
+    await page.getByTestId('human-review-send-back-open').click();
+    await page.getByLabel('What should change?').fill('Only for the first card.');
+    await page.getByTestId('human-review-send-back').click();
+    await page.getByTestId('studio-task-next').click();
+    await expect(page.getByTestId('studio-view-title')).toContainText(NEXT_TITLE);
+    await expect(page.getByTestId('human-review-accept')).toBeEnabled();
+    await page.getByTestId('human-review-send-back-open').click();
+    await page.getByLabel('What should change?').fill('For the second card.');
+    answer();
+    await expect(page.getByText(refused ? 'The gate isolates this card.' : 'Sent back. The card moved to Ready')).toBeVisible();
+    await expect(page.getByLabel('What should change?')).toHaveValue('For the second card.');
+    await expect(page.getByTestId('human-review-error')).toHaveCount(0);
+  });
+}
+
 test('holds Accept and shows why while the gate is red', async ({ page }) => {
   await open(page, { info: { integration: { status: 'pending', integrationBranch: 'develop', reason: 'The gate is red.' } },
     figures: cardFigures({ delivery: { ...cardFigures().delivery, state: 'delivered' } }) });
   await expect(page.getByTestId('human-review-accept')).toBeDisabled();
   await expect(page.getByTestId('card-now-held')).not.toBeEmpty();
   await expect(page.getByTestId('card-way-merge')).toHaveAttribute('aria-current', 'step');
-  await capture(page, 'held-1440-light');
 });
 
 for (const id of ['code', 'tests', 'coverage', 'delivery', 'cost', 'time'] as const) {
@@ -125,7 +158,6 @@ test('a card before its first run says what it waits for and why it has no figur
   await expect(page.getByTestId('card-now-run')).toBeEnabled();
   await expect(page.getByTestId('card-way-build')).toHaveAttribute('aria-current', 'step');
   await expect(page.getByTestId('card-figure-delivery')).toContainText('Nothing delivered yet');
-  await capture(page, 'ready-1440-light');
 });
 
 test('a running card can be stopped', async ({ page }) => {
@@ -133,7 +165,6 @@ test('a running card can be stopped', async ({ page }) => {
   await expect(headline(page)).toHaveText('The agent works');
   await expect(page.getByTestId('card-now-stop')).toBeEnabled();
   await expect(page.getByTestId('card-way-build')).toContainText('Agent');
-  await capture(page, 'running-1440-light');
 });
 
 test('a document and a project without deploys have no step Live', async ({ page }) => {
@@ -149,5 +180,49 @@ test('an escalated card shows its steps inside the panel', async ({ page }) => {
     requiresDecisionCard: false, decision: null } } });
   await expect(headline(page)).toHaveText('Stopped: Agent needs input');
   await expect(page.getByTestId('card-now').getByTestId('escalation-summary')).toBeVisible();
-  await capture(page, 'escalated-1440-light');
 });
+
+for (const width of [1440, 1280, 390]) {
+  test(`an escalated card shows its parts without an own frame at ${width} px`, async ({ page }) => {
+    await openWatchdogStop(page, width);
+    const panel = page.getByTestId('card-now');
+    const parts = ['parked-blocker', 'parked-watchdog-receipt', 'escalation-summary', 'escalation-delivery', 'escalation-findings',
+      'escalation-council-follow-up', 'structured-follow-up-item', 'code-review-council-reaction', 'escalation-grade-documents'];
+    for (const id of parts) {
+      const frame = await panel.getByTestId(id).first().evaluate(element => {
+        const style = getComputedStyle(element);
+        return { border: style.borderTopWidth, background: style.backgroundColor, padding: style.paddingLeft };
+      });
+      expect(frame, id).toEqual({ border: '0px', background: 'rgba(0, 0, 0, 0)', padding: '0px' });
+    }
+    // The arrows of the notice rows stand on one line at the left edge, and every status has its word.
+    const arrows = await panel.evaluate(element => [...element.querySelectorAll(
+      '[data-testid="parked-blocker-toggle"], [data-testid="parked-session-toggle"], [data-testid="escalation-toggle"], [data-testid="escalation-details"] > details > summary')]
+      .map(row => row.querySelector('app-disclosure-marker')!.getBoundingClientRect().x));
+    expect(arrows).toHaveLength(6);
+    expect(Math.max(...arrows) - Math.min(...arrows)).toBeLessThan(1);
+    expect(await panel.locator('.status-indicator__label').evaluateAll(labels => labels.filter(label => !label.textContent?.trim()).length)).toBe(0);
+    await expect(page.getByTestId('parked-blocker-recall')).toHaveCount(0);
+    // The recovery row has room for its text, and its status is not cut.
+    const title = page.getByTestId('escalation-title').locator('.status-indicator__label');
+    expect(await title.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    expect((await page.getByTestId('escalation-toggle').boundingBox())!.width).toBeGreaterThan(280);
+    expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    await capture(page, `escalated-after-${width}-light`);
+  });
+}
+
+/** Opens the card the watchdog stopped, with the follow-up document unfolded. The Code tab reads the commits that Delivery counts. */
+async function openWatchdogStop(page: Page, width: number): Promise<void> {
+  await page.clock.setFixedTime(new Date('2026-12-28T12:30:00Z'));
+  await mockOverviewTab(page, { info: WATCHDOG_STOP });
+  await mockWatchdogEvidence(page);
+  await page.setViewportSize({ width, height: 1700 });
+  await page.goto(`/#/tasks/${TASK_REF}/code`, { waitUntil: 'domcontentloaded' });
+  await dismissDevErrorDialog(page);
+  await page.getByTestId('task-pane-tab-overview').click({ timeout: 30_000 });
+  await expect(page.getByTestId('escalation-delivery')).toBeVisible();
+  await page.getByTestId('escalation-council-follow-up').locator('summary').first().click();
+  await expect(page.getByTestId('structured-follow-up-item')).toHaveCount(2);
+  await expect(page.getByTestId('parked-watchdog-receipt')).toBeVisible();
+}

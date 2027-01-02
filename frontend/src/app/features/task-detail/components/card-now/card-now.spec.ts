@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { NotificationService } from '@studio/ui/services/notification.service';
-import { of, throwError, type Observable } from 'rxjs';
+import { Subject, of, throwError, type Observable } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import type { TaskInfo } from '../../../../models/task.model';
 import { AuthSessionState, type AuthStatus } from '../../../../services/auth.service';
@@ -54,7 +54,7 @@ function mount(state: string, options: Options = {}) {
     displayName: 'Usr', role: options.role === 'contributor' ? 'contributor' : 'operator', projects: ['shop'], disabled: false, mustChangePassword: false,
     reviewerProjects: options.role === 'reviewer' ? ['Shop'] : undefined } } as AuthStatus);
   const fixture = TestBed.createComponent(HostComponent);
-  fixture.componentInstance.info.set({ id: 'SHOP-7', state, projectName: 'shop', watchPath: '/shop/tasks', enteredLaneAt: '2026-12-28T11:58:00', ...options.info } as unknown as TaskInfo);
+  fixture.componentInstance.info.set({ id: 'SHOP-7', taskKey: '/shop/tasks::SHOP-7', state, projectName: 'shop', watchPath: '/shop/tasks', enteredLaneAt: '2026-12-28T11:58:00', ...options.info } as unknown as TaskInfo);
   if (options.triage !== undefined) fixture.componentInstance.triage.set(options.triage);
   fixture.detectChanges();
   const byId = <T extends HTMLElement>(id: string) => (fixture.nativeElement as HTMLElement).querySelector<T>(`[data-testid="${id}"]`);
@@ -65,7 +65,11 @@ function mount(state: string, options: Options = {}) {
     field.dispatchEvent(new Event('input'));
     fixture.detectChanges();
   };
-  return { ...calls, fixture, host: fixture.componentInstance, byId, click, write };
+  const show = (id: string, changes: Partial<TaskInfo> = {}) => {
+    fixture.componentInstance.info.update(info => ({ ...info, id, taskKey: `/shop/tasks::${id}`, ...changes }));
+    fixture.detectChanges();
+  };
+  return { ...calls, fixture, host: fixture.componentInstance, byId, click, write, show };
 }
 
 describe('CardNowComponent (AGT-5867)', () => {
@@ -125,6 +129,75 @@ describe('CardNowComponent (AGT-5867)', () => {
     expect(refresh).not.toHaveBeenCalled();
     click('human-review-cancel');
     expect([byId('human-review-send-back-form'), byId('human-review-error'), host.events]).toEqual([null, null, []]);
+  });
+
+  it('keeps a draft while the same card refreshes and drops it on the next card', () => {
+    const { byId, click, write, show, sendBackHumanReview } = mount('5-human-review');
+    click('human-review-send-back-open');
+    write('Use the quiet tone.');
+    show('SHOP-7', { title: 'A new title' });
+    expect(byId<HTMLTextAreaElement>('human-review-note')!.value).toBe('Use the quiet tone.');
+    show('SHOP-8');
+    expect(byId('human-review-send-back-form')).toBeNull();
+    click('human-review-send-back-open');
+    expect(byId<HTMLTextAreaElement>('human-review-note')!.value).toBe('');
+    click('human-review-send-back');
+    expect(sendBackHumanReview).not.toHaveBeenCalled();
+  });
+
+  it('drops the refusal of a card on the next card', () => {
+    const { byId, click, write, show } = mount('5-human-review', { sendBackHumanReview: () => throwError(() => ({ status: 409 })) });
+    click('human-review-send-back-open');
+    write('Use the quiet tone.');
+    click('human-review-send-back');
+    expect(byId('human-review-error')).not.toBeNull();
+    show('SHOP-8');
+    expect(byId('human-review-error')).toBeNull();
+  });
+
+  it.each(['accepted by the server', 'refused by the server'])('leaves the next card alone when the earlier decision is %s', outcome => {
+    const answer = new Subject<unknown>();
+    const { byId, click, write, show, fixture, host, success, error } = mount('5-human-review', { sendBackHumanReview: () => answer });
+    click('human-review-send-back-open');
+    write('For the first card.');
+    click('human-review-send-back');
+    expect(byId<HTMLButtonElement>('human-review-send-back')!.disabled).toBe(true);
+    show('SHOP-8');
+    expect(byId<HTMLButtonElement>('human-review-accept')!.disabled).toBe(false);
+    click('human-review-send-back-open');
+    write('For the second card.');
+    if (outcome.startsWith('accepted')) answer.next({}); else answer.error({ status: 409 });
+    fixture.detectChanges();
+    expect(byId<HTMLTextAreaElement>('human-review-note')!.value).toBe('For the second card.');
+    expect([byId('human-review-error'), host.events]).toEqual([null, []]);
+    expect(success.mock.calls.length + error.mock.calls.length).toBe(1);
+  });
+
+  it('holds the buttons of a card again when the person returns before the server answers', () => {
+    const answer = new Subject<unknown>();
+    const { byId, click, write, show, fixture } = mount('5-human-review', { sendBackHumanReview: () => answer });
+    click('human-review-send-back-open');
+    write('Use the quiet tone.');
+    click('human-review-send-back');
+    show('SHOP-8');
+    show('SHOP-7');
+    expect(byId<HTMLButtonElement>('human-review-accept')!.disabled).toBe(true);
+    answer.error({ status: 409 });
+    fixture.detectChanges();
+    expect(byId<HTMLButtonElement>('human-review-accept')!.disabled).toBe(false);
+    expect(byId('human-review-error')).not.toBeNull();
+  });
+
+  it('only notifies when the page is gone before the server answers', () => {
+    const answer = new Subject<unknown>();
+    const { click, write, fixture, host, success } = mount('5-human-review', { sendBackHumanReview: () => answer });
+    click('human-review-send-back-open');
+    write('Use the quiet tone.');
+    click('human-review-send-back');
+    fixture.destroy();
+    answer.next({});
+    expect(success).toHaveBeenCalledOnce();
+    expect(host.events).toEqual([]);
   });
 
   it('accepts through the review route for a person who only reviews (AGT-3670)', () => {
