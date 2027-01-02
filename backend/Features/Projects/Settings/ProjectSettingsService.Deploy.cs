@@ -18,6 +18,22 @@ public partial class ProjectSettingsService
         return result with { BetaReleaseBy = BetaReleaseModes.Effective(result.BetaReleaseBy, result.DeployClass) };
     }
 
+    private const string UnreadableDeployment = "The deploy settings could not be read, so automatic deploys are held; "
+        + "the path of the unreadable file is in the server log.";
+
+    // The safe values live with the project's own values, so every read and preview agrees with the deploy.
+    // They never reach the file: the failed migration refuses each write until the restart that reads it again.
+    private void HoldUnreadableDeployment(string project)
+    {
+        _unreadableDeployments.Add(project);
+        _own[project] = new(_own.GetValueOrDefault(project) ?? new())
+        {
+            ["holdAutomatic"] = JsonSerializer.SerializeToElement(true),
+            ["quickChanges"] = JsonSerializer.SerializeToElement(QuickChangeModes.Off),
+            ["betaReleaseBy"] = JsonSerializer.SerializeToElement(BetaReleaseModes.Owner),
+        };
+    }
+
     internal DeploySettingsResponse Deployment(string project)
     {
         EnsureLoaded();
@@ -31,7 +47,11 @@ public partial class ProjectSettingsService
                 var file = Path.Combine(root, "deployments", "projects", ProjectEnvironmentService.SafeProjectName(key), "deploy-settings.json");
                 if (File.Exists(file)) RestoreDeploymentLocked(key, file);
             }
-            return DeploymentValues(_own.GetValueOrDefault(key), _installation.Standards);
+            if (_deployFolderUnreadable && !_unreadableDeployments.Contains(key)) HoldUnreadableDeployment(key);
+            return DeploymentValues(_own.GetValueOrDefault(key), _installation.Standards) with
+            {
+                HoldReason = _unreadableDeployments.Contains(key) ? UnreadableDeployment : null,
+            };
         }
     }
 

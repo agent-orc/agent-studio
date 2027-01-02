@@ -1,3 +1,6 @@
+@if (settings()?.holdReason; as reason) {
+  <sui-notification class="hold-reason" kind="warning" layout="banner" ariaLive="polite" testid="deploy-hold-reason">{{ reason }}</sui-notification>
+}
 <sui-setting-group heading="Deploy approval" data-testid="deploy-class-settings">
   @if (settings(); as current) {
     <sui-setting-row label="Deploy class" controlId="deploy-class-select"
