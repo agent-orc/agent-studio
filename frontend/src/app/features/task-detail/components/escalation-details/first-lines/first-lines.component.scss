@@ -1,0 +1,15 @@
+@use '../../../../../../styles/mixins' as m;
+
+:host { display: block; min-width: 0; }
+
+// Clip, not hidden: a clipped box cannot be scrolled, so the cut stays between two lines.
+.window--cut { overflow: clip; }
+
+.more {
+  @include m.disclosure-control;
+  width: auto;
+  margin-block-start: var(--studio-spacing-1);
+  padding-inline: var(--studio-spacing-0);
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-sm);
+}

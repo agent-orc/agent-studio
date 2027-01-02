@@ -9,6 +9,7 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/task-detail/components/escalation-details/first-lines/first-lines.component.html",
     "src/app/features/task-detail/components/code-browser/code-structure/code-parts/code-parts.component.html",
     "src/app/features/task-detail/components/code-browser/code-structure/code-untested-files/code-untested-files.component.html",
     "src/app/features/task-detail/components/code-browser/code-structure/code-new-things/code-new-things.component.html",
