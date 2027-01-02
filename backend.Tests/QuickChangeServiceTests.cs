@@ -259,7 +259,7 @@ public sealed partial class QuickChangeServiceTests : IDisposable
     private void Start(bool changeLiveVersion = false)
     {
         if (_factory is not null) return;
-        _factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        _factory = new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.UseSetting("TaskRepository", Path.Combine(_root, "workspace"));
