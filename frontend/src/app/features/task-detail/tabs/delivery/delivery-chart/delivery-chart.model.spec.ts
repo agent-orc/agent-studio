@@ -61,6 +61,37 @@ describe('layoutDeliveryChart', () => {
     expect(pause(72)).toMatchObject([{ label: '3 d' }]);
   });
 
+  it('grows the plot when twelve pauses of more than eight hours use up 270 px', () => {
+    const delivery = rounds(13);
+    const day = (index: number, minutes: number) => time(index * 1440 + minutes);
+    const list = delivery.lanes[0].attempts.map((_, index) => index);
+    delivery.lanes[0] = { ...delivery.lanes[0],
+      attempts: list.map(index => ({ number: index + 1, startedAt: day(index, 0), endedAt: day(index, 50), status: 'completed' })),
+      reviews: list.map(index => ({ number: index + 1, startedAt: day(index, 52), endedAt: day(index, 80) })),
+      stops: list.map(index => ({ at: day(index, 84), files: ['a', 'b'], moreCards: 0 })) };
+    delivery.merge = { at: day(12, 100) };
+    delivery.deploys = null;
+    const chart = layoutDeliveryChart(delivery, now, 270)!;
+    expect(chart.pauses).toHaveLength(12);
+    expect(chart.width).toBeGreaterThan(270);
+    for (const bar of chart.rows[0].bars) {
+      expect(bar.x).toBeGreaterThanOrEqual(0);
+      expect(bar.x + bar.width).toBeLessThanOrEqual(chart.width);
+    }
+    chart.rows[0].bars.slice(1).forEach((bar, index) =>
+      expect(bar.x).toBeGreaterThanOrEqual(chart.rows[0].bars[index].x + chart.rows[0].bars[index].width));
+    for (const mark of chart.marks) expect(mark.x).toBeGreaterThanOrEqual(0);
+    for (const mark of chart.marks) expect(mark.x).toBeLessThanOrEqual(chart.width);
+    // Time still passes between the pauses: every stop has its own place after the pause before it.
+    const stops = chart.marks.filter(mark => mark.kind === 'stop');
+    chart.pauses.forEach((pause, index) => {
+      expect(stops[index].x).toBeLessThanOrEqual(pause.x);
+      expect(stops[index + 1].x).toBeGreaterThan(pause.x + pause.width);
+    });
+    // A plot with enough room keeps the given width.
+    expect(layoutDeliveryChart(delivery, now, 1100)!.width).toBe(1100);
+  });
+
   it('draws the merge from the row of the card that brought it and no deploy before the first attempt', () => {
     const chart = layoutDeliveryChart(deliveryFixture({ live: true }), now, 1100)!;
     expect(chart.rows.map(row => row.name)).toEqual(['This card', 'AGT-7015']);

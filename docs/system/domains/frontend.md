@@ -1240,8 +1240,8 @@ change view resolves a stored verdict when opened. For releases after
 the first, its Quality Studio jump uses the merge-base of the previous and
 current release commits as base and the current commit as head. The first
 release has no range jump until an operator confirms the repository root range.
-The board and task detail
-share environment badges from `/api/deploy/cards`; the board can filter cards
+The board shows
+environment badges from `/api/deploy/cards` and can filter cards
 that are in Staging only, in Production, not yet in Production, or rolled back.
 Projects without deployment declarations show an empty environment state.
 
