@@ -186,7 +186,10 @@ public sealed class GitFactsBudgetTests(GitFactsBoardFixture board, ITestOutputH
         await indexer.StartAsync(CancellationToken.None);
         try
         {
-            var startup = await runs.NextAsync(0, repository, "startup");
+            // An input that moves during the startup run supersedes it, and the
+            // index publishes with the run it starts next (AGT-5882).
+            var startup = await runs.NextAsync(0, run => run.Repository == repository && run.Outcome != "superseded");
+            foreach (var run in runs.Completed) output.WriteLine(run.ToString());
             Assert.True(startup.Outcome == "published" && startup.InputVersion is not null, startup.ToString());
             await Until(() => !indexer.IsRunning(repository));
 
