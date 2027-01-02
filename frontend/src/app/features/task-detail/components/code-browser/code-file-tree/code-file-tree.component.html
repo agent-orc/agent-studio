@@ -9,7 +9,7 @@
   </select>
 </div>
 @if (rows().length) {
-  <ul class="tree" role="tree" aria-label="Changed files" tabindex="-1" data-testid="git-files" (click)="onTreeClick($event)" (keydown)="onTreeKey($event)">
+  <ul #tree class="tree" role="tree" aria-label="Changed files" tabindex="-1" data-testid="git-files" (click)="onTreeClick($event)" (keydown)="onTreeKey($event)">
     @for (row of rows(); track row.path) {
       <li class="tree__row" role="treeitem" [class.tree__row--folder]="!row.file" [class.tree__row--selected]="row.file && selected() === row.path"
         [style.--tree-depth]="row.depth" [attr.aria-level]="row.depth + 1" [attr.aria-expanded]="row.file ? null : isOpen(row)"

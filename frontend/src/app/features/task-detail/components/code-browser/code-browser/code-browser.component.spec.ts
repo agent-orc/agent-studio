@@ -138,6 +138,34 @@ describe('CodeBrowserComponent', () => {
     expect(chat.focus()).toMatchObject({ kind: 'file', path: 'src/card.ts' });
   });
 
+  it('keeps the subject of the chat when the tab opens a file by itself or the mode changes', async () => {
+    const chat = TestBed.inject(CardChatFocusService);
+    chat.showCard({ taskKey: 'AGT-1', tab: 'code' } as Parameters<CardChatFocusService['showCard']>[0]);
+    open('/structure');
+    http.match(request => request.url.endsWith('/code-structure')).forEach(request => request.flush({ delivery: 'ready',
+      parts: [{ id: 'web', name: 'Web' }], files: [{ path: 'src/card.ts', part: 'web' }, { path: 'src/moved.ts', part: 'web' }] }));
+    await new Promise(resolve => setTimeout(resolve));
+    const { state } = fixture.componentInstance;
+    const tab = { kind: 'tab', tab: 'code' };
+    const subjectAfter = (act: () => void): unknown => { act(); TestBed.tick(); return chat.focus(); };
+
+    expect(subjectAfter(() => state.openPart('web'))).toEqual(tab);
+    expect(location.hash).toBe('#/tasks/AGT-1/code/files/src/card.ts?part=web');
+    expect(subjectAfter(() => state.showMode('whole'))).toEqual(tab);
+    // A reload reads the same history entry.
+    expect(subjectAfter(() => window.dispatchEvent(new PopStateEvent('popstate')))).toEqual(tab);
+    expect(subjectAfter(() => state.openPart(null))).toEqual(tab);
+    expect(subjectAfter(() => state.show('files'))).toEqual(tab);
+
+    // A click on the file that is open already is a choice.
+    expect(subjectAfter(() => state.open('src/card.ts'))).toMatchObject({ kind: 'file', path: 'src/card.ts' });
+    expect(subjectAfter(() => state.showMode('whole'))).toMatchObject({ kind: 'file', path: 'src/card.ts' });
+    chat.askAboutWholeCard();
+    expect(subjectAfter(() => state.showMode('changes'))).toBeNull();
+    expect(subjectAfter(() => state.selectLine({ side: 'new', number: 2 }))).toMatchObject({ kind: 'line', line: 2 });
+    expect(subjectAfter(() => state.openPart('web'))).toEqual(tab);
+  });
+
   it('names the card whose repair brought the files to develop', () => {
     open('', { landed: { sha: 'c'.repeat(40), branch: 'develop', repairKey: 'AGT-5631' } });
     expect(text('code-landed')).toBe('On develop through AGT-5631');

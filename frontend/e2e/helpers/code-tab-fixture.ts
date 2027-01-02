@@ -153,6 +153,15 @@ export interface CodeCardOptions {
   structure?: CardStructureView;
 }
 
+/** What `GET /api/tasks/{id}/tests` says for a change without tests. */
+export function noTests(headSha: string): object {
+  return { delivery: 'ready', headSha, files: [], rounds: [],
+    totals: { newTests: 0, filesWithNewTests: 0, tests: 0, testFiles: 0, coveredLines: 0, lines: 0 },
+    develop: { state: 'not-integrated', branch: 'develop', repairCard: null, tipSha: null, result: null, passed: null, failed: null,
+      machine: null, durationSeconds: null, finishedAt: null, failedChecks: [] },
+    coverage: { measured: false, commit: null, measuredAt: null, olderThanChange: false, files: [] } };
+}
+
 /** Answers every request of the shell and of the Code tab from the data above. */
 export async function installCodeCard(page: Page, options: CodeCardOptions = {}): Promise<void> {
   const changed = options.files ?? FILES;
@@ -199,11 +208,7 @@ export async function installCodeCard(page: Page, options: CodeCardOptions = {})
     headSha: landed?.sha ?? HEAD_SHA, landed }));
   await on('commits/diff', url => ({ diff: diffOf(changed.find(file => file.path === url.searchParams.get('path'))!), emptyReason: null }));
   // The tab row reads the tests of every card with commits.
-  await on('tests', () => ({ delivery: 'ready', headSha: HEAD_SHA, files: [], rounds: [],
-    totals: { newTests: 0, filesWithNewTests: 0, tests: 0, testFiles: 0, coveredLines: 0, lines: 0 },
-    develop: { state: 'not-integrated', branch: 'develop', repairCard: null, tipSha: null, result: null, passed: null, failed: null,
-      machine: null, durationSeconds: null, finishedAt: null, failedChecks: [] },
-    coverage: { measured: false, commit: null, measuredAt: null, olderThanChange: false, files: [] } }));
+  await on('tests', () => noTests(HEAD_SHA));
   if (options.structure) await on('code-structure', () => options.structure);
   const records = [...COMMITS].reverse().map(({ at, files, ...commit }) => ({ ...commit, authorDateUtc: at, filesChanged: files }));
   await on('commits', () => ({ commits: landed ? [{ sha: REPAIR_SHA, shortSha: REPAIR_SHA.slice(0, 7), subject: 'Integrate FIX-5631',
