@@ -49,7 +49,9 @@ public sealed record OrchestratorContextEnvelope(
     OrchestratorActiveSurface? ActiveSurface,
     IReadOnlyList<OrchestratorContextReference> ExplicitReferences,
     OrchestratorContextBudget Budget,
-    DateTime CapturedAt);
+    DateTime CapturedAt,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    OrchestratorContextFocus? Focus = null);
 
 public sealed record OrchestratorContextSourceReceipt(
     string SourceId,
@@ -135,7 +137,8 @@ public static class OrchestratorContextEnvelopePolicy
             surface,
             references,
             budget,
-            supplied?.CapturedAt ?? capturedAt);
+            supplied?.CapturedAt ?? capturedAt,
+            OrchestratorContextFocusPolicy.Normalize(supplied?.Focus, routeScope));
     }
 
     private static OrchestratorConversationScope RouteScope(

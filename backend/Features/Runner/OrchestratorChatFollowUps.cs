@@ -227,10 +227,12 @@ internal static class OrchestratorChatFollowUpPrompt
 {
     /// <summary>
     /// Whether two queued messages may share a turn. One turn has one answering member and one page, so a
-    /// message to another chosen member waits for the next turn, and so does a question from the morning round.
+    /// message to another chosen member waits for the next turn, and so does a question from the morning round
+    /// or about another part of the card (AGT-5860).
     /// </summary>
     internal static bool ShareTurn(OrchestratorChatFollowUp one, OrchestratorChatFollowUp other) =>
         string.Equals(one.Request.Recipient?.InstanceId, other.Request.Recipient?.InstanceId, StringComparison.Ordinal)
+        && one.Request.ContextEnvelope?.Focus == other.Request.ContextEnvelope?.Focus
         && !ChatRoundTurn.Asks(one.Request.NavigationContext) && !ChatRoundTurn.Asks(other.Request.NavigationContext);
 
     /// <summary>
@@ -300,12 +302,12 @@ internal static class OrchestratorChatFollowUpPrompt
     }
 
     /// <summary>
-    /// The text a steered follow-up hands to the running turn: the message and
-    /// the attachment references the full prompt would list.
+    /// The text a steered follow-up hands to the running turn: the message, the part
+    /// of the card it is about, and the attachment references the full prompt would list.
     /// </summary>
-    internal static string SteerText(SendOrchestratorChatRequest request)
+    internal static string SteerText(SendOrchestratorChatRequest request, string? focus = null)
     {
-        var text = request.Text.Trim();
+        var text = focus is null ? request.Text.Trim() : request.Text.Trim() + "\n\n" + focus;
         if (request.Attachments is not { Count: > 0 } attachments) return text;
         return text + "\n\nAttachments:\n" + string.Join('\n', attachments.Select(item =>
             $"- {item.Alt} ({item.RelativePath})"));

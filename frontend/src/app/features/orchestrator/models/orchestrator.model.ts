@@ -13,6 +13,7 @@
  * `OrchestratorLogEntry`. Kinds: decision / action / observation /
  * intervention. Topics group entries in the UI feed.
  */
+import type { CardFocus } from '../../../models/card-focus.model';
 import type { ChangePreviewRequest } from '../../change-impact';
 
 export interface OrchestratorLogEntry {
@@ -353,6 +354,8 @@ export interface ChatRecipientMember {
   handle: string;
   name: string;
   role: string;
+  /** Agent role id of the member, such as `quality-lead` (AGT-5860). */
+  roleId?: string | null;
   /** AGT-5166: the route a chat with this member runs on unless the conversation is switched. */
   chatModel?: ChatModelRoute | null;
   /** The member's picture from the team file (AGT-5549); absent without one. */
@@ -678,6 +681,8 @@ export interface OrchestratorContextEnvelope {
   explicitReferences: OrchestratorContextReference[];
   budget: OrchestratorContextBudget;
   capturedAt: string;
+  /** AGT-5860: the part of the card the message is about; absent asks about the whole card. */
+  focus?: CardFocus;
 }
 
 export interface OrchestratorChatAttachment {

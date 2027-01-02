@@ -24,9 +24,13 @@ public sealed record ChatRecipient(string InstanceId, string Handle, string Name
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PortraitUrl { get; init; }
 
+    /// <summary>The Agent role behind the title, such as <c>quality-lead</c> (AGT-5860): the card chat picks its recipient by role.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RoleId { get; init; }
+
     internal static ChatRecipient FromMember(TeamMemberActivationV1 member) =>
         new(member.InstanceId ?? member.TeamMemberId, member.Handle!,
-            member.Name ?? member.DisplayName ?? member.Descriptor.Title, member.Descriptor.Title);
+            member.Name ?? member.DisplayName ?? member.Descriptor.Title, member.Descriptor.Title) { RoleId = member.Descriptor.Id };
 }
 
 public sealed record ChatRecipientResponse(

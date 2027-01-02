@@ -1,5 +1,10 @@
 <div class="panel-head" data-testid="orch-panel-header">
-  @if (!embedded()) {
+  @if (cardKey(); as key) {
+    <div class="panel-head__identity" data-testid="orch-panel-card">
+      <h2 class="panel-head__chat">Chat</h2>
+      <span class="panel-head__card">{{ key }}</span>
+    </div>
+  } @else if (!embedded()) {
     <div
       class="panel-head__identity"
       tabindex="0" [appTooltip]="identityTitle()"

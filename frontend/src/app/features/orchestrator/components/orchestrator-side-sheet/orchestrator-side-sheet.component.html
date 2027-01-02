@@ -8,13 +8,13 @@
        (mousedown)="startResize($event)"></div>
 }
 
-<app-sidesheet [title]="embedded() ? threadTitle() : composerContext()?.surface === 'URL preview' ? 'Product chat' : 'Orchestrator chat'"
-               [closable]="!embedded()"
+<app-sidesheet [title]="embedded() ? threadTitle() : card.view() ? 'Chat' : composerContext()?.surface === 'URL preview' ? 'Product chat' : 'Orchestrator chat'"
+               [closable]="!embedded()" [closeLabel]="card.view() ? 'Close the chat' : 'Close'"
                [testid]="embedded() ? 'chat-thread-conversation' : 'orch-side-sheet'"
                (closeRequest)="hide()">
   <app-orchestrator-panel-header
     header-actions
-    [embedded]="embedded()"
+    [embedded]="embedded()" [cardKey]="card.view()?.taskKey ?? null"
     [project]="effectiveProject()"
     [taskKey]="effectiveJobKey()"
     [taskTitle]="effectiveJobTitle()"
@@ -29,25 +29,7 @@
     (chatsPanelRequest)="openChatsPanel()" />
   <app-assignment-panel />
 
-  @if (contextKind() === 'task' && effectiveJobKey(); as taskKey) {
-    <div class="sheet__task-context-note"
-         role="note"
-         data-testid="orch-task-context-note">
-      <span class="sheet__task-context-dot" aria-hidden="true"></span>
-      <span>Questions automatically refer to <strong>{{ taskKey }}</strong>.</span>
-      <span class="sheet__task-context-effect">Answers only propose actions; the task agent continues only after you approve.</span>
-    </div>
-  }
-
-  @if (contextKind() === 'workbench' && effectiveWorkbenchKey(); as workbenchKey) {
-    <div class="sheet__task-context-note"
-         role="note"
-         data-testid="orch-workbench-context-note">
-      <span class="sheet__task-context-dot" aria-hidden="true"></span>
-      <span>Questions automatically refer to Dossier <strong>{{ workbenchKey }}</strong>.</span>
-      <span class="sheet__task-context-effect">This session is separate from the project chat.</span>
-    </div>
-  }
+  <app-orchestrator-context-note [taskKey]="card.view() ? null : effectiveJobKey()" [workbenchKey]="effectiveWorkbenchKey()" />
 
   @if (contextKind() === 'task' && taskPlanState.plan(); as taskPlan) {
     <div class="sheet__task-progress" data-testid="orch-task-progress">
@@ -155,7 +137,7 @@
               </section>
             }
           }
-          <div #conversationHost class="sheet__conversation" data-testid="orchestrator-conversation" [attr.data-dossier-reference-scope]="effectiveProject()">
+          <div #conversationHost class="sheet__conversation" [class.sheet__conversation--card]="card.view() !== null" data-testid="orchestrator-conversation" [attr.data-dossier-reference-scope]="effectiveProject()">
             <cac-conversation-view appConversationScrollFocus
               variant="embedded"
               [events]="conversationEvents()"
@@ -210,10 +192,10 @@
                breadcrumb - the sheet header and the automatic chip already say where the operator is.
                While a turn runs, a message joins the server-side queue (CH-6) or steers the session (TM-12). -->
           <cac-chat
-            class="sheet__composer" [appGraphMentions]="effectiveProject()" #referenceMentions="graphMentions"
+            class="sheet__composer" [class.sheet__composer--card]="card.view() !== null" [appGraphMentions]="effectiveProject()" #referenceMentions="graphMentions"
             [appChatAttachments]="effectiveProject()" #chatAttachments="chatAttachments"
             [attachmentCli]="composerModel.effectiveSelection().cliType" [attachmentExecution]="executionContext()?.executionKind"
-            [appChatRecipient]="open() ? contextKey() : null" #chatRecipient="chatRecipient" [recipientContextKind]="contextKind()" [recipientTranscript]="turns().length"
+            [appChatRecipient]="open() ? contextKey() : null" #chatRecipient="chatRecipient" [recipientContextKind]="contextKind()" [recipientCard]="card.view()" [recipientTranscript]="turns().length"
             [mentionCandidates]="chatRecipient.candidates()" [recipient]="chatRecipient.recipient()" [recipientReason]="chatRecipient.reason()"
             variant="embedded"
             emptyState=""
@@ -242,7 +224,12 @@
             (modelCommit)="onModelCommit($event)"
             (modelCatalogRequested)="composerModel.requestCatalog($event)"
             (modelRefreshRequested)="composerModel.requestCatalog($event, true)">
-            @if (chatRecipient.recipient() && !sending()) {
+            @if (card.view(); as view) {
+              <app-card-chat-ask chat-above-composer [card]="view" [questions]="card.questions()" [recipient]="chatRecipient.recipient()" [members]="chatRecipient.cardMembers()"
+                [warning]="chatRecipient.warning() ? chatRecipient.reason() : null" [disabled]="loading() || executionReadiness()?.ready === false"
+                (recipientChosen)="chatRecipient.chooseForCard($event)" (wholeCard)="view.askAboutWholeCard()" (ask)="card.ask($event)" />
+            }
+            @if (chatRecipient.recipient() && !chatRecipient.agent() && !sending()) {
               <app-orchestrator-chat-opinion-ask chat-foot-start (ask)="opinions()?.askWithDraft()" />
             }
           </cac-chat>
