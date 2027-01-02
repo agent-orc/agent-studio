@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
-import { NgTemplateOutlet } from '@angular/common';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
-import type { PairedPicture, PicturePair } from '../../models/picture-pairs.model';
+import type { PicturePair } from '../../models/picture-pairs.model';
+import { PictureFrameComponent } from '../picture-frame/picture-frame.component';
+import { PictureMarksComponent } from '../picture-marks/picture-marks.component';
 
 export type ComparisonMode = 'slider' | 'side-by-side' | 'one-by-one';
 type Stage = 'before' | 'after';
@@ -19,14 +20,12 @@ const PAGE_STEP = 10;
   selector: 'app-picture-comparison',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgTemplateOutlet, SegmentedControlComponent],
+  imports: [PictureFrameComponent, PictureMarksComponent, SegmentedControlComponent],
   templateUrl: './picture-comparison.component.html',
   styleUrl: './picture-comparison.component.scss',
 })
 export class PictureComparisonComponent {
   readonly pairs = input.required<readonly PicturePair[]>();
-  /** Acceptance conditions a picture proves, by its path. */
-  readonly proves = input<ReadonlyMap<string, readonly string[]>>(new Map());
 
   readonly modes: readonly SegmentedOption<ComparisonMode>[] = [
     { value: 'slider', label: 'Slider', testid: 'picture-mode-slider' },
@@ -47,8 +46,6 @@ export class PictureComparisonComponent {
   readonly pair = computed<PicturePair | null>(() =>
     this.pairs().find(pair => pairKey(pair) === this.selectedKey()) ?? this.pairs()[0] ?? null);
 
-  private readonly failedUrls = signal<ReadonlySet<string>>(new Set());
-
   readonly keyOf = pairKey;
 
   label(pair: PicturePair): string {
@@ -57,19 +54,6 @@ export class PictureComparisonComponent {
 
   select(event: Event): void {
     this.selectedKey.set((event.target as HTMLSelectElement).value);
-  }
-
-  failed(picture: PairedPicture): boolean {
-    return this.failedUrls().has(picture.url);
-  }
-
-  markFailed(picture: PairedPicture): void {
-    this.failedUrls.update(urls => new Set(urls).add(picture.url));
-  }
-
-  /** Keeps a number outside its rectangle, so it hides nothing that changed, but inside the picture. */
-  numberOffset(percent: number): string {
-    return `max(0px, calc(${percent}% - 20px))`;
   }
 
   onPointerDown(event: PointerEvent): void {

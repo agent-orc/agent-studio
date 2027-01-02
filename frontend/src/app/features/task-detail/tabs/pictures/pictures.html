@@ -1,17 +1,63 @@
-@let info = card().detail().info;
-<section class="pane detail__padded" data-testid="pane-pictures">
-  <h2 class="detail__section-title">Pictures</h2>
-  @if (card().screenshotsPoll.loadError()) {
-    <div class="pictures-error" role="alert">
-      <p>Screenshots could not load.</p>
-      <button type="button" class="studio-button" (click)="card().screenshotsPoll.refresh()">Retry</button>
+@let all = pictures();
+<section class="gallery" aria-label="Pictures" data-testid="pane-pictures" [class.gallery--maximized]="maximized()">
+  @if (all.shown(); as shown) {
+    <div class="view">
+      <app-scene-head class="head" [pictures]="all" />
+      <div class="switches">
+        <app-picture-switches [pictures]="all" />
+        <div class="switches__size">
+          <app-segmented-control ariaLabel="Size" [options]="sizes" [value]="size()" (valueChange)="size.set($event)" />
+          <button type="button" class="button button--icon" data-testid="picture-fullscreen" [attr.aria-label]="maximized() ? 'Leave the full screen' : 'Show in full screen'" (click)="maximized.set(!maximized())">
+            <app-studio-icon [name]="maximized() ? 'collapse' : 'expand'" [size]="14" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+      <app-picture-stage class="stage" [picture]="shown" [label]="label()" [size]="size()" />
+      <ul #strip class="small" aria-label="All pictures" data-testid="picture-scenes">
+        @for (item of small(); track item.scene.id) {
+          <li>
+            <button type="button" class="small__item" data-testid="picture-scene" [attr.aria-current]="item.scene.id === all.scene()?.id ? 'true' : null"
+              (click)="all.show(item.scene.id)">
+              <span class="small__picture">
+                @if (item.url) {
+                  <img [src]="item.url" alt="" width="120" height="68" loading="lazy" decoding="async" />
+                } @else { <span class="note">Large file</span> }
+              </span>
+              <span class="small__title">{{ item.scene.title }}</span>
+              @if (item.unseen) { <app-status-indicator class="small__seen" tone="warning" label="Not judged" [compact]="true" /> }
+            </button>
+          </li>
+        }
+      </ul>
+      <div class="foot">
+        <dl class="facts">
+          <div class="fact"><dt>Seen by the reviewer</dt>
+            <dd data-testid="picture-seen"><app-status-indicator [tone]="seen(shown).tone" [label]="seen(shown).label" [compact]="true" /></dd></div>
+          <div class="fact"><dt id="picture-taken">Taken</dt>
+            <dd data-testid="picture-taken">
+              @if (all.versions().length > 1) {
+                <select class="taken" aria-labelledby="picture-taken" data-testid="picture-version" (change)="chooseVersion($event)">
+                  @for (version of all.versions(); track version.path) {
+                    <option [value]="version.path" [selected]="version.path === shown.path">{{ versionName(version) }}</option>
+                  }
+                </select>
+              } @else { {{ taken(shown) }} }
+            </dd></div>
+          @if (source(shown); as source) { <div class="fact"><dt>Shows</dt><dd data-testid="picture-source">{{ source }}</dd></div> }
+          @for (condition of proves(); track $index) { <div class="fact"><dt>Proves</dt><dd data-testid="picture-proves">{{ condition }}</dd></div> }
+        </dl>
+        <button type="button" class="button comment" data-testid="picture-comment" (click)="comment()">Comment on it</button>
+      </div>
     </div>
-  } @else if (card().screenshots().length) {
-    <app-screenshot-strip [screenshots]="card().screenshots()" variant="task" [proves]="proves()"
-      (viewed)="focus.select({ kind: 'picture', pictureId: $event.relativePath, caption: $event.caption })" />
-  }
-  <app-task-picture-pairs #pairs [jobId]="info.id" [watchPath]="info.watchPath" [revision]="card().detail().statusMarkdown" [proves]="proves()" />
-  @if (!card().screenshotsPoll.loadError() && !card().screenshots().length && !pairs.pairs().length && !pairs.failed()) {
-    <p>No pictures have been recorded for this card.</p>
+    @if (shown.marks.length) { <app-picture-marks class="marks" [marks]="shown.marks" /> }
+  } @else if (all.loadState() === 'error') {
+    <div class="empty" role="alert">
+      <p>The pictures could not be read.</p>
+      <button type="button" class="button" (click)="all.refresh()">Retry</button>
+    </div>
+  } @else if (all.loadState() === 'idle' || !emptyReason()) {
+    <div class="empty"><p>Loading the pictures…</p></div>
+  } @else {
+    <div class="empty"><p data-testid="pictures-empty">{{ emptyReason() }}</p></div>
   }
 </section>

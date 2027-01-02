@@ -326,6 +326,19 @@ internal static class VisualReviewScreenshotBundle
             && File.Exists(Path.Combine(directory, Path.GetFileName(image.Path))));
     }
 
+    /// <summary>
+    /// Delivered names of the pictures the reviewer received in the passes that
+    /// answered (AGT-5869). Null when no index tells which ones those were.
+    /// </summary>
+    internal static IReadOnlyList<string>? JudgedPictures(string attemptRoot, bool secondPass)
+    {
+        var directory = Path.Combine(attemptRoot, DirectoryName);
+        return ReadIndex(attemptRoot) is not { } index ? null
+            : [.. index.Screenshots.Concat(secondPass ? index.Additional ?? [] : [])
+                .Where(image => File.Exists(Path.Combine(directory, Path.GetFileName(image.Path))))
+                .Select(image => image.Name)];
+    }
+
     /// <summary>Why delivered screenshots did not reach this attempt; null when no transfer failed.</summary>
     internal static string? TransferError(string attemptRoot) => ReadIndex(attemptRoot)?.TransferError;
 

@@ -35,9 +35,10 @@
     @include m.thin-scroll;
   }
 
-  &__content { padding-block-start: var(--studio-spacing-2); }
+  &__content,
+  &__whole { padding-block-start: var(--studio-spacing-2); }
 
-  &__content--artifacts {
+  &__artifacts {
     display: flex;
     flex-direction: column;
     gap: var(--studio-spacing-4);
@@ -140,10 +141,12 @@
   background: var(--studio-bg-elevated);
   box-shadow: 0 0 var(--studio-spacing-4) var(--studio-border);
 }
-.escalation-details__section--maximized > .escalation-details__content {
+.escalation-details__section--maximized > .escalation-details__whole {
   flex: 1;
-  max-height: none;
   min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  @include m.thin-scroll;
 }
 .escalation-details__section--maximizable {
   > summary { padding-inline-end: calc(var(--studio-spacing-3) + var(--studio-spacing-5)); }

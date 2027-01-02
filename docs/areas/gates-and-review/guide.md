@@ -64,9 +64,9 @@ The self-check of an author (`scripts/agent-check.sh verify`) runs fewer guards 
 | `root` | Read files directly in the repository root | Markdown in the root |
 | `undetermined` | Read the repository, but the scan cannot tell where | Any of the three |
 
-A .NET file, a path that a .NET project takes as an input, any other path, `--full` and the rebuild after an interrupted check run every guard. The review, the integration check and develop do not use the record.
+A .NET file, a path that a .NET project takes as an input, a project input whose MSBuild property cannot be resolved, any other path, `--full` and the rebuild after an interrupted check run every guard. The review, the integration check and develop do not use the record.
 
-`GuardReaderRecordTests` fails when a guard class reads one of these places and the record does not name it, or when the record names a class without guard tests. The message lists each missing entry. Build the path from the repository root with literals or constants so that the scan can resolve it; a class that hands the root to a process or to product code belongs under `undetermined`. The scan cannot see a test that reads the repository only through product code which finds the root itself. Record such a class by hand.
+`GuardReaderRecordTests` fails when a guard class reads one of these places and the record does not name it, or when the record names a class without guard tests. The message lists each missing entry. Build the path from the repository root with literals or constants so that the scan can resolve it; a class that hands the root to a process, to product code or to a helper that the scan cannot follow (recursive, virtual or abstract) belongs under `undetermined`. The scan cannot see a test that reads the repository only through product code which finds the root itself. Record such a class by hand.
 
 ### Why a card's tests did not find a fault
 

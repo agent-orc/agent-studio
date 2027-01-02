@@ -274,6 +274,7 @@ public sealed class RemotePipelineReviewEvidenceProjector
         {
             EvidenceChecked = remoteVerdict?.EvidenceChecked,
             Conditions = remoteVerdict?.Conditions,
+            Pictures = remoteVerdict?.Pictures,
         };
         var markdownName = $"aspect-{aspectId}.md";
         var jsonName = $"aspect-{aspectId}.json";

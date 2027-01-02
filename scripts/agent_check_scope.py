@@ -121,6 +121,7 @@ def local_path(directory, value):
 
 BUILD_FILES = ("Directory.Build.props", "Directory.Build.targets")
 THIS_FILE = "$(MSBuildThisFileDirectory)"
+PROPERTY = re.compile(r"\$\(([\w-]+)\)")
 CHAINED_IMPORT = re.compile(r"GetPathOfFileAbove\('Directory\.Build\.(props|targets)'")
 
 
@@ -231,43 +232,117 @@ def changed_place(path):
     return path.parts[0] if path.parts[0] in ("frontend", "docs") else None
 
 
-def input_pattern(directory, value):
-    """A regular expression for the repository paths that one MSBuild path names.
+class ProjectProperties:
+    """The values that the MSBuild project files of the checkout can give a property.
 
-    A property or item metadata in the path can hold anything, so it matches
-    like a wildcard. That can only overinclude project inputs.
+    Every definition in any file counts as a candidate. A property is known only
+    where the file or a Directory.Build file above it sets it without a condition.
+    Everything else, such as an environment variable or a property function,
+    raises a ValueError, and the caller must treat the project as affected.
     """
-    value = value.strip().replace("\\", "/")
-    if value.startswith(THIS_FILE):
-        value = value[len(THIS_FILE):]
-    value = re.sub(r"\$\((?:[^()]|\([^()]*\))*\)", "**/", value)
-    value = re.sub(r"%\([^()]*\)", "*", value)
-    if "$(" in value or not value or value.startswith("@("):
+
+    def __init__(self, documents):
+        self.projects = [source for source in documents if source.suffix == ".csproj"]
+        self.values = {}
+        self.defined = {}
+        for source, document in documents.items():
+            names = self.defined[source] = set()
+            for group in document.iter("PropertyGroup"):
+                for element in group:
+                    self.values.setdefault(element.tag.lower(), []).append((source, element.text or ""))
+            for group in document.findall("PropertyGroup"):
+                if "Condition" not in group.attrib:
+                    names.update(element.tag.lower() for element in group if "Condition" not in element.attrib)
+            # A task computes this value while the build runs.
+            for element in document.iter("Output"):
+                self.values.setdefault(element.get("PropertyName", "").lower(), []).append((source, None))
+
+    def directories(self, source):
+        """The folders a project directory can stand for: an imported file serves any project."""
+        owners = [source] if source.suffix == ".csproj" else self.projects
+        return {Path.cwd() / owner.parent for owner in owners}
+
+    def definitions(self, name, source):
+        if name == "msbuildthisfiledirectory":
+            return [(source, f"{Path.cwd() / source.parent}/")]
+        if name == "msbuildprojectdirectory":
+            return [(source, str(directory)) for directory in self.directories(source)]
+        found = self.values.get(name, [])
+        if name == "configuration":
+            # The author check never passes another configuration.
+            return [(source, "Debug"), *found]
+        known = any(name in self.defined.get(file, ()) for file in (source, *build_files(source)))
+        return found if known else []
+
+    def expand(self, value, source, pending=()):
+        """Every text the value can stand for in this file."""
+        match = PROPERTY.search(value)
+        if match is None:
+            if "$(" in value:
+                raise ValueError(value)
+            return {value}
+        name = match.group(1).lower()
+        definitions = self.definitions(name, source)
+        if name in pending or not definitions or any(text is None for _, text in definitions):
+            raise ValueError(match.group())
+        return {
+            text
+            for file, definition in definitions
+            for replacement in self.expand(definition.strip(), file, (*pending, name))
+            for text in self.expand(value[:match.start()] + replacement + value[match.end():], source, pending)
+        }
+
+
+def input_pattern(directory, value):
+    """A regular expression for the absolute paths that one MSBuild path without properties names.
+
+    Item metadata can hold anything, so it matches like a wildcard. That can
+    only overinclude project inputs.
+    """
+    value = re.sub(r"%\([^()]*\)", "**", value.strip().replace("\\", "/"))
+    # An item list names no path here; the declaration of its items is checked itself.
+    if not value or value.startswith("@("):
         return None
-    if not value.startswith("**"):
-        value = os.path.normpath(directory / value)
-    parts = re.split(r"(\*\*/?|\*|\?)", value)
+    parts = re.split(r"(\*\*/?|\*|\?)", os.path.normpath(directory / value))
     wildcards = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
     return re.compile("".join(wildcards.get(part, re.escape(part)) for part in parts) + "$", re.IGNORECASE)
 
 
 def project_inputs(changed, inputs):
-    """The changed paths that a .NET project file names as an input of any kind."""
+    """The changed paths that a .NET project file names as an input of any kind.
+
+    The second value names the first input path that cannot be resolved. Its
+    project can take any changed path, so the caller must count it as affected.
+    """
     found = set()
-    for source in inputs:
-        if source.suffix not in {".csproj", ".props", ".targets"} or not source.is_file():
-            continue
-        for element in ET.parse(source).iter():
+    unresolved = None
+    documents = {source: ET.parse(source).getroot() for source in sorted(inputs)
+                 if source.suffix in {".csproj", ".props", ".targets"} and source.is_file()}
+    properties = ProjectProperties(documents)
+    absolute = {path: str(Path.cwd() / path) for path in changed}
+    for source, document in documents.items():
+        # MSBuild resolves an item of an imported file from the project, and an import from the file.
+        directories = properties.directories(source) | {Path.cwd() / source.parent}
+        for element in document.iter():
             # Commands such as Exec and property values name their files as plain text.
             for value in (*element.attrib.values(), element.text or ""):
                 text = value.replace("\\", "/")
                 found.update(path for path in changed if str(path) in text)
             for name in ("Include", "Update", "SourceFiles", "Inputs", "Project"):
-                for value in element.get(name, "").split(";"):
-                    pattern = input_pattern(source.parent, value)
-                    if pattern is not None:
-                        found.update(path for path in changed if pattern.match(str(path)))
-    return found
+                value = element.get(name, "")
+                if CHAINED_IMPORT.search(value):
+                    continue
+                try:
+                    expanded = properties.expand(value, source)
+                except ValueError as error:
+                    unresolved = unresolved or f"{source} names an input through {error}, which cannot be resolved"
+                    continue
+                for part in {part for text in expanded for part in text.split(";")}:
+                    for directory in directories:
+                        pattern = input_pattern(directory, part)
+                        if pattern is not None:
+                            found.update(path for path in changed if pattern.match(absolute[path]))
+    return found, unresolved
 
 
 def read_scope(changed, inputs, full, recovery):
@@ -282,9 +357,11 @@ def read_scope(changed, inputs, full, recovery):
     other = sorted(path for path, place in places.items() if place is None)
     if other:
         return None, f"{other[0]} is not a frontend file, a document or Markdown in the repository root"
-    taken = sorted(project_inputs(changed, inputs))
+    taken, unresolved = project_inputs(changed, inputs)
     if taken:
-        return None, f"a .NET project takes {taken[0]} as an input"
+        return None, f"a .NET project takes {min(taken)} as an input"
+    if unresolved:
+        return None, unresolved
     return [place for place in READ_PLACES if place in places.values()], None
 
 

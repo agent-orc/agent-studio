@@ -6,24 +6,19 @@ import { contrastRatio } from '../helpers/contrast';
 import { setTheme, dismissDevErrorDialog, sampleColours } from '../helpers/theme';
 
 /**
- * Per-task screenshot strip + lightbox + workspace reel.
+ * Workspace reel with its lightbox. The pictures of one card stand in its
+ * gallery, see `task-detail/pictures-tab.spec.ts`.
  *
  * The spec stubs every backend route the surfaces depend on so it
  * runs against a clean dev frontend without needing real watched
  * projects on disk:
  *
- *   - `/api/tasks/{id}/screenshots` returns three fake entries with
- *     ascending timestamps. The protocol pane renders the strip in
- *     chronological order.
  *   - `/api/workspace/screenshots` returns entries spread across two
  *     hour buckets so the reel groups them deterministically.
  *   - The PNGs themselves are tiny base64-encoded inline images so
  *     <img> elements actually load.
  *
- * Coverage matches the task's three test goals:
- *   1. Strip renders three thumbnails in chronological order.
- *   2. Lightbox prev/next cycles correctly (and wraps).
- *   3. Reel groups entries by hour bucket.
+ * Coverage: the reel groups entries by hour bucket, and its lightbox opens.
  */
 
 const SCREENSHOT_DIR = process.env.OVERLAY_SHOT_DIR ?? 'test-results';
@@ -318,69 +313,6 @@ test.describe('Visual evidence: per-task strip + lightbox + workspace reel', () 
     mkdirSync(SCREENSHOT_DIR, { recursive: true });
     await page.setViewportSize({ width: 1600, height: 980 });
     await stubBackgroundApis(page);
-  });
-
-  test('strip renders three thumbnails in chronological order, lightbox prev/next cycles', async ({ page }) => {
-    const jobScreenshots = buildJobScreenshots();
-    await stubScreenshotApis(page, jobScreenshots, buildWorkspaceScreenshots());
-    await stubJobDetailForTask(page);
-
-    await page.goto(`/?job=${encodeURIComponent(TASK_JOB_ID)}&watchPath=${encodeURIComponent(TASK_WATCH_PATH)}`);
-    await page.waitForLoadState('domcontentloaded');
-    await dismissDevErrorDialog(page);
-
-    // F38 dedup: the screenshot strip used to render twice (once in the
-    // protocol pane body, once in the prompt pane's Evidence tab).
-    // Visual evidence is now Evidence-tab-only; switch the tab before
-    // asserting on the strip. Wait for the tab strip to mount before
-    // clicking — the detail view loads the prompt pane asynchronously.
-    const evidenceTab = page.getByTestId('prompt-tab-evidence');
-    await expect(evidenceTab).toBeVisible({ timeout: 10_000 });
-    // Screenshot polling begins when the Evidence view is selected.
-    await evidenceTab.click();
-    const evidenceBadge = page.getByTestId('prompt-tab-evidence-badge');
-    await expect(evidenceBadge).toHaveText('3', { timeout: 15_000 });
-    await expect(evidenceBadge.locator('.count-badge')).toBeVisible();
-    const strip = page.getByTestId('evidence-view').getByTestId('screenshot-strip');
-    await expect(strip).toBeVisible({ timeout: 15_000 });
-    await dismissDevErrorDialog(page);
-
-    const thumbs = strip.locator('[data-testid="screenshot-thumb"]');
-    await expect(thumbs).toHaveCount(3);
-
-    // Chronological order: oldest first. Confirm via the data-index
-    // attribute on the rendered thumbs and the accompanying captions.
-    const captions = await thumbs.locator('.strip__caption-spec').allTextContents();
-    expect(captions).toEqual(['home', 'detail', 'lightbox']);
-
-    // Open the lightbox on thumb #2 (index 1, "detail").
-    await thumbs.nth(1).click();
-    const lightbox = page.getByTestId('screenshot-lightbox');
-    await expect(lightbox).toBeVisible();
-    await expect(page.getByTestId('screenshot-lightbox-caption')).toHaveText('detail');
-    await expect(page.getByTestId('screenshot-lightbox-index')).toHaveText('2 / 3');
-
-    // Capture the deliverable screenshot: task page with three
-    // thumbnails and the lightbox open on the second one.
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'visual-evidence-task-lightbox-second.png'), fullPage: false });
-
-    // Next -> wraps onward.
-    await page.getByTestId('screenshot-lightbox-next').click();
-    await expect(page.getByTestId('screenshot-lightbox-caption')).toHaveText('lightbox');
-    await expect(page.getByTestId('screenshot-lightbox-index')).toHaveText('3 / 3');
-
-    // Next again wraps to the start.
-    await page.getByTestId('screenshot-lightbox-next').click();
-    await expect(page.getByTestId('screenshot-lightbox-caption')).toHaveText('home');
-    await expect(page.getByTestId('screenshot-lightbox-index')).toHaveText('1 / 3');
-
-    // Prev wraps backwards from the start.
-    await page.getByTestId('screenshot-lightbox-prev').click();
-    await expect(page.getByTestId('screenshot-lightbox-caption')).toHaveText('lightbox');
-
-    // Close.
-    await page.getByTestId('screenshot-lightbox-close').click();
-    await expect(lightbox).not.toBeVisible();
   });
 
   test('evidence tab omits the badge when no visual evidence exists', async ({ page }) => {

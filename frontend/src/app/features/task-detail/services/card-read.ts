@@ -12,8 +12,8 @@ const WARMING_ATTEMPTS = 30;
 export interface CardRead<T> {
   readonly value: Signal<T | null>;
   readonly loadState: Signal<'idle' | 'ready' | 'error'>;
-  /** Reads again now, for a value the person just changed. The shown value stays until the answer. */
-  readonly reload: () => void;
+  /** Asks again at once, for a Retry or for a value the person just changed. The shown value stays until the answer. */
+  refresh(): void;
 }
 
 /**
@@ -60,5 +60,5 @@ export function cardRead<TAnswer, T>(
     });
   };
   inject(DestroyRef).onDestroy(() => request?.unsubscribe());
-  return { value: value.asReadonly(), loadState: loadState.asReadonly(), reload: () => { request?.unsubscribe(); read(); } };
+  return { value: value.asReadonly(), loadState: loadState.asReadonly(), refresh: () => { request?.unsubscribe(); read(); } };
 }

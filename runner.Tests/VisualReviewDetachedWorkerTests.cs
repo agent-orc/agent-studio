@@ -67,6 +67,8 @@ public sealed class VisualReviewDetachedWorkerTests : IDisposable
         Assert.Equal("concerns", verdict.Status);
         Assert.Contains("Bars render cleanly.", verdict.Summary);
         Assert.Contains(failed ? "technical reason" : "Clipped label", verdict.Summary);
+        // AGT-5869: a pass that failed judged nothing, so its pictures are not recorded as judged.
+        Assert.Equal(failed ? attached.Take(12) : attached, verdict.Pictures);
     }
 
     [Fact]

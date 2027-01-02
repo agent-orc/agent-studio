@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseStudioRoute, replaceTaskPaneRoute } from './studio-route';
 import { EMPTY_CODE_LOCATION, readTaskCodeLocation, withTaskCodeLocation, type TaskCodeLocation } from './task-code-route';
-import { codeTailOfTask } from './task-detail-pane';
+import { codeTailOfTask, pictureScenePath, pictureSceneOfTask } from './task-detail-pane';
 import { routeSegmentOf } from './url-hash.util';
 
 const at = (change: Partial<TaskCodeLocation>): TaskCodeLocation => ({ ...EMPTY_CODE_LOCATION, ...change });
@@ -43,6 +43,21 @@ describe('task code route', () => {
     expect(codeTailOfTask('/tasks/agt-1/code/files/a.ts?line=2', 'AGT-1')).toBe('/files/a.ts?line=2');
     expect(codeTailOfTask('/tasks/AGT-1/code/structure', 'AGT-1')).toBe('/structure');
     expect(codeTailOfTask('/tasks/AGT-2/code/files/a.ts', 'AGT-1')).toBe('');
+  });
+
+  it('accepts one scene below the pictures pane and keeps it while the pane stays', () => {
+    for (const hash of ['#/tasks/AGT-1/pictures/', '#/tasks/AGT-1/pictures/a/b', '#/tasks/AGT-1/team/a']) expect(pictureSceneOfTask(routeSegmentOf(hash)!, 'AGT-1')).toBeNull();
+    expect(parseStudioRoute('#/tasks/AGT-1/pictures/a/b')).toBeNull();
+    const path = pictureScenePath('AGT-1', 'a b');
+    expect(path).toBe('/tasks/AGT-1/pictures/a%20b');
+    expect(parseStudioRoute(`#${path}`)).toEqual({ kind: 'task', reference: 'AGT-1', pane: 'pictures', subTab: null });
+    expect(pictureSceneOfTask(`${path}?x=1`, 'agt-1')).toBe('a b');
+    expect(pictureSceneOfTask(path, 'AGT-2')).toBeNull();
+    location.hash = path;
+    replaceTaskPaneRoute('AGT-1', 'pictures');
+    expect(routeSegmentOf(location.hash)).toBe(path);
+    replaceTaskPaneRoute('AGT-1', 'code');
+    expect(location.hash).toBe('#/tasks/AGT-1/code');
   });
 
   it('keeps the file while the code pane stays and drops it for another pane', () => {

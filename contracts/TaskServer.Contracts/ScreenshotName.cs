@@ -5,6 +5,9 @@ namespace AgentStudio.TaskServer.Contracts;
 /// <summary>View and viewport shared by picture pairing and visual review.</summary>
 public sealed partial record ScreenshotName(bool IsAfter, bool Named, string View, int? Width, string? Theme)
 {
+    /// <summary>False when the name holds only stage, width, theme and source; <see cref="View"/> is then a stand-in.</summary>
+    public bool HasView { get; init; } = true;
+
     public static ScreenshotName Parse(string deliveredName)
     {
         var path = deliveredName.Replace('\\', '/');
@@ -30,7 +33,8 @@ public sealed partial record ScreenshotName(bool IsAfter, bool Named, string Vie
         var view = string.Join('/', folders.Where(parts => parts.Count > 0).Select(parts => string.Join('-', parts)))
             .ToLowerInvariant();
         return new ScreenshotName(VisualReviewEvidence.IsAfterScreenshot(name),
-            stem.Split([.. Separators, '/']).Any(IsStage), view.Length == 0 ? "page" : view, width, theme);
+            stem.Split([.. Separators, '/']).Any(IsStage), view.Length == 0 ? "page" : view, width, theme)
+            { HasView = view.Length > 0 };
     }
 
     private static readonly char[] Separators = ['-', '_', '.'];

@@ -304,6 +304,13 @@ public static class TaskFilesEndpoints
                 ? Results.Ok(response)
                 : Results.NotFound());
 
+        // All pictures of the card grouped into scenes, with who judged them and
+        // when they were taken. Drives the gallery and Overview (AGT-5869).
+        group.MapGet("/{jobId}/pictures", (string jobId, string? project, string? watchPath, TaskScannerService scanner, CardPicturesReader pictures, AgentStudio.Registry.ProjectRegistry projects) =>
+            scanner.FindJob(jobId, ResolveWatchPath(projects, project, watchPath)) is { } card
+                ? Results.Ok(pictures.Read(card))
+                : Results.NotFound());
+
         // Compatibility image endpoint used by screenshot listings. General
         // result links now use the guarded, sub-path-aware /results route above.
         // Path traversal is rejected inside ResolveScreenshotFile.

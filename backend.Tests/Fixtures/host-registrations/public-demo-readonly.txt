@@ -913,6 +913,7 @@ AgentStudio.Tasks.CardConditionStore | Singleton | AgentStudio.Tasks.CardConditi
 AgentStudio.Tasks.CardConnectionsReader | Singleton | AgentStudio.Tasks.CardConnectionsReader
 AgentStudio.Tasks.CardDeliveryReader | Singleton | AgentStudio.Tasks.CardDeliveryReader
 AgentStudio.Tasks.CardFiguresReader | Singleton | AgentStudio.Tasks.CardFiguresReader
+AgentStudio.Tasks.CardPicturesReader | Singleton | AgentStudio.Tasks.CardPicturesReader
 AgentStudio.Tasks.CardStewardCheck | Singleton | AgentStudio.Tasks.CardStewardCheck
 AgentStudio.Tasks.CardTeamReader | Singleton | AgentStudio.Tasks.CardTeamReader
 AgentStudio.Tasks.CliOutputLogMaintenanceService | Singleton | AgentStudio.Tasks.CliOutputLogMaintenanceService

@@ -1,6 +1,5 @@
 <div class="strip" data-testid="screenshot-strip"
-     [attr.data-variant]="variant()"
-     [attr.aria-label]="ariaLabel()">
+     aria-label="Workspace visual evidence reel">
   <div class="strip__rail" role="list">
     @for (s of screenshots(); track s.url; let i = $index) {
       <button type="button"
@@ -25,16 +24,13 @@
         <span class="strip__caption">
           <span class="strip__caption-spec">{{ s.caption }}</span>
           <span class="strip__caption-ts">{{ formatTimestamp(s.timestampUtc) }}</span>
-          @for (condition of proves().get(s.relativePath); track $index) {
-            <span class="strip__caption-proves" data-testid="picture-proves">Proves: {{ condition }}</span>
-          }
           @if (sourceLabel(s); as src) {
             <span class="strip__caption-source"
                   [attr.data-source]="s.source"
                   [attr.data-testid]="'screenshot-source'"
                   [cacTooltip]="sourceTooltip(s)">{{ src }}</span>
           }
-          @if (variant() === 'reel' && s.projectName) {
+          @if (s.projectName) {
             <span class="strip__caption-project">{{ s.projectName }}</span>
           }
         </span>
@@ -82,16 +78,13 @@
               {{ activeIndex() + 1 }} / {{ screenshots().length }}
             </span>
           </div>
-          @for (condition of proves().get(c.relativePath); track $index) {
-            <p class="lightbox__proves" data-testid="screenshot-lightbox-proves">Proves: {{ condition }}</p>
-          }
           <div class="lightbox__caption-meta">
             <span>{{ formatTimestamp(c.timestampUtc) }}</span>
             @if (c.projectName) {
               <span>·</span>
               <span>{{ c.projectName }}</span>
             }
-            @if (c.jobTitle && variant() === 'reel') {
+            @if (c.jobTitle) {
               <span>·</span>
               <a class="lightbox__task-link"
                  data-testid="screenshot-lightbox-open-task"

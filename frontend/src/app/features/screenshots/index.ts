@@ -2,7 +2,9 @@
 export { ScreenshotStripComponent } from './components/screenshot-strip/screenshot-strip.component';
 export { WorkspaceScreenshotsComponent } from './components/workspace-screenshots/workspace-screenshots';
 export { PictureComparisonComponent } from './components/picture-comparison/picture-comparison.component';
-export type { PicturePair, TaskPicturePairsResponse } from './models/picture-pairs.model';
+export { PictureFrameComponent } from './components/picture-frame/picture-frame.component';
+export { PictureMarksComponent } from './components/picture-marks/picture-marks.component';
+export type { PictureMark, PicturePair } from './models/picture-pairs.model';
 export type {
   TaskScreenshot,
   TaskScreenshotsResponse,

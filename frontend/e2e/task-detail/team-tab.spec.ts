@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { CardTeamView } from '../../src/app/models/card-team.model';
+import type { CardPicturesView } from '../../src/app/features/task-detail/components/card-pictures/card-picture';
 import { cardTeam, oldCardTeam, resolvedCardTeam, reviewRound, unreviewedCardTeam } from '../../src/app/features/task-detail/components/card-team/testing/card-team-fixtures';
 import { CARD, installCardChat } from '../helpers/card-chat-fixture';
 import { json, TASK_ID, TASK_REF } from '../helpers/delivery-tab-fixture';
@@ -22,9 +23,10 @@ async function open(page: Page, pane: string, fixture: OverviewFixture = {}, wid
   await page.route(`${api}/short-brief**`, route => json(route, { brief: { goal: 'The runner keeps its lease when its host restarts.',
     built: ['The lease is stored on the host.', 'The page names the host.'], accepted: conditions.map(item => item.text), leftOut: [], source: 'brief',
     writtenAt: '2026-12-28T05:00:00Z' }, changed: false, waiting: false, canRequest: false, gaveUp: false }));
-  await page.route(`${api}/screenshots**`, route => json(route, { jobId: TASK_ID, screenshots: [['lease-page', 'Lease page'], ['other', 'Another page']]
-    .map(([file, caption]) => ({ jobId: TASK_ID, fileName: `${file}.png`, relativePath: `results/${file}.png`, url: `/fixture/${file}.svg`, caption,
-      width: 640, height: 400, status: 'passed', source: 'mocked', compositeParts: [], timestampUtc: '2026-12-28T11:00:00Z' })) }));
+  await page.route(`${api}/pictures?**`, route => json(route, { scenes: [['lease-page', 'Lease page'], ['other', 'Another page']]
+    .map(([id, title]) => ({ id, title, description: null, pictures: [{ path: `results/${id}.png`, url: `/fixture/${id}.svg`, stage: 'after',
+      device: 'desktop', viewWidth: 1440, theme: 'light', width: 640, height: 400, sizeBytes: 9_000, seen: 'yes', takenAt: '2026-12-28T11:00:00Z',
+      attempt: 1, source: 'mocked', marks: [] }] })) } satisfies CardPicturesView));
   await page.route('**/fixture/*.svg', route => route.fulfill({ contentType: 'image/svg+xml',
     body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#dbe7f5"/></svg>' }));
   await page.goto(`/#/tasks/${TASK_REF}/${pane}`, { waitUntil: 'domcontentloaded' });
@@ -126,10 +128,10 @@ for (const [width, theme] of [[1440, 'light'], [390, 'light'], [1440, 'dark']] a
     await expect(states(page, 'short-brief-accepted')).toHaveText(STATES);
     await capture(page, `after-brief-${width}-${theme}`);
     await page.getByTestId('task-pane-tab-pictures').click();
-    await expect(page.getByTestId('picture-proves')).toHaveText('Proves: The page names the host that holds the lease.');
+    await expect(page.getByTestId('picture-proves')).toHaveText('The page names the host that holds the lease.');
     await capture(page, `after-pictures-${width}-${theme}`);
-    await page.getByTestId('screenshot-thumb').first().click();
-    await expect(page.getByTestId('screenshot-lightbox-proves')).toHaveText('Proves: The page names the host that holds the lease.');
+    await page.getByTestId('picture-scene').nth(1).click();
+    await expect(page.getByTestId('picture-proves')).toHaveCount(0);
   });
 
 test('an old card says "Not recorded" and a new card waits', async ({ page }) => {

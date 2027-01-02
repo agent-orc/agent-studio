@@ -106,6 +106,34 @@ public sealed class GuardReaderRecordTests
         Assert.Equal((Places)expected, Assert.Single(RepositoryReadingTestScanner.Scan([fixture])).Places);
     }
 
+    [Theory]
+    [InlineData("""Read(root, "docs/a.md"); Read(root, "frontend/b.ts");""", Places.Docs | Places.Frontend)]
+    [InlineData("""Read(root, "backend/a.cs"); Nested(root, "README.md"); Nested(root, "docs/a.md");""", Places.Root | Places.Docs)]
+    [InlineData("""Read(root, "backend/a.cs"); Read(root, Product.Location);""", Places.Undetermined)]
+    [InlineData("""Read(root, "backend/a.cs"); Product.Scan(root);""", Places.Undetermined)]
+    [InlineData("""Read(root, "docs/a.md"); Again(root, "backend");""", Places.Docs | Places.Undetermined)]
+    [InlineData("""Replace(root, "docs/a.md");""", Places.Docs)]
+    [InlineData("""Inherited(root);""", Places.Undetermined)]
+    public void Scan_follows_every_nested_helper_call_that_receives_the_root(string helperBody, object expected)
+    {
+        var fixture = $$"""
+            public abstract class Readers
+            {
+                [Fact]
+                public void Test() => Helper(RepositoryRoot.Find());
+
+                private static void Helper(string root) { {{helperBody}} }
+                private static void Nested(string folder, string path) => Read(folder, path);
+                private static void Replace(string folder, string path) => Read(folder, path);
+                private static void Again(string folder, string path) { Read(folder, path); Again(folder, "docs"); }
+                protected abstract void Inherited(string folder);
+                private static string Read(string folder, string path) => File.ReadAllText(Path.Combine(folder, path));
+            }
+            """;
+
+        Assert.Equal((Places)expected, Assert.Single(RepositoryReadingTestScanner.Scan([fixture])).Places);
+    }
+
     [Fact]
     public void Scan_reports_an_inherited_reader_in_the_classes_that_run_it()
     {

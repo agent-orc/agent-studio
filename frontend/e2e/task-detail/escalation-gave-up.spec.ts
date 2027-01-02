@@ -311,7 +311,6 @@ test.describe('DtC step 6 — GaveUpToHuman escalation reason', () => {
     await expect(page.getByTestId('escalation-gave-up-category')).toHaveText('Quarantined');
     await expect(page.getByTestId('escalation-gave-up-reason')).toContainText('3 consecutive failed runs');
     await expect(page.getByTestId('escalation-summary')).toHaveAttribute('data-escalation-kind', 'gave-up');
-    await expect(page.getByTestId('escalation-summary')).toHaveAttribute('data-escalation-kind', 'gave-up');
 
     const after: Record<'dark' | 'light', Buffer> = {} as never;
     for (const theme of ['dark', 'light'] as const) {

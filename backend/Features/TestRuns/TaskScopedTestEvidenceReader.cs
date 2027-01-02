@@ -272,7 +272,9 @@ internal static class TaskScopedTestEvidenceReader
             DaemonReleaseId: string.IsNullOrWhiteSpace(daemonRelease) ? null : daemonRelease,
             VerifyReuse: string.IsNullOrWhiteSpace(verifyReuse) ? null : verifyReuse,
             WorkerReleaseStable: string.IsNullOrWhiteSpace(stableNotice) ? null : stableNotice,
-            IntegrationBranchRed: integrationRed);
+            IntegrationBranchRed: integrationRed,
+            ReviewedPictures: frontmatter.GetValueOrDefault(RemoteReviewReportEvidence.ReviewedPicturesField)?
+                .Split(RemoteReviewReportEvidence.PictureSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
     }
 
     /// <summary>
@@ -700,4 +702,6 @@ internal sealed record RemoteReviewAttemptFacts(
     /// Build-tests verdicts whose command is already red on the integration
     /// branch without the change (AGT-3812); empty when none is.
     /// </summary>
-    IReadOnlyList<AgentStudio.Review.IntegrationBranchRedFinding>? IntegrationBranchRed = null);
+    IReadOnlyList<AgentStudio.Review.IntegrationBranchRedFinding>? IntegrationBranchRed = null,
+    /// <summary>The pictures the visual review judged in this attempt (AGT-5869); null for a report without that record.</summary>
+    IReadOnlyList<string>? ReviewedPictures = null);

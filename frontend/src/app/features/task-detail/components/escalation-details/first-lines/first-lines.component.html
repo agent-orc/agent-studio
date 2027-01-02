@@ -1,0 +1,10 @@
+<div class="window" [class.window--cut]="cut() !== null" [style.max-height.px]="cut()" [id]="'first-lines-' + subject()"
+  data-testid="first-lines-window" (focusin)="reveal($event)">
+  <div #text><ng-content /></div>
+</div>
+@if (!whole() && previewHeight() !== null) {
+  <button type="button" class="more" data-testid="first-lines-more" [attr.aria-expanded]="all()"
+    [attr.aria-controls]="'first-lines-' + subject()" (click)="all.set(!all())">
+    <app-disclosure-marker [open]="all()" [size]="10" />{{ all() ? 'Show the first ' + lines() + ' lines' : 'Show all' }}
+  </button>
+}

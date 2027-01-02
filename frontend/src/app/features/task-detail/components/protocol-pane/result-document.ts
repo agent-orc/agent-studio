@@ -192,6 +192,23 @@ function firstBullet(body: string | null): string | null {
   return null;
 }
 
+/** Overview names the first lines; the full result holds the rest. */
+const DONE_LINES = 5;
+
+/** The first bullets of `## What Was Done` as plain text, else the solution of `## Overview` (AGT-5869). */
+export function doneList(markdown: string | null | undefined): string[] {
+  const text = (markdown ?? '').replace(/\r\n/g, '\n');
+  const bullets = (sectionBody(text, 'What Was Done') ?? '').split('\n')
+    .flatMap(line => /^[-*]\s+(.+)$/.exec(line)?.[1] ?? []);
+  const lines = bullets.length ? bullets : [parseOverviewSection(text)?.solution ?? ''];
+  return lines.map(plainLine).filter(line => line && !/^none\.?$/i.test(line)).slice(0, DONE_LINES);
+}
+
+/** A line without the marks of Markdown: links keep their text, emphasis and code their words. */
+function plainLine(line: string): string {
+  return line.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|`|(?<!\w)[*_]|[*_](?!\w)/g, '').trim();
+}
+
 /**
  * Parse a `## Overview` section. Recognises explicit `- Problem:` / `- Solution:`
  * label lines; otherwise treats the first two non-empty lines as problem then

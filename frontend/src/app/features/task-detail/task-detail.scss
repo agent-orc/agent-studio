@@ -282,6 +282,8 @@
     // The code browser fills the window; its list and its code scroll on their own.
     .detail__content[data-pane='code'] { display: flex; flex-direction: column; }
     .detail__content[data-pane='code'] > app-task-code-tab { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+    // The gallery gives its picture the height of the window; the texts below it scroll.
+    .detail__content[data-pane='pictures'] { display: flex; flex-direction: column; }
     .detail > app-health-incident-card { min-height: 0; overflow: auto; }
     .detail__content .pane:not(.detail__feed) > .pane__body { flex: 0 0 auto; }
     .detail__content > :empty { display: none; }

@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { cardFigures, emptyCardFigures } from '../../src/app/features/task-detail/components/card-figures/testing/card-figures-fixtures';
 import { unreviewedCardTeam } from '../../src/app/features/task-detail/components/card-team/testing/card-team-fixtures';
 import { TASK_ID, TASK_REF } from '../helpers/delivery-tab-fixture';
@@ -208,7 +208,56 @@ for (const width of [1440, 1280, 390]) {
     expect(await title.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     expect((await page.getByTestId('escalation-toggle').boundingBox())!.width).toBeGreaterThan(280);
     expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
-    await capture(page, `escalated-after-${width}-light`);
+    if (width === 1280) return;
+    for (const theme of ['light', 'dark'] as const) {
+      await setSettledTheme(page, theme);
+      await capture(page, `escalated-after-${width}-${theme}`);
+    }
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`the follow-up of an escalated card ends on a whole line and opens in place at ${width} px`, async ({ page }) => {
+    await openWatchdogStop(page, width);
+    const text = page.getByTestId('first-lines-window');
+    const more = page.getByTestId('first-lines-more');
+    await expect(more).toHaveText('Show all');
+    expect(await cutLines(text)).toEqual({ cut: 0, below: true });
+    await more.click();
+    await expect(more).toHaveText('Show the first 12 lines');
+    await expect.poll(() => cutLines(text)).toEqual({ cut: 0, below: false });
+    // No part around the text scrolls by itself, up to the area that scrolls the whole tab.
+    expect(await text.evaluate(element => {
+      const panel = element.closest('[data-testid="card-now"]')!;
+      for (let box: Element | null = element; box && box !== panel; box = box.parentElement)
+        if (/auto|scroll/.test(getComputedStyle(box).overflowY)) return box.className;
+      return null;
+    })).toBeNull();
+    await more.click();
+    await expect.poll(() => cutLines(text)).toEqual({ cut: 0, below: true });
+    // A control below the cut that gets the keyboard focus is seen.
+    await text.locator('summary').last().focus();
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
+  });
+}
+
+/** How many lines of text the lower edge of the element cuts, and whether text stands below that edge. */
+function cutLines(text: Locator): Promise<{ cut: number; below: boolean }> {
+  return text.evaluate(element => {
+    const edge = element.getBoundingClientRect().bottom;
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let cut = 0;
+    let below = false;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent?.trim() || !node.parentElement?.checkVisibility()) continue;
+      range.selectNodeContents(node);
+      for (const box of range.getClientRects()) {
+        if (box.top < edge - 1 && box.bottom > edge + 1) cut++;
+        below ||= box.top >= edge - 1;
+      }
+    }
+    return { cut, below };
   });
 }
 
