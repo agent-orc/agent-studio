@@ -1,0 +1,13 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../../delivery/delivery-panel' as d;
+@use '../facts' as f;
+@include d.panel;
+@include f.facts;
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.delivery-panel { position: relative; }
+.log { margin-left: auto; }
+.fact { align-items: center; padding-block: var(--studio-spacing-1); min-height: 32px; box-sizing: border-box; }
+.fact dd { display: flex; align-items: center; gap: var(--studio-spacing-2); }
+.fact code { min-width: 0; color: var(--studio-fg-strong); font-family: var(--font-mono); font-size: var(--studio-font-size-sm); }
+.copy { @include m.icon-button(24px); flex: none; }

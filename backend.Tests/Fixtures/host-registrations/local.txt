@@ -909,6 +909,7 @@ AgentStudio.Tasks.BoardSummaryStore | Singleton | AgentStudio.Tasks.BoardSummary
 AgentStudio.Tasks.BriefCheckEntry | Singleton | AgentStudio.Tasks.BriefCheckEntry
 AgentStudio.Tasks.BriefCheckRunner | Singleton | AgentStudio.Tasks.BriefCheckRunner
 AgentStudio.Tasks.BriefCheckService | Singleton | AgentStudio.Tasks.BriefCheckService
+AgentStudio.Tasks.CardConnectionsReader | Singleton | AgentStudio.Tasks.CardConnectionsReader
 AgentStudio.Tasks.CardDeliveryReader | Singleton | AgentStudio.Tasks.CardDeliveryReader
 AgentStudio.Tasks.CardStewardCheck | Singleton | AgentStudio.Tasks.CardStewardCheck
 AgentStudio.Tasks.CliOutputLogMaintenanceService | Singleton | AgentStudio.Tasks.CliOutputLogMaintenanceService

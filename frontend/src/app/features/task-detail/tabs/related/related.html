@@ -1,5 +1,20 @@
+@if (failed()) {
+  <p class="failed" role="alert" data-testid="connections-failed">The connections could not be loaded.
+    <button type="button" class="btn btn--ghost" (click)="reload()">Retry</button>
+  </p>
+}
+@if (read(); as data) {
+  <app-connection-map [data]="data" [card]="self()" (openList)="openList()" />
+  <app-same-files [data]="data" [cardId]="self().key" />
+} @else if (!failed()) {
+  <app-loading-surface kind="list" label="Loading the connections…" />
+}
+@if (read() || failed()) { <app-belongs-to [info]="info()" [subCards]="read()?.subCards ?? []" [dossier]="read()?.dossier ?? null" /> }
+<app-technical-details [info]="info()" [next]="next()" [recorded]="read()"
+    (openLog)="card().showLogOverlay.set(true)" />
+<app-relations-pane [info]="info()" [versionPins]="card().versionPins()" [linkedBy]="linkedBy()" (changed)="relationChanged()" />
 <app-command-deck
-    [job]="card().detail().info"
+    [job]="info()"
     [watchPaths]="card().watchPaths()"
     [cliTypeDraft]="card().cliTypeDraft()"
     [modelDraft]="card().modelDraft()"
@@ -9,7 +24,5 @@
     (projectChange)="card().onProjectChange($event)"
     (agentConfigCommit)="card().onAgentConfigCommit($event)"
     (pinSaved)="card().fileSaved.emit()"
-    (openLog)="card().showLogOverlay.set(true)"
     (openInVsCode)="card().openInVsCode()" />
-<app-relations-pane [info]="card().detail().info" [versionPins]="card().versionPins()" (changed)="card().fileSaved.emit()" />
-<app-skill-receipts-panel [task]="card().detail().info" />
+<app-skill-receipts-panel [task]="info()" />

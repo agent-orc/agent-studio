@@ -29,7 +29,6 @@ export class CommandDeckComponent {
   readonly projectChange = output<string>();
   readonly agentConfigCommit = output<{ cliType: CliType; model: string; thinkingLevel: string | null }>();
   readonly pinSaved = output<void>();
-  readonly openLog = output<void>();
   readonly openInVsCode = output<void>();
 
   /** A delivered card keeps the agent that delivered it. */
@@ -37,8 +36,6 @@ export class CommandDeckComponent {
     this.job().state === TaskState.Completed || this.job().state === TaskState.Archive);
 
   readonly worktree = computed(() => this.job().executionLocation?.worktreePath ?? null);
-  readonly branch = computed(() => this.job().executionLocation?.branch || this.job().gitContext?.branch || null);
-
 
   cliTypeLabel(type: CliType): string {
     return cliTypeLabel(type);

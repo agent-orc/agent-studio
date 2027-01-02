@@ -1,0 +1,19 @@
+<section class="delivery-panel" aria-labelledby="technical-title" data-testid="technical-details">
+  <header class="delivery-panel__head">
+    <h2 class="delivery-panel__title" id="technical-title">Technical details</h2>
+    <button type="button" class="btn btn--ghost log" data-testid="deck-cli-log" appTooltip="The full CLI output of the current run" (click)="openLog.emit()">Open the log</button>
+  </header>
+  <dl class="facts">
+    @for (fact of facts(); track fact.id) {
+      <div class="fact" [attr.data-testid]="'technical-' + fact.id"><dt>{{ fact.label }}</dt>
+        <dd>
+          @if (fact.value) {
+            <code>{{ fact.value }}</code>
+            @let result = feedback(fact.id);
+            <button type="button" class="copy" [attr.aria-label]="result.text + ' ' + fact.label" [appTooltip]="result.text" (click)="copy(fact)">@if (result.icon; as icon) { <app-icon [name]="icon" /> }</button>
+          } @else { {{ missing }} }
+        </dd></div>
+    }
+  </dl>
+  <span class="visually-hidden" role="status">{{ announcement() }}</span>
+</section>
