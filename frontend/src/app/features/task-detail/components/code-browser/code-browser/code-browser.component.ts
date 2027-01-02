@@ -75,7 +75,7 @@ export class CodeBrowserComponent {
   });
 
   constructor() {
-    effect(() => this.state.task.set(this.task()));
+    this.state.follow(this.task);
     effect(() => {
       this.facts.project.set(this.project());
       this.facts.path.set(this.state.view() === 'files' ? this.state.path() : null);

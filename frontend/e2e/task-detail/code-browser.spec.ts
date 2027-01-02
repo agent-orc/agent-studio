@@ -194,6 +194,18 @@ test.describe('Code tab', () => {
     await expect(page.getByTestId('code-commit-note')).toHaveCount(0);
   });
 
+  test('a reloaded address with a commit keeps the count and the sums of the card', async ({ page }) => {
+    await open(page, `/#/tasks/${CODE_CARD}/code/files?commit=${COMMITS[0].sha}`);
+    const sums = `+${FILES.reduce((sum, file) => sum + file.added, 0).toLocaleString('en-US')}`;
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expect(page.getByTestId('code-commit-note')).toContainText(`Files of commit ${COMMITS[0].shortSha}`);
+      await expect(page.getByTestId('git-tree-file')).toHaveCount(4);
+      await expect(page.getByTestId('code-view-files')).toHaveText(`Files ${FILES.length}`);
+      await expect(page.getByTestId('code-sums')).toContainText(sums);
+    }
+  });
+
   test('the list and the code scroll on their own and the page does not', async ({ page }) => {
     await open(page, code(BOARD_FILE, '?show=whole'));
     await expect(line(page, 1)).toBeVisible();

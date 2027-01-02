@@ -393,15 +393,66 @@ describe('GitPaneService commit file request ownership', () => {
     });
   }
 
-  it('cancels an aggregate request after selecting a commit', () => {
-    const stale = reopen();
+  for (const order of ['before', 'after'] as const) {
+    it(`keeps the read of the change when a commit is selected and it answers ${order} the commit`, () => {
+      const change = reopen();
+      service.selectChainCommit(commits[1].sha);
+      const commit = perSha(1);
+      expect(change.cancelled).toBe(false);
+      if (order === 'before') {
+        change.flush({ files: files('all') });
+        expect(service.commitFilesState()).toBe('loading');
+        expect(service.selectedDiffPath()).toBeNull();
+      }
+      commit.flush({ files: files('b') });
+      drainDiff();
+      if (order === 'after') change.flush({ files: files('all') });
+      expectB();
+      expect(service.change()?.files).toEqual(files('all'));
+      expect(service.commitFilesState()).toBe('loaded');
+    });
+  }
+
+  it('keeps the commit shown when the read of the change fails, and reads it again for the whole change', () => {
+    const change = reopen();
     service.selectChainCommit(commits[1].sha);
     perSha(1).flush({ files: files('b') });
     drainDiff();
-    expect(stale.cancelled).toBe(true);
+    change.flush('failed', { status: 500, statusText: 'Failed' });
     expectB();
-    expect(service.change()).toBeNull();
     expect(service.commitFilesState()).toBe('loaded');
+    service.selectAllCommits();
+    expect(service.commitFilesState()).toBe('loading');
+    aggregate().flush({ files: files('all') });
+    drainDiff();
+    expect(service.selectedDiffPath()).toBe('all.ts');
+  });
+
+  it('waits for the running read of the change after leaving a commit', () => {
+    const change = reopen();
+    service.selectChainCommit(commits[1].sha);
+    const stale = perSha(1);
+    service.selectAllCommits();
+    http.expectNone(r => r.url.endsWith('/commits/files'));
+    expect(stale.cancelled).toBe(true);
+    expect(service.commitFilesState()).toBe('loading');
+    change.flush({ files: files('all') });
+    drainDiff();
+    expect(service.commitFiles()).toEqual(files('all'));
+    expect(service.commitFilesState()).toBe('loaded');
+  });
+
+  it('opens the first file worth reading on another card that also changed the last opened file', () => {
+    const both = [...files('small'), { status: 'M', path: 'large.ts', added: 90, removed: 0 }];
+    reopen().flush({ files: both });
+    drainDiff();
+    service.openFile('small.ts');
+    drainDiff();
+    service.setJob({ ...job, id: 'other-job' });
+    drainMetadata();
+    aggregate().flush({ files: both });
+    drainDiff();
+    expect(service.selectedDiffPath()).toBe('large.ts');
   });
 
   it('cancels a per-SHA request and shows the loaded change without a second read', () => {
@@ -752,10 +803,10 @@ describe('GitPaneService request ownership', () => {
     });
   }
 
-  it('cancels old file lists and rejects old README responses after SHA reselection', () => {
+  it('rejects old README responses after SHA reselection and keeps the change of the card', () => {
     service.setJob(taskA);
     flushMetadata(taskA);
-    const oldFiles = request(taskA, '/commits/files');
+    const change = request(taskA, '/commits/files');
     service.selectChainCommit(commits[0].sha);
     request(taskA, `${commitRoute(0)}/files`).flush({ files: files(1) });
     const oldDiff = request(taskA, `${commitRoute(0)}/diff`);
@@ -771,19 +822,20 @@ describe('GitPaneService request ownership', () => {
     service.loadFile(path);
     request(taskA, `${commitRoute(0)}/file`).flush({ content: 'reselected preview' });
 
-    const cancelled = [oldFiles.cancelled, oldDiff.cancelled, oldPreview.cancelled];
-    if (!oldFiles.cancelled) oldFiles.flush({ files: files(4) });
+    const cancelled = [oldDiff.cancelled, oldPreview.cancelled];
+    change.flush({ files: files(4) });
     if (!oldDiff.cancelled) oldDiff.flush({ diff: 'old diff' });
     if (!oldPreview.cancelled) oldPreview.flush({ content: 'old preview' });
     expect(service.commitDetail()?.commit?.sha).toBe(commits[0].sha);
     expect(service.commitFiles()).toEqual(files(3));
+    expect(service.change()?.files).toEqual(files(4));
     expect(service.diffText()).toBe('reselected SHA');
     expect(service.fileContent()).toBe('reselected preview');
     service.selectDiffPath(path);
     service.loadFile(path);
     expect(service.diffText()).toBe('reselected SHA');
     expect(service.fileContent()).toBe('reselected preview');
-    expect(cancelled).toEqual([true, true, true]);
+    expect(cancelled).toEqual([true, true]);
   });
 
   it('reloads aggregate data for a changed range even when README stays selected', () => {

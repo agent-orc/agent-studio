@@ -28,8 +28,9 @@ export class CodeBrowserState {
   private readonly git = inject(GitPaneService);
   private readonly cardFocus = inject(CardFocusService);
 
-  /** Key of the card; set by the browser component. */
-  readonly task = signal('');
+  private readonly taskSource = signal<() => string>(() => '');
+  /** Key of the card the browser shows. */
+  readonly task = computed(() => this.taskSource()());
   readonly query = signal('');
   readonly area = signal<CodeArea | null>(null);
 
@@ -160,6 +161,14 @@ export class CodeBrowserState {
         kind: 'line', task: this.task(), tab: 'code', path, line: codeLineToken(line), commit: this.sourceCommit(),
       } : null);
     });
+  }
+
+  /**
+   * Read the key from the input of the browser. A copy made by an effect would
+   * come late: the address of the card that was left would act on the next card.
+   */
+  follow(task: () => string): void {
+    this.taskSource.set(task);
   }
 
   show(view: TaskCodeLocation['view']): void {

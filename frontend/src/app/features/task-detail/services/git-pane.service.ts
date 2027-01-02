@@ -33,7 +33,7 @@ const WARMING_TEXT = 'Git still prepares this file. Try again in a moment.';
  */
 export const PROVENANCE_WAIT_MS = 8000;
 
-type GitRead = 'status' | 'commitFiles' | 'diff' | 'file' | 'reviews' | 'provenance' | 'commits';
+type GitRead = 'status' | 'change' | 'commitFiles' | 'diff' | 'file' | 'reviews' | 'provenance' | 'commits';
 
 type GitRef =
   | { readonly kind: 'worktree' }
@@ -244,7 +244,7 @@ export class GitPaneService implements OnDestroy {
     this.viewMode() === 'commit' ? this.commitFiles() : this.status()?.files ?? [],
   );
 
-  /** The file the address asks for. It opens as soon as the list that holds it is loaded. */
+  /** The file the address of this card asks for, or the last one opened in it. It opens as soon as the list that holds it is loaded. */
   private wantedPath: string | null = null;
 
   private currentJob: TaskInfo | null = null;
@@ -398,6 +398,8 @@ export class GitPaneService implements OnDestroy {
     }
     this.cancelReads();
     this.currentJob = info ?? null;
+    // The last opened file belongs to the card that was left.
+    this.wantedPath = null;
     this.resetCommitFiles();
     this.resourcesPending = !!info && !visible;
     this.status.set(null);
@@ -512,23 +514,46 @@ export class GitPaneService implements OnDestroy {
   selectAllCommits(): void {
     if (this.selectedCommitSha() === null) return;
     this.selectedCommitSha.set(null);
-    const change = this.change();
-    if (!change) {
-      this.loadChange();
-      return;
-    }
     this.cancelReads('commitFiles');
     this.commitDetail.set(null);
     this.clearFileSelection();
-    this.commitFilesState.set('loaded');
-    this.openPreferredFile(change.files);
+    const change = this.change();
+    if (change) {
+      this.commitFilesState.set('loaded');
+      this.openPreferredFile(change.files);
+    } else if (this.reads.has('change')) {
+      this.commitFilesState.set('loading');
+    } else {
+      this.loadChange();
+    }
   }
 
+  /**
+   * Read the change of the card. The count and the sums of the card need it
+   * also while one commit is shown, so selecting a commit does not cancel it.
+   */
   private loadChange(): void {
     const context = this.readContext(this.selectedRef());
     if (!context || context.ref.kind !== 'change') return;
     this.change.set(null);
-    this.loadCommitFiles(context, null, this.jobService.getTaskChange(context.taskId, context.watchPath));
+    this.commitDetail.set(null);
+    this.clearFileSelection();
+    this.commitFilesState.set('loading');
+    const fail = (): void => { if (this.isAggregate()) this.commitFilesState.set('error'); };
+    this.read('change', context, this.jobService.getTaskChange(context.taskId, context.watchPath), {
+      next: response => {
+        // A warming or missing payload has not confirmed an empty change set.
+        if (isGitFactsWarming(response) || !Array.isArray(response?.files)) {
+          fail();
+          return;
+        }
+        this.change.set(response);
+        if (!this.isAggregate()) return;
+        this.commitFilesState.set('loaded');
+        this.openPreferredFile(response.files);
+      },
+      error: fail,
+    });
   }
 
   /** Load lines and kinds of the commits once per chain, when the commit table opens. */
@@ -577,8 +602,25 @@ export class GitPaneService implements OnDestroy {
   private loadCommit(sha: string): void {
     const context = this.readContext({ kind: 'commit', sha });
     if (!context) return;
-    this.loadCommitFiles(context, sha,
-      this.jobService.getJobCommitFilesBySha(context.taskId, sha, context.watchPath));
+    // Keep the known chain header while the files load, including on retry.
+    const entry = this.commitChain().find(commit => commit.sha === sha) ?? null;
+    this.commitDetail.set({ commit: entry, files: [] });
+    this.clearFileSelection();
+    this.commitFilesState.set('loading');
+    this.read('commitFiles', context, this.jobService.getJobCommitFilesBySha(context.taskId, sha, context.watchPath), {
+      next: response => {
+        // A warming, foreign or missing payload has not confirmed an empty change set.
+        const foreign = !!response?.sha && response.sha !== sha;
+        if (isGitFactsWarming(response) || foreign || !Array.isArray(response?.files)) {
+          this.commitFilesState.set('error');
+          return;
+        }
+        this.commitDetail.set({ commit: entry, files: response.files });
+        this.commitFilesState.set('loaded');
+        this.openPreferredFile(response.files);
+      },
+      error: () => this.commitFilesState.set('error'),
+    });
   }
 
   private resetCommitFiles(): void {
@@ -589,33 +631,6 @@ export class GitPaneService implements OnDestroy {
     this.commitRecordsState.set('idle');
     this.clearFileSelection();
     this.commitFilesState.set('idle');
-  }
-
-  private loadCommitFiles(
-    context: GitReadContext,
-    sha: string | null,
-    source: Observable<TaskChange & { sha?: string }>,
-  ): void {
-    // Keep the known chain header while the files load, including on retry.
-    const entry = this.commitChain().find(commit => commit.sha === sha) ?? null;
-    this.commitDetail.set(sha ? { commit: entry, files: [] } : null);
-    this.clearFileSelection();
-    this.commitFilesState.set('loading');
-    this.read('commitFiles', context, source, {
-      next: response => {
-        // A warming, foreign or missing payload has not confirmed an empty change set.
-        const foreign = sha !== null && !!response?.sha && response.sha !== sha;
-        if (isGitFactsWarming(response) || foreign || !Array.isArray(response?.files)) {
-          this.commitFilesState.set('error');
-          return;
-        }
-        if (sha) this.commitDetail.set({ commit: entry, files: response.files });
-        else this.change.set(response);
-        this.commitFilesState.set('loaded');
-        this.openPreferredFile(response.files);
-      },
-      error: () => this.commitFilesState.set('error'),
-    });
   }
 
   /** Open the file the address asked for, or the first one worth reading. */

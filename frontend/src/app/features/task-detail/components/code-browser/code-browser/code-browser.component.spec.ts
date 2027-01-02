@@ -130,4 +130,28 @@ describe('CodeBrowserComponent', () => {
     expect(text('code-commit-note')).toContain('Files of commit aaaaaaa');
     expect(text('code-view-files')).toBe('Files 6');
   });
+
+  it('keeps the count and the sums of the card when an address with a commit is opened', () => {
+    history.replaceState(null, '', `#/tasks/AGT-1/code/files?commit=${SHA}`);
+    git.setJob({ id: 'card', watchPath: '/wp', commits: [commit], commit } as unknown as TaskInfo);
+    fixture = TestBed.createComponent(CodeBrowserComponent);
+    fixture.componentRef.setInput('task', 'AGT-1');
+    fixture.componentRef.setInput('project', 'PROJ-1');
+    answer(`/commits/${SHA}/files`, { sha: SHA, files: [files[1]] });
+    answer('/commits/files', { files, headSha: SHA });
+    expect(text('code-commit-note')).toContain('Files of commit aaaaaaa');
+    expect(text('code-view-files')).toBe('Files 6');
+    expect(text('code-sums')).toBe('+1,206 −101 lines');
+    expect(text('code-file-name')).toBe('fresh.ts src');
+  });
+
+  it('does not take the file of the address to the next card', () => {
+    open('/files/src/fresh.ts');
+    expect(text('code-file-name')).toBe('fresh.ts src');
+    history.replaceState(null, '', '#/tasks/AGT-2/code');
+    git.setJob({ id: 'next', watchPath: '/wp', commits: [commit], commit } as unknown as TaskInfo);
+    fixture.componentRef.setInput('task', 'AGT-2');
+    answer('/next/commits/files', { files, headSha: SHA });
+    expect(text('code-file-name')).toBe('card.ts src');
+  });
 });
