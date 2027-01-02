@@ -1,0 +1,25 @@
+<section class="delivery-panel" aria-labelledby="belongs-to-title" data-testid="belongs-to">
+  <header class="delivery-panel__head"><h2 class="delivery-panel__title" id="belongs-to-title">Belongs to</h2></header>
+  @if (goal() || concept() || subCards().length) {
+    <dl class="facts">
+      @if (goal(); as link) {
+        <div class="fact" data-testid="belongs-to-goal"><dt>Goal</dt>
+          <dd><app-task-goal-link [projectName]="info().projectName" [goal]="link" [labelled]="false" /></dd></div>
+      }
+      @if (concept(); as dossier) {
+        <div class="fact" data-testid="belongs-to-concept"><dt>Concept</dt>
+          <dd><app-dossier-slice-link [dossier]="dossier" [projectName]="info().projectName" testId="belongs-to-dossier" /></dd></div>
+      }
+      @if (subCards().length) {
+        <div class="fact" data-testid="belongs-to-sub-cards"><dt>Sub-cards</dt>
+          <dd><ul>
+            @for (card of subCards(); track card.key) {
+              <li>@if (card.lane) { <a [href]="cardHref(card.key)">{{ card.key }}</a> {{ card.title }} <span class="quiet">{{ laneName(card.lane) }}</span> } @else { {{ card.key }} }</li>
+            }
+          </ul></dd></div>
+      }
+    </dl>
+  } @else {
+    <p class="empty" data-testid="belongs-to-empty">This card has no goal, no concept and no sub-cards.</p>
+  }
+</section>

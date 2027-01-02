@@ -1,3 +1,4 @@
+import type { CardConnections } from '../models/card-connections.model';
 import type { CardDelivery } from '../models/card-delivery.model';
 import { AuthSessionState } from './auth.service';
 import { ProjectSettingsReads } from './project-settings-reads.service';
@@ -1133,6 +1134,11 @@ export class TaskService {
   /** Where the card's change is, how it got there and with which deploy it goes live (AGT-5864). */
   getCardDelivery(jobId: string, project: string): Observable<CardDelivery> {
     return this.readCardDetail<CardDelivery>(jobId, project, 'delivery');
+  }
+
+  /** The cards connected with the card, and the cards that changed the same files (AGT-5868). */
+  getCardConnections(jobId: string, project: string): Observable<CardConnections> {
+    return this.readCardDetail<CardConnections>(jobId, project, 'connections');
   }
 
   /** One `/details/*` read without a generation; a warming index is asked again for a while. */

@@ -1,13 +1,10 @@
 <section class="td-deck" data-testid="commandbar">
   <div class="td-deck__bar">
-    <h2 class="detail__section-title">Model and worktree</h2>
+    <h2 class="td-deck__title">Model and worktree</h2>
     <span class="td-deck__spacer"></span>
     <button type="button" class="td-deck__action" data-testid="open-in-vscode"
             [cacTooltip]="'Open the project root in VS Code (-r reuses an existing window).'"
             (click)="openInVsCode.emit()">Open in VS Code</button>
-    <button type="button" class="td-deck__action" data-testid="deck-cli-log"
-            [cacTooltip]="'The full CLI output of the current run'"
-            (click)="openLog.emit()">Full CLI log</button>
   </div>
 
     <div class="td-deck__body" id="td-deck-body" data-testid="deck-body">
@@ -39,12 +36,6 @@
         <div class="td-deck__field">
           <span class="td-deck__label">Worktree</span>
           <code class="td-deck__code" data-testid="deck-worktree">{{ path }}</code>
-        </div>
-      }
-      @if (branch(); as name) {
-        <div class="td-deck__field">
-          <span class="td-deck__label">Branch</span>
-          <code class="td-deck__code" data-testid="deck-branch">{{ name }}</code>
         </div>
       }
     </div>

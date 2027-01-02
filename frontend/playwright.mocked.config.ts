@@ -79,6 +79,7 @@ export default defineConfig({
       '**/task-detail/move-merge-notice.spec.ts',
       '**/task-detail/exclusive-mark.spec.ts',
       '**/task-detail/delivery-tab.spec.ts',
+      '**/task-detail/related-tab.spec.ts',
       '**/task-detail/web-access-level.spec.ts',
       '**/task-detail/running-output-position.spec.ts',
       '**/perf/board-bundle-lazy.spec.ts',

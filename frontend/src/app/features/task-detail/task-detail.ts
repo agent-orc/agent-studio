@@ -258,7 +258,12 @@ export class TaskDetailComponent implements OnDestroy {
 
   changeModel(): void {
     this.selectPane('related');
-    afterNextRender(() => this.related()?.deck().selector().triggerEl()?.click(), { injector: this.injector });
+    afterNextRender(() => {
+      const trigger = this.related()?.deck().selector().triggerEl();
+      // The model stands below the drawing: bring it into view before its list opens.
+      trigger?.scrollIntoView?.({ block: 'center' });
+      trigger?.click();
+    }, { injector: this.injector });
   }
 
   selectPane(pane: TaskDetailPane): void {

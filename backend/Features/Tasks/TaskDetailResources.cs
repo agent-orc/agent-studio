@@ -188,6 +188,23 @@ public static class TaskDetailResources
                 deliveries.Read(task, lookup.ProjectId!, integration), null, null);
         });
 
+        // AGT-5868: what the card needed, what builds on it, who brought it and who changed the same files.
+        group.MapGet("/{jobId}/details/connections", (string jobId, string? project, long? generation,
+            HttpContext context, ProjectRegistry projects, TaskIndexCache index, ITaskCoreRuntime runtime,
+            TaskListGitProjectionCache snapshots, ProjectSettingsService projectSettings,
+            TaskIntegrationStatusService integrationStatus, CardConnectionsReader connections) =>
+        {
+            var lookup = Resolve(jobId, project, generation, context, projects, index);
+            if (lookup.Error is not null) return lookup.Error;
+            var core = lookup.Core!;
+            var facts = index.GetDetailFacts(core.Id, core.WatchPath);
+            if (facts.Info is not { } task || task.TaskKey != core.TaskKey) return Results.NotFound();
+            var integration = IntegrationOf(snapshots.ReadCacheOnly([task]), task, resident: true, integrationStatus, projectSettings);
+            return Reply(context, core, lookup.ProjectId!, runtime, "connections", "ready",
+                connections.Read(task, integration, facts.References,
+                    card => ProjectAccessAuthorization.ShowsProject(context, card.ProjectName, projects)), null, null);
+        });
+
         // AGT-5262: the Developer skill receipts of every attempt, read from the card's results.
         group.MapGet("/{jobId}/details/skills", (string jobId, string? project, long? generation,
             HttpContext context, ProjectRegistry projects, TaskIndexCache index, ITaskCoreRuntime runtime) =>

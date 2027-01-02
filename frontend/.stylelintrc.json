@@ -99,6 +99,7 @@
                 "src/app/features/bench-board/**/*.scss",
                 "src/app/features/journal/**/*.scss",
                 "src/app/features/task-detail/tabs/delivery/**/*.scss",
+                "src/app/features/task-detail/tabs/related/**/*.scss",
                 "src/app/features/operator-attention/decisions-area/*.scss",
                 "src/app/features/board/components/board-headline/*.scss",
                 "src/app/features/board/components/board-task-list/*.scss",

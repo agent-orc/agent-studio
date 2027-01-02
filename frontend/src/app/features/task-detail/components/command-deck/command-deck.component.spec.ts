@@ -43,30 +43,26 @@ describe('CommandDeckComponent (AGT-5021 deck)', () => {
     expect(query(fixture, 'deck-body')).not.toBeNull();
   });
 
-  it('shows project, agent, pin mode, worktree and branch when open', async () => {
+  it('shows project, agent, pin mode and worktree', async () => {
     const fixture = await build({
       executionLocation: { state: 'running', executionKind: 'local', worktreePath: '/wt/agt-1', branch: 'task/agt-1' } as unknown as TaskInfo['executionLocation'],
     });
     expect(query(fixture, 'commandbar-project')).not.toBeNull();
     expect(query(fixture, 'overview-agent')).not.toBeNull();
     expect(query(fixture, 'deck-worktree')?.textContent).toBe('/wt/agt-1');
-    expect(query(fixture, 'deck-branch')?.textContent).toBe('task/agt-1');
   });
 
-  it('leaves out a worktree and branch the card does not have', async () => {
+  it('leaves out a worktree the card does not have', async () => {
     const fixture = await build();
     expect(query(fixture, 'deck-worktree')).toBeNull();
-    expect(query(fixture, 'deck-branch')).toBeNull();
   });
 
-  it('emits the full log and editor actions', async () => {
+  it('emits the editor action', async () => {
     const fixture = await build();
     const seen: string[] = [];
-    fixture.componentInstance.openLog.subscribe(() => seen.push('log'));
     fixture.componentInstance.openInVsCode.subscribe(() => seen.push('vscode'));
-    query(fixture, 'deck-cli-log')!.click();
     query(fixture, 'open-in-vscode')!.click();
-    expect(seen).toEqual(['log', 'vscode']);
+    expect(seen).toEqual(['vscode']);
   });
 
   it.each(['6-completed', '7-archive'])('keeps the agent selection read-only in terminal state %s', async state => {
