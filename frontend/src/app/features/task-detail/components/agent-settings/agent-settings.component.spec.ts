@@ -41,6 +41,22 @@ describe('AgentSettingsComponent (AGT-5859, moved from the deck)', () => {
       '[data-testid="overview-agent"] [data-testid="chat-compose-model"]') as HTMLButtonElement;
     expect(trigger(await build()).disabled).toBe(false);
     expect(trigger(await build({}, true)).disabled).toBe(true);
+    const blocked = await build();
+    blocked.componentRef.setInput('mutationsBlocked', true);
+    blocked.detectChanges();
+    expect(trigger(blocked).disabled).toBe(true);
     expect(query(await build(), 'overview-agent-cli')?.textContent).toContain('Codex');
+  });
+
+  it('shows the level of the client until the card names its own, and a dash for no value', async () => {
+    const fixture = await build();
+    fixture.componentRef.setInput('thinkingLevelDraft', null);
+    fixture.detectChanges();
+    expect(query(fixture, 'card-model-level')?.textContent).toBe('–');
+    fixture.componentRef.setInput('defaultThinkingLevel', 'medium');
+    fixture.componentRef.setInput('availableModels', [{ id: 'gpt-6', label: 'GPT-6' }]);
+    fixture.detectChanges();
+    expect(query(fixture, 'card-model-level')?.textContent).toBe('medium');
+    expect(query(fixture, 'card-model-name')?.textContent).toBe('GPT-6');
   });
 });
