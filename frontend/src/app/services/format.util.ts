@@ -144,6 +144,13 @@ export function taskModeLabel(mode: TaskMode): string {
   }
 }
 
+/** A moment in the reader's time zone, for example `28 Dec, 04:33`; "–" when there is none. */
+export function formatDayTime(iso: string | null | undefined): string {
+  const at = new Date(iso ?? '');
+  return Number.isNaN(at.getTime()) ? '–'
+    : at.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
 export function shortModelName(model: string | null | undefined): string {
   if (!model) return 'No model';
   const m = model.trim();

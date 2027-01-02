@@ -66,64 +66,6 @@
  * original task remains the way to amend the spec, while extensions are
  * append-only history.
  */
-.prompt-history {
-  margin-top: var(--studio-compat-space-8);
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-compat-space-3);
-}
-
-.prompt-history__head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-compat-space-4);
-  border-top: 1px dashed var(--studio-border);
-  padding-top: var(--studio-compat-space-5);
-}
-
-.prompt-history__title {
-  @include m.type-label;
-  color: var(--studio-fg-strong);
-}
-
-.prompt-history__hint {
-  color: var(--studio-fg-dim);
-  font-size: var(--studio-compat-type-11);
-}
-
-.prompt-history__entry {
-  border-radius: var(--studio-compat-radius-3);
-  border: 1px solid color-mix(in srgb, var(--severity-pass) 28%, transparent);
-  background: color-mix(in srgb, var(--severity-pass) 8%, transparent);
-  padding: var(--studio-compat-space-5) var(--studio-compat-space-3);
-}
-
-.prompt-history__entry-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--studio-compat-space-5);
-  margin-bottom: var(--studio-compat-space-2);
-}
-
-.prompt-history__badge {
-  font-family: var(--font-mono, monospace);
-  font-size: var(--studio-compat-type-18);
-  padding: var(--studio-compat-space-4) var(--studio-compat-space-2);
-  border-radius: var(--studio-compat-radius-6);
-  background: color-mix(in srgb, var(--severity-pass) 18%, transparent);
-  color: var(--severity-pass);
-  letter-spacing: 0.04em;
-}
-
-.prompt-history__time {
-  color: var(--studio-fg-dim);
-  font-size: var(--studio-compat-type-18);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Typography for the history entry body comes from the global
- * `.markdown-body` / `.markdown-body--dense` class. */
-
 /*
  * Compact title-revision timeline rendered above the editable prompt.
  * One row per recorded rename ("old → new" + UTC timestamp). The

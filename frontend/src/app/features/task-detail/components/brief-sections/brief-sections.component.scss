@@ -1,0 +1,22 @@
+@use 'brief-panel' as brief;
+
+:host { display: contents; }
+
+.brief-sections__panel { @include brief.panel; }
+.brief-sections__title { @include brief.title; }
+.brief-sections__note { @include brief.note; margin: var(--studio-spacing-0); }
+.brief-sections__title .brief-sections__note { margin-inline-start: var(--studio-spacing-2); }
+.brief-sections__text { display: block; min-width: 0; }
+
+:host ::ng-deep .brief-sections__text .markdown-body {
+  max-width: none;
+  font-size: var(--studio-font-size-lg);
+
+  > :first-child { margin-top: var(--studio-spacing-0); }
+  > :last-child { margin-bottom: var(--studio-spacing-0); }
+
+  // A digit of this font is wider than an average letter: 64 digits hold at most 80 characters.
+  > :is(p, ul, ol, blockquote, h3, h4, h5, h6) { max-width: 64ch; }
+
+  table { width: 100%; }
+}

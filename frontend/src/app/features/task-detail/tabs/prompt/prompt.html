@@ -2,7 +2,6 @@
   [tabIds]="card().promptTabIds()" [panelId]="'task-section-' + card().activePane()"
   [sectionHeading]="heading()" [ariaLabel]="heading() + ' tabs'"
   [markdown]="card().detail().promptMarkdown || ''"
-  [history]="card().detail().promptHistory || []"
   [titleHistory]="card().detail().titleHistory || []"
   [enrichmentReport]="card().detail().enrichmentReport ?? null"
   [refinements]="card().refinements()"

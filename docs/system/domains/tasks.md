@@ -263,6 +263,54 @@ The brief check reads only the existing summary and brief.
 `shortVersion`. `studio-op short-version KEY` reads it and
 `studio-op short-version KEY "…"` replaces it.
 
+#### Short brief
+
+The Brief tab opens with a short form of the agent brief (AGT-5865). It sits in
+`short-brief.json` in the card folder. `task.json` and `project.yml` have no field
+for it, so an older server or runner ignores the file. A missing or unreadable
+file means there is no short brief, and Brief shows the full text.
+
+| Field | Meaning |
+| --- | --- |
+| `goal` | The result for people, one or two sentences |
+| `built` | One to six lines |
+| `accepted` | One line for each acceptance condition of the brief, in its order |
+| `leftOut[]` | `line`, and `key` with the card that does it or `null` |
+| `briefHash` | SHA-256 of the brief it describes, without rounds the platform appended |
+| `language` | Reader language it was written in |
+| `source` | `brief` when the lines come from the brief, `model` when a model wrote them |
+| `writtenAt` | UTC time |
+
+Every line and every sentence of the goal has at most 90 characters and names no
+file, class or route. Conditions are the first-level list entries and table rows
+under Acceptance, or its paragraphs when it has neither. A `key` must be named in
+the brief and belong to a card Studio knows.
+
+`CardShortVersionWorker` writes it with the calls, model route, rounds and pauses
+of the short version, one card after another. When the reader language is English
+and the brief has the sections Goal, Do, Not in this card and Acceptance whose
+lines already meet every rule, it takes the lines from the brief without a model.
+Otherwise the prompt `card-short-brief.md` writes the whole short brief. An answer
+that breaks a rule is refused, counts as a failed call and leaves the stored file
+as it was. The next call names the reason. After three refused answers the worker
+leaves this brief alone until the brief changes or the server restarts.
+
+Open cards get a short brief in the rounds, also after a change of the brief or
+of the reader language. A finished card gets one when a person opens its Brief
+tab and none describes the present brief. There is no run over finished cards.
+
+- `GET /api/tasks/{jobId}/short-brief?project=...` (or `watchPath=...`) returns
+  `brief` (the fields above or `null`), `changed` (the stored one describes an
+  earlier brief), `waiting` (a requested one is being written), `canRequest` (a
+  finished card without one, on a host that runs the worker) and `gaveUp`.
+- `POST` on the same address asks for the short brief of a finished card and
+  returns the same fields. It needs the right to read the project. Repeating it is
+  safe: one card has one waiting request, so several open pages share one call.
+  For a card with `canRequest: false` it changes nothing. Requests live in memory.
+
+Both return HTTP 404 for an unknown card. Deleting the file is safe: an open card
+gets a new one in the next round.
+
 ### Brief check
 
 A card that enters `2-ready` waits for its brief check before pickup (AGT-4727).
