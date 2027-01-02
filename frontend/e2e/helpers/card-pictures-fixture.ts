@@ -66,6 +66,8 @@ function drawing(path: string): string {
 export interface PicturesFixture extends OverviewFixture {
   pictures?: CardPicturesView;
   status?: string;
+  /** The read of the pictures fails while this is true. */
+  broken?: () => boolean;
   /** Holds every picture back until it resolves. */
   hold?: Promise<void>;
 }
@@ -77,7 +79,8 @@ export async function mockPictures(page: Page, fixture: PicturesFixture = {}): P
   const pictures = fixture.pictures ?? cardPictures();
   const at = `**/api/tasks/${TASK_ID}`;
   await page.route(`${at}/details/documents**`, route => json(route, resource('documents', { name: 'status', markdown: fixture.status ?? STATUS, summaryState: null })));
-  await page.route(`${at}/pictures?**`, route => json(route, pictures));
+  await page.route(`${at}/pictures?**`, route => fixture.broken?.()
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"fixture"}' }) : json(route, pictures));
   await page.route(`${at}/screenshot?**`, async route => {
     const path = new URL(route.request().url()).searchParams.get('path')!;
     asked.push(path);
