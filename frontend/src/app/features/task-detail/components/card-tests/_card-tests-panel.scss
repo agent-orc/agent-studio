@@ -1,0 +1,70 @@
+@use '../../../../../styles/mixins' as m;
+
+/* Shared by the panels of the Tests tab: one full-width panel, title row and edge-to-edge table. */
+@mixin panel {
+  :host { display: block; min-width: 0; font-variant-numeric: tabular-nums; }
+
+  .tests-panel {
+    @include m.deck-panel(0);
+    overflow: hidden;
+  }
+  .tests-panel__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--studio-spacing-2) var(--studio-spacing-4);
+    padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  }
+  .tests-panel__title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--studio-spacing-1) var(--studio-spacing-3);
+    margin: 0;
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-font-size-md);
+    font-weight: 650;
+  }
+  .note {
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-sm);
+    font-weight: 400;
+  }
+  .scroll { overflow-x: auto; }
+  .empty {
+    margin: 0;
+    padding: var(--studio-spacing-3) var(--studio-spacing-4) var(--studio-spacing-4);
+    border-top: 1px solid var(--studio-border);
+    color: var(--studio-fg-muted);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--studio-font-size-sm);
+  }
+  th, td {
+    padding: var(--studio-spacing-2) var(--studio-spacing-3);
+    border-top: 1px solid var(--studio-border);
+    text-align: left;
+    vertical-align: middle;
+
+    &:first-child { padding-left: var(--studio-spacing-4); }
+    &:last-child { padding-right: var(--studio-spacing-4); }
+  }
+  th {
+    color: var(--studio-fg-muted);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  tbody th { color: var(--studio-fg-strong); }
+  .number { text-align: right; white-space: nowrap; }
+  .folder { color: var(--studio-fg-muted); }
+  a {
+    color: var(--studio-link-ink);
+    text-decoration: none;
+
+    &:hover { text-decoration: underline; }
+    &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+  }
+}

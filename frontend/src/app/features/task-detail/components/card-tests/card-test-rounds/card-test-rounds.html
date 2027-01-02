@@ -1,0 +1,79 @@
+<section class="tests-panel" aria-labelledby="card-test-rounds-title" data-testid="card-test-rounds">
+  <header class="tests-panel__head">
+    <h2 class="tests-panel__title" id="card-test-rounds-title">Checks in each round</h2>
+  </header>
+
+  @if (rows().length || waiting()) {
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Round</th>
+            <th scope="col">Result</th>
+            <th scope="col" class="number">Checks</th>
+            <th scope="col">Machine</th>
+            <th scope="col" class="number">Duration</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of rows(); track row.id) {
+            @let host = machine(row.check.machine);
+            <tr [attr.data-testid]="'card-check-' + row.id">
+              <th scope="row">{{ row.label }}
+                <span class="note">{{ (row.check.finishedAt | date: 'd MMM, HH:mm') ?? missing }}</span>
+              </th>
+              <td>
+                @if (result(row.check.result); as state) {
+                  <app-status-indicator [tone]="state.tone" [label]="state.label" [compact]="true" />
+                } @else { {{ missing }} }
+              </td>
+              <td class="number">{{ checks(row.check) }}</td>
+              <td [appTooltip]="host.tooltip">{{ host.label }}</td>
+              <td class="number">{{ duration(row.check.durationSeconds) }}</td>
+            </tr>
+          }
+          @if (waiting()) {
+            <tr data-testid="card-check-waiting">
+              <th scope="row">{{ develop().branch }}</th>
+              <td colspan="4" class="note">No check after the merge has finished yet.</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    @if (repairHref(); as href) {
+      <p class="repair" data-testid="card-check-repair">
+        This change reached {{ develop().branch }} through <a [href]="href">{{ develop().repairCard }}</a>.
+        @if (develop().finishedAt; as at) {
+          The check that counts is the {{ develop().branch }} check of {{ at | date: 'd MMM, HH:mm' }}.
+        } @else { The check that counts is the first one on {{ develop().branch }} after that merge. }
+      </p>
+    }
+
+    @if (failures().length) {
+      <div class="failures">
+        <button type="button" class="failures__toggle" [attr.aria-expanded]="failuresOpen()" aria-controls="card-test-failures"
+          data-testid="card-check-failures" (click)="failuresOpen.set(!failuresOpen())">
+          <app-disclosure-marker [open]="failuresOpen()" />
+          What failed <span class="note">{{ failureCount() }}</span>
+        </button>
+        <div id="card-test-failures" [hidden]="!failuresOpen()">
+          @for (row of failures(); track row.id) {
+            <h3>{{ row.label }}</h3>
+            <ul>
+              @for (failure of row.check.failedChecks; track $index) {
+                <li data-testid="card-failed-check">
+                  <span>{{ failure.name }}</span>
+                  <app-status-indicator [tone]="repeat(failure.repeat).tone" [label]="repeat(failure.repeat).label" [compact]="true" />
+                </li>
+              }
+            </ul>
+          }
+        </div>
+      </div>
+    }
+  } @else {
+    <p class="empty" data-testid="card-test-rounds-empty">No review has checked this card yet.</p>
+  }
+</section>

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { signal } from '@angular/core';
@@ -37,6 +37,33 @@ describe('TaskDetailComponent (smoke)', () => {
     });
     fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
+  });
+});
+
+describe('TaskDetailComponent tests of the card', () => {
+  async function open(commits: { sha: string }[]) {
+    await TestBed.configureTestingModule({
+      imports: [TaskDetailComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(TaskDetailComponent);
+    fixture.componentRef.setInput('detail', {
+      info: { id: 'DEMO-7', taskKey: 'demo::DEMO-7', projectName: 'demo', watchPath: '/demo', state: '5-human-review', commits },
+    });
+    TestBed.tick();
+    const reads = TestBed.inject(HttpTestingController).match(request => request.url.endsWith('/tasks/DEMO-7/tests'));
+    return { reads, count: () => fixture.componentInstance.paneTabs().find(tab => tab.id === 'tests')?.badge };
+  }
+
+  it('counts all tests in the changed test files of a delivered card', async () => {
+    const { reads, count } = await open([{ sha: 'abcdef12' }]);
+    expect(reads).toHaveLength(1);
+    reads[0].flush({ totals: { tests: 172 } });
+    expect(count()).toBe(172);
+  });
+
+  it('reads nothing for a card without a commit until its Tests tab opens', async () => {
+    expect((await open([])).reads).toHaveLength(0);
   });
 });
 

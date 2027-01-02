@@ -51,6 +51,19 @@ public sealed partial class GitFactStore
             ("$root", identityPath), ("$path", item.Path), ("$hash", item.ContentHash),
             ("$content", item.Content), ("$truncated", item.Truncated ? 1 : 0));
 
+    /// <summary>Stores file contents of one commit without a path history (AGT-5863).</summary>
+    internal void WriteFileObjects(string repoId, string source, string identityPath, IReadOnlyList<GitFileObjectFact> objects)
+    {
+        lock (_gate)
+        {
+            if (objects.Count == 0 || !EnsureOpen()) return;
+            using var connection = Connect(_path!);
+            using var transaction = connection.BeginTransaction(deferred: false);
+            foreach (var item in objects) WriteFileObject(connection, transaction, repoId, source, identityPath, item);
+            transaction.Commit();
+        }
+    }
+
     public GitPathHistoryFact? ReadPathHistory(string repoId, string source, string path, string identityPath)
     {
         lock (_gate)
@@ -163,4 +176,10 @@ public sealed record GitPathHistoryFact(string RepoId, string Source, string Ide
     string Path, IReadOnlyList<TaskFileHistoryEntry> Entries, IReadOnlyList<GitFileObjectFact> Objects);
 
 public sealed record GitFileObjectFact(string Sha, string Path, string Content, string ContentHash,
-    bool Truncated);
+    bool Truncated)
+{
+    /// <summary>Largest stored file; a larger one is stored as <see cref="Oversized"/> without content.</summary>
+    internal const int MaxBytes = 256 * 1024;
+    internal const string Missing = "missing";
+    internal const string Oversized = "oversized";
+}
