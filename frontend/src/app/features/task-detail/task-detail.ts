@@ -414,8 +414,8 @@ export class TaskDetailComponent implements OnDestroy {
   readonly tokenDraft = signal('');
   readonly showToken = signal(false);
   readonly tokenSaving = signal(false);
-  /** Stable id of the triage button currently in flight (null when idle). */
-  readonly triageActingId = signal<string | null>(null);
+  /** Stable id of the triage button currently in flight (null when idle). The next card starts idle. */
+  readonly triageActingId = linkedSignal<string, string | null>({ source: computed(() => this.detail().info.taskKey), computation: () => null });
 
   /**
    * Run or Stop beside the lane's primary action, when the primary is not
@@ -1175,9 +1175,9 @@ export class TaskDetailComponent implements OnDestroy {
     }
   }
 
-  /** Resets the per-button spinner after a triage action settles. */
-  clearTriageActing(): void {
-    this.triageActingId.set(null);
+  /** Resets the per-button spinner after the triage action of this card settles. */
+  clearTriageActing(taskKey: string): void {
+    if (taskKey === this.detail().info.taskKey) this.triageActingId.set(null);
   }
 
   /** Keeps j/k global but gives arrow paging only to task navigation focus.

@@ -289,6 +289,31 @@ describe('TaskDetailComponent Activity send flow', () => {
   });
 });
 
+describe('TaskDetailComponent action in flight (AGT-5867)', () => {
+  it('belongs to its card: the next card starts idle and a late answer does not release its action', async () => {
+    await TestBed.configureTestingModule({
+      imports: [TaskDetailComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(TaskDetailComponent);
+    const show = (id: string, title = id) => fixture.componentRef.setInput('detail', { info: { id, taskKey: `/workspace::${id}`, title, watchPath: '/workspace', state: '5-human-review' } });
+    const card = fixture.componentInstance;
+    const accept = { id: 'mark-done', label: 'Accept', intent: { kind: 'move', targetState: '6-completed' } } as const;
+    show('AGT-1');
+    card.onTriageAction(accept);
+    show('AGT-1', 'A refresh of the same card');
+    expect(card.triageActingId()).toBe('mark-done');
+    show('AGT-2');
+    expect(card.triageActingId()).toBeNull();
+    card.onTriageAction(accept);
+    card.clearTriageActing('/workspace::AGT-1');
+    expect(card.triageActingId()).toBe('mark-done');
+    card.clearTriageActing('/workspace::AGT-2');
+    expect(card.triageActingId()).toBeNull();
+    fixture.destroy();
+  });
+});
+
 describe('TaskDetailComponent Enter shortcut (AGT-3828)', () => {
   // AGT-3796 F1: a document-level Enter ran the card's primary action from any
   // focused button or link in Studio and swallowed that control's own action.

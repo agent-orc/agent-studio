@@ -2,8 +2,10 @@
 .escalation {
   &__head {
     display: flex;
+    // The actions go below the text when both do not fit beside each other.
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--studio-spacing-3);
+    gap: var(--studio-spacing-2) var(--studio-spacing-3);
     width: 100%;
   }
 
@@ -12,7 +14,8 @@
     display: flex;
     align-items: flex-start;
     gap: var(--studio-spacing-2);
-    flex: 1 1 auto;
+    flex: 1 1 20rem;
+    width: auto;
     min-width: 0;
     margin: var(--studio-spacing-0);
     padding: var(--studio-spacing-0);
@@ -28,6 +31,9 @@
       outline: 2px solid var(--studio-accent);
       outline-offset: 2px;
     }
+
+    // In the middle of the first line, which is the status chip.
+    > app-disclosure-marker { margin-block: var(--studio-spacing-1); }
   }
 
   &__headline {
@@ -75,8 +81,7 @@
   }
 
   &__decision {
-    flex: 0 0 auto;
-    justify-content: flex-end;
+    flex: 0 1 auto;
   }
 
   &__action {
@@ -136,10 +141,5 @@
 
   @media (prefers-reduced-motion: reduce) {
     &__action { transition-duration: var(--studio-compat-duration-2); }
-  }
-
-  @media (max-width: 960px) {
-    &__head { align-items: flex-start; flex-wrap: wrap; }
-    &__decision { flex: 1 1 100%; justify-content: flex-start; padding-inline-start: var(--studio-spacing-5); }
   }
 }

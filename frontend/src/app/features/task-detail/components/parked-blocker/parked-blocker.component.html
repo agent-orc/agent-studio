@@ -15,7 +15,7 @@
                               testId="parked-blocker-type" />
         <span class="park__since" data-testid="parked-blocker-since">Parked {{ v.parkedFor }} ago @if (!collapsed()) { · {{ parkedAtLabel() }} }</span>
       </button>
-      @if (!collapsed()) {
+      @if (!collapsed() && v.recall.label) {
         <app-status-indicator class="park__recall"
                               [tone]="recallTone(v.recall.tone)"
                               [label]="v.recall.label"

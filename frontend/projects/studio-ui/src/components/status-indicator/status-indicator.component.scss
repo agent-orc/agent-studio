@@ -28,7 +28,7 @@
   font-size: var(--status-font-size, 12px);
   font-weight: 600;
   // Whole pixels: a fractional line box rounds the 12px text off the middle.
-  line-height: 14px;
+  line-height: var(--status-line-height, 14px);
   white-space: nowrap;
 
   &:focus-visible {

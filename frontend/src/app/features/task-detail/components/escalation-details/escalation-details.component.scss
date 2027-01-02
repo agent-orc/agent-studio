@@ -3,24 +3,22 @@
 
 :host { display: block; min-width: 0; }
 
+// The sections have no frame of their own: the state panel has it (DR-22).
 .escalation-details {
   display: flex;
   flex-direction: column;
-  gap: var(--studio-spacing-2);
+  gap: var(--studio-spacing-3);
   min-width: 0;
 
-  &__section {
-    @include section.surface(var(--studio-accent));
-  }
+  &__section { color: var(--studio-fg-strong); }
 
   summary {
     @include m.disclosure-control;
     display: flex;
     align-items: center;
     gap: var(--studio-spacing-2);
-    padding: var(--studio-spacing-2) var(--studio-spacing-3);
+    padding-inline: var(--studio-spacing-0);
     @include section.heading;
-    cursor: pointer;
   }
 
   &__count {
@@ -37,10 +35,7 @@
     @include m.thin-scroll;
   }
 
-  &__content {
-    padding: var(--studio-spacing-3);
-    border-top: 1px solid var(--studio-border);
-  }
+  &__content { padding-block-start: var(--studio-spacing-2); }
 
   &__content--artifacts {
     display: flex;
@@ -89,14 +84,9 @@
 
   &__reaction {
     min-width: 0;
-    border: 1px solid var(--studio-border);
-    border-radius: var(--studio-compat-radius-7);
-    background: var(--studio-bg-elevated);
 
     h4 {
-      margin: var(--studio-spacing-0);
-      padding: var(--studio-spacing-2) var(--studio-spacing-3);
-      border-bottom: 1px solid var(--studio-border);
+      margin: var(--studio-spacing-0) var(--studio-spacing-0) var(--studio-spacing-1);
       color: var(--studio-fg-dim);
       font-size: var(--studio-compat-type-1);
       font-variant-numeric: tabular-nums;
@@ -108,15 +98,10 @@
     display: flex;
     flex-direction: column;
     gap: var(--studio-spacing-2);
-    padding: var(--studio-spacing-2);
-    border-top: 1px solid var(--studio-border);
+    padding-block-start: var(--studio-spacing-2);
   }
 
   &__review {
-    border: 1px solid var(--studio-border);
-    border-radius: var(--studio-compat-radius-7);
-    background: var(--studio-bg-elevated);
-
     summary {
       flex-wrap: wrap;
       justify-content: space-between;
@@ -126,18 +111,14 @@
     summary span { color: var(--studio-fg-dim); font-weight: 400; }
   }
 
-  &__review-body {
-    padding: var(--studio-spacing-3);
-    border-top: 1px solid var(--studio-border);
-  }
+  &__review-body { padding-block-start: var(--studio-spacing-2); }
 
   &__reissues {
     display: flex;
     flex-direction: column;
     gap: var(--studio-spacing-2);
     margin: var(--studio-spacing-0);
-    padding: var(--studio-spacing-3) var(--studio-spacing-3) var(--studio-spacing-3) var(--studio-spacing-7);
-    border-top: 1px solid var(--studio-border);
+    padding: var(--studio-spacing-2) var(--studio-spacing-0) var(--studio-spacing-0) var(--studio-spacing-5);
 
     li { color: var(--studio-fg); }
     strong, time { margin-inline-end: var(--studio-spacing-2); font-size: var(--studio-compat-type-6); }
@@ -153,6 +134,9 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  padding: var(--studio-spacing-3);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-md);
   background: var(--studio-bg-elevated);
   box-shadow: 0 0 var(--studio-spacing-4) var(--studio-border);
 }
@@ -162,7 +146,7 @@
   min-height: 0;
 }
 .escalation-details__section--maximizable {
-  > summary { padding-inline-end: calc(var(--studio-spacing-3) * 2 + var(--studio-spacing-5)); }
+  > summary { padding-inline-end: calc(var(--studio-spacing-3) + var(--studio-spacing-5)); }
 
   // The maximized state is position: fixed, which also anchors the button.
   &:not(.escalation-details__section--maximized) { position: relative; }
@@ -170,8 +154,8 @@
 // Sits over the summary row's end; 24 px is the WCAG 2.2 minimum target.
 .escalation-details__maximize {
   position: absolute;
-  top: var(--studio-spacing-1);
-  inset-inline-end: var(--studio-spacing-3);
+  top: var(--studio-spacing-0);
+  inset-inline-end: var(--studio-spacing-0);
   display: inline-grid;
   place-items: center;
   min-width: 24px;
@@ -190,14 +174,8 @@
 .escalation-details__follow-up { display: grid; gap: var(--studio-spacing-2); min-width: 0; }
 .escalation-details__follow-up h4,
 .escalation-details__gate h5 { margin: var(--studio-spacing-0); color: var(--studio-fg-strong); font-size: var(--studio-compat-type-70); }
-.escalation-details__gate {
-  display: grid;
-  gap: var(--studio-spacing-2);
-  padding: var(--studio-spacing-3);
-  border: 1px solid var(--studio-border);
-  border-radius: var(--studio-spacing-1);
-  background: var(--studio-bg-elevated);
-}
+.escalation-details__gate { display: grid; gap: var(--studio-spacing-2); }
+.escalation-details__gate + .escalation-details__gate { margin-block-start: var(--studio-spacing-3); }
 .escalation-details__cause { margin: var(--studio-spacing-0); color: var(--studio-fg-strong); font-weight: 600; }
 .escalation-details__fields { display: grid; gap: var(--studio-spacing-2); margin: var(--studio-spacing-0); }
 .escalation-details__fields > div { display: grid; grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr); gap: var(--studio-spacing-2); }
@@ -205,6 +183,6 @@
 .escalation-details__fields dd { min-width: 0; margin: var(--studio-spacing-0); }
 .escalation-details__fields code { color: var(--studio-fg-strong); font-family: var(--studio-font-mono, monospace); overflow-wrap: anywhere; }
 .escalation-details__copy { margin-inline-start: var(--studio-spacing-2); border: 1px solid var(--studio-border); border-radius: var(--studio-spacing-1); background: var(--studio-bg); color: var(--studio-fg-strong); cursor: pointer; }
-.escalation-details__raw { min-width: 0; border-top: 1px solid var(--studio-border); }
+.escalation-details__raw { min-width: 0; }
 .escalation-details__raw summary { color: var(--studio-fg-strong); }
 .escalation-details__raw pre { max-height: 20rem; overflow: auto; margin: var(--studio-spacing-0); padding: var(--studio-spacing-3); background: var(--studio-bg); color: var(--studio-fg-strong); white-space: pre-wrap; overflow-wrap: anywhere; font: var(--studio-compat-type-11)/1.5 var(--studio-font-mono, monospace); }
