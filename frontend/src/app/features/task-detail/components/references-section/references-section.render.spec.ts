@@ -254,6 +254,21 @@ describe('ReferencesSectionComponent (render — both dependency directions)', (
     expect(link.getAttribute('href')).toBe('#/tasks/CAR-9');
   });
 
+  it('counts every chip of the rows beside the title', async () => {
+    const { fixture } = await mount(makeTask({
+      references: { dependsOn: ['CAR-3'], relatedTo: [], blockedBy: [], supersedes: [] },
+      relatedWikiPages: [{ relPath: 'docs/a.md', title: 'A page' }] as TaskInfo['relatedWikiPages'],
+    }), [BLOCKING_LINK, { ...BLOCKING_LINK, sourceKey: 'WEB-2', sourceJobId: 'web-2' }]);
+    fixture.componentRef.setInput('linkedBy', [
+      { key: 'CAR-7', word: 'Related' }, { key: 'CAR-8', word: 'Related' }, { key: 'CAR-9', word: 'Follow-up of this card' },
+    ]);
+    await fixture.whenStable();
+    const host: HTMLElement = fixture.nativeElement;
+    // One depends on, two blocking, three linked by and one wiki page.
+    expect(host.querySelector('[data-testid="references-count"]')?.textContent).toBe('7');
+    expect(host.querySelectorAll('.refs__chip')).toHaveLength(7);
+  });
+
   it('ignores the slim board summary and seeds once the full reference set arrives', async () => {
     // The board list serves a summary: counts, keys and at most three dependsOn
     // edges, no other kinds. Seeding from it threw (relatedTo is not iterable)

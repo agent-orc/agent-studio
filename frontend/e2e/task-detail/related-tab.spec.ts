@@ -48,6 +48,24 @@ for (const [width, theme] of [[1440, 'light'], [390, 'light'], [1440, 'dark'], [
     await expect(page.getByTestId('technical-type')).toContainText('feature, coding');
     await expect(page.getByTestId('technical-branch')).toContainText('task/agt-7010-delivery');
     await captureAll(page, `after-${width}-${theme}`);
+    const references = page.getByTestId('relations-pane');
+    await references.evaluate(panel => panel.scrollIntoView({ block: 'start' }));
+    await expect(references).toBeInViewport();
+    // The number counts the chips of every row, and the chips share one shape inside the panel.
+    const chips = references.locator('[data-testid^="reference-chip-"], [data-testid^="blocking-chip-"], [data-testid^="linked-by-"]');
+    await expect(chips).toHaveCount(2 + 7 + 3);
+    await expect(references.getByTestId('references-count')).toHaveText('12');
+    // No reference of this card names AGT-6850: only its own raisedFollowUps links the two.
+    await expect(references.getByTestId('linked-by-AGT-6850')).toContainText('This card follows it');
+    const shapes = await chips.evaluateAll(items => items.map(item => {
+      const link = item.querySelector('a, button')!;
+      return `${getComputedStyle(item).borderRadius} ${getComputedStyle(link).textDecorationLine}`;
+    }));
+    expect([...new Set(shapes)]).toEqual(['4px none']);
+    const [inner, right] = await references.evaluate(panel => [panel.getBoundingClientRect().right - parseFloat(getComputedStyle(panel).paddingRight),
+      Math.max(...[...panel.querySelectorAll('[data-testid^="blocking-chip-"]')].map(chip => chip.getBoundingClientRect().right))]);
+    expect(right).toBeLessThanOrEqual(inner);
+    await page.screenshot({ path: join(evidence, `references-after-${width}-${theme}.png`), animations: 'disabled' });
 
     // The number of files is in view at every width.
     const numbers = await page.getByTestId('same-files-count').first().boundingBox();

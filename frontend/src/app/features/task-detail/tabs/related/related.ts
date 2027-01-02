@@ -9,7 +9,7 @@ import { RelationsPaneComponent } from '../../components/relations-pane/relation
 import { SkillReceiptsPanelComponent } from '../../components/skill-receipts-panel/skill-receipts-panel.component';
 import { BelongsToComponent } from './belongs-to/belongs-to';
 import { ConnectionMapComponent } from './connection-map/connection-map';
-import { linkedBy } from './related-view.model';
+import { linkedBy, namedCards } from './related-view.model';
 import { SameFilesComponent } from './same-files/same-files';
 import { TechnicalDetailsComponent } from './technical-details/technical-details';
 
@@ -38,10 +38,7 @@ export class TaskRelatedTabComponent {
 
   protected readonly read = signal<CardConnections | null>(null);
   protected readonly failed = signal(false);
-  protected readonly linkedBy = computed(() => {
-    const own = this.info().references;
-    return linkedBy(this.read(), new Set([...(own?.relatedTo ?? []), ...(own?.raisedFollowUps ?? [])].map(key => key.toUpperCase())));
-  });
+  protected readonly linkedBy = computed(() => linkedBy(this.read(), namedCards(this.info().references)));
   private readonly reloads = signal(0);
   /** What changes the connections of a card: its relations, its lane, its commit and its integration. */
   private readonly source = computed(() => {
