@@ -105,19 +105,13 @@ async function openById(page: Page, card: { item: ReadinessItem; watchPath: stri
   await expect(page.getByTestId('studio-task').locator('app-job-detail')).toBeVisible({ timeout: 30_000 });
 }
 
-/** The refusal the viewport shows: the phone's full-width block or the toolbar item. */
-function refusal(page: Page, width: number): Locator {
-  return width < 600
-    ? page.locator('app-mobile-lane-primary').getByTestId('acceptance-refusal')
-    : page.getByTestId('studio-triage-panel').getByTestId('acceptance-refusal');
+/** The refusal in the head: stacked on the phone, a row item elsewhere. */
+function refusal(page: Page): Locator {
+  return page.getByTestId('studio-triage-panel').getByTestId('acceptance-refusal');
 }
 
-function plainAccept(page: Page, width: number): Locator {
-  return page.getByTestId(width < 600 ? 'studio-mobile-triage-action-mark-done' : 'studio-triage-action-mark-done');
-}
-
-function overlaps(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) {
-  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+function plainAccept(page: Page): Locator {
+  return page.getByTestId('studio-triage-action-mark-done');
 }
 
 const VIEWS = [
@@ -135,13 +129,13 @@ for (const view of VIEWS) {
 
     // 1. Readiness says review concerns: the next step is the primary, the reason sits next to it.
     await openById(page, card, view.width, view.theme);
-    const shown = refusal(page, view.width);
+    const shown = refusal(page);
     await expect(shown).toBeVisible({ timeout: 15_000 });
     await expect(shown).toHaveAttribute('data-replaces-accept', 'true');
     await expect(shown.getByTestId('acceptance-refusal-action')).toHaveText('Review again');
     await expect(shown.getByTestId('acceptance-refusal-override')).toHaveText('Accept with a reason…');
     await expect(shown.getByTestId('acceptance-refusal-reason')).toContainText('result SHA');
-    await expect(plainAccept(page, view.width)).toHaveCount(0);
+    await expect(plainAccept(page)).toHaveCount(0);
     await page.screenshot({ path: join(shots, `demo19-${view.name}-next-step.png`) });
 
     // 2. A refusal that still arrives (a stale "ready" answer let Accept through) keeps the card
@@ -157,7 +151,7 @@ for (const view of VIEWS) {
       await route.fulfill({ response, json: body });
     });
     await openById(page, card, view.width, view.theme);
-    const accept = plainAccept(page, view.width);
+    const accept = plainAccept(page);
     await expect(accept).toBeVisible({ timeout: 15_000 });
     // Stop pretending only once the click sent the move: the detail's own
     // readiness re-checks (AGT-3867 next steps) would otherwise replace
@@ -172,30 +166,25 @@ for (const view of VIEWS) {
     const field = page.getByTestId('acceptance-refusal-override-reason');
     await expect(field).toBeFocused();
     await expect(page.locator(`#${await field.getAttribute('aria-describedby')}`)).toContainText('result SHA');
-    await expect(page.getByTestId('task-move-refusal')).toBeVisible();
-    const refusalToast = page.getByTestId('notification-stack-below-toolbar').getByTestId('notification-warning');
-    await expect(refusalToast).toBeVisible();
-    await expect(refusalToast).toHaveAttribute('role', /status|alert/);
+    const phone = view.width < 600;
+    const notice = page.getByTestId('notification-stack-below-toolbar').getByTestId('notification-warning');
+    if (phone) {
+      // AGT-5859: the head says it once; a banner or a toast would cover the head or the tabs.
+      await expect(page.getByTestId('task-move-refusal')).toHaveCount(0);
+      await expect(notice).toHaveCount(0);
+    } else {
+      await expect(page.getByTestId('task-move-refusal')).toBeVisible();
+      await expect(notice).toBeVisible();
+      await expect(notice).toHaveAttribute('role', /status|alert/);
+    }
     await expect(page.getByRole('heading', { name: 'No task selected' })).toBeHidden();
     await expect(page.getByTestId('studio-task').locator('app-job-detail')).toBeVisible();
-    await expect(plainAccept(page, view.width)).toHaveCount(0);
+    await expect(plainAccept(page)).toHaveCount(0);
     await page.screenshot({ path: join(shots, `demo19-${view.name}-refused-focus.png`) });
 
-    // 3. The refusal notice closes with Escape before the card does, and on a
-    //    phone stays clear of the header controls.
-    const notice = refusalToast;
-    await expect(notice).toBeVisible();
-    await expect(notice).toHaveAttribute('role', /status|alert/);
-    if (view.width < 600) {
-      const box = (await notice.boundingBox())!;
-      for (const control of [page.getByTestId('studio-attention-trigger'), shown.getByTestId('acceptance-refusal-action')]) {
-        if (!(await control.isVisible())) continue;
-        expect(overlaps(box, (await control.boundingBox())!), 'notice covers a header control').toBe(false);
-      }
-      await page.screenshot({ path: join(shots, `demo19-${view.name}-notice.png`) });
-    }
+    // 3. Escape closes the refusal notice, on the phone the form, before the card.
     await page.keyboard.press('Escape');
-    await expect(notice).toHaveCount(0);
+    await expect(phone ? field : notice).toHaveCount(0);
     await expect(page.getByTestId('studio-task').locator('app-job-detail')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'No task selected' })).toBeHidden();
   });

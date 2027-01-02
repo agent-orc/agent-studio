@@ -166,6 +166,27 @@ Git ancestry, so moving or completing a card cannot rewrite test evidence.
 Normal writers use `POST /api/projects/{project}/test-runs` and
 `PUT /api/projects/{project}/test-runs/{runId}`.
 
+### Project settings (AGT-5713)
+
+`<TaskRepository>/project-settings.json` holds the shared standards and the own
+values of each project; see [Installation settings and project overrides](../domains/setting-standards.md#storage-and-migration).
+The first load of an older file also imports
+`<TaskRepository>/deployments/projects/<encoded-project>/deploy-settings.json`.
+
+If one of these deploy files cannot be read, Studio logs its path and keeps the
+original values of every project setting. Until a restart reads the repaired file,
+the affected project has these deploy settings:
+
+- automatic deploys are held (`holdAutomatic` is true)
+- quick changes are `off`
+- only the Owner releases a Beta
+
+`GET /api/projects/{projectName}/deploy/settings` names the cause in `holdReason`,
+and the project settings page shows it. Other projects keep their own deploy
+settings. If Studio cannot list the `deployments/projects` folder itself, it holds
+every project. While the import is incomplete, Studio refuses every settings write
+and leaves the stored files unchanged. To recover, repair the file and restart Studio.
+
 ### Tool-use evidence and findings
 
 The installation state tree holds `tool-use-digest/yyyy-MM-dd.jsonl` and

@@ -19,5 +19,6 @@ import { ReferencesSectionComponent } from '../references-section/references-sec
 export class RelationsPaneComponent {
   readonly versionPins = input<readonly { id: string; version: string; sourcePath: string }[] | null>(null);
   readonly info = input.required<TaskInfo>();
+  readonly linkedBy = input<readonly { key: string; title?: string | null; word: string }[]>([]);
   readonly changed = output<void>();
 }

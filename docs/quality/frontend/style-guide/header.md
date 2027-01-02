@@ -23,10 +23,9 @@ projected from `app.html` before `app-task-detail`. Navigation is the sidebar
 | Board 0 | Taskboard view actions | Board totals, Board/List, free-text filter, grouping and New card | Taskboard view active | The view bar carries the summaries and controls. The Filters panel contains the area and tag selections. New card opens the shared create dialog with the selected project scope and respects the mutation guard. The global project picker owns project selection. |
 | Board 1 | Coding capacity | Used and total coding slots, claimable cards, dependency width | Operator on a board tab, published capacity available | One quiet line below the view bar on the board, scoped to the selected project or fleet; wraps on phones, tabular numbers. `app-capacity-line` owns this fact; dependency width is the minimum chain cover, including forks and joins (AGT-4053). |
 | Task 1 | View bar | Open view and the area's view tabs | Studio shell open on a view other than a task | One row with the view title and the view actions; AGT-5019 replaced the tab strip. A task view omits it (AGT-5021). The Decisions lane sum and the active Documents count live here. The Decisions and Documents bodies begin with their controls. |
-| Task 1a | `app-task-move-refusal` | Why this card's last move was refused; for a content refusal the review's concern, Accept with a written reason and Review again | The open card's last move was refused | Acute notice above the task; its refusal toast docks below the task header and the phone's full-width refusal actions, never over them. AGT-3873. |
+| Task 1a | `app-task-move-refusal` | Why this card's last move was refused; for a content refusal the review's concern, Accept with a written reason and Review again | The open card's last move was refused | Acute notice above the task; its refusal toast docks below the task header. Below 600 px the banner and the toast step back while the head shows the refusal (AGT-5859). AGT-3873. |
 | Task 2 | Global alert banner | Cross-task integration alert | Alert threshold reached | Single alert banner in `app-workspace-banner`; `5d496e73e`. |
 | Task 2a | Archived project notice | The open tab belongs to an archived project and can be restored in Workspace Settings | Archived project tab active | Muted Deck-Panel notice in the editor; AGT-3820. |
-| Task 3 | Phone primary lane action (`app-mobile-lane-primary`) | Current lane decision, or the acceptance refusal that replaces it | Primary action or refusal available below 600 px | Full-width shared primary button above the task header; a content refusal renders as a stacked block (AGT-3830). |
 | Task 4 | `app-task-resource-status` | Resource limitation affecting this task | Resource finding exists | Notice; `2b1436acc`. |
 | Task 5 | `app-task-header` | Taskboard, lane pager and card list, key and state, primary action, run controls, Reading mode, More actions and Chat | All cards | The editable title occupies row two. On phones the key and state follow the title. Blocking state opens Overview. |
 | Task 6 | `app-archived-task-notice` | Archive state and restore | Archived task | Notice; `1bc7b5703`. |
@@ -43,12 +42,12 @@ projected from `app.html` before `app-task-detail`. Navigation is the sidebar
 | Task 17 | `app-decision-card-panel` | Decision question and options | This is a decision card | Action panel; AGT-2795 (`f6ba50863`). |
 | Task 18 | `app-decision-blocked-notice` | Pending decision blocking this task | Pending decision exists | Notice; AGT-2795 (`f6ba50863`). |
 | Task 19 | `app-escalation-summary` | Escalation and recovery actions | Escalated or needs input | Status narrative and action row; `3abe490ad`. |
-| Task 20 | `app-command-deck` | Project, agent, pin mode, worktree, branch, full log and editor | Related open | One full-width settings panel. |
+| Task 20 | `app-command-deck` | Project, pin mode, worktree, branch, full log and editor | Related open | One full-width settings panel. |
 | Task 21 | `app-task-summary-tiles` | Current run, pipeline, proof and cost | Overview open | Each tile opens the owning tab. |
-| Task 22 | `app-pane-tabs` | Overview, Brief, optional Concept, Code, Tests, Delivery, Pictures, Team, Activity, Cost, Related | All ordinary cards | Fixed below the title. The active tab stays in reach when the row scrolls. |
+| Task 22 | `app-pane-tabs` | Overview, Brief, optional Concept, Code, Tests, Delivery, Pictures, Team, Activity, Cost, Related | All ordinary cards | Fixed below the title. Every tab is as wide as its label and count, with one gap between all of them. The active tab stays in reach when the row scrolls. |
 
 Environment health incident cards replace the normal task detail with an
-incident record and operator links. The task toolbar and phone lane primary are
+incident record and operator links. The task actions are
 omitted for those cards because coding and lane actions do not apply. This is a
 conditional rendering of the existing task header slots, not a new slot.
 
@@ -153,12 +152,12 @@ with a reason… sits beside it (Send a round… where the completion policy let
 no override admit the card, AGT-3867), and the reason reads the same words as the board
 and Needs you. The open card checks its own readiness through
 `POST /api/tasks/acceptance-readiness`. After a refused click the card stays
-open: an overridable refusal opens its written-reason form in place (AGT-3873),
+open: an overridable refusal opens its written-reason form (AGT-3873),
 whose focused field is described by the reason, and otherwise the reason takes
-focus. Its actionable status toast docks below the task header and the phone's
-full-width refusal actions, stays above the status bar, and closes with Escape.
-The refusal is rendered once: in the task header, or below 600 px in the phone's
-full-width block, never as a hidden twin. The primary action can be Run now,
+focus. Its actionable status toast docks below the task header, stays above the
+status bar, and closes with Escape. Below 600 px the head is the only place that
+shows the refusal: no banner, no toast, and the form stands in place of the
+reason and its actions, so it covers neither the head nor the tab row (AGT-5859). The primary action can be Run now,
 Stop run or the current lane's decision; its label comes from triage policy.
 Run or Stop renders only when the primary is not already that action: Stop
 while a run is live, Run for a Ready or In Progress card without one. The host
@@ -168,9 +167,9 @@ graph is a read action in the task header menu when a card has a project.
 In Human Review, the primary action uses the fresh task-detail integration
 verdict. An integrated or not-applicable delivery offers Accept without waiting
 for optional Git provenance; a held action names its delivery reason on hover.
-Below 600 px, the same primary action renders full width above the task header,
-or the acceptance refusal in full above its full-width actions; the header keeps
-its secondary menu and pane tabs. The four Overview tiles open the tab that owns each fact. The task header shows the attempt and duration
+Below 600 px, the same primary action renders full width below the title,
+or the acceptance refusal in full above its full-width actions; the first row keeps
+its secondary menu. The four Overview tiles open the tab that owns each fact. The task header shows the attempt and duration
 when the pipeline or current run provides them.
 
 The task lane itself has one canonical name and tone from
@@ -203,9 +202,13 @@ this guide does not define new status tones.
 The header is one row of `--studio-topbar-h` (48 px). The view bar keeps the
 `--studio-tabbar-h` 36 px minimum row height; controls fit within it and keep a
 common baseline. A long view title truncates. Below 820 px the view bar wraps
-its actions to a second row. The task header's two rows wrap: its actions stay
-right-aligned and reachable at 1024 px, the title wraps instead of truncating,
-and excess actions stay in the existing menu. Never let the toolbar clip its primary action or force page-level
+its actions to a second row. The task header keeps two rows from a card width of
+760 px, in every lane and error state (AGT-5859). When space is short, labels of
+the way back and Reading mode go first, then the reason of a held action
+shortens behind its tooltip, and below 1000 px the secondary refusal action and
+Reading mode move into More actions. The title shortens behind its tooltip; on
+the phone it wraps. Header controls use `--studio-action-radius-sm`, never a pill.
+Reasons of a runner refusal are an Overview notice, not a header row. Never let the toolbar clip its primary action or force page-level
 horizontal overflow. Check light and dark theme states, including focus and
 hover treatments, with semantic tokens.
 

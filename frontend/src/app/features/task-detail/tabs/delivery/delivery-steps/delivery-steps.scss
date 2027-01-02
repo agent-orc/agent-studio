@@ -1,0 +1,29 @@
+@use '../delivery-panel' as d;
+@include d.panel;
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.steps { display: flex; margin: 0; padding: var(--studio-spacing-1) var(--studio-spacing-4) var(--studio-spacing-4); list-style: none; }
+.step { position: relative; display: flex; flex: 1 1 0; flex-direction: column; gap: var(--studio-spacing-2); min-width: 0; padding-right: var(--studio-spacing-4); }
+.step:last-child { padding-right: 0; }
+
+// The line to the next step: solid once this step is done.
+.step:not(:last-child)::after { content: ''; position: absolute; top: 11px; left: 32px; right: 8px; height: 2px; background: repeating-linear-gradient(90deg, var(--studio-border-strong) 0 6px, transparent 6px 10px); }
+.step[data-state='done']:not(:last-child)::after { background: var(--studio-status-success); }
+
+.step__mark { display: grid; flex: none; width: 24px; height: 24px; place-items: center; border: 2px solid var(--studio-border-strong); border-radius: 50%; box-sizing: border-box; }
+.step[data-state='done'] .step__mark { border-color: var(--studio-status-success); background: var(--studio-status-success); color: var(--studio-card-bg); }
+.step[data-state='now'] .step__mark { border: 2px dashed var(--studio-chart-data); }
+.step[data-state='failed'] .step__mark { border-color: var(--studio-status-danger); color: var(--studio-status-danger); }
+.step__mark app-studio-icon { display: grid; }
+.step__text { display: grid; gap: var(--studio-spacing-1); min-width: 0; }
+.step__label { color: var(--studio-fg-strong); font-weight: 600; }
+.step[data-state='open'] .step__label { color: var(--studio-fg-muted); font-weight: 500; }
+.step__detail { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
+
+@media (width < 600px) {
+  .steps { flex-direction: column; }
+  .step { flex-direction: row; gap: var(--studio-spacing-3); padding: 0 0 var(--studio-spacing-4); }
+  .step:last-child { padding-bottom: 0; }
+  .step:not(:last-child)::after { inset: 28px auto 4px 11px; width: 2px; height: auto; background: repeating-linear-gradient(var(--studio-border-strong) 0 6px, transparent 6px 10px); }
+  .step[data-state='done']:not(:last-child)::after { background: var(--studio-status-success); }
+}

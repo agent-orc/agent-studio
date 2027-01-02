@@ -235,9 +235,9 @@ async function openDetail(page: Page, jobId: string): Promise<void> {
     { waitUntil: 'domcontentloaded' },
   );
   await dismissDevErrorDialog(page);
-  // AGT-5021: the references sit in the Relations pane.
-  await openPane(page, 'relations');
-  await expect(page.getByTestId('references-section')).toBeVisible({ timeout: 15_000 });
+  // AGT-5859: the release gate sits on Delivery.
+  await openPane(page, 'delivery');
+  await expect(page.getByTestId('release-gate-section')).toBeVisible({ timeout: 15_000 });
 }
 
 test.describe('release gate operator affordance', () => {
@@ -250,7 +250,7 @@ test.describe('release gate operator affordance', () => {
     await expect(waiting).toContainText('LIB-1');
 
     mkdirSync(RESULTS_DIR, { recursive: true });
-    await page.getByTestId('references-section').screenshot({
+    await page.getByTestId('release-gate-section').screenshot({
       path: `${RESULTS_DIR}/release-gate-dependent-inline--mocked.png`,
     });
 
@@ -268,7 +268,7 @@ test.describe('release gate operator affordance', () => {
     await openBoard(page);
     const card = page.getByTestId('task-card').filter({ hasText: 'Consumer waiting on the library' });
     await expect(card).toBeVisible();
-    await expect(card.getByTestId('task-card-waiting-on')).not.toContainText('waits for release');
+    await expect(card.getByTestId('task-card-waiting-on').filter({ hasText: 'waits for release' })).toHaveCount(0);
   });
 
   test('the terminal target offers the release and names the dependents it unblocks', async ({ page }) => {
@@ -321,7 +321,7 @@ test.describe('release gate operator affordance', () => {
       await expect(page.getByTestId('release-gate-toggle')).toBeVisible();
 
       mkdirSync(RESULTS_DIR, { recursive: true });
-      await page.getByTestId('references-section').screenshot({
+      await page.getByTestId('release-gate-section').screenshot({
         path: `${RESULTS_DIR}/release-gate-action-${theme}--mocked.png`,
       });
     });

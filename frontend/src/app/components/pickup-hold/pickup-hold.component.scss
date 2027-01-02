@@ -31,6 +31,13 @@
   padding: var(--studio-spacing-3);
 }
 
+// Inside the live status panel, which has the border, the hold draws none (DR-22).
+:host-context(.task-live--detail) .pickup-hold {
+  padding: var(--studio-spacing-1) 0;
+  border: 0;
+  background: transparent;
+}
+
 // Wraps rather than truncates: "Held: this cannot clear by itself" clipped to
 // "Held: this cannot clea..." on a narrow board column, which is the one part of
 // the block that must never be guessed at.

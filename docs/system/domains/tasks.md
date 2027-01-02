@@ -395,6 +395,40 @@ team as `task.json.improvement.lesson`, with the same rights. Fields,
 refusals and rules:
 [improvements](../../operations/improvements.md#improvement-of-a-card).
 
+### Card connections
+
+`GET /api/tasks/{id}/details/connections?project=<project>` answers the cards
+connected with one card (AGT-5868). It reads records only: it starts no Git
+process and calls no model. Each card has `key`, `title` and `lane`; title and
+lane are null when no card with the key exists.
+
+| Field | Cards |
+|---|---|
+| `neededFirst` | The `dependsOn` targets of the card |
+| `buildsOn` | The cards whose `dependsOn` names this card |
+| `repairs` | The repair cards of a stopped delivery; `broughtDelivery` marks the one that brought it to the integration branch |
+| `others` | Every other recorded relation in both directions, with `relation`. A card of a list above is not repeated, and a specific relation wins over `related` |
+| `sameFiles` | The cards that changed the same files, most shared files first, with `files` |
+| `subCards` | The cards created from a planning or concept card |
+
+`hidden` counts the cards the person may not read. They are in no list and
+their keys are not in the reply. `integrationBranch`, `branch`, `createdAt` and
+`dossier` describe the card itself.
+
+`sameFiles.rule` names where the files come from:
+
+- `stops`: the card stopped at the merge. Its files are those of the
+  [recorded stops](pipeline.md#stops-at-the-merge-agt-5864). `files` is null
+  when a stop names a card but no record holds the files.
+- `time`: the card never stopped. Its source files are compared with the cards
+  that reached the integration branch between its start and its first merge, or
+  until now while it is not merged.
+
+A file that more than 40 cards changed in the last 60 days is left out under
+both rules; `busyFiles` counts those files. Repair cards are not in the list,
+because they carry the same change. `sameFiles.gap` says why the record cannot
+answer: `not-started`, `no-files` or `no-merge-time`.
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update

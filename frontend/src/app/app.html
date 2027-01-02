@@ -129,13 +129,9 @@
         </div>
         <div studioContent class="studio-projected-content" [class.studio-projected-content--hidden]="studioProjectedContentHidden()">
           <app-workspace-banner [projects]="bannerProjects()" />
-          @if (triage.moveRefusal(); as refusal) {
-            @if (selectedJob()?.info; as info) {
-              @if (info.taskKey === refusal.taskKey) {
-                @defer (on immediate) {
-                  <app-task-move-refusal [refusal]="refusal" [job]="info" [mutationsBlocked]="updateClient.mutationsBlocked()" />
-                }
-              }
+          @if (moveRefusalBanner(); as banner) {
+            @defer (on immediate) {
+              <app-task-move-refusal [refusal]="banner.refusal" [job]="banner.info" [mutationsBlocked]="updateClient.mutationsBlocked()" />
             }
           }
           @switch (studioTabState.activeTab()?.kind) {

@@ -50,6 +50,8 @@ internal static class TasksRegistration
         // run timeline + meshed ledger so the /runs and /timeline views stop
         // re-parsing the same files independently.
         registrations.AddSingleton<TaskReader>();
+        registrations.AddSingleton<CardDeliveryReader>();
+        registrations.AddSingleton<CardConnectionsReader>();
         registrations.AddSingleton<TaskProvenanceService>();
         // AGT-5318: provenance and branch reclaim of a lane move run after the
         // answer, from durable files, in move order.

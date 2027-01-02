@@ -1,3 +1,5 @@
+import type { CardConnections } from '../models/card-connections.model';
+import type { CardDelivery } from '../models/card-delivery.model';
 import { AuthSessionState } from './auth.service';
 import { ProjectSettingsReads } from './project-settings-reads.service';
 import { projectRegistryIdentity, type TaskServerProjectRegistryEntry } from '../models/project-registry';
@@ -7,6 +9,7 @@ import { Subject, catchError, finalize, forkJoin, map, of, switchMap, take, tap,
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
 import { ReadStatus } from '../utils/first-load';
 import { sortLaneLikeBoard } from './lane-sort.util';
+import type { CardTestsView } from '../models/card-tests.model';
 import type { ShortBriefResponse } from '../models/short-brief';
 import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
 import type {
@@ -1125,15 +1128,41 @@ export class TaskService {
    * The card's Developer skill receipts (AGT-5262), outside the generation-bound
    * resource set: receipts only grow, so the read is not tied to a painted core.
    */
-  getSkillReceipts(jobId: string, project: string, attempt = 0): Observable<TaskSkillsData> {
+  getSkillReceipts(jobId: string, project: string): Observable<TaskSkillsData> {
+    return this.readCardDetail<TaskSkillsData>(jobId, project, 'skills');
+  }
+
+  /** Where the card's change is, how it got there and with which deploy it goes live (AGT-5864). */
+  getCardDelivery(jobId: string, project: string): Observable<CardDelivery> {
+    return this.readCardDetail<CardDelivery>(jobId, project, 'delivery');
+  }
+
+  /** The cards connected with the card, and the cards that changed the same files (AGT-5868). */
+  getCardConnections(jobId: string, project: string): Observable<CardConnections> {
+    return this.readCardDetail<CardConnections>(jobId, project, 'connections');
+  }
+
+  /** One `/details/*` read without a generation; a warming index is asked again for a while. */
+  private readCardDetail<T>(jobId: string, project: string, resource: string, attempt = 0): Observable<T> {
     const params = new HttpParams().set('project', project);
-    return this.http.get<{ data: TaskSkillsData }>(
-      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/skills`, { params, observe: 'response' },
+    return this.http.get<{ data: T }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/${resource}`, { params, observe: 'response' },
     ).pipe(switchMap(response => response.status === 202
       ? attempt < 20
-        ? timer(100 + 50 * attempt).pipe(switchMap(() => this.getSkillReceipts(jobId, project, attempt + 1)))
+        ? timer(100 + 50 * attempt).pipe(switchMap(() => this.readCardDetail<T>(jobId, project, resource, attempt + 1)))
         : throwError(() => new Error('Task still warming'))
       : [response.body!.data]));
+  }
+
+  /** What the card tested (AGT-5863). Git facts that are not stored yet answer 202 and are asked for again. */
+  getCardTests(jobId: string, project: string, attempt = 0): Observable<CardTestsView> {
+    return this.http.get<CardTestsView>(`${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/tests`,
+      { params: new HttpParams().set('project', project), observe: 'response' },
+    ).pipe(switchMap(response => response.status === 202
+      ? attempt < 30
+        ? timer(1000).pipe(switchMap(() => this.getCardTests(jobId, project, attempt + 1)))
+        : throwError(() => new Error('Card tests still warming'))
+      : [response.body!]));
   }
 
   /** The short form of the card's brief (AGT-5865). */

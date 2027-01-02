@@ -23,6 +23,8 @@ interface LoadedTitle { project: string; key: string; title: string | null }
 export class TaskGoalLinkComponent {
   readonly projectName = input.required<string>();
   readonly goal = input<TaskGoalLink | null | undefined>(null);
+  /** False where a row label already says "Goal". */
+  readonly labelled = input(true);
 
   private readonly goals = inject(ProjectGoalsService);
   private readonly loaded = signal<LoadedTitle | null>(null);

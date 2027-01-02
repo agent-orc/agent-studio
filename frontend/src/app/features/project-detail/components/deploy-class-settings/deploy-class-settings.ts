@@ -1,5 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { NotificationComponent } from '@studio/ui/components/notification/notification.component';
 import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -17,6 +18,8 @@ interface DeploySettings {
   quickScope?: QuickScope;
   isStudio?: boolean;
   quickChangesNote: string | null;
+  /** Why Studio holds the project itself; an older server does not send it. */
+  holdReason?: string | null;
   betaReleaseBy: BetaReleaseBy;
   /** In percent; an older server has neither value. */
   quickChangeGoal?: number;
@@ -27,7 +30,7 @@ interface DeploySettings {
 @Component({
   selector: 'app-deploy-class-settings',
   standalone: true,
-  imports: [SettingGroupComponent, SettingRowComponent],
+  imports: [NotificationComponent, SettingGroupComponent, SettingRowComponent],
   templateUrl: './deploy-class-settings.html',
   styleUrl: './deploy-class-settings.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

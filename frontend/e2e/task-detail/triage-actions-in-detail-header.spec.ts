@@ -212,17 +212,27 @@ for (const view of [
       });
       await clickAcceptAndWaitForMove(page, () => moveCount);
 
+      const phone = view.width < 600;
       const refusalBanner = page.getByTestId('task-move-refusal');
-      await expect(refusalBanner).toContainText('Acceptance refused: no content verdict for the current brief.');
-      await expect(refusalBanner.getByTestId('task-move-refusal-override')).toBeVisible();
-      await expect(refusalBanner.getByTestId('task-move-refusal-review')).toBeVisible();
+      if (phone) {
+        // AGT-5859: the head says it once; a banner or a toast would cover the head or the tabs.
+        await expect(page.getByTestId('acceptance-refusal')).toHaveCount(1);
+        await expect(refusalBanner).toHaveCount(0);
+      } else {
+        await expect(refusalBanner).toContainText('Acceptance refused: no content verdict for the current brief.');
+        await expect(refusalBanner.getByTestId('task-move-refusal-override')).toBeVisible();
+        await expect(refusalBanner.getByTestId('task-move-refusal-review')).toBeVisible();
+      }
       // AGT-3830: the content refusal's next step replaces Accept. AGT-3873: the
       // overridable refusal opens its written-reason form in place, focused.
+      await expect(page.getByTestId('acceptance-refusal-override-reason')).toBeFocused();
+      // On the phone the form stands in place of the actions until it is cancelled.
+      if (phone) await page.getByTestId('acceptance-refusal-cancel').click();
       await expect(page.getByTestId('acceptance-refusal-action')).toHaveText('Review again');
       await expect(page.getByTestId('acceptance-refusal-override')).toBeVisible();
-      await expect(page.getByTestId('acceptance-refusal-override-reason')).toBeFocused();
       await expect(page.getByTestId('studio-triage-action-mark-done')).toHaveCount(0);
-      await expect(page.getByTestId('notification-stack-below-toolbar').getByTestId('notification-warning')).toBeVisible();
+      const toast = page.getByTestId('notification-stack-below-toolbar').getByTestId('notification-warning');
+      await (phone ? expect(toast).toHaveCount(0) : expect(toast).toBeVisible());
       await expect(page.getByRole('heading', { name: 'No task selected' })).toBeHidden();
       await expect(page).toHaveURL(originalUrl);
       expect((await getJob(job.id, wp.path)).state).toBe('5-human-review');

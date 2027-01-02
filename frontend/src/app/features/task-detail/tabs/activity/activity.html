@@ -1,27 +1,2 @@
-<app-protocol-pane
-  [detail]="card().detail()"
-  [activeInspectorTab]="'activity'"
-  [pageSection]="true"
-  [isRunning]="card().effectiveRunActive()"
-  [isActiveJob]="card().isActiveJob()"
-  [reviewAttemptFocus]="card().reviewAttemptFocus()"
-  [followupPrompt]="card().followupPrompt()"
-  [canSendChat]="card().canSendChat()"
-  [chatSendLabel]="card().chatSendLabel()"
-  [sending]="card().continuing()"
-  [pauseBeforeSend]="card().isRunning()"
-  [savedFollowUp]="card().savedFollowUp()"
-  [chatError]="card().chatError()"
-  [queuedFollowUp]="card().showQueuedFollowUp()"
-  [pendingFollowUp]="card().showPendingFollowUp()"
-  [mutationsBlocked]="card().mutationsBlocked()"
-  [regenerating]="card().regeneratingSummary()"
-  [runOutcome]="card().runOutcomePresentation()"
-  (followupPromptChange)="card().followupPrompt.set($event)"
-  (openLogOverlay)="card().showLogOverlay.set(true)"
-  (sendChat)="card().sendChatMessage()"
-  (decisionApplied)="card().fileSaved.emit()"
-  (regenerateSummary)="card().regenerateProtocol()"
-  (evidenceMutated)="card().fileSaved.emit()"
-  (followupCreatedFromEvidence)="card().fileSaved.emit()" />
+<app-task-protocol-section [card]="card()" inspector="activity" />
 <app-task-prompt-section [card]="card()" heading="Pipeline and timeline" />

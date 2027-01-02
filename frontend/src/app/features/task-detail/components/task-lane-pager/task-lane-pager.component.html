@@ -1,0 +1,37 @@
+<div class="td-pager" role="group" aria-label="Lane pager" data-testid="task-header-pager">
+  <button type="button" class="td-pager__step" data-testid="studio-task-prev"
+          aria-label="Previous card" [cacTooltip]="'Previous card (k)'"
+          (click)="previousTask.emit()">‹</button>
+  <button type="button" class="td-pager__position" data-testid="studio-task-pager-position"
+          aria-haspopup="dialog" (click)="picker.showModal()">
+    @if (pager().total > 0) {
+      {{ pager().position || '–' }} of {{ pager().total }}
+    } @else {
+      Cards
+    }
+  </button>
+  <dialog #picker class="td-list" aria-label="Cards by lane" (cancel)="$event.stopPropagation()">
+    <button type="button" class="td-list__close" (click)="picker.close()">Close</button>
+    <h2>{{ stateLabel(pager().laneState) }}</h2>
+    <select class="td-lane-select"
+            [attr.data-lane-tone]="laneTone(pager().laneState)"
+            [value]="pager().laneState"
+            data-testid="studio-lane-select"
+            aria-label="Page through lane"
+            (change)="picker.close(); laneChange.emit($event)">
+      @for (lane of laneOptions(); track lane.state) {
+        <option [value]="lane.state" [selected]="lane.state === pager().laneState">{{ lane.label }}</option>
+      }
+      @if (!isStandardLane(pager().laneState)) {
+        <option [value]="pager().laneState" [selected]="true">{{ stateLabel(pager().laneState) }}</option>
+      }
+    </select>
+    @for (peer of peers(); track peer.taskKey; let index = $index) {
+      <button type="button" class="td-list__item" [class.td-list__item--current]="currentTaskKey() === peer.taskKey"
+              (click)="picker.close(); jump.emit(index)">{{ peer.routeKey ?? peer.id }} · {{ peer.title }}</button>
+    }
+  </dialog>
+  <button type="button" class="td-pager__step" data-testid="studio-task-next"
+          aria-label="Next card" [cacTooltip]="'Next card (j)'"
+          (click)="nextTask.emit()">›</button>
+</div>

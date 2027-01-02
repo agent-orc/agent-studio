@@ -1,0 +1,42 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../card-tests-panel' as tests;
+
+@include tests.panel;
+
+table { min-width: 620px; }
+tbody th .note { margin-left: var(--studio-spacing-2); }
+
+.repair {
+  margin: 0;
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border);
+  font-size: var(--studio-font-size-sm);
+}
+
+.failures {
+  padding: var(--studio-spacing-2);
+  border-top: 1px solid var(--studio-border);
+  font-size: var(--studio-font-size-sm);
+
+  h3 {
+    margin: 0;
+    padding: var(--studio-spacing-2) var(--studio-spacing-2) var(--studio-spacing-1);
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-sm);
+    font-weight: 600;
+  }
+  ul { margin: 0; padding: 0; list-style: none; }
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--studio-spacing-1) var(--studio-spacing-4);
+    padding: var(--studio-spacing-1) var(--studio-spacing-2);
+    overflow-wrap: anywhere;
+  }
+}
+.failures__toggle {
+  @include m.disclosure-control;
+  font-weight: 600;
+}

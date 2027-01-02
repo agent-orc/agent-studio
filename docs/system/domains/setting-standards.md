@@ -28,7 +28,7 @@ The installation uses `project-settings.json` in the task repository, with the e
 
 Project rows keep their existing local fields and only their own catalogue values. The reserved `$installation` entry contains the shared standards, version, changes and deploy audit entries. The service validates a complete patch under the settings lock and uses the existing atomic JSON writer once. Successful publication advances the board version. Existing single-setting writes use the same project layer, including explicit values equal to defaults. A missing optional field on the deploy route preserves that field.
 
-A restored legacy deploy file can supply a missing project deployment on its first deploy read. Studio saves the choices and audit together and advances the version before exposing them. If a legacy deployment fails to load during migration, readable projects and deployments stay available until restart.
+A restored legacy deploy file can supply a missing project deployment on its first deploy read. Studio saves the choices and audit together and advances the version before exposing them. If a legacy deployment fails to load during migration, readable projects and deployments stay available until restart. The project with the unreadable file is [held until then](../contracts/filesystem.md#project-settings-agt-5713).
 
 The installation entry also records pending runtime actions with the settings that require them. Studio runs each action after publication. A failed action is logged and retried on the next successful settings batch, including a repeated patch, and every minute on the authority host. The pending list survives restart. Acknowledging completed actions preserves the published version. A crash before acknowledgement can cause a repeat.
 
