@@ -1,0 +1,97 @@
+<section class="delivery-panel" aria-labelledby="connections-title" data-testid="connections">
+  <header class="delivery-panel__head">
+    <h2 class="delivery-panel__title" id="connections-title">Connections</h2>
+    @if (note(); as text) { <p class="delivery-panel__note" data-testid="connections-hidden">{{ text }}</p> }
+  </header>
+  @if (map(); as view) {
+    @if (view.empty) {
+      <p class="empty" data-testid="connections-empty">No other card is connected with this one.</p>
+    } @else {
+      <div class="map" data-testid="connections-map">
+        @if (view.needed.cards.length) {
+          <section class="side side--needed" aria-labelledby="connections-needed" data-testid="connections-needed">
+            <h3 class="side__title" id="connections-needed">Needed first</h3>
+            <ul class="side__list">
+              @for (item of view.needed.cards; track item.key) { <li class="link"><ng-container *ngTemplateOutlet="box; context: { $implicit: item }" /></li> }
+              @if (view.needed.more) { <li class="link"><ng-container *ngTemplateOutlet="more; context: { $implicit: view.needed.more, of: 'needed first' }" /></li> }
+            </ul>
+          </section>
+        }
+        <div class="self" [class.self--needs]="view.needed.cards.length" [class.self--feeds]="view.builds.cards.length"
+             [class.self--repaired]="view.repairs.cards.length">
+          <p class="self__card" data-testid="connections-self" data-map-box aria-current="true">
+            <span class="box__head"><span class="box__key">{{ card().key }}</span>
+              <span class="lane" [attr.data-lane-tone]="laneTone(card().lane)" [appTooltip]="laneName(card().lane)"></span>
+              <span class="self__word">This card</span></span>
+            <span class="box__title">{{ card().title }}</span>
+            @if (view.needed.cards.length) { <span class="tip tip--in" aria-hidden="true"></span> }
+            @if (view.repairs.cards.length) { <span class="tip tip--up" aria-hidden="true"></span> }
+          </p>
+        </div>
+        @if (view.builds.cards.length) {
+          <section class="side side--builds" aria-labelledby="connections-builds" data-testid="connections-builds">
+            <h3 class="side__title" id="connections-builds">Builds on this card</h3>
+            <ul class="side__list">
+              @for (item of view.builds.cards; track item.key) { <li class="link"><ng-container *ngTemplateOutlet="box; context: { $implicit: item }" /></li> }
+              @if (view.builds.more) { <li class="link"><ng-container *ngTemplateOutlet="more; context: { $implicit: view.builds.more, of: 'built on this card' }" /></li> }
+            </ul>
+          </section>
+        }
+        @if (view.repairs.cards.length) {
+          <ul class="repairs" aria-label="Repair cards" data-testid="connections-repairs">
+            @for (item of view.repairs.cards; track item.key) {
+              <li class="link">
+                <span class="repairs__label" data-map-text data-testid="connections-repair-label">{{ repair(item) }}</span>
+                <ng-container *ngTemplateOutlet="box; context: { $implicit: item }" />
+              </li>
+            }
+            @if (view.repairs.more) {
+              <li class="link"><ng-container *ngTemplateOutlet="more; context: { $implicit: view.repairs.more, of: 'that repair the delivery' }" /></li>
+            }
+          </ul>
+        }
+        @if (view.others.cards.length) {
+          <section class="row" aria-labelledby="connections-others" data-testid="connections-others">
+            <h3 class="side__title" id="connections-others">Other relations</h3>
+            <ul class="row__list">
+              @for (item of view.others.cards; track item.key) { <li><ng-container *ngTemplateOutlet="box; context: { $implicit: item }" /></li> }
+              @if (view.others.more) { <li><ng-container *ngTemplateOutlet="more; context: { $implicit: view.others.more, of: 'with other relations' }" /></li> }
+            </ul>
+          </section>
+        }
+        @if (view.files.cards.length) {
+          <section class="row" aria-labelledby="connections-files" data-testid="connections-files">
+            <h3 class="side__title" id="connections-files">{{ view.filesTitle }}</h3>
+            <ul class="row__list">
+              @for (item of view.files.cards; track item.key) { <li><ng-container *ngTemplateOutlet="box; context: { $implicit: item }" /></li> }
+            </ul>
+          </section>
+        }
+      </div>
+    }
+  }
+</section>
+
+<ng-template #box let-item>
+  @if (item.lane) {
+    <a class="box" data-map-box data-testid="connections-card" [href]="cardHref(item.key)"
+       [appTooltip]="laneName(item.lane)" [appTooltipOverflow]="title">
+      <span class="box__head"><span class="box__key">{{ item.key }}</span>
+        <span class="lane" [attr.data-lane-tone]="laneTone(item.lane)"></span><span class="visually-hidden">{{ laneName(item.lane) }}</span></span>
+      @if (relation(item); as word) { <span class="box__relation">{{ word }}</span> }
+      <span class="box__title" #title>{{ item.title }}</span>
+    </a>
+  } @else {
+    <span class="box box--unknown" data-map-box data-testid="connections-unknown">
+      <span class="box__head"><span class="box__key">{{ item.key }}</span></span>
+      @if (relation(item); as word) { <span class="box__relation">{{ word }}</span> }
+      <span class="box__title">No card with this key exists</span>
+    </span>
+  }
+</ng-template>
+
+<ng-template #more let-count let-of="of">
+  <button type="button" class="box box--more" data-map-box data-testid="connections-more" (click)="openList.emit()">
+    {{ count }} more<span class="visually-hidden"> cards {{ of }}, open the list</span>
+  </button>
+</ng-template>

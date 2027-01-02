@@ -1,120 +1,131 @@
-@if (hasAnyReferences()) {
-  <section class="refs" data-testid="references-section">
-    <div class="refs__head">
-      <h3 class="refs__title">References</h3>
-      <span class="refs__count" data-testid="references-count">{{ totalCount() }}</span>
-      <button
-        type="button"
-        class="refs__toggle"
-        data-testid="references-add-toggle"
-        [attr.aria-expanded]="adding()"
-        (click)="toggleAdding()">{{ adding() ? 'Done' : 'Edit' }}</button>
-    </div>
+<section class="refs" data-testid="references-section">
+  <div class="refs__head">
+    <h3 class="refs__title">References</h3>
+    <span class="refs__count" data-testid="references-count">{{ totalCount() }}</span>
+    <button
+      type="button"
+      class="refs__toggle"
+      data-testid="references-add-toggle"
+      [attr.aria-expanded]="adding()"
+      (click)="toggleAdding()">{{ adding() ? 'Done' : 'Edit' }}</button>
+  </div>
 
-    <div class="refs__body">
-      @for (kind of kinds; track kind) {
-        @if (refsFor(kind).length > 0 || adding()) {
-          <div class="refs__row" [attr.data-testid]="'references-row-' + kind">
-            <span class="refs__label">{{ kindLabels[kind] }}</span>
-            <div class="refs__chips">
-              @for (key of refsFor(kind); track key) {
-                <span
-                  class="refs__chip"
-                  [class.refs__chip--waiting]="isWaiting(kind, key)"
-                  [class.refs__chip--document]="kind === 'workbenches'"
-                  [attr.data-testid]="'reference-chip-' + key">
-                  <button
-                    type="button"
-                    class="refs__chip-link"
-                    [cacTooltip]="chipTooltip(key)"
-                    (click)="navigate(key)">
-                    {{ chipLabel(kind, key) }}
-                  </button>
-                  @if (adding()) {
-                    <button
-                      type="button"
-                      class="refs__chip-remove"
-                      [cacTooltip]="'Remove ' + key"
-                      [disabled]="busyKind() !== null"
-                      [attr.data-testid]="'reference-remove-' + key"
-                      (click)="remove(kind, key)">×</button>
-                  }
-                </span>
-              }
-              @if (adding()) {
-                <span class="refs__add">
-                  <input
-                    type="text"
-                    class="refs__add-input"
-                    [attr.list]="datalistId(kind)"
-                    [attr.data-testid]="'reference-add-' + kind"
-                    [placeholder]="'+ key'"
-                    [disabled]="busyKind() !== null"
-                    [ngModel]="draftFor(kind)"
-                    (ngModelChange)="setDraft(kind, $event)"
-                    (keydown.enter)="$event.preventDefault(); addFromDraft(kind)" />
-                </span>
-              }
-            </div>
-          </div>
-        }
-      }
-
-      <!-- AGT-2029 reverse direction: tasks that wait on this one. Read-only,
-           always shown when present so both dependency directions are visible
-           from the detail view. -->
-      @if (blocking().length > 0) {
-        <div class="refs__row" data-testid="references-row-blocking">
-          <span class="refs__label"
-                [cacTooltip]="'These tasks wait on this one — they are held back until this task completes.'">
-            Blocking
-          </span>
+  <div class="refs__body">
+    @for (kind of kinds; track kind) {
+      @if (refsFor(kind).length > 0 || adding()) {
+        <div class="refs__row" [attr.data-testid]="'references-row-' + kind">
+          <span class="refs__label">{{ kindLabels[kind] }}</span>
           <div class="refs__chips">
-            @for (link of blocking(); track link.sourceJobId) {
-              <span class="refs__chip"
-                    [attr.data-testid]="'blocking-chip-' + (link.sourceKey ?? link.sourceJobId)">
+            @for (key of refsFor(kind); track key) {
+              <span
+                class="refs__chip"
+                [class.refs__chip--waiting]="isWaiting(kind, key)"
+                [class.refs__chip--document]="kind === 'workbenches'"
+                [attr.data-testid]="'reference-chip-' + key">
                 <button
                   type="button"
                   class="refs__chip-link"
-                  [cacTooltip]="link.sourceTitle || (link.sourceKey ?? link.sourceJobId)"
-                  (click)="navigateToBlocking(link)">
-                  {{ blockingLabel(link) }}
+                  [cacTooltip]="chipTooltip(key)"
+                  (click)="navigate(key)">
+                  {{ chipLabel(kind, key) }}
                 </button>
+                @if (adding()) {
+                  <button
+                    type="button"
+                    class="refs__chip-remove"
+                    [cacTooltip]="'Remove ' + key"
+                    [disabled]="busyKind() !== null"
+                    [attr.data-testid]="'reference-remove-' + key"
+                    (click)="remove(kind, key)">×</button>
+                }
+              </span>
+            }
+            @if (adding()) {
+              <span class="refs__add">
+                <input
+                  type="text"
+                  class="refs__add-input"
+                  [attr.list]="datalistId(kind)"
+                  [attr.data-testid]="'reference-add-' + kind"
+                  [placeholder]="'+ key'"
+                  [disabled]="busyKind() !== null"
+                  [ngModel]="draftFor(kind)"
+                  (ngModelChange)="setDraft(kind, $event)"
+                  (keydown.enter)="$event.preventDefault(); addFromDraft(kind)" />
               </span>
             }
           </div>
         </div>
-      }
-
-      @if (wikiPages().length > 0) {
-        <div class="refs__row" data-testid="references-row-wiki">
-          <span class="refs__label">Wiki pages</span>
-          <div class="refs__chips">
-            @for (page of wikiPages(); track page.relPath) {
-              <span class="refs__chip"
-                    [class.refs__chip--ghost]="page.exists === false"
-                    [attr.data-testid]="'wiki-reference-' + page.relPath">
-                <button type="button" class="refs__chip-link"
-                      [disabled]="page.exists === false"
-                      (click)="openWikiPage(page.relPath)"
-                      [cacTooltip]="page.exists === false ? 'Reference existed; target no longer exists' : page.relPath">
-                  {{ page.title || page.relPath }}
-                </button>
-              </span>
-            }
-          </div>
-        </div>
-      }
-    </div>
-
-    @if (adding()) {
-      @for (kind of kinds; track kind) {
-        <datalist [id]="datalistId(kind)">
-          @for (key of candidateKeys(kind); track key) {
-            <option [value]="key">{{ titleFor(key) || key }}</option>
-          }
-        </datalist>
       }
     }
-  </section>
-}
+
+    <!-- AGT-2029 reverse direction: tasks that wait on this one. Read-only,
+         always shown when present so both dependency directions are visible
+         from the detail view. -->
+    @if (blocking().length > 0) {
+      <div class="refs__row" data-testid="references-row-blocking">
+        <span class="refs__label"
+              [cacTooltip]="'These tasks wait on this one — they are held back until this task completes.'">
+          Blocking
+        </span>
+        <div class="refs__chips">
+          @for (link of blocking(); track link.sourceJobId) {
+            <span class="refs__chip"
+                  [attr.data-testid]="'blocking-chip-' + (link.sourceKey ?? link.sourceJobId)">
+              <button
+                type="button"
+                class="refs__chip-link"
+                [cacTooltip]="link.sourceTitle || (link.sourceKey ?? link.sourceJobId)"
+                (click)="navigateToBlocking(link)">
+                {{ blockingLabel(link) }}
+              </button>
+            </span>
+          }
+        </div>
+      </div>
+    }
+
+    @if (linkedBy().length > 0) {
+      <div class="refs__row" data-testid="references-row-linked-by">
+        <span class="refs__label" [cacTooltip]="'Cards that name this one, or repair it. Change the relation on that card.'">Linked by</span>
+        <div class="refs__chips">
+          @for (card of linkedBy(); track card.key) {
+            <span class="refs__chip" [attr.data-testid]="'linked-by-' + card.key">
+              <a class="refs__chip-link" [href]="'#/tasks/' + card.key" [cacTooltip]="card.title ?? card.key">{{ card.key }} · {{ card.word }}</a>
+            </span>
+          }
+        </div>
+      </div>
+    }
+
+    @if (wikiPages().length > 0) {
+      <div class="refs__row" data-testid="references-row-wiki">
+        <span class="refs__label">Wiki pages</span>
+        <div class="refs__chips">
+          @for (page of wikiPages(); track page.relPath) {
+            <span class="refs__chip"
+                  [class.refs__chip--ghost]="page.exists === false"
+                  [attr.data-testid]="'wiki-reference-' + page.relPath">
+              <button type="button" class="refs__chip-link"
+                    [disabled]="page.exists === false"
+                    (click)="openWikiPage(page.relPath)"
+                    [cacTooltip]="page.exists === false ? 'Reference existed; target no longer exists' : page.relPath">
+                {{ page.title || page.relPath }}
+              </button>
+            </span>
+          }
+        </div>
+      </div>
+    }
+  </div>
+
+  @if (adding()) {
+    @for (kind of kinds; track kind) {
+      <datalist [id]="datalistId(kind)">
+        @for (key of candidateKeys(kind); track key) {
+          <option [value]="key">{{ titleFor(key) || key }}</option>
+        }
+      </datalist>
+    }
+  }
+</section>

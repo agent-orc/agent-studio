@@ -1,0 +1,8 @@
+@use '../../delivery/delivery-panel' as d;
+@use '../facts' as f;
+@include d.panel;
+@include f.facts;
+
+.empty { margin: 0; padding: 0 var(--studio-spacing-4) var(--studio-spacing-4); color: var(--studio-fg-muted); }
+ul { display: grid; gap: var(--studio-spacing-1); margin: 0; padding: 0; list-style: none; }
+.quiet { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }

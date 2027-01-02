@@ -506,12 +506,13 @@ decided.
 The following operations use `/api/projects/{projectName}/deploy` as their base.
 
 - `GET /settings` returns `{deployClass, holdAutomatic, quickChanges, quickScope, isStudio,
-  quickChangesNote, betaReleaseBy, quickChangeGoal, quickChangeHoldLine, canEdit}`. `quickChangesNote` is null for `off` and when the
+  quickChangesNote, betaReleaseBy, quickChangeGoal, quickChangeHoldLine, holdReason, canEdit}`. `holdReason` is null
+  unless Studio holds the project itself because its [stored deploy settings could not be read](../system/contracts/filesystem.md#project-settings-agt-5713). `quickChangesNote` is null for `off` and when the
   declared Beta, or for `beta-and-master` the declared Master, has static files. In the project of Studio itself it is null only while `studio-quick` asks for work, also for `off`. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
 - `PUT /settings` accepts `{deployClass?, holdAutomatic?, quickChanges?, quickScope?,
   betaReleaseBy?, quickChangeGoal?, quickChangeHoldLine?}` and returns
   `{deployClass, holdAutomatic, quickChanges, quickScope, isStudio, quickChangesNote, betaReleaseBy,
-  quickChangeGoal, quickChangeHoldLine}`. Only K1, K2 and K3, only `off`, `beta` and
+  quickChangeGoal, quickChangeHoldLine, holdReason}`. Only K1, K2 and K3, only `off`, `beta` and
   `beta-and-master`, and only `owner` and `release-manager`, are accepted (400
   otherwise). An unknown scope or `interface-and-server` for a project other than
   the running installation returns 400. The goal and the hold line are whole

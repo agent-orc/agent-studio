@@ -659,10 +659,22 @@ repository, so it runs only for one of these reasons:
   most 1,000 IDs per repository in memory, drops the oldest first, and forgets
   them all when a check fails, when an empty object file is found and at the
   `interval` check, which finds damage behind a remembered ID.
-- `remaining-damage`: damage was found and no later check has succeeded. This
-  repeats at every call until the repository is repaired.
+- `remaining-damage`: damage was found and no later check has succeeded. It runs
+  when the pause after a failed repair has ended, or at the next call when the
+  repair was cancelled.
 - `interval`: the last successful check is six hours old.
 - `after-repair`: verification after a repair attempt.
+
+After a failed repair, the next check and fetch wait 5 minutes, after the second
+failure in a row 15 minutes, and after every further one 60 minutes. Calls inside
+the pause return the recorded damage without `git fsck` and without a fetch, so
+integration stays paused and accepted cards keep their lane. A new empty object
+file, or a damage report about an object or with a text that the last failed
+repair did not know, ends the pause at once. Repeated reports of the recorded
+damage do not. A successful check resets the count. After a repair by hand,
+Studio resumes at the next allowed check, or at once after a restart. Each failed
+repair writes one Warning log line:
+`checkout-repair-failed repository=<path> failures=<count> nextAttemptInMinutes=<minutes>`.
 
 At most one full check runs at a time over all repositories. Each one writes one
 Information log line:

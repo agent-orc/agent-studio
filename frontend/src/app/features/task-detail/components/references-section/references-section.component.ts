@@ -56,6 +56,8 @@ export class ReferencesSectionComponent {
   private readonly docs = inject(ProjectDocsService);
 
   readonly info = input.required<TaskInfo>();
+  /** Cards that link to this one besides the ones waiting on it, with the relation in words (AGT-5868). */
+  readonly linkedBy = input<readonly { key: string; title?: string | null; word: string }[]>([]);
 
   /** Emitted after a successful write so the parent can re-fetch the detail. */
   readonly changed = output<void>();
@@ -100,10 +102,6 @@ export class ReferencesSectionComponent {
    * this task or it has no stable key.
    */
   readonly blocking = signal<TaskReferenceLink[]>([]);
-
-  /** The section renders when there is either an outgoing ref or an incoming dependent. */
-  readonly hasAnyReferences = computed(() =>
-    this.totalCount() > 0 || this.blocking().length > 0 || (this.info().relatedWikiPages?.length ?? 0) > 0);
 
   readonly wikiPages = computed(() => this.info().relatedWikiPages ?? []);
 

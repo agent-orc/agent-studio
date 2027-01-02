@@ -5,6 +5,7 @@ import { TaskBriefTabComponent } from './tabs/brief/brief';
 import { TaskConceptTabComponent } from './tabs/concept/concept';
 import { TaskCodeTabComponent } from './tabs/code/code';
 import { TaskTestsTabComponent } from './tabs/tests/tests';
+import { CardTestsService } from './services/card-tests.service';
 import { TaskDeliveryTabComponent } from './tabs/delivery/delivery';
 import { TaskPicturesTabComponent } from './tabs/pictures/pictures';
 import { TaskTeamTabComponent } from './tabs/team/team';
@@ -101,6 +102,7 @@ import { HealthIncidentCardComponent } from './components/health-incident-card/h
   providers: [
     TASK_REFERENCE_CHAT_PROVIDER,
     LayoutPanesService,
+    CardTestsService,
     ClaudeSessionPollService,
     SessionEventsPollService,
     RunTimelinePollService,
@@ -222,9 +224,21 @@ export class TaskDetailComponent implements OnDestroy {
     const code = allFilesLoaded ? this.git.commitFiles().length : commitFiles ?? worktreeFiles;
     return buildTaskPaneTabs(this.availablePanes(), {
       code,
+      // All tests in the changed test files. No count until they are read.
+      tests: this.cardTests.view()?.totals.tests,
       team: this.detail().reviewEvidence?.length || undefined,
       pictures: this.screenshotsPoll.count(),
     });
+  });
+  private readonly cardTests = inject(CardTestsService);
+  /** A delivered card reads its tests for the tab count; any other card when its Tests tab opens. */
+  private readonly cardTestsRead = effect(() => {
+    const info = this.detail().info;
+    const commits = info.commits?.length ? info.commits : [info.commit].filter(commit => commit != null);
+    const wanted = !this.isHealthIncident() && (commits.length > 0 || this.activePane() === 'tests');
+    const revision = [info.state, commits.length, commits.at(-1)?.sha, info.reviewProjection?.attempts?.length,
+      info.integration?.status, info.integration?.sha].join('|');
+    untracked(() => wanted ? this.cardTests.load(info.id, info.projectName, revision) : this.cardTests.clear());
   });
   readonly promptTabIds = computed(() => subTabsOfPane(this.activePane()));
   private readonly syncLayoutPane = effect(() => {

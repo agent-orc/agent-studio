@@ -614,6 +614,7 @@ AgentStudio.Reports.ReportStore`1<AgentStudio.Drift.DriftReport> | Singleton | A
 AgentStudio.Review.AcceptanceHintReader | Singleton | AgentStudio.Review.AcceptanceHintReader
 AgentStudio.Review.AspectRunnerService | Singleton | AgentStudio.Review.AspectRunnerService
 AgentStudio.Review.AttemptAuthorityService | Singleton | AgentStudio.Review.AttemptAuthorityService
+AgentStudio.Review.CardTestsReader | Singleton | AgentStudio.Review.CardTestsReader
 AgentStudio.Review.CheckReviewProtocolCompatibilityHandler | Transient | AgentStudio.Review.CheckReviewProtocolCompatibilityHandler
 AgentStudio.Review.ClaimHostQuotaHandler | Transient | AgentStudio.Review.ClaimHostQuotaHandler
 AgentStudio.Review.CleanupReviewAttemptHandler | Transient | AgentStudio.Review.CleanupReviewAttemptHandler
@@ -905,6 +906,7 @@ AgentStudio.Tasks.BoardSummaryStore | Singleton | AgentStudio.Tasks.BoardSummary
 AgentStudio.Tasks.BriefCheckEntry | Singleton | AgentStudio.Tasks.BriefCheckEntry
 AgentStudio.Tasks.BriefCheckRunner | Singleton | AgentStudio.Tasks.BriefCheckRunner
 AgentStudio.Tasks.BriefCheckService | Singleton | AgentStudio.Tasks.BriefCheckService
+AgentStudio.Tasks.CardConnectionsReader | Singleton | AgentStudio.Tasks.CardConnectionsReader
 AgentStudio.Tasks.CardDeliveryReader | Singleton | AgentStudio.Tasks.CardDeliveryReader
 AgentStudio.Tasks.CardStewardCheck | Singleton | AgentStudio.Tasks.CardStewardCheck
 AgentStudio.Tasks.CliOutputLogMaintenanceService | Singleton | AgentStudio.Tasks.CliOutputLogMaintenanceService

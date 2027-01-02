@@ -8,6 +8,10 @@ A bare `#/tasks/<key>` opens Overview in every lane. `#/tasks/<key>/<pane>` sele
 
 The header owns the lane snapshot, editable title, current state, Reading mode, More actions and Chat. Selecting a blocking state opens Overview. Reading mode persists in this browser. Chat toggles the Orchestrator sheet. The active tab labels the panel. Arrow keys, Home and End move focus, and Enter or Space selects the focused tab.
 
+## Tests tab
+
+`CardTestsComponent` (`components/card-tests/`) shows `GET /api/tasks/{id}/tests`: three figures, then the panels Checks in each round, Tests by file and Coverage of each changed file. Evidence with its report links and the quality panel stay below. `CardTestsService` holds the view for the open card. It asks again while the server answers 202 and keeps the earlier rows when a refresh fails. It is the one read that does not wait for its tab: a card with commits loads it at once, because the tab row shows the number of tests. Every empty panel gives its reason in one sentence, and a value that was not recorded is "–". Test and file names link to the Code tab. See [the read](../../../../../docs/system/domains/review.md#tests-of-a-card-agt-5863).
+
 ## Public API
 
 Imports via `from './features/job-detail'`. See [`index.ts`](./index.ts).
@@ -67,6 +71,12 @@ Imports via `from './features/job-detail'`. See [`index.ts`](./index.ts).
   - *Deploys*: "Next" or the deploy with this card, and the last four besides.
   - Batch verification, Quick change and the preview follow below. Commits and the branch ladder are on the Code tab, the release gate is on Related, and retry and repair actions stay in the header and on Overview.
   - Record of stops and read contract: [Stops at the merge](../../../../../docs/system/domains/pipeline.md#stops-at-the-merge-agt-5864).
+- **Related tab (AGT-5868)**: `tabs/related` reads `/details/connections` per card and again when its lane, run, commit, integration or references move, and after a saved relation. A refresh keeps the shown panels. `related-view.model.ts` and `technical-details.model.ts` are pure and hold every rule.
+  - *Connections*: this card in the middle, "Needed first" left, "Builds on this card" right, repair cards below, then other relations and the cards that changed the same files. Every box is a link. A side shows four cards; "3 more" moves the focus to the relations list below. HTML boxes with CSS lines; below 600 px of panel width the lines go and the groups stack in the same order.
+  - *Cards that changed the same files*: the same list as the last row of the drawing. The column heading names the rule of the read. Six rows, then "Show all".
+  - *Belongs to* and *Technical details*: goal, concept, sub-cards; and the run settings, branch and commits, each value with a copy button. Branch, creation time and concept come from the connections read when the card itself has none, as on a cold link.
+  - Version pins and dependencies (the relations editor), Project and worktree, and Skills delivered follow below. `references-section` always renders, so a first relation can be added; its "Linked by" row lists incoming relations.
+  - Read contract: [Card connections](../../../../../docs/system/domains/tasks.md#card-connections).
 - **Goal link (AGT-5275)**: `components/task-goal-link` sits in the task header identity row after the project. It shows the card's `goal` from the core read (AGT-5274 `goal: { key, milestone }`), the goal title from `GET /api/projects/{project}/goals` and the milestone id; the key links to `#/workspace/team/goals:<project>?focus=<key>`. A card without a goal renders nothing and requests no goal list. The board card shows only the key in its meta line.
 - **Below-fold and disclosure reads**: Activity mounts its decision-receipt chain when the pipeline footer enters the viewport, so its three receipt reads do not compete with the first detail paint. Overview requests the previous-result list when the operator opens Previous results, reuses it on return, and shows a Retry control if the list read fails.
 - **`triageLaneState` anchor**: walking peers and detecting external moves both key off this; the live `selected().info.state` can change under us.
