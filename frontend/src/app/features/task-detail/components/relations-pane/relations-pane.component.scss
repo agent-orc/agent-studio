@@ -24,7 +24,7 @@
     gap: var(--studio-spacing-1);
     padding: var(--studio-spacing-1) var(--studio-spacing-2);
     background: var(--studio-surface-muted);
-    border-radius: var(--studio-radius-sm);
+    border-radius: var(--studio-compat-radius-6);
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
   }

@@ -500,6 +500,7 @@ AgentStudio.Operator.WebPushSender | Singleton | AgentStudio.Operator.WebPushSen
 AgentStudio.Orchestrator.IOrchestratorChatPersistence | Singleton | factory -> AgentStudio.Orchestrator.IOrchestratorChatPersistence
 AgentStudio.Orchestrator.LocalOrchestratorChatPersistence | Singleton | AgentStudio.Orchestrator.LocalOrchestratorChatPersistence
 AgentStudio.Orchestrator.OrchestratorContextDigestService | Singleton | AgentStudio.Orchestrator.OrchestratorContextDigestService
+AgentStudio.Orchestrator.OrchestratorContextFocusResolver | Singleton | AgentStudio.Orchestrator.OrchestratorContextFocusResolver
 AgentStudio.Orchestrator.OrchestratorSessionRegistry | Singleton | AgentStudio.Orchestrator.OrchestratorSessionRegistry
 AgentStudio.Orchestrator.OrchestratorTaskPromptContextComposer | Singleton | AgentStudio.Orchestrator.OrchestratorTaskPromptContextComposer
 AgentStudio.Orchestrator.OrchestratorTurnService | Singleton | AgentStudio.Orchestrator.OrchestratorTurnService

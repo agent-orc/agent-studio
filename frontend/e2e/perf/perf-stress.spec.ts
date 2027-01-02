@@ -562,27 +562,14 @@ test.describe('Frontend stress: detail page (long chat + 10-file diff)', () => {
       });
       record(N, 'activity-log-scroll-fps-2s', 'fps', fps);
 
-      // 5. Git pane diff render: click git-diff-col first file, time
-      //    until the rendered diff content appears. The git pane lazy-
-      //    loads diff2html on first non-empty diff (Cycle 7f).
+      // 5. Code tab: click the first file and time until its lines appear.
       try {
-        // The git tree is on the left of the git view body. Find a file row.
-        // We don't know the exact testid; click the first list item under
-        // [data-testid="git-tree-col"]. If diff2html is lazy-loaded, the
-        // first render takes longer than subsequent ones.
-        const treeCol = page.getByTestId('git-tree-col');
-        if (await treeCol.isVisible().catch(() => false)) {
-          const firstFile = treeCol.locator('[data-testid^="git-file-"], button, [role="button"]').first();
-          if (await firstFile.isVisible().catch(() => false)) {
-            const tDiff = Date.now();
-            await firstFile.click();
-            // Diff content lands inside the git-diff-col. Wait for any
-            // diff2html-rendered element (their root has class
-            // d2h-file-wrapper) or fallback to a non-empty <pre>.
-            await page.locator('.d2h-file-wrapper, .git-view__diff pre').first()
-              .waitFor({ state: 'visible', timeout: 10_000 });
-            record(N, 'git-diff-render-ms', 'ms', Date.now() - tDiff);
-          }
+        const firstFile = page.getByTestId('git-tree-file').first();
+        if (await firstFile.isVisible().catch(() => false)) {
+          const tDiff = Date.now();
+          await firstFile.click();
+          await page.getByTestId('code-line').first().waitFor({ state: 'visible', timeout: 10_000 });
+          record(N, 'git-diff-render-ms', 'ms', Date.now() - tDiff);
         }
       } catch (err) {
         // Git pane may not be visible by default in this layout - record

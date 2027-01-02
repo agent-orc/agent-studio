@@ -4,6 +4,7 @@ import type { CardDelivery } from '../../../../models/card-delivery.model';
 import type { TaskReferenceLink } from '../../../../models/task.model';
 import { TaskService } from '../../../../services/task.service';
 import type { TaskDetailComponent } from '../../task-detail';
+import { GitPaneComponent } from '../../components/git-pane/git-pane/git-pane.component';
 import { ReleaseGateSectionComponent } from '../../components/release-gate-section/release-gate-section.component';
 import { TaskPreviewComponent } from '../../../../components/task-preview/task-preview.component';
 import { QuickChangePanelComponent } from '../../components/quick-change-panel/quick-change-panel.component';
@@ -19,7 +20,8 @@ import { DeliveryStopsComponent } from './delivery-stops/delivery-stops';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [TaskPreviewComponent, QuickChangePanelComponent, BatchDetailComponent, LoadingSurfaceComponent,
-    DeliveryStepsComponent, DeliveryChartComponent, DeliveryStopsComponent, DeliveryDeploysComponent, ReleaseGateSectionComponent],
+    DeliveryStepsComponent, DeliveryChartComponent, DeliveryStopsComponent, DeliveryDeploysComponent,
+    GitPaneComponent, ReleaseGateSectionComponent],
   templateUrl: './delivery.html',
   styleUrl: './delivery.scss',
 })

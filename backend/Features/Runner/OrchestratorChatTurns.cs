@@ -614,8 +614,17 @@ public sealed partial class OrchestratorChatTurnService : IDisposable
     private async Task<OrchestratorChatFollowUp?> HandToTurnAsync(OrchestratorChatFollowUpStore store, string watchPath,
         OrchestratorContextKey context, IChatTurnControl control, OrchestratorChatFollowUp item, CancellationToken ct)
     {
-        var delivery = await control.SteerAsync(item.Id, OrchestratorChatFollowUpPrompt.SteerText(item.Request), ct)
-            .ConfigureAwait(false);
+        ChatFollowUpReport? delivery = null;
+        try
+        {
+            delivery = await control.SteerAsync(item.Id, OrchestratorChatFollowUpPrompt.SteerText(item.Request,
+                _chat.FocusText(context, watchPath, item.Request)), ct).ConfigureAwait(false);
+        }
+        catch (OrchestratorContextEnvelopeException exception)
+        {
+            // The card changed since the check, so the message waits for its own turn, which reports the refusal.
+            _logger.LogInformation(exception, "orchestrator-chat follow-up focus no longer valid contextKey={ContextKey}", context.Value);
+        }
         lock (_followUpGate)
         {
             if (delivery is null)

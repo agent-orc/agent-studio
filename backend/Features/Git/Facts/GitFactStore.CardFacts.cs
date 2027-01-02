@@ -179,11 +179,9 @@ public sealed partial class GitFactStore
         var identities = new List<GitCommitIdentity>();
         while (reader.Read())
         {
-            var parents = reader.GetString(1);
-            var end = parents.IndexOf(' ');
-            var firstParent = end < 0 ? parents : parents[..end];
-            identities.Add(new GitCommitIdentity(reader.GetString(0), firstParent.Length == 0 ? null : firstParent,
-                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(2)).UtcDateTime));
+            var parents = reader.GetString(1).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            identities.Add(new GitCommitIdentity(reader.GetString(0), parents.FirstOrDefault(),
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(2)).UtcDateTime, parents.Skip(1).FirstOrDefault()));
         }
         return identities;
     }

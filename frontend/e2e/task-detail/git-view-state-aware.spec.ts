@@ -6,7 +6,7 @@ import { openPane } from '../helpers/task-panes';
  * F55: State-aware Git View display modes.
  *
  * The live working-tree view (branch, file count, diffstat, file list)
- * lives in the Git pane (app-git-pane). It renders only for the runner's
+ * lives in the Code tab (app-git-pane). It renders only for the runner's
  * currently-active job, since the working tree is shared across the repo
  * and its changes belong to whichever task the agent is editing.
  *
@@ -319,8 +319,6 @@ test.describe('Commit file read states', () => {
         await page.setViewportSize({ width, height: 900 });
         await page.addInitScript(selectedTheme => {
           localStorage.setItem('atp.studio.theme', selectedTheme);
-          localStorage.setItem('taskboard.panesVisible', JSON.stringify({ prompt: false, protocol: false, git: true }));
-          localStorage.setItem('taskboard.gitPane.commitGroupCollapsed', '0');
         }, theme);
         await installRoutes(page, '6-completed', true);
         const pending: Route[] = [];
@@ -335,80 +333,48 @@ test.describe('Commit file read states', () => {
             body: JSON.stringify(failed ? { error: 'Read failed' } : { files }) });
         };
         const filesFor = (index: number) => COMMITS[index].files.map(file => ({ status: 'M', path: file, added: 4, removed: 1 }));
-        const pane = page.getByTestId('pane-git');
-        const loading = page.getByTestId('git-files-loading');
-        const error = page.getByTestId('git-files-error');
-        const empty = page.getByTestId('git-files-empty');
-        const retry = page.getByTestId('git-files-retry');
-        const commitButton = (index: number) => page.getByTestId('git-commit-chain-item')
-          .filter({ hasText: COMMITS[index].shortSha }).getByRole('button');
-        const all = page.getByTestId('git-commit-chain-all').getByRole('button');
-        const capture = async (state: string) => {
-          if (RESULTS_DIR) await pane.screenshot({
-            path: path.join(RESULTS_DIR, `git-files-${state}-${width}-${theme}--mocked.png`),
-          });
+        const notice = page.getByTestId('code-notice');
+        const showCommit = async (index: number) => {
+          await page.getByTestId('code-view-commits').click();
+          await page.getByRole('button', { name: `Show the files of commit ${COMMITS[index].shortSha}` }).click();
         };
-        await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+        // The board replies of this fixture are incomplete; their error is not about the Code tab.
+        await page.addLocatorHandler(page.getByTestId('error-dialog-overlay'), () => dismissErrorDialog(page));
+        await page.goto(`/#/tasks/${encodeURIComponent(JOB_ID)}/code`);
         await dismissErrorDialog(page);
-        await openPane(page, 'changes');
-        await expect(pane).toBeVisible();
 
-        const aggregate = await nextRead();
-        await expect(loading).toHaveText('Loading files across these commits…');
-        await expect(empty).toHaveCount(0);
-        await capture('aggregate-loading');
-        await respond(aggregate, [], true);
-        await expect(error).toContainText('Could not load files across these commits.');
-        await expect(empty).toHaveCount(0);
-        await capture('aggregate-error');
-        await retry.click();
-        const aggregateRetry = await nextRead();
-        expect(aggregateRetry.request().url()).toContain('/commits/files');
-        await expect(loading).toBeVisible();
-        await respond(aggregateRetry, []);
-        await expect(empty).toHaveText('No files recorded across these commits.');
-        await capture('aggregate-empty');
+        const change = await nextRead();
+        await expect(notice).toHaveText('The files are loading.');
+        await respond(change, [], true);
+        await expect(notice).toContainText('The files could not be loaded.');
+        await page.getByTestId('code-retry').click();
+        const changeRetry = await nextRead();
+        expect(changeRetry.request().url()).toContain('/commits/files');
+        await respond(changeRetry, filesFor(2));
+        await expect(page.getByTestId('code-view-files')).toHaveText('Files 1');
+        await expect(page.getByTestId('code-file-name')).toContainText('diff.scss');
 
-        await commitButton(0).click();
-        const a = await nextRead();
-        await expect(loading).toHaveText('Loading files for this commit…');
-        await expect(page.getByTestId('git-commit-sha')).toContainText(COMMITS[0].shortSha);
-        await expect(page.getByTestId('git-commit-message')).toContainText(COMMITS[0].message);
-        await expect(empty).toHaveCount(0);
-        await capture('commit-loading');
-        await respond(a, [], true);
-        await expect(error).toContainText('Could not load files for this commit.');
-        await expect(page.getByTestId('git-commit-sha')).toContainText(COMMITS[0].shortSha);
-        await capture('commit-error');
-        await retry.click();
-        const aRetry = await nextRead();
-        expect(aRetry.request().url()).toContain(`/commits/${COMMITS[0].sha}/files`);
-        await expect(loading).toBeVisible();
-        await respond(aRetry, []);
-        await expect(empty).toHaveText('No files recorded for this commit.');
-        await capture('commit-empty');
+        await showCommit(0);
+        await respond(await nextRead(), [], true);
+        await expect(notice).toContainText('The files could not be loaded.');
+        await expect(page.getByTestId('code-commit-note')).toContainText(COMMITS[0].shortSha);
+        await page.getByTestId('code-retry').click();
+        const commitRetry = await nextRead();
+        expect(commitRetry.request().url()).toContain(`/commits/${COMMITS[0].sha}/files`);
+        await respond(commitRetry, []);
+        await expect(notice).toHaveText('These commits changed no files.');
 
-        await all.click();
-        await respond(await nextRead(), filesFor(2));
-        await expect(page.getByTestId('git-tree-col')).toContainText('diff.scss');
-        await expect(empty).toHaveCount(0);
-        await capture('aggregate-populated');
-
-        await commitButton(0).click();
-        const staleA = await nextRead();
-        const cancelled = page.waitForEvent('requestfailed', request => request === staleA.request());
-        await commitButton(1).click();
+        // A commit chosen while another one still loads cancels that read.
+        await showCommit(2);
+        const stale = await nextRead();
+        const cancelled = page.waitForEvent('requestfailed', request => request === stale.request());
+        await showCommit(1);
         await respond(await nextRead(), filesFor(1));
         expect((await cancelled).failure()?.errorText).toBe('net::ERR_ABORTED');
-        await expect(commitButton(1)).toHaveAttribute('aria-pressed', 'true');
-        await expect(page.getByTestId('git-commit-sha')).toContainText(COMMITS[1].shortSha);
-        await expect(page.getByTestId('git-commit-message')).toContainText(COMMITS[1].message);
-        await expect(page.getByTestId('git-tree-col')).toContainText('card.ts');
-        await expect(page.getByTestId('git-tree-col')).not.toContainText('settings.ts');
-        await expect(page.getByTestId('git-diff-wrap')).toContainText('src/card.ts');
-        await expect(error).toHaveCount(0);
-        await expect(loading).toHaveCount(0);
-        await capture('commit-populated');
+        await expect(page.getByTestId('code-commit-note')).toContainText(COMMITS[1].shortSha);
+        await expect(page.getByTestId('code-file-name')).toContainText('card.scss');
+        await expect(page.getByTestId('code-view-files')).toHaveText('Files 1');
+        await expect(notice).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         expect(pageErrors).toEqual([]);
       });
@@ -427,10 +393,9 @@ async function dismissErrorDialog(page: Page): Promise<void> {
   }
 }
 
-async function openGitPane(page: Page): Promise<void> {
-  // AGT-5021: the Git view is the task detail's Changes pane.
-  await openPane(page, 'changes');
-  await expect(page.getByTestId('pane-git')).toBeVisible();
+async function openCodePane(page: Page): Promise<void> {
+  await openPane(page, 'code');
+  await expect(page.getByTestId('code-panel')).toBeVisible();
 }
 
 test.describe('F55: Git View state-aware display', () => {
@@ -533,7 +498,7 @@ test.describe('F55: Git View state-aware display', () => {
     await expect(page.getByTestId('rgv-inline-idle')).toHaveCount(0);
   });
 
-  test('Git pane shows the live worktree for the active job', async ({ page }) => {
+  test('Code tab shows the live worktree for the active job', async ({ page }) => {
     const gitStatus = {
       isRepo: true,
       branch: 'main',
@@ -556,22 +521,17 @@ test.describe('F55: Git View state-aware display', () => {
     );
 
     await dismissErrorDialog(page);
-    // Open the Git pane — first open lazy-loads `git status`.
-    await openGitPane(page);
+    // Open the Code tab: the first open lazy-loads `git status`.
+    await openCodePane(page);
 
-    const paneGit = page.getByTestId('pane-git');
-    await expect(paneGit).toBeVisible({ timeout: 10_000 });
-    await expect(paneGit).toHaveAttribute('data-active-job', 'true');
+    const code = page.locator('app-code-browser');
 
-    await expect(page.getByTestId('git-files-count')).toHaveText('3 files', { timeout: 10_000 });
-    await expect(paneGit).toContainText('main');
-    await expect(paneGit).toContainText('+12');
-    // The file tree collapses the shared `src/` prefix into a folder node,
-    // so leaves render as basenames under it rather than full paths.
-    await expect(paneGit).toContainText('src/');
-    await expect(paneGit).toContainText('component.ts');
-    await expect(paneGit).toContainText('component.spec.ts');
-    await expect(paneGit).toContainText('old-helper.ts');
+    await expect(page.getByTestId('code-view-files')).toHaveText('Files 3', { timeout: 10_000 });
+    await expect(code).toContainText('main');
+    await expect(code).toContainText('+12');
+    await expect(code).toContainText('component.ts');
+    await expect(code).toContainText('component.spec.ts');
+    await expect(code).toContainText('old-helper.ts');
 
     if (RESULTS_DIR) {
       await page.screenshot({
@@ -583,9 +543,9 @@ test.describe('F55: Git View state-aware display', () => {
   // ASS-1731: the live Git view must be scoped to the task's RUN-LOCATION, not
   // the shared repo root. When the task runs in its own `task/<id>` worktree the
   // backend status carries isWorktree=true + the worktree's branch; the pane
-  // must label it `(Worktree)` and show that branch — never a sibling run's
+  // must name the worktree and show that branch, never a sibling run's
   // dirty files from the main checkout (the cross-attribution bug).
-  test('Git pane labels the run-location as (Worktree) and shows the task branch', async ({
+  test('Code tab names the worktree of the card and shows the task branch', async ({
     page,
   }) => {
     const gitStatus = {
@@ -605,16 +565,14 @@ test.describe('F55: Git View state-aware display', () => {
     );
 
     await dismissErrorDialog(page);
-    await openGitPane(page);
+    await openCodePane(page);
 
-    const paneGit = page.getByTestId('pane-git');
-    await expect(paneGit).toBeVisible({ timeout: 10_000 });
+    const code = page.locator('app-code-browser');
 
     const location = page.getByTestId('git-run-location');
-    await expect(location).toHaveText('(Worktree)', { timeout: 10_000 });
-    await expect(location).toHaveClass(/git-view__location--worktree/);
-    await expect(paneGit).toContainText('task/git-view-state-test');
-    await expect(paneGit).toContainText('this-task-work.ts');
+    await expect(location).toContainText('worktree of this card', { timeout: 10_000 });
+    await expect(code).toContainText('task/git-view-state-test');
+    await expect(code).toContainText('this-task-work.ts');
 
     if (RESULTS_DIR) {
       await page.screenshot({
@@ -623,7 +581,7 @@ test.describe('F55: Git View state-aware display', () => {
     }
   });
 
-  test('Git pane labels the run-location as (Haupt-Checkout) when no worktree exists', async ({
+  test('Code tab names the main checkout when no worktree exists', async ({
     page,
   }) => {
     const gitStatus = {
@@ -643,15 +601,13 @@ test.describe('F55: Git View state-aware display', () => {
     );
 
     await dismissErrorDialog(page);
-    await openGitPane(page);
+    await openCodePane(page);
 
-    const paneGit = page.getByTestId('pane-git');
-    await expect(paneGit).toBeVisible({ timeout: 10_000 });
+    const code = page.locator('app-code-browser');
 
     const location = page.getByTestId('git-run-location');
-    await expect(location).toHaveText('(Haupt-Checkout)', { timeout: 10_000 });
-    await expect(location).not.toHaveClass(/git-view__location--worktree/);
-    await expect(paneGit).toContainText('develop');
+    await expect(location).toContainText('main checkout', { timeout: 10_000 });
+    await expect(code).toContainText('develop');
 
     if (RESULTS_DIR) {
       await page.screenshot({
@@ -660,7 +616,7 @@ test.describe('F55: Git View state-aware display', () => {
     }
   });
 
-  test('Git pane suppresses the worktree for a non-active task', async ({ page }) => {
+  test('Code tab suppresses the worktree for a non-active task', async ({ page }) => {
     const gitStatus = {
       isRepo: true,
       branch: 'main',
@@ -680,12 +636,11 @@ test.describe('F55: Git View state-aware display', () => {
     );
 
     await dismissErrorDialog(page);
-    await openGitPane(page);
+    await openCodePane(page);
 
-    const paneGit = page.getByTestId('pane-git');
-    await expect(paneGit).toBeVisible({ timeout: 10_000 });
-    await expect(paneGit).toHaveAttribute('data-active-job', 'false');
-    await expect(paneGit.getByTestId('git-view-suppressed-non-active')).toBeVisible();
-    await expect(page.getByTestId('git-files-count')).toHaveCount(0);
+    const code = page.locator('app-code-browser');
+    await expect(page.getByTestId('code-notice')).toContainText('only for the card the agent works on');
+    await expect(page.getByTestId('code-view-files')).toHaveText('Files 0');
+    await expect(code).not.toContainText('other.ts');
   });
 });

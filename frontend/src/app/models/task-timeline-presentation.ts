@@ -47,6 +47,7 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   [TIMELINE_KIND.deliveryUnverified]: 'Delivery unverified - stamp refused',
   [TIMELINE_KIND.integrationPendingWarning]: 'Delivery not integrated',
   [TIMELINE_KIND.integrationRecoveryQueued]: 'Integration recovery queued',
+  [TIMELINE_KIND.mergeRoundStartedWithOpenDependency]: 'Merge round started',
   [TIMELINE_KIND.mergeStopped]: 'Stopped at the merge',
   [TIMELINE_KIND.integrationWithdrawn]: 'Delivery not merged',
   [TIMELINE_KIND.followUpConsumed]: 'Follow-up delivered',

@@ -388,6 +388,9 @@ public sealed class IntegrationConflictRecovery
             .Select(item => item.Request).ToArray();
     }
 
+    /// <summary>A file probe for a reader that visits many cards, most of them without a receipt.</summary>
+    internal static bool HasReceipt(string folder) => TaskIndexWork.Exists(Path.Combine(folder, FileName));
+
     internal static IntegrationConflictReceipt? ReadReservation(TaskInfo card)
         => card.State is TaskStates.Ready or TaskStates.Progress or TaskStates.AutoReview
             && Read(card.FolderPath) is { RecoveryQueued: true } receipt ? receipt : null;

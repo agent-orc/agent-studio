@@ -314,7 +314,7 @@ test.describe('Task-detail worktree isolation', () => {
     await ensurePanesOpen(page);
 
     await expect(page.getByTestId('hygiene-warning-dirty-after-accept')).toHaveCount(0);
-    await expect(page.getByTestId('git-view-suppressed-non-active')).toBeVisible();
+    await expect(page.getByTestId('code-notice')).toContainText('only for the card the agent works on');
     // The worktree file count chip never renders on the placeholder.
     await expect(page.getByTestId('git-files-count')).toHaveCount(0);
   });
@@ -337,7 +337,7 @@ test.describe('Task-detail worktree isolation', () => {
     // placeholder. Wait for the first git-status poll to land before
     // asserting the file count (5s default interval; 10s allowance).
     await expect(page.getByTestId('pane-git')).toHaveAttribute('data-active-job', 'true');
-    await expect(page.getByTestId('git-files-count')).toContainText('2 files', { timeout: 12_000 });
-    await expect(page.getByTestId('git-view-suppressed-non-active')).toHaveCount(0);
+    await expect(page.getByTestId('code-view-files')).toHaveText('Files 2', { timeout: 12_000 });
+    await expect(page.getByTestId('code-notice')).toHaveCount(0);
   });
 });

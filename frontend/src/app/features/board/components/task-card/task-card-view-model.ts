@@ -1797,7 +1797,8 @@ export function buildDependencyChip(waitsOn: TaskInfo['waitsOn']): DependencyChi
   const extra = count - 1;
   const releasedBy = primary.fulfillmentRule === 'integrated-delivery' ? 'delivery integrated: '
     : primary.fulfillmentRule === 'completion' ? 'completed: '
-    : primary.fulfillmentRule === 'explicit-release' ? 'released: ' : '';
+    : primary.fulfillmentRule === 'explicit-release' ? 'released: '
+    : primary.fulfillmentRule === 'merge-round' ? 'merge round, not waiting for: ' : '';
   return {
     icon: 'check-circle',
     label: `${releasedBy}${primary.key}${extra > 0 ? ` +${extra}` : ''}`,
@@ -1853,9 +1854,10 @@ function dependencyTooltip(
   cycle: boolean,
 ): string {
   const lines = items.map((i) => {
-    const mark = i.fulfilled ? '✓' : i.unsatisfiable ? '!' : '◦';
+    const mark = i.fulfilled && i.fulfillmentRule !== 'merge-round' ? '✓' : i.unsatisfiable ? '!' : '◦';
     const state = i.fulfilled
-      ? i.fulfillmentRule === 'integrated-delivery' ? 'current delivery integrated' : 'completed'
+      ? i.fulfillmentRule === 'integrated-delivery' ? 'current delivery integrated'
+        : i.fulfillmentRule === 'merge-round' ? 'open, does not hold this merge round' : 'completed'
       : i.unsatisfiable
         ? 'archived, never released - this gate can never open'
         : i.waitingForRelease
@@ -1871,7 +1873,9 @@ function dependencyTooltip(
     : items.some((i) => i.unsatisfiable)
       ? 'This gate can never open by itself. Release the target, or drop the releaseGate edge and re-plan this card.'
       : items.every((i) => i.fulfilled)
-        ? 'All dependency rules are fulfilled; this task is workable.'
+        ? items.some((i) => i.fulfillmentRule === 'merge-round')
+          ? 'The reviewed delivery only has to be merged again, so open dependencies do not hold this round.'
+          : 'All dependency rules are fulfilled; this task is workable.'
         : 'Waiting for each dependency rule before pickup:';
   return `${head}\n${lines.join('\n')}`;
 }

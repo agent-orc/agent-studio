@@ -441,7 +441,7 @@ export interface WaitsOnItem {
   fulfilled: boolean;
   releaseGate?: boolean;
   requiresCompletion?: boolean;
-  fulfillmentRule?: 'completion' | 'explicit-release' | 'integrated-delivery' | 'delivery-integration';
+  fulfillmentRule?: 'completion' | 'explicit-release' | 'integrated-delivery' | 'delivery-integration' | 'merge-round';
   targetReleased?: boolean;
   waitingForRelease?: boolean;
   /**

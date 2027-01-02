@@ -193,13 +193,10 @@ export class ReferencesSectionComponent {
     return map;
   });
 
-  /** Total reference count across all kinds (drives the collapsed badge). */
-  readonly totalCount = computed(() => {
-    const r = this.localRefs();
-    return r.dependsOn.length + r.relatedTo.length + r.blockedBy.length
-      + r.supersedes.length + (r.followUpOf?.length ?? 0)
-      + (r.raisedFollowUps?.length ?? 0) + (r.workbenches?.length ?? 0);
-  });
+  /** The number beside the title: every chip the rows below show (DR-14). */
+  readonly totalCount = computed(() =>
+    this.kinds.reduce((sum, kind) => sum + this.refsFor(kind).length, 0)
+      + this.blocking().length + this.linkedBy().length + this.wikiPages().length);
 
   /** Autocomplete candidates for the selected key namespace. */
   candidateKeys(kind: TaskReferenceKind): string[] {
@@ -263,7 +260,8 @@ export class ReferencesSectionComponent {
     const rule = this.info().waitsOn?.items.find(item => item.key.toUpperCase() === key.trim().toUpperCase())?.fulfillmentRule;
     const ruleText = rule === 'completion' ? ' · completion required'
       : rule === 'integrated-delivery' ? ' · released by integrated delivery'
-      : rule === 'delivery-integration' ? ' · waiting for current delivery integration or completion' : '';
+      : rule === 'delivery-integration' ? ' · waiting for current delivery integration or completion'
+      : rule === 'merge-round' ? ' · open, does not hold this merge round' : '';
     return title ? `${key}: ${title}${releaseGate}${ruleText}`
       : `${key} (not loaded in this workspace view)${releaseGate}${ruleText}`;
   }

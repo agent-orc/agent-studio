@@ -105,6 +105,16 @@ describe('OrchestratorSideSheetComponent recipient', () => {
     expect(t.host.classList).toContain('is-recipient-warning');
   });
 
+  it('treats a reply without candidates as no preview instead of failing the page', async () => {
+    const t = await makeFixture();
+    await preview(t, '', [] as unknown as ChatRecipientResponse);
+
+    expect(t.chat.mentionCandidates()).toEqual([]);
+    type(t, 'Who answers?');
+    await preview(t, 'Who answers?', { recipient: quinn, reason: 'coverage', candidates: [quinn] });
+    expect(chipText(t.root).who).toBe('@quinn-demo');
+  });
+
   it('offers covering members in the @ list and disables the others with their reason', async () => {
     const t = await makeFixture();
     await preview(t, '', {

@@ -6,6 +6,9 @@ import { PublicDemoModeService } from '../../../../services/public-demo-mode.ser
 import { TaskService } from '../../../../services/task.service';
 import { OrchestratorComposerModelService } from '../../state/orchestrator-composer-model.service';
 import { draftMentions, recipientChip, recipientMentionCandidates } from '../../chat-recipient';
+import { AGENT_RECIPIENT, cardMembers, cardRecipient } from '../../card-recipient';
+import { CardRecipientStore } from '../../state/card-recipient.store';
+import type { CardChatView } from '../../../../models/card-focus.model';
 import type { ChatModelRoute, ChatRecipientResponse } from '../../models/orchestrator.model';
 
 /** Wait this long after the last keystroke before asking who would answer. */
@@ -30,6 +33,9 @@ interface RecipientChoice {
  * AGT-5166: it also tells the composer model which conversation is open and
  * the chat model of the member the next message goes to, so the footer shows
  * the conversation's switch, else that member's model.
+ *
+ * AGT-5860: beside a card page the recipient comes from the tab's role or from
+ * the person's choice for that card. A handle in the text still wins.
  */
 @Directive({
   selector: 'cac-chat[appChatRecipient]',
@@ -45,11 +51,14 @@ export class OrchestratorChatRecipientDirective {
   readonly recipientContextKind = input<'task' | 'workbench' | 'project'>('project');
   /** Transcript length: a stored member reply changes who continues the conversation. */
   readonly recipientTranscript = input(0);
+  /** The card page beside the chat; null keeps the recipient of the conversation. */
+  readonly recipientCard = input<CardChatView | null>(null);
 
   private readonly chat = inject(ChatComponent);
   private readonly tasks = inject(TaskService);
   private readonly publicDemo = inject(PublicDemoModeService);
   private readonly composerModel = inject(OrchestratorComposerModelService);
+  private readonly cardChoices = inject(CardRecipientStore);
   private readonly draft = signal('');
   private readonly choice = signal<RecipientChoice | null>(null);
   private sending: RecipientChoice | null = null;
@@ -57,9 +66,20 @@ export class OrchestratorChatRecipientDirective {
 
   readonly candidates = computed(() => recipientMentionCandidates(this.preview(), this.recipientContextKind()));
   private readonly chip = computed(() => recipientChip(this.preview(), this.recipientContextKind(), this.draft()));
+  /** The card's team for the recipient list; the Agent is not one of them. */
+  readonly cardMembers = computed(() => cardMembers(this.preview()));
+  /** Who is addressed beside a card; undefined leaves it to the text or to Studio. */
+  private readonly addressedBesideCard = computed(() => {
+    const card = this.recipientCard();
+    if (!card || draftMentions(this.draft()).length > 0) return undefined;
+    return cardRecipient(card.roleId, this.cardMembers(), this.cardChoices.choiceFor(card.taskKey));
+  });
   readonly recipient = computed(() => {
     const choice = this.choice();
-    if (!choice) return this.chip().recipient;
+    if (!choice) {
+      const addressed = this.addressedBesideCard();
+      return addressed === undefined ? this.chip().recipient : addressed;
+    }
     return choice.participantId ? this.candidates().find(candidate => candidate.id === choice.participantId) ?? null : null;
   });
   /** AGT-5166: the chat model of the member the next message goes to; null for the Studio chat. */
@@ -70,8 +90,10 @@ export class OrchestratorChatRecipientDirective {
     const members = [preview.recipient, preview.successor, ...preview.candidates];
     return members.find(member => member?.instanceId === id)?.chatModel ?? null;
   });
+  /** The message goes to the Agent that builds the card, not into the conversation. */
+  readonly agent = computed(() => this.recipient()?.id === AGENT_RECIPIENT.id);
   readonly reason = computed(() => this.choice() ? 'chosen for the next message' : this.chip().reason);
-  readonly warning = computed(() => !this.choice() && this.chip().warning);
+  readonly warning = computed(() => !this.choice() && this.addressedBesideCard() === undefined && this.chip().warning);
 
   constructor() {
     this.chat.recipientChanged.subscribe(change => this.choose(change.participantId));
@@ -109,7 +131,8 @@ export class OrchestratorChatRecipientDirective {
       switchMap(({ key }) => !key || !/^(project|task|workbench):/.test(key) || this.publicDemo.readOnly()
         ? of({ key, preview: null }) :
         this.tasks.previewOrchestratorChatRecipient(key, this.chat.draftText).pipe(
-          map(preview => ({ key, preview })),
+          // The chat stands beside every card: a reply without candidates must not take the page down with it.
+          map(preview => ({ key, preview: preview?.candidates ? preview : null })),
           // Without the preview the backend still resolves the recipient on send; the chip stays hidden.
           catchError(() => of({ key, preview: null })),
         )),
@@ -130,7 +153,17 @@ export class OrchestratorChatRecipientDirective {
   /** The send body's `recipient`: the chosen recipient, or undefined to let the backend resolve it. */
   forSend(): { instanceId: string | null } | undefined {
     this.sending = this.choice();
-    return this.sending ? { instanceId: this.sending.participantId } : undefined;
+    if (this.sending) return { instanceId: this.sending.participantId };
+    const addressed = this.addressedBesideCard();
+    return addressed === undefined ? undefined : { instanceId: addressed?.id ?? null };
+  }
+
+  /** The person's choice beside a card stays for that card. */
+  chooseForCard(participantId: string | null): void {
+    const card = this.recipientCard();
+    if (!card) return;
+    this.choice.set(null);
+    this.cardChoices.choose(card.taskKey, participantId);
   }
 
   /** The message went out: its choice applied to that message only. */

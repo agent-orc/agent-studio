@@ -2,7 +2,7 @@ import { graphQuery, readGraphOptions, workbenchItemFocus, type GraphOptions } f
 import { routeSegmentOf, withRouteSegment } from './url-hash.util';
 import { studioProjectSlug } from './studio-project-slug.util';
 import { DECISIONS_VIEWS, RUN_AREA_VIEWS, isRunArea, isRunAreaView, type DecisionRecordTab, type DecisionsView, type GoalTab, type MagazineLocation, type RunPageTab, type StudioTab, type TeamTab, type WorkspacePage } from './studio-tab';
-import { taskPaneFromPath, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
+import { codeTailOfTask, isTaskPaneTail, taskPaneFromPath, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
 
 const SETTINGS_PAGE_SECTIONS: Readonly<Record<string, string>> = {
   users: 'access',
@@ -124,9 +124,9 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.join('/') === 'workspace/operations/structure') return { kind: 'structure' };
   if (segments.length === 4 && segments[0] === 'projects' && segments[2] === 'operations' && segments[3] === 'structure')
     return { kind: 'structure', projectSlug: segments[1] };
-  if (segments.length === 3 && segments[0] === 'tasks' && segments[1]) {
+  if (segments.length >= 3 && segments[0] === 'tasks' && segments[1]) {
     const pane = taskPaneFromPath(segments[2]);
-    if (!pane) return null;
+    if (!pane || !isTaskPaneTail(segments[2], segments.slice(3))) return null;
     if (pane !== segments[2]) return { kind: 'task', reference: segments[1], pane, subTab: null, legacyView: true };
     return { kind: 'task', reference: segments[1], pane, subTab: null };
   }
@@ -362,13 +362,14 @@ export function replaceStudioRoute(route: string): void {
  * Show another pane of the open task without a history entry (AGT-5021). The
  * history state stays, so the lane pager's position survives a pane switch,
  * and so does the route query of the same task (an evidence `focus`), except
- * the retired `view`.
+ * the retired `view`. The Code pane keeps the file and line its address names.
  */
 export function replaceTaskPaneRoute(reference: string, pane: TaskDetailPane | null): void {
   if (typeof window === 'undefined') return;
   const current = routeSegmentOf(window.location.hash) ?? '';
+  if (codeTailOfTask(current, reference) && (pane === null || pane === 'code')) return;
   const query = new URLSearchParams(isTaskRouteOf(reference) ? current.split('?', 2)[1] ?? '' : '');
-  query.delete('view');
+  for (const key of ['view', 'line', 'show', 'commit']) query.delete(key);
   const suffix = query.toString();
   const target = withRouteSegment(window.location.hash, taskPanePath(reference, pane) + (suffix ? `?${suffix}` : ''));
   if (target === window.location.hash) return;

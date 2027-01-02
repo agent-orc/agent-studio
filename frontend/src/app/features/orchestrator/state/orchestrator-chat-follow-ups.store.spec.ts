@@ -66,6 +66,16 @@ describe('OrchestratorChatFollowUpStore', () => {
 
   afterEach(() => http.verify());
 
+  it('reads a reply without a list as an empty queue', () => {
+    store.load(CONTEXT);
+    http.expectOne(FOLLOW_UPS).flush({ items: [serverItem('f1', 'Then the tests')], runningTurnId: null });
+    expect(store.itemsFor(CONTEXT)).toHaveLength(1);
+
+    store.load(CONTEXT);
+    http.expectOne(FOLLOW_UPS).flush({});
+    expect(store.itemsFor(CONTEXT)).toEqual([]);
+  });
+
   function runTurn(turnId: string) {
     activity.start(CONTEXT);
     turns.begin(CONTEXT, turnId);

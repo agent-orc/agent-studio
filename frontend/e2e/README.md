@@ -442,17 +442,12 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `todo-app-final-state.spec.ts` | capture final state and render of the produced todo app |
 | `todo-app-full-test.spec.ts` | full lifecycle: create → steer → complete (Playwright Test sandbox) |
 
-### `git/` - 8 specs
+### `git/` - 3 specs
 
 | Spec | Summary |
 |------|---------|
 | `commit-tooltip-overflow.spec.ts` | commit-pill tooltip clips long file rows inside the box |
-| `git-diff-large.spec.ts` | Git pane - large-diff gutter must not escape the scroll container |
-| `git-diff-viewer.spec.ts` | Git pane - diff viewer + maximize |
-| `git-pane-preview-and-grouping.spec.ts` | Git pane - preview, path disambiguation, and diff grouping (AGT-2008) |
 | `git-pill-and-claude-telemetry.spec.ts` | Board - git pill on tile |
-| `git-tree-and-split.spec.ts` | Git pane - tree view and split layout |
-| `git-tree-no-ng0600.spec.ts` | git file tree renders without NG0600 (signal write inside computed) |
 | `git-view-layout-shots.spec.ts` | AGT-2011 · Git-View layout shots (mocked) |
 
 ### `layout/` - 17 specs
@@ -652,7 +647,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `watchdog-notification-operator-copy.spec.ts` | watchdog Suspicious notification reads in operator-friendly English |
 | `workspace-banner-long-message.spec.ts` | workspace banner clamps long auto-review verdict and keeps project below body |
 
-### `task-detail/` - 93 specs
+### `task-detail/` - 92 specs
 
 | Spec | Summary |
 |------|---------|
@@ -661,6 +656,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `agent-work-detail.spec.ts` | Overview Agent Work - grouped tool detail |
 | `archive-and-next-on-completed.spec.ts` | (no description) |
 | `cli-model-picker-flow.spec.ts` | CLI + model picker flow |
+| `code-browser.spec.ts` | Code tab - search, whole file, line selection, commits, large files, keyboard and 390 px |
 | `code-review-diff-contrast.spec.ts` | F53 - Diff-view contrast (added/removed lines) |
 | `codex-activity-log-conversation.spec.ts` | Codex JSONL Activity Log Conversation renders readable agent text and summarized tools |
 | `delete-task.spec.ts` | Delete task |
@@ -682,8 +678,6 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `git-pane-merge-status-consolidated.spec.ts` | Task-Review merge-status shown once |
 | `git-pane-no-exclude-control.spec.ts` | Git pane - Exclude-commit override removed |
 | `git-view-state-aware.spec.ts` | F55: Git View state-aware display |
-| `gitview-perf.spec.ts` | GitView performance - drill-in cache + hover cost |
-| `gitview-polish.spec.ts` | GitView polish - contrast + collapsible commit-message banner |
 | `inspector-tab-default.spec.ts` | Detail inspector - default tab |
 | `job-results-html-render.spec.ts` | Beautiful HTML result rendering |
 | `lane-badge-equals-pager-total.spec.ts` | Lane badge == pager total (project-scoped Review) |

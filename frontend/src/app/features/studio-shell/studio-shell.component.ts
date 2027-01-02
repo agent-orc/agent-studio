@@ -683,11 +683,9 @@ export class StudioShellComponent {
     const key = this.tabState.activeKey();
     return this.activeTab()?.kind === 'workspace-settings' ? `${key}:${this.workspaceOverlays.section()}` : key;
   });
-  private readonly closeChatDockOnNavigation = effect(() => {
+  private readonly chatDockFollowsNavigation = effect(() => {
     this.chatDockView();
-    untracked(() => {
-      if (this.chatOpen()) this.chatPanel.closeOnNavigation();
-    });
+    untracked(() => this.chatPanel.onNavigation(this.activeTab()?.kind === 'task'));
   });
   readonly chatView = viewChild<ChatViewComponent>('chatView');
   readonly chatVisible = computed(() => {
@@ -860,7 +858,7 @@ export class StudioShellComponent {
 
   onNavItem(id: StudioNavItemId): void {
     this.panelState.setMobileNavOpen(false);
-    if (this.chatOpen()) this.chatPanel.setOpen(false);
+    this.chatPanel.leave();
     this.openNavTarget(studioNavStartTarget(id));
   }
 
