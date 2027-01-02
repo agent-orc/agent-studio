@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import { cardTests } from '../../src/app/features/task-detail/components/card-tests/testing/card-tests-fixtures';
 
 /** A fully mocked card for the Delivery tab (AGT-5864), opened through `#/tasks/<key>`. */
 const WATCH_PATH = 'C:/fixtures/delivery-tab';
@@ -125,6 +126,7 @@ export async function mockDeliveryTab(page: Page, delivery: { document: boolean 
   await on('**/api/v1/studio/board**', { backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [],
     codeNotComplete: [], autoReview: [], humanReview: [info], escalated: [], completed: [], archive: [] });
   const api = `**/api/tasks/${TASK_ID}`;
+  await on(`${api}/tests**`, cardTests());
   await on(`${api}/runs**`, { runCount: 0, firstStartedAt: null, lastActivityAt: null, hasActiveRun: false, runs: [], promptEntries: [], refinements: [], runnerEvents: [] });
   await on(`${api}/session-events**`, { events: [], sessionChain: [] });
   await on(`${api}/plan**`, { hasPlan: false, source: null, snapshotCount: 0, activeItemId: null, items: [], unassignedSubActions: [] });

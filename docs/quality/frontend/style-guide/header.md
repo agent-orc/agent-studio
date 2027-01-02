@@ -32,7 +32,6 @@ projected from `app.html` before `app-task-detail`. Navigation is the sidebar
 | Task 7 | `app-task-live-status` including `app-pickup-hold` | Current, hold reason and Way out, Next | A meaningful live status exists; hold only for a real hold | Status narrative; AGT-2315 (`029616f74`), hold `e942088b0`, AGT-2378 (`63246e17f6`) board-fresh overlay correction. |
 | Task 8 | `app-review-capability-blockers` | Review capability a card in Post Processing lacks | Card in Post Processing with a blocker | Notice. |
 | Task 9 | `app-cause-breaker-recheck` | Re-check for an intervention card that holds other cards | Card holds others behind a cause | Action row; AGT-3617. |
-| Task 10 | `app-card-environment-badges` | Task environment facts | The card belongs to a release or has verified integration evidence | Compact wrapping badges; `4be44bafd`, AGT-3900. |
 | Task 11 | `app-task-preview` | Explicit task preview | Preview exists | Notice; `53d8fd867`. |
 | Task 12 | `app-batch-detail` | Batch verification and panel action | Current task is a batch member in a relevant phase | Notice plus ghost button; `27424297a7`, restricted by AGT-3463. |
 | Task 13 | `app-older-brief-offer` | Older brief action | Older brief can be used | Action row; `1e21a6843`. |
