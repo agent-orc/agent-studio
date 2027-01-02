@@ -2291,8 +2291,32 @@ unreported claim expires with its lease and is queued again.
   was skipped, the receipt sets `allNamedTestsSkipped` to true and fails with
   "No named test ran" even when guards pass. With no `--test` arguments,
   the build, guards and lint determine the result.
+  When every changed path is a file in `frontend/` or `docs/` or Markdown in the
+  repository root, `verify` uses a reduced scope (AGT-5884). It runs only the
+  guard classes that `backend.Tests/Architecture/agent-check-guard-readers.json`
+  records for the changed places or as `undetermined`, plus each `--test` class,
+  and builds only the projects these tests need. It skips the .NET build when
+  no recorded class and no `--test` class is left; a skipped build leaves the
+  recovery marker alone. An unclear answer means that the check runs: a .NET
+  source or project file, any other path, a path that a .NET project takes as an input, a project input
+  whose MSBuild property cannot be resolved, `--full` and the rebuild after an
+  interrupted check run every guard. A guard whose use of the repository root the
+  scan cannot follow is recorded as `undetermined`. See
+  [which tests are guards](../../areas/gates-and-review/guide.md#which-tests-are-guards).
   The wrapper runs frontend and repository lint and writes a JSON receipt with the source snapshot,
-  selected projects, per-step timing and test counts, alongside the log. Changes
+  selected projects, per-step timing and test counts, alongside the log. The
+  receipt also explains the scope:
+
+  | Field | Value |
+  |---|---|
+  | `checkScope` | `reduced`, or `full` when every guard runs |
+  | `checkScopeReason` | Why this scope applies, with the path or property that caused a full check |
+  | `changedPlaces` | Only when reduced: the changed places, from `frontend`, `docs` and `root` |
+  | `guardClasses` | Only when reduced: the guard classes that ran, per test project |
+  | `buildScope` | `solution`, `project-graph`, or `none` when the build was skipped |
+
+  The summary line of a reduced check names the number of guard classes and the
+  places, and says "no .NET build" when the build was skipped. Changes
   to tracked or non-ignored source inputs during the run invalidate the receipt.
   Interrupted checks and checks that observe input changes leave a recovery
   marker so the next run rebuilds the solution. Local wrapper .NET commands
