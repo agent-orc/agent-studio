@@ -32,7 +32,7 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`agent-check.sh`](agent-check.sh)
 - [`agent-check.test.py`](agent-check.test.py)
 - [`agent-host-resource-governance.sh`](agent-host-resource-governance.sh)
-- [`agent_check_scope.py`](agent_check_scope.py)
+- [`agent_check_scope.py`](agent_check_scope.py) plans the scope of the self-check. It reads the guard classes per place from [`agent-check-guard-readers.json`](../backend.Tests/Architecture/agent-check-guard-readers.json).
 - [`api-port-files.test.sh`](api-port-files.test.sh)
 - [`api-prebuilt-start.test.sh`](api-prebuilt-start.test.sh)
 - [`api-proc-listeners.test.sh`](api-proc-listeners.test.sh)

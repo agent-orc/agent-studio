@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
@@ -6,8 +7,16 @@ namespace AgentStudio.Tests.Architecture;
 
 public sealed class ArchitectureTestSelectionGuardTests
 {
-    private static readonly string[] TestProjects = ["backend.Tests", "runner.Tests", "task-server.Tests",
+    internal static readonly string[] TestProjects = ["backend.Tests", "runner.Tests", "task-server.Tests",
         "orchestrator-engine.Tests", "backend.Isolated.Tests"];
+
+    /// <summary>The scanned test methods of each test project, shared by the guards that ask for them.</summary>
+    internal static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<RepositoryReadingTestScanner.TestMethod>>> ScannedProjects = new(() =>
+    {
+        var root = CSharpSourceScanner.RepoRoot();
+        return TestProjects.ToDictionary(project => project, project => RepositoryReadingTestScanner.Scan(
+            CSharpSourceScanner.SourceFiles(root, project).Concat(LinkedSources(root, project)).Select(CSharpSourceScanner.Read)));
+    });
 
     /// <summary>
     /// Repository readers that stay out of the guard filter because they would
@@ -85,10 +94,8 @@ public sealed class ArchitectureTestSelectionGuardTests
     [Trait("Category", "Guard")]
     public void Tests_that_read_repository_files_carry_the_guard_trait()
     {
-        var root = CSharpSourceScanner.RepoRoot();
-        var unmarked = TestProjects.SelectMany(project => FindUnmarkedRepositoryReaders(
-                CSharpSourceScanner.SourceFiles(root, project).Select(CSharpSourceScanner.Read))
-            .Select(test => $"{project}: {test}")).ToArray();
+        var unmarked = ScannedProjects.Value.SelectMany(project => Unmarked(project.Value)
+            .Select(test => $"{project.Key}: {test}")).ToArray();
 
         var violations = unmarked.Where(test => !TooSlowForTheGuardFilter.ContainsKey(test)).ToArray();
         Assert.True(violations.Length == 0,
@@ -163,9 +170,18 @@ public sealed class ArchitectureTestSelectionGuardTests
     }
 
     private static IEnumerable<string> FindUnmarkedRepositoryReaders(IEnumerable<string> sources)
-        => RepositoryReadingTestScanner.Scan(sources)
-            .Where(test => test.ReadsRepository && !test.HasGuard && !test.IsMachineBound)
-            .Select(test => test.Name);
+        => Unmarked(RepositoryReadingTestScanner.Scan(sources));
+
+    private static IEnumerable<string> Unmarked(IEnumerable<RepositoryReadingTestScanner.TestMethod> tests)
+        => tests.Where(test => test.ReadsRepository && !test.HasGuard && !test.IsMachineBound).Select(test => test.Name);
+
+    /// <summary>Sources outside the folder of a test project that its project files compile into it.</summary>
+    private static IEnumerable<string> LinkedSources(string root, string project)
+        => Directory.EnumerateFiles(Path.Combine(root, project), "*.csproj", SearchOption.AllDirectories)
+            .SelectMany(file => XDocument.Load(file).Descendants("Compile").Select(item => item.Attribute("Include")?.Value)
+                .Where(include => include?.StartsWith("..", StringComparison.Ordinal) == true)
+                .Select(include => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, include!.Replace('\\', '/')))))
+            .Where(file => !file.StartsWith(Path.Combine(root, project) + Path.DirectorySeparatorChar, StringComparison.Ordinal));
 
     private static IEnumerable<string> FindUnselectedTests(string source)
     {

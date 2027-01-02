@@ -11,10 +11,14 @@ namespace AgentStudio.Tests.Architecture;
 /// it. The scan is syntactic: it resolves names inside the test type, its base
 /// and containing types and the types it names, without compiling the project.
 /// </summary>
-internal static class RepositoryReadingTestScanner
+internal static partial class RepositoryReadingTestScanner
 {
-    /// <summary>One test method, whether it reads repository files, and its effective category traits.</summary>
-    internal sealed record TestMethod(string Name, bool ReadsRepository, bool HasGuard, bool IsMachineBound);
+    /// <summary>
+    /// One test method, whether it reads repository files and where, and its effective category traits.
+    /// Classes are the ones it runs in: the heirs of an abstract declaring class.
+    /// </summary>
+    internal sealed record TestMethod(string Name, bool ReadsRepository, bool HasGuard, bool IsMachineBound,
+        Places Places, IReadOnlyList<string> Classes, bool InArchitectureNamespace);
 
     private enum Reach { None, Root, Reads }
 
@@ -48,14 +52,17 @@ internal static class RepositoryReadingTestScanner
     {
         public string Name { get; } = name;
         public TypeInfo? Container { get; } = container;
+        /// <summary>The name as xUnit reports it, with the containing types in front.</summary>
+        public string RuntimeName => Container is null ? Name : $"{Container.RuntimeName}+{Name}";
         public Dictionary<string, TypeInfo> Nested { get; } = new(StringComparer.Ordinal);
         public List<TypeDeclarationSyntax> Parts { get; } = [];
         public ILookup<string, Member> Members { get; set; } = Array.Empty<Member>().ToLookup(member => member.Name);
         public List<TypeInfo> Bases { get; } = [];
         /// <summary>Types an instance is set up with: base type arguments, constructor parameters and fields.</summary>
         public List<TypeInfo> Collaborators { get; } = [];
-        public Reach Setup => Members[ConstructorName].Concat(Members["InitializeAsync"])
-            .Any(member => member.Reach == Reach.Reads) ? Reach.Reads : Reach.None;
+        public IEnumerable<Member> SetupMembers => Members[ConstructorName].Concat(Members["InitializeAsync"])
+            .Where(member => member.Reach == Reach.Reads);
+        public Reach Setup => SetupMembers.Any() ? Reach.Reads : Reach.None;
     }
 
     private const string ConstructorName = ".ctor";
@@ -67,6 +74,23 @@ internal static class RepositoryReadingTestScanner
         public MemberDeclarationSyntax Syntax { get; } = syntax;
         public SyntaxNode Body { get; } = body;
         public Reach Reach { get; set; }
+        /// <summary>The places this member reads, without the ones its callers choose.</summary>
+        public Places Places { get; set; }
+        /// <summary>The parameters whose value starts a path this member reads.</summary>
+        public HashSet<string> PathParameters { get; } = new(StringComparer.Ordinal);
+        /// <summary>Whether a member with <see cref="Reach.Root"/> may hold another path than the root itself.</summary>
+        public bool IsOtherPath { get; set; }
+
+        /// <summary>Takes over a stronger reach or further places and says whether anything changed.</summary>
+        public bool Raise(Reach reach, Trace trace, bool isOtherPath)
+        {
+            var before = (Reach, Places, PathParameters.Count, IsOtherPath);
+            if (reach > Reach) Reach = reach;
+            Places |= trace.Places;
+            PathParameters.UnionWith(trace.Parameters);
+            IsOtherPath |= isOtherPath;
+            return before != (Reach, Places, PathParameters.Count, IsOtherPath);
+        }
         public SimpleNameSyntax[] Names { get; } = body.DescendantNodesAndSelf().OfType<SimpleNameSyntax>().ToArray();
         public HashSet<string> Declared { get; } = body.DescendantNodesAndSelf()
             .Select(node => node switch
@@ -82,7 +106,7 @@ internal static class RepositoryReadingTestScanner
             .OfType<string>().ToHashSet(StringComparer.Ordinal);
     }
 
-    private sealed class Project
+    private sealed partial class Project
     {
         private readonly Dictionary<string, TypeInfo> _types = new(StringComparer.Ordinal);
         private readonly List<TypeInfo> _all = [];
@@ -159,7 +183,7 @@ internal static class RepositoryReadingTestScanner
             return _types.GetValueOrDefault(name);
         }
 
-        /// <summary>Raises the reach of each member until no member changes.</summary>
+        /// <summary>Raises the reach and the places of each member until no member changes.</summary>
         public void Propagate()
         {
             var users = _members.SelectMany(member => member.Names.Select(name => name.Identifier.ValueText)
@@ -170,10 +194,9 @@ internal static class RepositoryReadingTestScanner
             while (pending.TryDequeue(out var member))
             {
                 queued.Remove(member);
-                foreach (var (target, reach) in Evaluate(member))
+                foreach (var (target, reach, trace, isOtherPath) in Evaluate(member))
                 {
-                    if (reach <= target.Reach) continue;
-                    target.Reach = reach;
+                    if (!target.Raise(reach, trace, isOtherPath)) continue;
                     // A constructor is used through the name of its type.
                     foreach (var user in users[target.Name == ConstructorName ? target.Type.Name : target.Name])
                         if (queued.Add(user)) pending.Enqueue(user);
@@ -189,12 +212,33 @@ internal static class RepositoryReadingTestScanner
                 var attributes = Attributes(method);
                 if (!attributes.Any(attribute => ArchitectureTestSelectionGuardTests.IsTestAttribute(attribute))) continue;
                 var inherited = member.Type.Parts.SelectMany(Attributes).Concat(attributes).ToArray();
+                var classes = RunningClasses(member.Type);
+                var setups = classes.Append(member.Type).SelectMany(SetupMembers).ToArray();
                 yield return new TestMethod($"{member.Type.Name}.{member.Name}",
                     member.Reach == Reach.Reads || SetupReads(member.Type),
                     ArchitectureTestSelectionGuardTests.HasCategoryTrait(inherited, "Guard"),
-                    ArchitectureTestSelectionGuardTests.HasCategoryTrait(inherited, "MachineBound"));
+                    ArchitectureTestSelectionGuardTests.HasCategoryTrait(inherited, "MachineBound"),
+                    setups.Append(member).Aggregate(Places.None, (places, source) => places | PlacesWithoutCaller(source)),
+                    classes.Select(type => type.RuntimeName).ToArray(),
+                    member.Type.Parts.SelectMany(part => part.Ancestors().OfType<BaseNamespaceDeclarationSyntax>())
+                        .Any(space => $".{space.Name}.".Contains(".Architecture.", StringComparison.Ordinal)));
             }
         }
+
+        /// <summary>xUnit runs an inherited test in each concrete heir, not in its abstract class.</summary>
+        private TypeInfo[] RunningClasses(TypeInfo type)
+        {
+            var isAbstract = type.Parts.Any(part => part.Modifiers.Any(SyntaxKind.AbstractKeyword));
+            return _all.Where(candidate => candidate.Bases.Contains(type) && candidate != type).SelectMany(RunningClasses)
+                .Concat(isAbstract ? [] : [type]).Distinct().ToArray();
+        }
+
+        private static Places PlacesWithoutCaller(Member member)
+            => member.Places | (member.PathParameters.Count > 0 ? Places.Undetermined : Places.None);
+
+        private static IEnumerable<Member> SetupMembers(TypeInfo type) => type.SetupMembers
+            .Concat(type.Bases.Where(parent => parent != type).SelectMany(SetupMembers))
+            .Concat(type.Collaborators.SelectMany(fixture => fixture.SetupMembers));
 
         /// <summary>xUnit runs the constructor of the class, its bases and its fixtures for every test.</summary>
         private static bool SetupReads(TypeInfo type) => type.Setup == Reach.Reads
@@ -204,55 +248,77 @@ internal static class RepositoryReadingTestScanner
         private static AttributeSyntax[] Attributes(MemberDeclarationSyntax member)
             => member.AttributeLists.SelectMany(list => list.Attributes).ToArray();
 
-        private IEnumerable<(Member Target, Reach Reach)> Evaluate(Member member)
+        private IEnumerable<(Member Target, Reach Reach, Trace Trace, bool IsOtherPath)> Evaluate(Member member)
         {
             if (WalksUpToTheRoot(member))
-                return [(member, ReturnsAValue(member) ? Reach.Root : Reach.Reads)];
+                return [ReturnsAValue(member) ? (member, Reach.Root, RootMarker(member), !ReturnsThePlainRoot(member))
+                    : (member, Reach.Reads, Trace.Unknown, false)];
 
-            var changes = new List<(Member, Reach)>();
-            var rootLocals = new HashSet<string>(StringComparer.Ordinal);
+            var changes = new List<(Member, Reach, Trace, bool)>();
+            // The local variables that hold the root, and whether they may hold another path instead.
+            var rootLocals = new Dictionary<string, bool>(StringComparer.Ordinal);
             var named = new Lazy<TypeInfo[]>(() => NamedTypes(member.Type, member.Names)
                 .Concat(member.Type.Collaborators).Distinct().ToArray());
             foreach (var name in member.Names)
             {
-                var reach = ReachOf(member, name, rootLocals, named);
+                var sources = SourcesOf(member, name, rootLocals, named, out var reach).ToArray();
                 if (reach == Reach.None) continue;
                 var value = Outermost(name);
                 // Storing into a field or local is not a use of it.
                 if (value.Parent is AssignmentExpressionSyntax store && store.Left == value) continue;
-                var (target, result) = reach == Reach.Root ? Follow(member, value, rootLocals) : (AssignedMember(member, value) ?? member, Reach.Reads);
-                if (target is not null && result != Reach.None) changes.Add((target, result));
+                if (reach == Reach.Root)
+                {
+                    // A test that finds the root by a document fails when that document goes away.
+                    var markers = sources.Aggregate(Places.None, (places, source) => places | source.Places);
+                    if (markers != Places.None) changes.Add((member, Reach.None, new Trace(markers, []), false));
+                    var isOtherPath = sources.Any(source => source.IsOtherPath)
+                        || sources.Length == 0 && rootLocals.GetValueOrDefault(name.Identifier.ValueText);
+                    var (target, result) = Follow(member, value, rootLocals, isOtherPath);
+                    if (target is not null && result != Reach.None)
+                        changes.Add((target, result, result != Reach.Reads ? Trace.Nothing
+                            : isOtherPath ? Trace.Unknown : RootUse(member, value, []), isOtherPath && result == Reach.Root));
+                }
+                else
+                {
+                    var trace = Union(sources.Where(source => source.Reach == Reach.Reads).Select(source => CalledFrom(member, name, source)));
+                    changes.Add((AssignedMember(member, value) ?? member, Reach.Reads, trace, false));
+                }
             }
             return changes;
         }
 
-        private Reach ReachOf(Member member, SimpleNameSyntax name, HashSet<string> rootLocals, Lazy<TypeInfo[]> named)
+        /// <summary>The members a name stands for, and the strongest reach among them.</summary>
+        private Member[] SourcesOf(Member member, SimpleNameSyntax name, Dictionary<string, bool> rootLocals, Lazy<TypeInfo[]> named, out Reach reach)
         {
             var text = name.Identifier.ValueText;
+            reach = Reach.None;
+            Member[] found = [];
             if (name.Parent is MemberAccessExpressionSyntax access && access.Name == name)
             {
-                if (access.Expression is ThisExpressionSyntax or BaseExpressionSyntax) return Strongest(Lookup(member.Type, text));
                 var owner = access.Expression switch
                 {
                     SimpleNameSyntax simple => simple.Identifier.ValueText,
                     MemberAccessExpressionSyntax qualified => qualified.Name.Identifier.ValueText,
                     _ => "",
                 };
-                if (SharedRootHelpers.Contains($"{owner}.{text}")) return Reach.Root;
-                if (!member.Declared.Contains(owner) && Resolve(member.Type, owner) is { } type) return Strongest(Lookup(type, text));
+                if (access.Expression is ThisExpressionSyntax or BaseExpressionSyntax) found = Lookup(member.Type, text).ToArray();
+                else if (SharedRootHelpers.Contains($"{owner}.{text}")) { reach = Reach.Root; return []; }
+                else if (!member.Declared.Contains(owner) && Resolve(member.Type, owner) is { } type) found = Lookup(type, text).ToArray();
                 // An instance of a type this member or its fields name.
-                return named.Value.Where(candidate => candidate != member.Type)
-                    .SelectMany(candidate => Lookup(candidate, text)).Any(found => found.Reach == Reach.Reads) ? Reach.Reads : Reach.None;
+                else found = named.Value.Where(candidate => candidate != member.Type)
+                    .SelectMany(candidate => Lookup(candidate, text)).Where(candidate => candidate.Reach == Reach.Reads).ToArray();
             }
-            if (name.Parent is ObjectCreationExpressionSyntax creation && creation.Type == name)
-                return Resolve(member.Type, text)?.Setup ?? Reach.None;
-            if (name.Parent is NameColonSyntax or NameEqualsSyntax or AttributeSyntax or QualifiedNameSyntax) return Reach.None;
-            if (rootLocals.Contains(text)) return Reach.Root;
-            if (member.Declared.Contains(text)) return Reach.None;
-            for (var scope = member.Type; scope is not null; scope = scope.Container)
-                if (Lookup(scope, text).ToArray() is { Length: > 0 } found)
-                    return Strongest(found.Where(candidate => candidate != member));
-            return Reach.None;
+            else if (name.Parent is ObjectCreationExpressionSyntax creation && creation.Type == name)
+                found = Resolve(member.Type, text)?.SetupMembers.ToArray() ?? [];
+            else if (name.Parent is NameColonSyntax or NameEqualsSyntax or AttributeSyntax or QualifiedNameSyntax) return [];
+            else if (rootLocals.ContainsKey(text)) { reach = Reach.Root; return []; }
+            else if (member.Declared.Contains(text)) return [];
+            else
+                for (var scope = member.Type; scope is not null && found.Length == 0; scope = scope.Container)
+                    found = Lookup(scope, text).ToArray();
+            if (name.Parent is not MemberAccessExpressionSyntax) found = found.Where(candidate => candidate != member).ToArray();
+            reach = Strongest(found);
+            return found;
         }
 
         private static Reach Strongest(IEnumerable<Member> members)
@@ -262,7 +328,7 @@ internal static class RepositoryReadingTestScanner
             => type.Members[name].Concat(type.Bases.Where(parent => parent != type).SelectMany(parent => Lookup(parent, name)));
 
         /// <summary>Follows one root value to its consumer: an alias of the root, a fixture path, or a read.</summary>
-        private static (Member? Target, Reach Reach) Follow(Member member, ExpressionSyntax value, HashSet<string> rootLocals)
+        private static (Member? Target, Reach Reach) Follow(Member member, ExpressionSyntax value, Dictionary<string, bool> rootLocals, bool isOtherPath)
         {
             switch (value.Parent)
             {
@@ -279,13 +345,16 @@ internal static class RepositoryReadingTestScanner
                         ? (null, Reach.None) : (AssignedMember(member, value) ?? member, Reach.Reads);
                 case EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax variable }:
                     if (variable == member.Body) return (member, Reach.Root);
-                    rootLocals.Add(variable.Identifier.ValueText);
+                    rootLocals[variable.Identifier.ValueText] = isOtherPath;
                     return (null, Reach.None);
                 case EqualsValueClauseSyntax { Parent: PropertyDeclarationSyntax }:
                     return (member, Reach.Root);
+                // An object that gets the root, such as the working directory of a script, may read any file below it.
+                case AssignmentExpressionSyntax { Parent: InitializerExpressionSyntax }:
+                    return (AssignedMember(member, value) ?? member, Reach.Reads);
                 case AssignmentExpressionSyntax assignment when assignment.Right == value && assignment.Left is IdentifierNameSyntax or MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax }:
                     if (AssignedMember(member, value) is { } field) return (field, Reach.Root);
-                    rootLocals.Add(((AssignmentExpressionSyntax)value.Parent).Left.ToString());
+                    rootLocals[((AssignmentExpressionSyntax)value.Parent).Left.ToString()] = isOtherPath;
                     return (null, Reach.None);
                 case IsPatternExpressionSyntax:
                     return (null, Reach.None);

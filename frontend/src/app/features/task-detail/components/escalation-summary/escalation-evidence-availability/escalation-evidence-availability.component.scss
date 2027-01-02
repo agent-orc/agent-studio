@@ -3,11 +3,9 @@
 :host { display: contents; }
 
 .batch {
-  @include section.surface(var(--severity-high));
   display: flex;
   flex-wrap: wrap;
   gap: var(--studio-spacing-1) var(--studio-spacing-3);
-  padding: var(--studio-spacing-2) var(--studio-spacing-3);
   font-size: var(--studio-compat-type-6);
   overflow-wrap: anywhere;
 

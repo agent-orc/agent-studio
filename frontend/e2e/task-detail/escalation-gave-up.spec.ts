@@ -310,7 +310,6 @@ test.describe('DtC step 6 — GaveUpToHuman escalation reason', () => {
     await expect(page.getByTestId('escalation-gave-up')).toBeVisible();
     await expect(page.getByTestId('escalation-gave-up-category')).toHaveText('Quarantined');
     await expect(page.getByTestId('escalation-gave-up-reason')).toContainText('3 consecutive failed runs');
-    await expect(page.getByTestId('escalation-summary')).toHaveClass(/escalation--gave-up/);
     await expect(page.getByTestId('escalation-summary')).toHaveAttribute('data-escalation-kind', 'gave-up');
 
     const after: Record<'dark' | 'light', Buffer> = {} as never;
@@ -323,7 +322,7 @@ test.describe('DtC step 6 — GaveUpToHuman escalation reason', () => {
     // 2. Contrast: a logical NeedsReview escalation keeps the neutral presentation.
     await openDetail(page, 'needs-review');
     await expect(page.getByTestId('escalation-title')).toHaveText('Escalation');
-    await expect(page.getByTestId('escalation-summary')).not.toHaveClass(/escalation--gave-up/);
+    await expect(page.getByTestId('escalation-summary')).not.toHaveAttribute('data-escalation-kind', 'gave-up');
     await expect(page.getByTestId('escalation-gave-up')).toHaveCount(0);
 
     const before: Record<'dark' | 'light', Buffer> = {} as never;

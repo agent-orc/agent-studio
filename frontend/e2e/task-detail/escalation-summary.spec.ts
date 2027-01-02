@@ -786,13 +786,15 @@ test.describe('Escalation summary panel — collapsible + compact', () => {
     await expect(councilContent).toContainText('Council finding 18');
     await expect(councilContent.getByText('orchestrator-follow-up.md')).toBeVisible();
     await expect(page.getByTestId('escalation-follow-up-document')).toContainText('Council finding 18');
-    const councilScroll = await councilContent.evaluate((element) => ({
-      clientHeight: element.clientHeight,
-      scrollHeight: element.scrollHeight,
-      overflowY: getComputedStyle(element).overflowY,
-    }));
-    expect(councilScroll.overflowY).toBe('auto');
-    expect(councilScroll.scrollHeight).toBeGreaterThan(councilScroll.clientHeight);
+    // The text has no scroll area of its own: the first lines stand there, and "Show all" opens the rest in place.
+    const councilText = page.getByTestId('first-lines-window');
+    const hidden = () => councilText.evaluate((element) => element.scrollHeight - element.clientHeight);
+    expect(await councilText.evaluate((element) => getComputedStyle(element).overflowY)).toBe('clip');
+    expect(await hidden()).toBeGreaterThan(0);
+    await page.getByTestId('first-lines-more').click();
+    await expect.poll(hidden).toBe(0);
+    await page.getByTestId('first-lines-more').click();
+    await expect.poll(hidden).toBeGreaterThan(0);
     await council.locator('summary').first().click();
 
     const documents = page.getByTestId('escalation-grade-documents');

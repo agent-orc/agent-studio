@@ -21,6 +21,7 @@ import type {
   EscalationGateSource,
   EscalationReissue,
 } from '../escalation-summary/escalation-summary.util';
+import { FirstLinesComponent } from './first-lines/first-lines.component';
 import { parseFollowUp } from './follow-up-parser';
 import { aspectToneStatusTone } from '../../../../components/aspect-findings';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -34,7 +35,7 @@ interface ReviewRound {
   selector: 'app-escalation-details',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AppTooltipDirective, FileSourceHistoryComponent, CouncilReviewReactionComponent, DisclosureMarkerComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, FileSourceHistoryComponent, CouncilReviewReactionComponent, DisclosureMarkerComponent, FirstLinesComponent, StatusIndicatorComponent],
   templateUrl: './escalation-details.component.html',
   styleUrl: './escalation-details.component.scss',
 })

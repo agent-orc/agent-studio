@@ -1,0 +1,121 @@
+{
+  "frontend": {
+    "backend.Tests": [
+      "ContributorAccessTests",
+      "EpicRemovalGuardTests",
+      "NamingContractIdentifierBaselineTests",
+      "NetworkedCutoverContractTests",
+      "ProjectTestSelectionTests",
+      "SteeringFrontendPilotTests",
+      "StepUpPurposeGuardTests",
+      "StructureLibraryDeclarationTests",
+      "TeamMemberNamingGuardTests"
+    ]
+  },
+  "docs": {
+    "backend.Tests": [
+      "BriefCheckTests",
+      "CodeQualityEndpointsTests",
+      "ConceptPipelineTests",
+      "DispatchRecutPolicyTests",
+      "DispatchReplayHarnessTests",
+      "DispatchReplayTests",
+      "DispatchReviewTests",
+      "DockerDocsContextGuardTests",
+      "ImprovementLossBuilderTests",
+      "ImprovementLossEndpointTests",
+      "LoopExhaustionSignalBreakerTest",
+      "ManagedDatabaseTests",
+      "MonolithDecisionBoundaryTests",
+      "PicturePairingTests",
+      "PrivateNetworkHealthCheckTests",
+      "ProjectDefinitionSchemaTwoTests",
+      "ProjectPreparationTests",
+      "ProjectStructureDefinitionTests",
+      "ProjectTestSelectionTests",
+      "QuotaStewardTests",
+      "RouteUsageHostTests",
+      "SchemaRoundTripTests",
+      "SkillSidecarValidatorTests",
+      "SteeringFrontendPilotTests",
+      "TeamMemberCatalogueTests",
+      "TeamMemberEndpointsSteeringTests",
+      "TeamMemberNamingGuardTests",
+      "TeamMemberOccurrenceTests",
+      "WikiGradingProbe",
+      "WikiPageStewardshipTests",
+      "WorkAppValidatorTests",
+      "WorkbenchCatalogueTests"
+    ],
+    "runner.Tests": [
+      "RunnerServiceUnitTests"
+    ],
+    "task-server.Tests": [
+      "CredentialRunbookTests",
+      "RemoteRunResultContractTests"
+    ]
+  },
+  "root": {
+    "backend.Tests": [
+      "AgentSkillFrontmatterTests",
+      "IntegrationCompilePlanTests",
+      "ProjectTestSelectionTests",
+      "RuntimeLogAnalysisSkillTests"
+    ],
+    "runner.Tests": [
+      "RunnerServiceUnitTests"
+    ]
+  },
+  "undetermined": {
+    "backend.Tests": [
+      "AppendOnlyRegistryMergeTests",
+      "AutoTaggingTests",
+      "CliSkillFilesTests",
+      "CodePatternDriftAnalysisServiceTests",
+      "CodePatternRuleLoaderTests",
+      "ConnectorNegativeMatrixTests",
+      "DemoSeedTokenUsageTests",
+      "DossierMaintenanceServiceTests",
+      "FitOutcomesTests",
+      "GateHostMemoryTests",
+      "GeneratedTestProjectMapTests",
+      "HumanReviewVerdictDriftTest",
+      "InstallationConnectivityTests",
+      "InstructionCatalogTests",
+      "IntegrationCompilePlanTests",
+      "NightlySuiteGuardTests",
+      "OrchestratorConfigServiceTests",
+      "OrchestratorPromptTests",
+      "OrchestratorPromptUserPreferencesTests",
+      "OrchestratorReplyParserTests",
+      "PackageVersionGateSelectionTests",
+      "ProjectDefinitionSchemaTwoTests",
+      "ProjectExecutionStageTests",
+      "ProjectPreparationTests",
+      "ProjectTestSelectionGuardTests",
+      "PromptCoverageGuardTests",
+      "PromptEnhancementTests",
+      "RegistryHotspotGuardTests",
+      "SteeringFrontendPilotTests",
+      "TaskFolderAccessIsolationTest",
+      "TaskRunnerPlanTests",
+      "TaskRunnerPromptTests",
+      "TeamMemberEndpointsOccurrenceTests",
+      "TeamMemberEndpointsSteeringTests",
+      "TestClockGuardTests",
+      "TestProjectLayoutGuardTests",
+      "TitleGenerationTests",
+      "VerifyCommandPlannerTests",
+      "VersionFactsTests",
+      "VisualReviewDesignRulesTests",
+      "WikiHomeTests",
+      "WikiPageStewardshipTests"
+    ],
+    "runner.Tests": [
+      "CarWorkerExecutionTests",
+      "CoverageRunTests",
+      "DurableAgentProcessTests",
+      "PostMergeRunTests"
+    ]
+  }
+}

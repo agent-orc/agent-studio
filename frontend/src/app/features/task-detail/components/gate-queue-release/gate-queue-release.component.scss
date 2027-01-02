@@ -3,10 +3,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--studio-spacing-2) var(--studio-spacing-3);
-  padding: var(--studio-spacing-2) var(--studio-spacing-3);
-  border: 1px solid var(--studio-border);
-  border-radius: var(--studio-action-radius-sm);
-  background: var(--studio-bg-hover);
 
   &__copy {
     flex: 1 1 320px;
