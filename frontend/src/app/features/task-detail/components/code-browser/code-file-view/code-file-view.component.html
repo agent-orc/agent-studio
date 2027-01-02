@@ -22,7 +22,7 @@
         <span class="file-head__bar" aria-hidden="true"><span [style.width.%]="coverage.percent"></span></span>{{ coverage.text }}
       </span>
     }
-    @if (facts.changes(); as changes) { <span data-testid="code-changes" tabindex="0" [cacTooltip]="changes.source">{{ changes.text }}</span> }
+    @if (facts.changes(); as changes) { <span class="file-head__changes" data-testid="code-changes" tabindex="0" [cacTooltip]="changes.source">{{ changes.text }}</span> }
     @if (facts.usedBy(); as usedBy) { <span data-testid="code-used-by" tabindex="0" [cacTooltip]="usedBy.source">{{ usedBy.text }}</span> }
     @if (state.modes().length) {
       <app-segmented-control class="file-head__modes" [options]="state.modes()" [value]="state.mode()" ariaLabel="What to show"

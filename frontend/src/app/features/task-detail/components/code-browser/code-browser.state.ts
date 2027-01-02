@@ -21,6 +21,9 @@ const MODE_LABELS: Readonly<Record<CodeMode, string>> = {
   changes: 'Changes', whole: 'Whole file', preview: 'Preview',
 };
 
+/** Key in the history entry for the file the tab opened by itself. */
+const OPENED_FILE = 'codeOpenedFile';
+
 /**
  * What the Code tab shows: the place its address names, joined with the files
  * and texts `GitPaneService` loads. The address is the only store of the view,
@@ -121,22 +124,36 @@ export class CodeBrowserState {
     return this.git.selectedCommitSha() ?? (removed ? change?.baseSha : change?.headSha) ?? null;
   });
   /**
-   * The file or line the chat asks about. A file the tab opened by itself is no
-   * choice of the person. The server reads a line at a commit of the card, so a
-   * removed line and a line of the working tree count as their file.
+   * The file the person chose: in the list, with a line, or with an address that
+   * names it. The address also names a file the tab opened by itself; the history
+   * entry marks that one, so a reload does not turn it into a choice.
+   */
+  private readonly chosen = linkedSignal<string, string | null>({
+    source: this.task,
+    computation: () => chosenInHistory(untracked(this.location).path),
+  });
+  /**
+   * The file or line the chat asks about: only what the person chose. The server
+   * reads a line at a commit of the card, so a removed line and a line of the
+   * working tree count as their file.
    */
   private readonly chatSelection = computed<CardSelection | null>(() => {
     const { view, path, line } = this.location();
-    if (view !== 'files' || !path || path !== this.path()) return null;
+    if (view !== 'files' || !path || path !== this.path() || path !== this.chosen()) return null;
     const commit = this.sourceCommit();
     return line?.side === 'new' && commit
       ? { kind: 'line', path, line: line.number, commit }
       : { kind: 'file', path, commit: this.git.selectedCommitSha() ?? undefined };
-  });
+    // The same place again, as after a switch of the mode, is no new choice.
+  }, { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   readonly questions = computed(() => this.cardFocus.questionsOf(this.task(), this.path() ?? ''));
 
   constructor() {
-    const reread = (): void => this._location.set(locationOf(this.task()));
+    const reread = (): void => {
+      const location = locationOf(this.task());
+      this._location.set(location);
+      this.chosen.set(chosenInHistory(location.path));
+    };
     window.addEventListener('popstate', reread);
     window.addEventListener('hashchange', reread);
     inject(DestroyRef).onDestroy(() => {
@@ -212,14 +229,15 @@ export class CodeBrowserState {
   /** Shows the files of one part, or of every part, and opens the one with the most added lines. */
   openPart(part: string | null): void {
     this.resetFilters();
-    this.update({ ...EMPTY_CODE_LOCATION, part });
-    this.update({ path: part ? firstFileToOpen(this.listedFiles()) : this.path() });
+    const chosen = part ? null : this.chosen();
+    this.update({ ...EMPTY_CODE_LOCATION, part }, chosen);
+    this.update({ path: part ? firstFileToOpen(this.listedFiles()) : this.path() }, chosen);
   }
 
   /** Opens a file of the card, at a line of its newest version when one is given. */
   openAt(path: string, line: number | null = null): void {
     this.resetFilters();
-    this.update({ ...EMPTY_CODE_LOCATION, path, line: line === null ? null : { side: 'new', number: line } });
+    this.update({ ...EMPTY_CODE_LOCATION, path, line: line === null ? null : { side: 'new', number: line } }, path);
   }
 
   private resetFilters(): void {
@@ -229,12 +247,13 @@ export class CodeBrowserState {
 
   open(path: string): void {
     if (path === this.path() && path === this.location().path) {
+      this.update({}, path);
       // The chat may ask about the whole card by now; this click names the file again.
       this.chatFocus.select(this.chatSelection());
       return;
     }
     const { mode } = this.location();
-    this.update({ path, line: null, mode: mode === 'preview' ? 'changes' : mode });
+    this.update({ path, line: null, mode: mode === 'preview' ? 'changes' : mode }, path);
   }
 
   step(by: 1 | -1): void {
@@ -248,11 +267,13 @@ export class CodeBrowserState {
   }
 
   selectLine(line: CodeLineRef | null): void {
-    this.update({ path: this.path(), line });
+    this.update({ path: this.path(), line }, line ? this.path() : this.chosen());
+    // The chat may ask about the whole card by now; a line names its place again.
+    if (line) this.chatFocus.select(this.chatSelection());
   }
 
   showCommit(commit: string | null): void {
-    this.update({ ...EMPTY_CODE_LOCATION, commit });
+    this.update({ ...EMPTY_CODE_LOCATION, commit }, null);
   }
 
   ask(): void {
@@ -260,18 +281,27 @@ export class CodeBrowserState {
     this.cardFocus.ask();
   }
 
-  private update(change: Partial<TaskCodeLocation>): void {
+  /** Writes the place to the address. `chosen` is the file the person chose; without it, that stays as it is. */
+  private update(change: Partial<TaskCodeLocation>, chosen: string | null = untracked(this.chosen)): void {
     const next = { ...untracked(this._location), ...change };
     this._location.set(next);
+    this.chosen.set(chosen);
     const hash = withTaskCodeLocation(window.location.hash, next);
-    if (hash === null || hash === window.location.hash) return;
-    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + hash);
+    if (hash === null) return;
+    const openedFile = next.path === chosen ? null : next.path;
+    window.history.replaceState({ ...window.history.state, [OPENED_FILE]: openedFile }, '',
+      window.location.pathname + window.location.search + hash);
   }
 }
 
 function locationOf(task: string): TaskCodeLocation {
   const hash = window.location.hash;
   return task && codeTailOfTask(routeSegmentOf(hash) ?? '', task) ? readTaskCodeLocation(hash) : EMPTY_CODE_LOCATION;
+}
+
+/** The file of the address, or null when the history entry says that the tab opened it by itself. */
+function chosenInHistory(path: string | null): string | null {
+  return path && window.history.state?.[OPENED_FILE] === path ? null : path;
 }
 
 function sentence(text: string | null): string | null {
