@@ -1,0 +1,36 @@
+@if (questions().length > 0) {
+  <div class="ask__questions" role="group" aria-label="Suggested questions" data-testid="card-chat-questions">
+    @for (question of questions(); track question) {
+      <button type="button" class="ask__question" data-testid="card-chat-question" [disabled]="disabled()" (click)="ask.emit(question)">{{ question }}</button>
+    }
+  </div>
+}
+
+<button #trigger type="button" class="ask__recipient" data-testid="card-chat-recipient" aria-haspopup="menu"
+        [attr.aria-expanded]="listOpen()" [attr.aria-label]="'Who answers: ' + name() + (role() ? ', ' + role() : '')"
+        (click)="listOpen.set(!listOpen())">
+  @if (recipient(); as participant) {
+    <cac-participant-avatar aria-hidden="true" [participant]="participant" [size]="24" />
+  } @else {
+    <app-studio-icon name="bot" [size]="18" />
+  }
+  <span class="ask__who" data-testid="card-chat-recipient-name"><strong>{{ name() }}</strong>@if (role()) {<span>, {{ role() }}</span>}</span>
+  <app-studio-icon class="ask__caret" name="chevronDown" [size]="12" />
+</button>
+<app-menu [items]="list()" [open]="listOpen()" [anchorEl]="trigger" placement="above" alignment="start" testIdPrefix="card-chat-recipients"
+          (itemClick)="choose($event)" (closeRequest)="listOpen.set(false)" />
+@if (warning(); as reason) {
+  <p class="ask__warning" role="status" data-testid="card-chat-recipient-warning">{{ reason }}</p>
+}
+
+<div class="ask__about">
+  @if (card().about; as about) {
+    <span class="ask__chip" data-testid="card-chat-about">
+      <span class="ask__chip-text" [appTooltip]="about">About <strong>{{ about }}</strong></span>
+      <button type="button" class="ask__chip-remove" aria-label="Ask about the whole card instead" appTooltip="Ask about the whole card instead"
+              data-testid="card-chat-whole-card" (click)="wholeCard.emit()"><app-studio-icon name="close" [size]="12" /></button>
+    </span>
+  } @else {
+    <span class="ask__whole" data-testid="card-chat-about">About the whole card</span>
+  }
+</div>

@@ -1,7 +1,8 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
 import type { TaskDetailComponent } from '../../task-detail';
 import { TaskPicturePairsComponent } from '../../components/protocol-pane/task-picture-pairs/task-picture-pairs.component';
 import { ScreenshotStripComponent } from '../../../screenshots/components/screenshot-strip/screenshot-strip.component';
+import { CardFocusService } from '../../state/card-focus.service';
 
 @Component({
   selector: 'app-task-pictures-tab',
@@ -13,4 +14,5 @@ import { ScreenshotStripComponent } from '../../../screenshots/components/screen
 })
 export class TaskPicturesTabComponent {
   readonly card = input.required<TaskDetailComponent>();
+  readonly focus = inject(CardFocusService);
 }

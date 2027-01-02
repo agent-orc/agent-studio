@@ -1,6 +1,9 @@
 import { GraphMentionsDirective } from '../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
 import { OrchestratorChatAttachmentsDirective } from './orchestrator-side-sheet.attachments';
 import { OrchestratorChatRecipientDirective } from './orchestrator-side-sheet.recipient';
+import { CardChat } from './orchestrator-side-sheet.card';
+import { CardChatAskComponent } from '../card-chat-ask/card-chat-ask';
+import { OrchestratorContextNoteComponent } from '../orchestrator-context-note/orchestrator-context-note.component';
 import { chatMessageText } from '../../chat-attachment-policy';
 import {
   ChangeDetectionStrategy,
@@ -107,7 +110,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
     OrchestratorChatUsageHeaderComponent, OrchestratorChatProposalsComponent, OrchestratorChatOpinionsComponent, OrchestratorChatOpinionAskComponent,
     OrchestratorPanelHeaderComponent, ChatMemberMenuComponent, OrchestratorJumpLatestComponent,
     OrchestratorChatModelSourceComponent, OrchestratorArtifactWorkspaceComponent,
-    PlanStripComponent, StatusIndicatorComponent,
+    PlanStripComponent, StatusIndicatorComponent, CardChatAskComponent, OrchestratorContextNoteComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './orchestrator-side-sheet.component.html',
@@ -441,7 +444,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   readonly cacContextAttachments = computed<readonly ChatContextAttachment[]>(() =>
     buildComposerContextAttachments({
       automatic: this.automaticContextPresentation(),
-      automaticIncluded: this.automaticContextIncluded(),
+      automaticIncluded: this.automaticContextIncluded() && !this.card.view(),
       automaticMandatory: this.contextKind() !== 'project',
       attachments: this.contextAttachments(),
     }));
@@ -451,9 +454,15 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
 
   readonly artifactSwitch = new ArtifactSwitch(this.contextKey, () => this.composerModel.effectiveSelection().cliType);
   /** Scope-aware prompt. The composer names no agent - the model selector does. */
-  readonly composerPlaceholder = computed(() => composerPlaceholder(this.contextKind(), this.artifactSwitch.on()));
+  readonly composerPlaceholder = computed(() => composerPlaceholder(this.card.view() ? 'card' : this.contextKind(), this.artifactSwitch.on()));
 
   private readonly timeline = new OrchestratorThreadTimeline();
+  protected readonly card = new CardChat({
+    embedded: this.embedded, pageContext: this.pageContext, effectiveJobKey: this.effectiveJobKey,
+    contextKey: this.contextKey, turns: this.turns, queued: this.queuedFollowUps, sending: this.sending,
+    toAgent: () => this.chatRecipient()?.agent() === true,
+    submit: event => void this.onSubmit(event), followUp: item => void this.onFollowUp(item),
+  }, this.timeline);
 
   /**
    * Inline event cards interleaved with the chat (Slice B mechanism).
@@ -968,6 +977,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       return;
     }
 
+    if (this.card.takeForAgent(contextKey, text, images.length)) return;
+
     // Render the user's turn immediately so the chat doesn't sit silent
     // until the first step arrives: 20 turns measured on 6-7 December 2026 (studio-chat-claude-code-parity,
     // Measurements) answered after a median 9.1 s (3.3 to 35.7 s, up to 26.2 s of it queue; run median 6.3 s).
@@ -1018,6 +1029,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       await this.onSubmit({ text, attachments: [] });
       return;
     }
+    if (this.card.takeForAgent(contextKey, text, item.attachments?.length ?? 0)) return;
     const sent = await this.composeSend(contextKey, text, choice, item.attachments).catch((err: unknown) =>
       void this.errorMsg.set(orchestratorContextErrorMessage(err, 'Failed to attach the images')));
     if (!sent) return;
@@ -1034,7 +1046,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   private async composeSend(contextKey: string, text: string, choice?: ChoiceBody,
     images: readonly ChatDraftAttachment[] = []) {
     const included = this.automaticContextIncluded();
-    const focus = included ? this.cardFocus.focusOf(this.effectiveJobKey()) : null;
+    const focus = included && this.card.view()?.focus !== null ? this.cardFocus.focusOf(this.effectiveJobKey()) : null;
     const project = this.effectiveProject();
     const selection = this.composerModel.sendSelection();
     const snapshot = {
@@ -1048,6 +1060,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       explicitReferences: this.contextAttachments().map(source => ({ ...source.reference })),
       cliType: selection?.cliType || null, model: selection?.model || null, thinkingLevel: selection?.thinkingLevel ?? null,
       selectionSource: this.composerModel.selectionSource(), recipient: this.chatRecipient()?.forSend(), artifact: this.artifactSwitch.on(),
+      focus: this.card.view()?.focus,
     };
     const resetsInclusion = this.contextKind() === 'project' && !included;
     const body = (await import('./orchestrator-side-sheet.lazy')).buildChatSendBody(snapshot);
@@ -1077,14 +1090,14 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     if (this.contextKey() === turn.contextKey) this.refreshChat(true, false);
   }
 
-  /** "Open task" on a bug confirmation card opens the newly filed task in the same tab. */
+  /** The button of an inline event: start a round on the card, or open the task `/bug` filed in the same tab. */
   onChatEventAction(action: { eventId: string }): void {
+    if (this.card.startRound(action.eventId)) return;
     const target = this.bugEventTargets.get(action.eventId);
     if (target) this.openJobDetail.emit(target);
   }
 
   hasChatEventAction(eventId: string): boolean {
-    return this.bugEventTargets.has(eventId);
+    return this.bugEventTargets.has(eventId) || this.card.offersRound(eventId);
   }
-
 }

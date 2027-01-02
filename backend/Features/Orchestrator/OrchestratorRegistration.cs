@@ -15,6 +15,7 @@ internal static class OrchestratorRegistration
                 : sp.GetRequiredService<LocalOrchestratorChatPersistence>());
         registrations.AddSingleton<OrchestratorContextDigestService>();
         registrations.AddSingleton<OrchestratorTaskPromptContextComposer>();
+        registrations.AddSingleton<OrchestratorContextFocusResolver>();
         registrations.AddSingleton<OrchestratorWorkbenchPromptContextComposer>();
         registrations.AddSingleton<OrchestratorSessionRegistry>();
         if (!publicDemoExecutionProfile)

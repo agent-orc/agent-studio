@@ -94,8 +94,9 @@ export class OrchestratorChatFollowUpStore implements OnDestroy {
     this.tasks.listOrchestratorChatFollowUps(contextKey).subscribe({
       next: list => {
         const local = this.itemsFor(contextKey).filter(item => this.unsent.has(item.id));
-        for (const item of list.items) this.listed.set(item.id, item.request as FollowUpSendBody);
-        this.set(contextKey, [...list.items.map(toQueued), ...local]);
+        const items = list.items ?? [];
+        for (const item of items) this.listed.set(item.id, item.request as FollowUpSendBody);
+        this.set(contextKey, [...items.map(toQueued), ...local]);
         const steerable = !!list.steer && !!list.runningTurnId;
         if (steerable !== this._steerable().has(contextKey)) {
           this._steerable.update(current => {

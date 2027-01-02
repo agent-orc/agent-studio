@@ -7,7 +7,9 @@ import { codeTailOfTask } from '../../../../core/navigation/task-detail-pane';
 import { routeSegmentOf } from '../../../../core/navigation/url-hash.util';
 import { CardFocusService } from '../../../../services/card-focus.service';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
+import type { CardSelection } from '../../../../models/card-focus.model';
 import { GitPaneService } from '../../services/git-pane.service';
+import { CardFocusService as CardChatFocusService } from '../../state/card-focus.service';
 import { CodeStructureService } from './code-structure/code-structure.service';
 import { fileMark, filterFiles, firstFileToOpen, previewKindOf, type CodeArea } from './code-files.model';
 import { parseFileDiff, rowIndexOf, wholeFileRows, type CodeRow } from './code-rows.model';
@@ -27,7 +29,10 @@ const MODE_LABELS: Readonly<Record<CodeMode, string>> = {
 @Injectable()
 export class CodeBrowserState {
   private readonly git = inject(GitPaneService);
+  /** The selected line and the questions sent about it. */
   private readonly cardFocus = inject(CardFocusService);
+  /** What the chat beside the card names and the server checks. */
+  private readonly chatFocus = inject(CardChatFocusService);
   private readonly structure = inject(CodeStructureService);
 
   private readonly taskSource = signal<() => string>(() => '');
@@ -115,6 +120,19 @@ export class CodeBrowserState {
     const removed = this.location().line?.side === 'old';
     return this.git.selectedCommitSha() ?? (removed ? change?.baseSha : change?.headSha) ?? null;
   });
+  /**
+   * The file or line the chat asks about. A file the tab opened by itself is no
+   * choice of the person. The server reads a line at a commit of the card, so a
+   * removed line and a line of the working tree count as their file.
+   */
+  private readonly chatSelection = computed<CardSelection | null>(() => {
+    const { view, path, line } = this.location();
+    if (view !== 'files' || !path || path !== this.path()) return null;
+    const commit = this.sourceCommit();
+    return line?.side === 'new' && commit
+      ? { kind: 'line', path, line: line.number, commit }
+      : { kind: 'file', path, commit: this.git.selectedCommitSha() ?? undefined };
+  });
   readonly questions = computed(() => this.cardFocus.questionsOf(this.task(), this.path() ?? ''));
 
   constructor() {
@@ -173,6 +191,10 @@ export class CodeBrowserState {
         kind: 'line', task: this.task(), tab: 'code', path, line: codeLineToken(line), commit: this.sourceCommit(),
       } : null);
     });
+    effect(() => {
+      const selection = this.chatSelection();
+      untracked(() => this.chatFocus.select(selection));
+    });
   }
 
   /**
@@ -206,7 +228,11 @@ export class CodeBrowserState {
   }
 
   open(path: string): void {
-    if (path === this.path() && path === this.location().path) return;
+    if (path === this.path() && path === this.location().path) {
+      // The chat may ask about the whole card by now; this click names the file again.
+      this.chatFocus.select(this.chatSelection());
+      return;
+    }
     const { mode } = this.location();
     this.update({ path, line: null, mode: mode === 'preview' ? 'changes' : mode });
   }
@@ -230,6 +256,7 @@ export class CodeBrowserState {
   }
 
   ask(): void {
+    this.chatFocus.select(this.chatSelection());
     this.cardFocus.ask();
   }
 

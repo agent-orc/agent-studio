@@ -1270,6 +1270,8 @@ export declare class SidesheetComponent {
     readonly width: import("@angular/core").InputSignal<number | null>;
     /** Hides the close button when set to `false`. */
     readonly closable: import("@angular/core").InputSignal<boolean>;
+    /** Accessible name of the close button. */
+    readonly closeLabel: import("@angular/core").InputSignal<string>;
     /** data-testid passthrough for stable element selection. */
     readonly testid: import("@angular/core").InputSignal<string | null>;
     readonly closeRequest: import("@angular/core").OutputEmitterRef<void>;

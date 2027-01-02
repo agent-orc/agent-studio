@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TaskInfo } from '../../../../../models/task.model';
 import { CardFocusService } from '../../../../../services/card-focus.service';
 import type { GitFileChange } from '../../../../git';
+import { CardFocusService as CardChatFocusService } from '../../../state/card-focus.service';
 import { GitPaneService } from '../../../services/git-pane.service';
 import { CodeBrowserComponent } from './code-browser.component';
 
@@ -112,6 +113,29 @@ describe('CodeBrowserComponent', () => {
     click('code-clear-line');
     TestBed.tick();
     expect(TestBed.inject(CardFocusService).focus()).toBeNull();
+  });
+
+  it('tells the chat beside the card which file or line the person chose', () => {
+    const chat = TestBed.inject(CardChatFocusService);
+    chat.showCard({ taskKey: 'AGT-1', tab: 'code' } as Parameters<CardChatFocusService['showCard']>[0]);
+    open('');
+    answer('/commits/diff', { diff: DIFF });
+    expect(chat.focus()).toEqual({ kind: 'tab', tab: 'code' });
+
+    const { state } = fixture.componentInstance;
+    state.open('src/card.ts');
+    TestBed.tick();
+    expect(chat.focus()).toMatchObject({ kind: 'file', tab: 'code', path: 'src/card.ts' });
+    state.selectLine({ side: 'new', number: 2 });
+    TestBed.tick();
+    expect(chat.focus()).toEqual({ kind: 'line', tab: 'code', path: 'src/card.ts', line: 2, commit: SHA });
+    state.selectLine({ side: 'old', number: 2 });
+    TestBed.tick();
+    expect(chat.focus()).toMatchObject({ kind: 'file', path: 'src/card.ts' });
+
+    chat.askAboutWholeCard();
+    state.open('src/card.ts');
+    expect(chat.focus()).toMatchObject({ kind: 'file', path: 'src/card.ts' });
   });
 
   it('names the card whose repair brought the files to develop', () => {

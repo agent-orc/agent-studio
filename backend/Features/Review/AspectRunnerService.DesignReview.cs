@@ -90,8 +90,17 @@ public sealed partial class AspectRunnerService
         if (diff is null && repository is not null && baseRef is not null)
             diff = git.DiffDirectoryAgainstMergeBase(repository, baseRef, resultSha, DesignReviewDecisions.DirectoryPath);
         var shadow = decisions.IsShadow();
-        if (string.IsNullOrEmpty(diff))
+        if (diff is { Length: 0 })
         {
+            // Git answered: the delivery holds no net design rule change.
+            if (changedPaths is not null)
+                _logger.LogWarning("No net design rule change for {JobId} at {ResultSha} since {BaseSha}; no decision is created",
+                    card.Id, resultSha, baseRef);
+            return null;
+        }
+        if (diff is null)
+        {
+            // Git could not answer, so a rule change may exist that nobody has seen.
             if (changedPaths is null) return null;
             if (!shadow) throw new InvalidOperationException("The delivered design rule diff is unavailable.");
             _logger.LogWarning("Design rule change decision grounds unavailable for {JobId} at {ResultSha}", card.Id, resultSha);

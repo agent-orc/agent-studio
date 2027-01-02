@@ -193,10 +193,12 @@ test('the card loads evidence on demand and sends a follow-up from Activity', as
     await page.getByTestId('task-summary-tile-cost').click();
     await expect(page.getByTestId('task-pane-tab-cost')).toHaveAttribute('aria-selected', 'true');
     const chat = page.getByTestId('task-chat');
-    await chat.click();
+    // From 1000 px the chat is open beside the card (AGT-5860).
     await expect(page.locator('app-orchestrator-side-sheet')).toBeVisible();
     await chat.click();
     await expect(page.locator('app-orchestrator-side-sheet')).toBeHidden();
+    await chat.click();
+    await expect(page.locator('app-orchestrator-side-sheet')).toBeVisible();
     await page.getByTestId('task-reading-mode').click();
     await expect(page.getByTestId('studio-titlebar')).toBeHidden();
     await page.reload();

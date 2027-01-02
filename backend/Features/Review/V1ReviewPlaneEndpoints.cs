@@ -1059,6 +1059,20 @@ public static class V1ReviewPlaneEndpoints
                             ? sha : null;
                 }
 
+                // ReviewedPaths covers the card since this base, so the diff must use it too.
+                string? DesignRuleComparisonBase()
+                {
+                    var mergeBase = request.Workspace.MergeBaseSha;
+                    var contained = string.Equals(mergeBase, sha, StringComparison.OrdinalIgnoreCase);
+                    if (!string.IsNullOrWhiteSpace(mergeBase) && !contained) return mergeBase;
+                    // A target that contains the result has the result itself as merge base. The
+                    // executor then took the paths from the delivery range of the claim.
+                    var range = contained
+                        ? ToSubject(currentReview, scanner, projects, settings, remoteReviewPlans, out _, out _, authority).DeliveryRange
+                        : null;
+                    return range?.BaseSha ?? authority.GetRun(currentReview.SourceRunAttemptId)?.ResultEnvelope?.BaseSha;
+                }
+
                 var git = context.RequestServices.GetRequiredService<GitService>();
                 var repository = git.ResolveRepoRoot(reviewTask);
                 if (repository is not null
@@ -1066,7 +1080,7 @@ public static class V1ReviewPlaneEndpoints
                     && ReviewContentClaimCheck.EnsureDelivery(git, repository, currentReview.Subject.ResultRef, sha, ct) is { } fetchError)
                     logger.LogWarning("Design decision could not read delivery {ResultSha}: {Error}", sha, fetchError);
                 var ruleChange = await aspects.DecideRuleChangesAsync(reviewTask, sha, repository,
-                    authority.GetRun(currentReview.SourceRunAttemptId)?.ResultEnvelope?.BaseSha ?? request.Workspace.MergeBaseSha,
+                    DesignRuleComparisonBase(),
                     request.Workspace.ReviewedPaths, git, CurrentRevision, ct);
                 var verdicts = new List<Contract.ReviewVerdictDto>(request.Verdicts.Count);
                 var changesRequired = ruleChange is { Choice: DesignReviewDecisions.ChangesRequired }

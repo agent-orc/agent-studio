@@ -32,6 +32,7 @@ export class ArtifactSwitch {
 /** The composer's prompt: the scope of the conversation, or what an artifact request needs. */
 export function composerPlaceholder(contextKind: string, artifact: boolean): string {
   if (artifact) return 'Describe the prototype, app or report';
+  if (contextKind === 'card') return 'Ask, or say what should change';
   const scope = contextKind === 'task' ? 'task' : contextKind === 'workbench' ? 'Dossier' : 'project';
   return `Ask about this ${scope}... try /bug <description> to file a bug`;
 }

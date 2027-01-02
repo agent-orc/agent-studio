@@ -89,7 +89,7 @@
           (itemClick)="onOverflowItemClick($event)"
           (closeRequest)="closeOverflow()" />
       }
-      <button type="button" class="td-btn" data-testid="task-chat" (click)="chatToggle.emit()">Chat</button>
+      <button type="button" class="td-btn" data-testid="task-chat" [attr.aria-pressed]="chatOpen()" (click)="chatToggle.emit()">Chat</button>
     </div>
     <div class="td-header__state">
       @if (info().key; as taskKey) {

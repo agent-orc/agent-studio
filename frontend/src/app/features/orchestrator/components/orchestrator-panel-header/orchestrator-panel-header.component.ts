@@ -34,10 +34,12 @@ interface PanelContextIdentity {
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './orchestrator-panel-header.component.html',
   styleUrl: './orchestrator-panel-header.component.scss',
-  host: { '[class.is-embedded]': 'embedded()' },
+  host: { '[class.is-embedded]': 'embedded()', '[class.is-card]': 'cardKey() !== null' },
 })
 export class OrchestratorPanelHeaderComponent {
   readonly embedded = input(false);
+  /** Key of the card page beside the chat (AGT-5860): the head says "Chat" and the key, the rest shrinks to icons. */
+  readonly cardKey = input<string | null>(null);
   readonly project = input<string | null>(null);
   readonly taskKey = input<string | null>(null);
   readonly taskTitle = input<string | null>(null);

@@ -1,0 +1,18 @@
+/* AGT-5860: beside a card the ask block above the composer names the recipient. */
+:host ::ng-deep .sheet__composer--card cac-recipient-chip { display: none; }
+
+/* The sheet is narrow here: the field and its buttons use its full width. */
+:host ::ng-deep .sheet__composer--card .chat__composer {
+  padding: 0;
+  border-top: 0;
+  background: transparent;
+}
+
+:host ::ng-deep .sheet__composer--card app-orchestrator-chat-opinion-ask .btn {
+  padding-inline: var(--studio-spacing-2);
+  font-size: var(--studio-font-size-sm);
+  white-space: nowrap;
+}
+
+/* The library's empty text asks to start the task; here the suggested questions show what to do. */
+:host ::ng-deep .sheet__conversation--card .conv__empty { display: none; }

@@ -9,6 +9,7 @@ import {
   linkedSignal,
   output,
   signal,
+  untracked,
 } from '@angular/core';
 
 import type { TaskScreenshot } from '../../../../features/screenshots';
@@ -63,6 +64,8 @@ export class ScreenshotStripComponent {
   readonly variant = input<'task' | 'reel'>('task');
 
   readonly openTask = output<TaskScreenshot>();
+  /** The picture the person opened or paged to in the lightbox. */
+  readonly viewed = output<TaskScreenshot>();
 
   // A reel refresh can insert or remove shots ahead of the one being viewed.
   readonly activeIndex = linkedSignal<TaskScreenshot[], number>({
@@ -98,6 +101,12 @@ export class ScreenshotStripComponent {
     if (s === 'failed') return 'Copy failed';
     return 'Open in Explorer';
   }
+
+  private readonly emitViewed = effect(() => {
+    const url = this.current()?.url;
+    const shot = untracked(this.current);
+    if (url && shot) this.viewed.emit(shot);
+  });
 
   openLightbox(index: number): void {
     this.activeIndex.set(index);

@@ -1,0 +1,13 @@
+@if (taskKey(); as key) {
+  <div class="context-note" role="note" data-testid="orch-task-context-note">
+    <span class="context-note__dot" aria-hidden="true"></span>
+    <span>Questions automatically refer to <strong>{{ key }}</strong>.</span>
+    <span class="context-note__effect">Answers only propose actions; the task agent continues only after you approve.</span>
+  </div>
+} @else if (workbenchKey(); as key) {
+  <div class="context-note" role="note" data-testid="orch-workbench-context-note">
+    <span class="context-note__dot" aria-hidden="true"></span>
+    <span>Questions automatically refer to Dossier <strong>{{ key }}</strong>.</span>
+    <span class="context-note__effect">This session is separate from the project chat.</span>
+  </div>
+}
