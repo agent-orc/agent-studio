@@ -1472,8 +1472,13 @@ public sealed partial class MergeIntoDevelopRunner
         }
 
         if (recordStep)
+        {
             Record(jobFolderPath, project, jobId, integrationBranch, result, preMainResult,
                 preDevelopResult, approvedPushSha, startedAt, expectedAttempt);
+            if (_timeline is not null && _taskScanner?.FindJob(jobId, watchPath) is { } stopped)
+                MergeStopLog.Record(_timeline, _git, stopped, integrationBranch,
+                    ReviewSubjectStore.Read(stopped.FolderPath)?.ResultSha, result, _logger);
+        }
         if (raiseIntervention && failureCode != AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
             await MaybeRaiseInterventionAsync(project, jobId, watchPath, result,
                 preMainResult, preDevelopResult, startedAt, ct).ConfigureAwait(false);

@@ -600,6 +600,7 @@
 /api/tasks/{jobId}/core	free	-	-	-
 /api/tasks/{jobId}/delivery-claim	free	-	-	-
 /api/tasks/{jobId}/dependents	free	-	-	-
+/api/tasks/{jobId}/details/delivery	free	-	-	-
 /api/tasks/{jobId}/details/documents	free	-	-	-
 /api/tasks/{jobId}/details/git	free	-	-	-
 /api/tasks/{jobId}/details/history	free	-	-	-

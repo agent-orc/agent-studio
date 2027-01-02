@@ -1,0 +1,76 @@
+<section class="delivery-panel" aria-labelledby="delivery-chart-title" data-testid="delivery-chart">
+  <header class="delivery-panel__head">
+    <h2 class="delivery-panel__title" id="delivery-chart-title">How it got there</h2>
+    @if (chart()) {
+      <ul class="legend" aria-label="Legend">
+        <li><span class="key key--attempt" aria-hidden="true"></span>Agent works</li>
+        <li><span class="key key--review" aria-hidden="true"></span>Review</li>
+        <li><app-studio-icon class="cross" name="close" [size]="12" [strokeWidth]="2.5" />Merge stopped</li>
+        <li><span class="triangle" aria-hidden="true"></span>Deploy</li>
+      </ul>
+    }
+  </header>
+  @if (chart(); as view) {
+    <div #scroll class="scroll" tabindex="0" role="group" aria-label="Events over time" data-testid="delivery-chart-scroll">
+      <div class="chart" [style.width.px]="names + view.width" [style.height.px]="develop() + 46">
+        <div class="names" [style.width.px]="names">
+          @for (row of view.rows; track row.key; let index = $index) {
+            <span class="name" [style.top.px]="rowTop(index)" data-testid="delivery-chart-name">
+              @if (row.repair) { <a [href]="cardHref(row.key)">{{ row.name }}</a> } @else { {{ row.name }} }
+            </span>
+          }
+          <span class="name" [style.top.px]="develop() - 16" data-testid="delivery-chart-name">{{ delivery().integrationBranch }}</span>
+        </div>
+        <div class="plot" aria-hidden="true" [style.left.px]="names" [style.width.px]="view.width">
+          @for (pause of view.pauses; track pause.x) {
+            <span class="pause" data-testid="delivery-chart-pause" [style.left.px]="pause.x" [style.width.px]="pause.width" [appTooltip]="pause.hint">
+              <span class="pause__label" data-chart-label>{{ pause.label }}</span>
+            </span>
+          }
+          @for (tick of view.ticks; track tick.x) {
+            <span class="tick" [style.left.px]="tick.x"></span>
+            <span class="tick-label" data-chart-label [style.left.px]="tick.labelX">{{ tick.label }}</span>
+          }
+          <span class="develop" [style.top.px]="develop()"></span>
+          @for (mark of view.marks; track $index) {
+            @if (mark.from !== null) {
+              <span class="line" [class.line--merge]="mark.kind === 'merge'" [style.left.px]="mark.x"
+                    [style.top.px]="lineTop(mark.from)" [style.height.px]="develop() - lineTop(mark.from)"></span>
+            }
+          }
+          @for (row of view.rows; track row.key; let index = $index) {
+            @for (bar of row.bars; track $index) {
+              <span class="bar" [class.bar--review]="bar.kind === 'review'" [attr.data-testid]="'delivery-bar-' + bar.kind"
+                    [style.left.px]="bar.x" [style.width.px]="bar.width" [style.top.px]="rowTop(index) + 6" [appTooltip]="bar.hint">
+                @if (bar.label) { <span data-chart-label>{{ bar.label }}</span> }
+              </span>
+            }
+          }
+          @for (mark of view.marks; track $index) {
+            <span class="mark" [attr.data-testid]="'delivery-mark-' + mark.kind" [style.left.px]="mark.x"
+                  [style.top.px]="develop() + (mark.kind === 'deploy' ? 14 : 0)" [appTooltip]="mark.hint">
+              @switch (mark.kind) {
+                @case ('stop') { <app-studio-icon class="cross" name="close" [size]="16" [strokeWidth]="2.5" /> }
+                @case ('merge') { <span class="dot"></span> }
+                @case ('deploy') { <span class="triangle"></span> }
+              }
+            </span>
+            @if (mark.label) {
+              <span class="mark-label" data-chart-label [style.left.px]="mark.labelX"
+                    [style.top.px]="develop() + (mark.kind === 'deploy' ? 22 : -17)">{{ mark.label }}</span>
+            }
+          }
+        </div>
+      </div>
+    </div>
+    <table class="visually-hidden" data-testid="delivery-chart-table">
+      <caption>Events of the delivery in order</caption>
+      <thead><tr><th scope="col">Time</th><th scope="col">Where</th><th scope="col">Event</th></tr></thead>
+      <tbody>
+        @for (event of events(); track $index) { <tr><td>{{ event.time }}</td><td>{{ event.card }}</td><td>{{ event.text }}</td></tr> }
+      </tbody>
+    </table>
+  } @else {
+    <p class="empty" data-testid="delivery-chart-empty">No agent has worked on this card yet, so there is nothing to draw.</p>
+  }
+</section>
