@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.Git;
@@ -322,6 +324,58 @@ public sealed partial class RuntimeAssetPublicationTests : IDisposable
             + $"above the limit of {2 * 1024 * 1024} bytes. Largest: scripts/check-0.mjs ({900 * 1024 + 3} bytes), "
             + $"scripts/check-1.mjs ({800 * 1024 + 3} bytes), scripts/check-2.mjs ({700 * 1024 + 3} bytes).", single.Error);
         Assert.Equal(baseline, Run(origin, "rev-parse", "develop"));
+    }
+
+    [SkippableFact]
+    [Trait("Category", "MachineBound")]
+    public async Task A_program_held_open_for_writing_starts_after_its_release()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux(), "Only Linux refuses to start a program that is open for writing.");
+        var (program, writer) = BusyProgram();
+        await using (writer)
+        {
+            var output = ReadProgram(program);
+            // The first start has already failed when the call returns, so the check is now waiting.
+            Assert.False(output.IsCompleted);
+            await writer.DisposeAsync();
+
+            Assert.Equal("started\n", Encoding.UTF8.GetString(await output));
+        }
+    }
+
+    [SkippableFact]
+    [Trait("Category", "MachineBound")]
+    public async Task A_program_that_stays_open_for_writing_is_reported_as_busy_and_other_start_errors_at_once()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux(), "Only Linux refuses to start a program that is open for writing.");
+        var (program, writer) = BusyProgram();
+        await using (writer)
+        {
+            var waited = Stopwatch.StartNew();
+            var busy = await Assert.ThrowsAsync<Win32Exception>(() => ReadProgram(program));
+
+            Assert.Equal(26, busy.NativeErrorCode); // ETXTBSY
+            Assert.True(waited.Elapsed > TimeSpan.FromSeconds(1), $"Gave up after {waited.Elapsed}.");
+        }
+
+        var missing = ReadProgram(program + "-missing");
+        Assert.True(missing.IsCompleted);
+        Assert.Equal(2, (await Assert.ThrowsAsync<Win32Exception>(() => missing)).NativeErrorCode); // ENOENT
+    }
+
+    private static Task<byte[]> ReadProgram(string program)
+        => RuntimeAssetProcess.ReadAsync(new ProcessStartInfo(program), 1024, default,
+            RuntimeAssetPublication.ExecutableBusyWait);
+
+    private (string Program, FileStream Writer) BusyProgram()
+    {
+        var program = Path.Combine(_work.Path, "busy-probe");
+        var writer = new FileStream(program, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite);
+        writer.Write("#!/bin/sh\necho started\n"u8);
+        writer.Flush();
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(program, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        return (program, writer);
     }
 
     private static string WebsiteDefinition(params string[] tests)

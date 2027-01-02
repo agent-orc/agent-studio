@@ -35,6 +35,8 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
 {
     private const int ReceiptVersion = 2;
     private const string CatalogFileName = "catalog.json";
+    /// <summary>Longest wait for an extracted program that a concurrent fork still holds open for writing.</summary>
+    internal static readonly TimeSpan ExecutableBusyWait = TimeSpan.FromSeconds(2);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private sealed record Artifact(string Role, string Release, string Revision, string? Integrity,
         string Archive, string Sha256, string EntryPoint);
@@ -262,7 +264,8 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
         await using (var file = new FileStream(request, FileMode.CreateNew))
             await JsonSerializer.SerializeAsync(file, new RuntimeAssetProbeRequest(fixture,
                 change.CheckProject, studio && change.CheckReview, studio && change.CheckQuality), cancellationToken: ct);
-        var start = entry.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+        var legacy = entry.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+        var start = legacy
             ? LegacyProbe(request, entry)
             : ExecutableProbe(entry, request);
         start.WorkingDirectory = fixture;
@@ -272,7 +275,8 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
         start.Environment["TMPDIR"] = work.Path;
         start.Environment["DOTNET_CLI_HOME"] = work.Path;
         if (runtimeRoot is not null) start.Environment["DOTNET_ROOT"] = runtimeRoot;
-        var output = await RuntimeAssetProcess.ReadAsync(start, 64 * 1024, ct);
+        var output = await RuntimeAssetProcess.ReadAsync(start, 64 * 1024, ct,
+            legacy ? TimeSpan.Zero : ExecutableBusyWait);
         return JsonSerializer.Deserialize<RuntimeAssetProbeResult>(output)
             ?? throw new InvalidDataException($"Release {artifact.Release} returned no runtime asset probe result.");
     }

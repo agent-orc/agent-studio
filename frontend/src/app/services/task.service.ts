@@ -1,3 +1,4 @@
+import type { CardDelivery } from '../models/card-delivery.model';
 import { AuthSessionState } from './auth.service';
 import { ProjectSettingsReads } from './project-settings-reads.service';
 import { projectRegistryIdentity, type TaskServerProjectRegistryEntry } from '../models/project-registry';
@@ -8,6 +9,7 @@ import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming
 import { ReadStatus } from '../utils/first-load';
 import { sortLaneLikeBoard } from './lane-sort.util';
 import type { CardTestsView } from '../models/card-tests.model';
+import type { ShortBriefResponse } from '../models/short-brief';
 import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
 import type {
   ArchivedTasksResponse,
@@ -1125,13 +1127,23 @@ export class TaskService {
    * The card's Developer skill receipts (AGT-5262), outside the generation-bound
    * resource set: receipts only grow, so the read is not tied to a painted core.
    */
-  getSkillReceipts(jobId: string, project: string, attempt = 0): Observable<TaskSkillsData> {
+  getSkillReceipts(jobId: string, project: string): Observable<TaskSkillsData> {
+    return this.readCardDetail<TaskSkillsData>(jobId, project, 'skills');
+  }
+
+  /** Where the card's change is, how it got there and with which deploy it goes live (AGT-5864). */
+  getCardDelivery(jobId: string, project: string): Observable<CardDelivery> {
+    return this.readCardDetail<CardDelivery>(jobId, project, 'delivery');
+  }
+
+  /** One `/details/*` read without a generation; a warming index is asked again for a while. */
+  private readCardDetail<T>(jobId: string, project: string, resource: string, attempt = 0): Observable<T> {
     const params = new HttpParams().set('project', project);
-    return this.http.get<{ data: TaskSkillsData }>(
-      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/skills`, { params, observe: 'response' },
+    return this.http.get<{ data: T }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/${resource}`, { params, observe: 'response' },
     ).pipe(switchMap(response => response.status === 202
       ? attempt < 20
-        ? timer(100 + 50 * attempt).pipe(switchMap(() => this.getSkillReceipts(jobId, project, attempt + 1)))
+        ? timer(100 + 50 * attempt).pipe(switchMap(() => this.readCardDetail<T>(jobId, project, resource, attempt + 1)))
         : throwError(() => new Error('Task still warming'))
       : [response.body!.data]));
   }
@@ -1145,6 +1157,22 @@ export class TaskService {
         ? timer(1000).pipe(switchMap(() => this.getCardTests(jobId, project, attempt + 1)))
         : throwError(() => new Error('Card tests still warming'))
       : [response.body!]));
+  }
+
+  /** The short form of the card's brief (AGT-5865). */
+  getShortBrief(task: TaskInfo): Observable<ShortBriefResponse> {
+    return this.http.get<ShortBriefResponse>(...this.shortBriefAddress(task));
+  }
+
+  /** Asks for the missing short brief of a finished card. Repeated requests share one model call. */
+  requestShortBrief(task: TaskInfo): Observable<ShortBriefResponse> {
+    const [url, options] = this.shortBriefAddress(task);
+    return this.http.post<ShortBriefResponse>(url, null, options);
+  }
+
+  private shortBriefAddress(task: TaskInfo): [string, { params: HttpParams }] {
+    return [`${this.baseUrl}/tasks/${encodeURIComponent(task.id)}/short-brief`,
+      { params: new HttpParams().set('watchPath', task.watchPath) }];
   }
 
   findCommitOwner(sha: string) {

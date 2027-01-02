@@ -53,6 +53,7 @@ public static class EndpointMapping
         tasks.MapTaskAttentionEndpoints();
         tasks.MapTaskCoreEndpoint();
         tasks.MapTaskDetailResources();
+        tasks.MapShortBriefEndpoints();
         tasks.MapBriefCheckTaskEndpoints();
         tasks.MapBatchMoveEndpoints();
         tasks.MapAcceptanceReadinessEndpoints();

@@ -1,0 +1,18 @@
+<section class="delivery-panel" aria-labelledby="delivery-steps-title" data-testid="delivery-steps">
+  <header class="delivery-panel__head"><h2 class="delivery-panel__title" id="delivery-steps-title">Where the change is</h2></header>
+  <ol class="steps">
+    @for (step of steps(); track step.id) {
+      <li class="step" [attr.data-testid]="'delivery-step-' + step.id" [attr.data-state]="step.state"
+          [attr.aria-current]="step.state === 'now' ? 'step' : null">
+        <span class="step__mark" aria-hidden="true">
+          @if (step.state === 'done') { <app-studio-icon name="check" [size]="14" [strokeWidth]="2" /> }
+          @if (step.state === 'failed') { <app-studio-icon name="close" [size]="14" [strokeWidth]="2" /> }
+        </span>
+        <span class="step__text">
+          <span class="step__label">{{ step.label }}<span class="visually-hidden">, {{ words[step.state] }}</span></span>
+          <span class="step__detail">{{ step.detail }}</span>
+        </span>
+      </li>
+    }
+  </ol>
+</section>
