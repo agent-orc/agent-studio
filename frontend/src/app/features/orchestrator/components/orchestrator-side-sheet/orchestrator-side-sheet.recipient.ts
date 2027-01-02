@@ -131,7 +131,8 @@ export class OrchestratorChatRecipientDirective {
       switchMap(({ key }) => !key || !/^(project|task|workbench):/.test(key) || this.publicDemo.readOnly()
         ? of({ key, preview: null }) :
         this.tasks.previewOrchestratorChatRecipient(key, this.chat.draftText).pipe(
-          map(preview => ({ key, preview })),
+          // The chat stands beside every card: a reply without candidates must not take the page down with it.
+          map(preview => ({ key, preview: preview?.candidates ? preview : null })),
           // Without the preview the backend still resolves the recipient on send; the chip stays hidden.
           catchError(() => of({ key, preview: null })),
         )),

@@ -816,7 +816,8 @@ test.describe('Escalation summary panel — collapsible + compact', () => {
     await shootBothThemes(page, testInfo, 'escalation-mkt20-after');
 
     const panelHeight = await panel.evaluate((element) => element.getBoundingClientRect().height);
-    expect(panelHeight).toBeLessThan(900);
+    // The chat beside the card (AGT-5860) takes 336 px of the width, so the text wraps more.
+    expect(panelHeight).toBeLessThan(950);
   });
 
   test('collapses by default off the acute lane, expands on click, carries a one-line essence', async ({ page }, testInfo) => {

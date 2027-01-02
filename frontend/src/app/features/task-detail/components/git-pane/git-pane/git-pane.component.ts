@@ -86,7 +86,7 @@ export class GitPaneComponent {
   private readonly pickedPath = signal<string | null>(null);
   private readonly publishPickedFile = effect(() => {
     const path = this.git.selectedDiffPath();
-    if (this.deliveryOnly() || this.pickedPath() === null) return;
+    if (this.pickedPath() === null) return;
     const picked = path === this.pickedPath() ? path : null;
     untracked(() => {
       const commit = this.git.selectedCommitSha() ?? undefined;
