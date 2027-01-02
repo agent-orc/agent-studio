@@ -94,6 +94,24 @@ function task(document: boolean) {
     commit, commits: [commit], integration: { status: 'integrated', integrationBranch: 'develop', sha: SHA }, estimatedTokens: 0 };
 }
 
+/** The first read of a card page. `card` holds the fields that differ from the fixture. */
+export function coreOf(info: ReturnType<typeof task>, card: Record<string, unknown> = {}) {
+  return {
+    state: 'ready', projectId: 'fixture', projectName: 'fixture', id: info.id, taskKey: info.taskKey, key: info.key, watchPath: WATCH_PATH,
+    folderPath: info.folderPath, title: info.title, kind: 'task', taskType: 'feature', lane: info.state, archiveState: null,
+    enteredLaneAt: at('08:20'), order: 1, mode: info.mode, released: false, pendingIntent: false, coreVersion: '3',
+    pins: { model: info.model, modelExplicit: true, thinkingLevel: null, thinkingLevelExplicit: false, cliType: 'claude', contextMode: null,
+      useOwnSession: null, allowWebAccess: false, noBranchExpected: false },
+    actions: { canEdit: true, canMove: true, canDelete: true, canContinue: true },
+    blocking: { blockerType: null, blockerCondition: null, blockerStatus: null, blockerDescription: null, needsInput: null,
+      dependencyBlocked: false, dependencyState: 'ready', dependencies: [] },
+    runtime: { attemptId: null, runnerId: null, runnerName: null, hostname: null, executionStatus: null, location: 'none',
+      heartbeatAt: null, leaseState: 'none', leaseId: null }, runtimeVersion: 'v1',
+    statusSummary: { state: 'ready', text: 'Delivered.', originalBytes: 10, hash: 'status', cursor: null },
+    ...card, state: 'ready', prompt: { state: 'ready', text: '# Fixture', originalBytes: 9, hash: 'prompt', cursor: null, continuationUrl: null },
+    timeline: { state: 'ready', events: [], cursor: null, continuationUrl: null } };
+}
+
 /** @param card Fields of the card that differ from the fixture, such as a goal. */
 export async function mockDeliveryTab(page: Page, delivery: { document: boolean }, card: Record<string, unknown> = {}) {
   const info = { ...task(delivery.document), ...card };
@@ -139,20 +157,7 @@ export async function mockDeliveryTab(page: Page, delivery: { document: boolean 
     files: FILES.map(path => ({ status: 'M', path, added: 12, removed: 3 })) });
   await page.route(new RegExp(`/api/tasks/${TASK_ID}/commits?/.*diff(\\?|$)`), route =>
     json(route, { diff: 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n' }));
-  await on(new RegExp(`/api/tasks/(?:${TASK_REF}|${TASK_ID})/core(\\?|$)`), {
-    state: 'ready', projectId: 'fixture', projectName: 'fixture', id: TASK_ID, taskKey: TASK_KEY, key: TASK_REF, watchPath: WATCH_PATH,
-    folderPath: info.folderPath, title: TITLE, kind: 'task', taskType: 'feature', lane: info.state, archiveState: null,
-    enteredLaneAt: at('08:20'), order: 1, mode: info.mode, released: false, pendingIntent: false, coreVersion: '3',
-    pins: { model: info.model, modelExplicit: true, thinkingLevel: null, thinkingLevelExplicit: false, cliType: 'claude', contextMode: null,
-      useOwnSession: null, allowWebAccess: false, noBranchExpected: false },
-    actions: { canEdit: true, canMove: true, canDelete: true, canContinue: true },
-    blocking: { blockerType: null, blockerCondition: null, blockerStatus: null, blockerDescription: null, needsInput: null,
-      dependencyBlocked: false, dependencyState: 'ready', dependencies: [] },
-    runtime: { attemptId: null, runnerId: null, runnerName: null, hostname: null, executionStatus: null, location: 'none',
-      heartbeatAt: null, leaseState: 'none', leaseId: null }, runtimeVersion: 'v1',
-    statusSummary: { state: 'ready', text: 'Delivered.', originalBytes: 10, hash: 'status', cursor: null },
-    ...card, state: 'ready', prompt: { state: 'ready', text: '# Fixture', originalBytes: 9, hash: 'prompt', cursor: null, continuationUrl: null },
-    timeline: { state: 'ready', events: [], cursor: null, continuationUrl: null } });
+  await on(new RegExp(`/api/tasks/(?:${TASK_REF}|${TASK_ID})/core(\\?|$)`), coreOf(info, card));
   await on(`${api}/details/documents**`, resource('documents', { name: 'status', markdown: 'Delivered.', summaryState: null }));
   await on(`${api}/details/usage**`, { error: 'offline' }, 503);
   await on(`${api}/details/review**`, resource('review', { reviewProjection: null, evidence: null }));

@@ -2,9 +2,6 @@
   <section
     class="escalation"
     data-testid="escalation-summary"
-    [class.escalation--collapsed]="collapsed()"
-    [class.escalation--gave-up]="v.escalation?.kind === 'gave-up'"
-    [class.escalation--needs-input]="headKind() === 'needs-input'"
     [attr.data-escalation-kind]="v.escalation?.kind ?? null"
     aria-label="Escalation summary">
     <div class="escalation__head">

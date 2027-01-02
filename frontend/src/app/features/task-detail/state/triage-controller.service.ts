@@ -73,14 +73,14 @@ export class TriageController {
    * "acting" highlight clears even when the move/delete fails. The
    * shell registers this callback once in `ngAfterViewInit`.
    */
-  private clearActingCallback: (() => void) | null = null;
+  private clearActingCallback: ((taskKey: string) => void) | null = null;
 
-  setClearActingCallback(fn: (() => void) | null): void {
+  setClearActingCallback(fn: ((taskKey: string) => void) | null): void {
     this.clearActingCallback = fn;
   }
 
-  private clearActing(): void {
-    this.clearActingCallback?.();
+  private clearActing(taskKey: string): void {
+    this.clearActingCallback?.(taskKey);
   }
 
   // ---------- lane-action triage actions ----------
@@ -168,7 +168,7 @@ export class TriageController {
       cancelLabel: 'Close',
       kind: 'primary',
     });
-    this.clearActing();
+    this.clearActing(info.taskKey);
   }
 
   /** One containment lookup; a failed lookup leaves the verdict unknown rather than negative. */
@@ -199,7 +199,7 @@ export class TriageController {
       kind: 'danger',
     });
     if (!ok) {
-      this.clearActing();
+      this.clearActing(info.taskKey);
       return;
     }
     this.performMove(info, ev);
@@ -282,7 +282,7 @@ export class TriageController {
             error: () => this.jobService.refresh(true),
           });
         }
-        this.clearActing();
+        this.clearActing(info.taskKey);
       },
       error: (err) => {
         this.jobService.endOptimisticPersist();
@@ -294,7 +294,7 @@ export class TriageController {
           this.jobSelection.restoreFailedMove(originalDetail, originalPager);
         else this.jobSelection.openDetail(info);
         this.studioTabs.open({ kind: 'task', taskKey: info.taskKey }, 'replace-current');
-        this.clearActing();
+        this.clearActing(info.taskKey);
         const refusal = typeof err?.error?.error === 'string' ? err.error.error.trim() : '';
         const contentGap = err?.status === 409 && err?.error?.code === 'completion-content-gap';
         const message = contentGap
@@ -411,7 +411,7 @@ export class TriageController {
               actionLabel: 'Requeued', targetLaneLabel: laneLabelFor(ev.targetState),
               prevState: info.state, prevIndex,
             });
-            this.clearActing();
+            this.clearActing(info.taskKey);
           },
           error: () => {
             this.jobService.endOptimisticPersist();
@@ -430,14 +430,14 @@ export class TriageController {
             this.jobService.refresh(true);
             this.notifications.dismiss(pendingId);
             this.notifications.info(`Reissue saved. Refreshing "${info.title || info.id}".`);
-            this.clearActing();
+            this.clearActing(info.taskKey);
           },
         });
       },
       error: err => {
         this.jobService.endOptimisticPersist();
         this.notifications.dismiss(pendingId);
-        this.clearActing();
+        this.clearActing(info.taskKey);
         const refusal = typeof err?.error?.error === 'string' ? err.error.error.trim() : '';
         const message = `The task stayed in ${laneLabelFor(info.state)}. ${refusal || 'The reissue failed.'} Try again.`;
         this.moveRefusal.set({ taskKey: info.taskKey, message });
@@ -469,11 +469,11 @@ export class TriageController {
             prevOrder,
           });
         }
-        this.clearActing();
+        this.clearActing(info.taskKey);
       },
       error: (err) => {
         this.jobService.endOptimisticPersist();
-        this.clearActing();
+        this.clearActing(info.taskKey);
         this.errorDialog.show(err, {
           title: 'Failed to move task to top',
           fallbackMessage: 'Failed to move task to the top of the Ready queue',
@@ -495,13 +495,13 @@ export class TriageController {
     const peers = this.jobSelection.triageLanePeers();
     const confirmed = await confirmTaskDelete(this.confirmDialog, info);
     if (!confirmed) {
-      this.clearActing();
+      this.clearActing(info.taskKey);
       return;
     }
     this.jobService.deleteJob(info.id, info.watchPath, confirmed.reason).subscribe({
       next: () => {
         this.jobService.refresh();
-        this.clearActing();
+        this.clearActing(info.taskKey);
         // Prefer the lane-pager snapshot when one is active so the
         // iteration count and URL update consistently with the
         // detail-header Delete and state-dropdown paths.
@@ -509,7 +509,7 @@ export class TriageController {
         this.advanceToNextInLane(lane, info.taskKey, peers);
       },
       error: (err) => {
-        this.clearActing();
+        this.clearActing(info.taskKey);
         this.errorDialog.show(err, {
           title: 'Failed to delete task',
           fallbackMessage: 'Failed to delete task',
@@ -526,9 +526,9 @@ export class TriageController {
   start(info: TaskInfo, ev: { actionId: string }): void {
     void ev;
     this.jobService.startJob(info.id, info.watchPath).subscribe({
-      next: () => this.clearActing(),
+      next: () => this.clearActing(info.taskKey),
       error: (err) => {
-        this.clearActing();
+        this.clearActing(info.taskKey);
         this.errorDialog.show(err, {
           title: 'Failed to start task',
           fallbackMessage: 'Failed to start task',
@@ -608,7 +608,7 @@ export class TriageController {
     peersBefore: readonly TaskInfo[],
     external = false,
   ): boolean {
-    this.clearActing();
+    this.clearActing(departingJobKey);
     // Compute the candidate from the snapshot of peers we had before
     // the mutation: optimistic-persist may have already filtered out
     // the moving job, but we want the next peer that was after it in
