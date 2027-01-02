@@ -1,0 +1,20 @@
+<nav class="tiles" aria-label="Figures of this card" data-testid="card-figures">
+  @for (tile of tiles(); track tile.id) {
+    <a class="tile" [href]="href(tile.pane)" [attr.data-testid]="'card-figure-' + tile.id" (click)="open($event, tile.pane)">
+      <span class="tile__head"><span class="tile__label">{{ tile.label }}</span><app-studio-icon class="tile__arrow" name="chevronRight" [size]="16" aria-hidden="true" /></span>
+      <span class="tile__figure" [attr.data-testid]="'card-figure-value-' + tile.id">{{ tile.figure }}</span>
+      <span class="tile__line">{{ tile.line }}</span>
+      @if (tile.bars.length) {
+        <span class="tile__bars">
+          @for (bar of tile.bars; track bar.label) {
+            <span class="bar">
+              <span class="bar__label">{{ bar.label }}</span>
+              <span class="bar__track" aria-hidden="true">@if (bar.share > 0) { <span class="bar__fill" [attr.data-tone]="bar.tone" [style.width.%]="bar.share"></span> }</span>
+              <span class="bar__value">{{ bar.value }}</span>
+            </span>
+          }
+        </span>
+      }
+    </a>
+  }
+</nav>

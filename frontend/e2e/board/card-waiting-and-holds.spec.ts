@@ -186,12 +186,12 @@ for (const width of [1600, 390]) {
     await expect(page.getByTestId('cac-tooltip')).toContainText('AGT-4101, AGT-4110, AGT-4111');
     await held.screenshot({ path: join(RESULTS, `card-holds-${width}--mocked.png`) });
     await held.getByTestId('task-card-title').click();
-    const title = page.getByTestId('overview-title-block');
+    const title = page.getByTestId('card-now-stops');
     const detail = title.getByTestId('detail-held-cards');
     await expect(detail).toContainText('holds 3 cards:');
     await detail.getByRole('link', { name: 'AGT-4101', exact: true }).click();
-    await expect(page.getByTestId('overview-title-block').getByTestId('detail-waiting-links')).toContainText('AGT-4011');
-    await expect(page.getByTestId('overview-title-block').getByTestId('card-waiting-reason'))
+    await expect(page.getByTestId('card-now-stops').getByTestId('detail-waiting-links')).toContainText('AGT-4011');
+    await expect(page.getByTestId('card-now-stops').getByTestId('card-waiting-reason'))
       .toHaveText('waits for AGT-4011 (escalated)');
     await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
     await page.screenshot({ path: join(RESULTS, `card-detail-${width}--mocked.png`) });

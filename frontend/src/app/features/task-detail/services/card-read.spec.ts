@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { vi } from 'vitest';
 import { TaskState, type TaskInfo } from '../../../models/task.model';
 import { NowTickService } from '../../../services/now-tick.service';
 import { cardRead } from './card-read';
@@ -48,5 +49,19 @@ describe('cardRead', () => {
     expect(before.cancelled).toBe(true);
     http.expectOne('/api/a%20b/two').flush({ n: 2 });
     expect(read.value()).toBe(2);
+  });
+
+  it('shows a partial answer and asks again until it is complete', () => {
+    vi.useFakeTimers();
+    try {
+      const { read, http } = start(TaskState.Completed);
+      http.expectOne('/api/a%20b/one').flush({ n: 1 }, { status: 202, statusText: 'Accepted' });
+      expect(read.value()).toBe(1);
+      vi.advanceTimersByTime(1_000);
+      http.expectOne('/api/a%20b/one').flush({ n: 2 });
+      vi.advanceTimersByTime(5_000);
+      http.verify();
+      expect(read.value()).toBe(2);
+    } finally { vi.useRealTimers(); }
   });
 });

@@ -164,9 +164,9 @@ test('a Reviewer is invited, sends a Human Review card back with a note, and acc
 
   await test.step('Reviewer reads the card and sees the review decision, not lane controls', async () => {
     await openCard(sendBackCard);
-    const panel = reviewer.getByTestId('human-review-decision');
+    const panel = reviewer.getByTestId('card-now');
     await expect(panel).toBeVisible({ timeout: 30_000 });
-    await expect(panel).toContainText('Your review');
+    await expect(panel).toContainText('You decide: accept or send back');
     await expect(reviewer.getByTestId('triage-action-mark-done')).toHaveCount(0);
     await expect(reviewer.getByTestId('continue-round-panel')).toHaveCount(0);
     await expect(reviewer.getByText('Checking git status…')).toHaveCount(0);
@@ -174,7 +174,7 @@ test('a Reviewer is invited, sends a Human Review card back with a note, and acc
   });
 
   await test.step('Reviewer sends the card back with a note for the next run', async () => {
-    const panel = reviewer.getByTestId('human-review-decision');
+    const panel = reviewer.getByTestId('card-now');
     await panel.getByTestId('human-review-send-back-open').click();
     await panel.getByTestId('human-review-note').fill(note);
     await shootThemes(reviewer, 'reviewer-send-back-note', () => panel.scrollIntoViewIfNeeded());
@@ -203,7 +203,7 @@ test('a Reviewer is invited, sends a Human Review card back with a note, and acc
 
   await test.step('Reviewer accepts the other card', async () => {
     await openCard(acceptCard);
-    const panel = reviewer.getByTestId('human-review-decision');
+    const panel = reviewer.getByTestId('card-now');
     await expect(panel).toBeVisible({ timeout: 30_000 });
     await panel.getByTestId('human-review-accept').click();
     await expect(reviewer.getByText('Accepted. The card moved to Accepted.')).toBeVisible();

@@ -327,3 +327,6 @@
     animation: none;
   }
 }
+
+/* Inside the state panel of Overview, which has the frame (DR-22). */
+:host-context(.now__stops) .task-live { margin: 0; padding: 0; border: 0; background: transparent; }

@@ -7,7 +7,7 @@ import type { CliOutputLine, TaskDetail, TaskInfo, TaskPromptHistoryEntry } from
 import type { RunPromptEntry, RunRecord, RunTimeline } from '../../../../features/run-timeline';
 import type { SessionEvent, SessionEventsResponse } from '../../../../features/session-events';
 import {
-  buildParkedBlockerView,
+  visibleParkedBlocker,
   parkNextStepSentence,
   type ParkedBlockerView,
   type ParkedRecallTone,
@@ -171,21 +171,8 @@ export class ParkedBlockerComponent {
 
   /** Null when the card is not parked; the template renders nothing then. */
   private readonly now = inject(NowTickService).now;
-  readonly view = computed<ParkedBlockerView | null>(() => {
-    const park = this.info().parkedBlocker;
-    if (park?.lane !== this.info().state) return null;
-    if (this.info().state === '5-human-review'
-      && park.reason?.includes('Parked with no recorded cause.')
-      && !park.decision?.question?.trim()) return null;
-    const view = buildParkedBlockerView(this.info(), this.now(), this.timeline?.events() ?? []);
-    // Human Review is also the ordinary acceptance lane: an operator-decision
-    // park nobody caused and that asks nothing is not a park (AGT-3649-D13).
-    // A park whose reason was never written keeps its lane statement, "Held
-    // for the owner's decision in Human review." (AGT-3873).
-    if (view && this.info().state === '5-human-review' && view.blockerType === 'operator-decision'
-      && !view.question && view.cause.origin === 'unknown' && view.reasonRecorded) return null;
-    return view;
-  });
+  readonly view = computed<ParkedBlockerView | null>(() =>
+    visibleParkedBlocker(this.info(), this.now(), this.timeline?.events() ?? []));
 
   /**
    * The main sentence when the park states no question (AGT-3586). A park the

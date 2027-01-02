@@ -23,6 +23,11 @@ public static class CardCostFold
             .ToList();
     }
 
+    /// <summary>What each coding run cost, in start order.</summary>
+    public static IReadOnlyList<decimal> Runs(IReadOnlyList<CardCostRow> rows)
+        => rows.Where(row => row.Run is not null).GroupBy(row => row.Run!.Value).OrderBy(run => run.Key)
+            .Select(run => run.Sum(row => row.Call.EstimatedApiCostUsd)).ToList();
+
     /// <summary>
     /// Records in time order. The calls of one coding run fold into one record per
     /// model, because a CLI that reports each turn would otherwise fill the table.

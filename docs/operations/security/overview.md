@@ -974,7 +974,8 @@ create cards or control runs." (`IamRoles.ReviewerDescription`).
 - The signed-in user's own `/api/auth/status` and `/api/auth/session` carry
   `user.reviewerProjects`: the projects (display names, `*` for a workspace
   binding) where the user is Reviewer and holds no `project.cards.write`.
-  There the Studio shows the review panel on a Human Review card and hides
+  There the first panel of Overview offers the decision on a Human Review card
+  (Accept, and Send back with a text) and the Studio hides
   the lane, run, edit, and delete controls the server would refuse. A user
   who also writes cards in a project keeps the normal controls there.
 - Product keeps its rules: it accepts but does not send back. The standalone

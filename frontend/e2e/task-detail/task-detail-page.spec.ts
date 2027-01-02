@@ -120,8 +120,8 @@ test('the card loads evidence on demand and sends a follow-up from Activity', as
     const detail = page.getByTestId('detail-panes');
     await expect(page.getByTestId('task-header')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    await expect(page.getByTestId('task-summary-tile-pipeline')).toContainText('5/5 passed');
-    await expect(page.getByTestId('task-summary-tiles')).toBeVisible();
+    await expect(page.getByTestId('card-now-headline')).toHaveText('In preparation');
+    await expect(page.getByTestId('card-figures').getByRole('link')).toHaveCount(6);
     await expect(page.getByTestId('overview-status')).toBeVisible();
     expect(expensive).toEqual([]);
     const tabs = page.getByRole('tablist', { name: 'Task panes' });
@@ -187,10 +187,10 @@ test('the card loads evidence on demand and sends a follow-up from Activity', as
     expect(requests).toEqual([{ prompt: 'Confirm the final delivery check.', mode: 'continue' }]);
     expect(errors).toEqual([]);
     await openPane(page, 'overview');
-    await page.getByTestId('task-summary-tile-proof').click();
+    await page.getByTestId('card-figure-code').click();
     await expect(detail.getByTestId('code-panel')).toBeVisible();
     await openPane(page, 'overview');
-    await page.getByTestId('task-summary-tile-cost').click();
+    await page.getByTestId('card-figure-cost').click();
     await expect(page.getByTestId('task-pane-tab-cost')).toHaveAttribute('aria-selected', 'true');
     const chat = page.getByTestId('task-chat');
     // From 1000 px the chat is open beside the card (AGT-5860).

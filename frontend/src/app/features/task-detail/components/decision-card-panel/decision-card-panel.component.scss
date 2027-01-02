@@ -255,3 +255,6 @@
 @media (prefers-reduced-motion: reduce) {
   .decision-card * { transition-duration: var(--studio-compat-duration-2) !important; }
 }
+
+/* Inside the state panel of Overview, which has the frame (DR-22). */
+:host-context(.now__stops) .decision-card { margin: 0; padding: 0; border: 0; background: transparent; }

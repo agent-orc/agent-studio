@@ -232,3 +232,6 @@
     &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
   }
 }
+
+/* Inside the state panel of Overview, which has the frame (DR-22). */
+:host-context(.now__stops) .escalation { margin: 0; padding: 0; border: 0; background: transparent; }

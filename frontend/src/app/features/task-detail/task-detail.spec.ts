@@ -1,3 +1,4 @@
+import { cardFigures, emptyCardFigures } from './components/card-figures/testing/card-figures-fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
@@ -74,19 +75,31 @@ describe('TaskDetailComponent tests of the card', () => {
       info: { id: 'DEMO-7', taskKey: 'demo::DEMO-7', projectName: 'demo', watchPath: '/demo', state: '5-human-review', commits },
     });
     TestBed.tick();
-    const reads = TestBed.inject(HttpTestingController).match(request => request.url.endsWith('/tasks/DEMO-7/tests'));
-    return { reads, count: () => fixture.componentInstance.paneTabs().find(tab => tab.id === 'tests')?.badge };
+    const http = TestBed.inject(HttpTestingController);
+    const reads = (part: string) => http.match(request => request.url.split('?')[0].endsWith(`/tasks/DEMO-7/${part}`));
+    return { fixture, reads, badge: (id: string) => fixture.componentInstance.paneTabs().find(tab => tab.id === id)?.badge };
   }
 
-  it('counts all tests in the changed test files of a delivered card', async () => {
-    const { reads, count } = await open([{ sha: 'abcdef12' }]);
-    expect(reads).toHaveLength(1);
-    reads[0].flush({ totals: { tests: 172 } });
-    expect(count()).toBe(172);
+  it('counts files and tests from the one read of the figures (AGT-5867)', async () => {
+    const { reads, badge } = await open([{ sha: 'abcdef12' }]);
+    const [figures, ...more] = reads('figures');
+    expect(more).toEqual([]);
+    figures.flush(cardFigures());
+    expect([badge('code'), badge('tests')]).toEqual([85, 118]);
+    expect(reads('tests')).toEqual([]);
   });
 
-  it('reads nothing for a card without a commit until its Tests tab opens', async () => {
-    expect((await open([])).reads).toHaveLength(0);
+  it('shows no count for a card without a delivery', async () => {
+    const { reads, badge } = await open([]);
+    reads('figures')[0].flush(emptyCardFigures());
+    expect([badge('code'), badge('tests')]).toEqual([null, null]);
+  });
+
+  it('reads the tests when their tab opens', async () => {
+    const { fixture, reads } = await open([{ sha: 'abcdef12' }]);
+    fixture.componentInstance.selectPane('tests');
+    TestBed.tick();
+    expect(reads('tests')).toHaveLength(1);
   });
 });
 

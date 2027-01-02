@@ -1,0 +1,24 @@
+@if (sendingBack()) {
+  <form class="back" data-testid="human-review-send-back-form" (submit)="$event.preventDefault(); sendBack()">
+    <label class="back__label" for="human-review-note-{{ info().id }}">What should change?</label>
+    <textarea id="human-review-note-{{ info().id }}" class="back__note" data-testid="human-review-note" rows="4"
+              [appGraphMentions]="info().projectName" [mentionDraft]="note()" [attr.maxlength]="maxNoteLength"
+              [value]="note()" [disabled]="busy()" (input)="onNote($event)"></textarea>
+    <p class="back__help">The next run receives this text. It also appears in Activity.</p>
+    @if (error(); as message) { <p class="problem" role="alert" data-testid="human-review-error">{{ message }}</p> }
+    <div class="review-actions">
+      <button type="submit" class="btn btn--primary" data-testid="human-review-send-back" [disabled]="busy() || !note().trim()"
+              [appPendingButton]="returning()" pendingLabel="Sending back…">Send back to the agent</button>
+      <button type="button" class="btn btn--ghost" data-testid="human-review-cancel" [disabled]="busy()" (click)="cancel()">Cancel</button>
+    </div>
+  </form>
+} @else {
+  @if (error(); as message) { <p class="problem" role="alert" data-testid="human-review-error">{{ message }}</p> }
+  <div class="review-actions">
+    <button type="button" class="btn btn--primary" data-testid="human-review-accept" [disabled]="busy() || acceptHeld()"
+            [appPendingButton]="accepting()" pendingLabel="Accepting…" (click)="onAccept()">Accept</button>
+    @if (mayReturn()) {
+      <button type="button" class="btn" data-testid="human-review-send-back-open" [disabled]="busy()" (click)="openSendBack()">Send back</button>
+    }
+  </div>
+}

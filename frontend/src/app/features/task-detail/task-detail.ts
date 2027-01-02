@@ -6,6 +6,9 @@ import { TaskConceptTabComponent } from './tabs/concept/concept';
 import { TaskCodeTabComponent } from './tabs/code/code';
 import { TaskTestsTabComponent } from './tabs/tests/tests';
 import { CardTestsService } from './services/card-tests.service';
+import { cardRead } from './services/card-read';
+import { cardNow } from './components/card-now/card-now.model';
+import type { CardFiguresView } from '../../models/card-figures.model';
 import { TaskDeliveryTabComponent } from './tabs/delivery/delivery';
 import { TaskPicturesTabComponent } from './tabs/pictures/pictures';
 import { TaskTeamTabComponent } from './tabs/team/team';
@@ -221,24 +224,34 @@ export class TaskDetailComponent implements OnDestroy {
     const commitFiles = changedFileCount(this.detail().info);
     const worktreeFiles = this.git.viewMode() === 'worktree' && this.isActiveJob()
       ? this.gitStatus()?.files.length : undefined;
-    const code = this.git.change()?.files.length ?? commitFiles ?? worktreeFiles;
+    const figures = this.figures.value();
+    const code = this.git.change()?.files.length ?? figures?.code?.files ?? commitFiles ?? worktreeFiles;
     return buildTaskPaneTabs(this.availablePanes(), {
       code,
       // All tests in the changed test files. No count until they are read.
-      tests: this.cardTests.view()?.totals.tests,
+      tests: figures?.tests && figures.tests.delivery !== 'none' ? figures.tests.tests : undefined,
       team: this.detail().reviewEvidence?.length || undefined,
       pictures: this.screenshotsPoll.count(),
     });
   });
+  /** One read for the tiles of Overview and the counts beside Code and Tests (AGT-5867). */
+  readonly figures = cardRead<CardFiguresView, CardFiguresView>(() => this.detail().info,
+    (project, card) => this.isHealthIncident() ? null : `/api/tasks/${card}/figures?project=${project}`, answer => answer.delivery ? answer : null);
+  /** What happens with the card now: the state in the head and the first panel of Overview. */
+  readonly now = computed(() => cardNow({ info: this.detail().info, running: this.effectiveRunActive(),
+    escalated: this.isEscalated(), delivery: this.figures.value()?.delivery ?? null }));
+  readonly modelName = computed(() =>
+    this.availableModels().find(model => model.id === this.modelDraft())?.label ?? this.modelDraft());
+  readonly modelLevel = computed(() => this.thinkingLevelDraft() ?? this.defaultThinkingLevel());
   private readonly cardTests = inject(CardTestsService);
-  /** A delivered card reads its tests for the tab count; any other card when its Tests tab opens. */
+  /** The tests are read when their tab opens, and again when the card changed. */
   private readonly cardTestsRead = effect(() => {
+    if (this.activePane() !== 'tests' || this.isHealthIncident()) return;
     const info = this.detail().info;
     const commits = info.commits?.length ? info.commits : [info.commit].filter(commit => commit != null);
-    const wanted = !this.isHealthIncident() && (commits.length > 0 || this.activePane() === 'tests');
     const revision = [info.state, commits.length, commits.at(-1)?.sha, info.reviewProjection?.attempts?.length,
       info.integration?.status, info.integration?.sha].join('|');
-    untracked(() => wanted ? this.cardTests.load(info.id, info.projectName, revision) : this.cardTests.clear());
+    untracked(() => this.cardTests.load(info.id, info.projectName, revision));
   });
   readonly promptTabIds = computed(() => subTabsOfPane(this.activePane()));
   private readonly syncLayoutPane = effect(() => {
@@ -873,6 +886,17 @@ export class TaskDetailComponent implements OnDestroy {
         this.showError(err);
       },
     });
+  }
+
+  /** Run and Stop of Overview: the lane action of the head when it is that one, with its checks. */
+  runNow(): void {
+    if (this.toolbar()?.triage.primaryId === 'run-now') this.triagePrimaryRequested.emit();
+    else this.startJob();
+  }
+
+  stopNow(): void {
+    if (this.toolbar()?.triage.primaryId === 'stop-run') this.triagePrimaryRequested.emit();
+    else this.stopJob();
   }
 
   stopJob(): void {

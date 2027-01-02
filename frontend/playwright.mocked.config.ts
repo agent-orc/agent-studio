@@ -17,6 +17,7 @@ export default defineConfig({
   projects: [{
     name: 'mocked-api',
     testMatch: [
+      '**/task-detail/overview-tab.spec.ts',
       '**/add-task/gpt6-model-picker.spec.ts',
       '**/system/ui-foundation.spec.ts',
       '**/system/panel-layout.spec.ts',

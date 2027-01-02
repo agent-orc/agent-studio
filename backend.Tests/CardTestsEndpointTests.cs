@@ -157,6 +157,7 @@ public sealed class CardTestsEndpointTests(CardTestsEndpointTests.Board board) :
         private string _watch = "";
 
         public HttpClient Client { get; private set; } = null!;
+        public IServiceProvider Services => _factory.Services;
         public string Head { get; private set; } = "";
         public string Before { get; private set; } = "";
         public string Merged { get; private set; } = "";
@@ -220,6 +221,7 @@ public sealed class CardTestsEndpointTests(CardTestsEndpointTests.Board board) :
             Git("checkout", "-q", "develop");
 
             var folder = Card("AGT-1", TaskStates.HumanReview, first, Head);
+            History(folder);
             Card("AGT-2", TaskStates.HumanReview, Before);
             Card("AGT-3", TaskStates.Ready);
             Card("AGT-4", TaskStates.HumanReview, docs);
@@ -292,6 +294,30 @@ public sealed class CardTestsEndpointTests(CardTestsEndpointTests.Board board) :
             Assert.NotNull(store.Record(project, run));
             Assert.NotNull(store.Record(project, run with
                 { Status = "green", Verdicts = [new("dotnet test", 0, false)], FinishedAtUtc = started.AddMinutes(15) }));
+        }
+
+        /// <summary>The ledger of a card with two coding runs, one review call and one stop at the merge.</summary>
+        private static void History(string folder)
+        {
+            var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            DateTime At(int hour) => Start.AddHours(hour).UtcDateTime;
+            TaskTokenCall Call(int hour, string participant) => new() { Ts = At(hour).AddMinutes(30), Model = "claude-opus-4-8", CliType = "claude",
+                ParticipantId = participant, InputTokens = 1_000, OutputTokens = 100_000 * (hour + 1) };
+            TaskTokenCall[] calls = [Call(0, "agent:remote-runner:run_0"), Call(2, "agent:remote-runner:run_2"), Call(1, "support:aspect-code-quality")];
+            var file = Path.Combine(folder, "task.json");
+            var card = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+            card["tokenSummary"] = JsonSerializer.SerializeToNode(new TaskTokenSummary { Calls = calls.Length, Entries = [.. calls],
+                InputTokens = calls.Sum(call => call.InputTokens), OutputTokens = calls.Sum(call => call.OutputTokens),
+                TotalTokens = calls.Sum(call => call.InputTokens + call.OutputTokens) }, web);
+            File.WriteAllText(file, card.ToJsonString());
+            Directory.CreateDirectory(Path.Combine(folder, "logs"));
+            File.WriteAllLines(TaskPaths.SessionEventsLog(folder), new[] { 0, 2 }.Select(hour => JsonSerializer.Serialize(
+                new SessionEvent { Ts = At(hour), Kind = "start", RunAttemptId = "run_" + hour, Cli = "claude", CapturedSessionId = "s-" + hour }, web)));
+            TimelineEvent Lane(int hour, string from, string to) => new() { Ts = At(hour), Kind = TimelineEventKinds.LaneChanged, Actor = "system",
+                Summary = "Moved", Details = new() { ["from"] = from, ["to"] = to } };
+            File.WriteAllLines(TaskPaths.TimelineLog(folder), new[] { Lane(-2, TaskStates.Backlog, TaskStates.Ready),
+                Lane(0, TaskStates.Ready, TaskStates.Progress), Lane(3, TaskStates.Progress, TaskStates.HumanReview) }
+                .Select(row => JsonSerializer.Serialize(row, web)));
         }
 
         /// <summary>The state after a repair card published the quarantined delivery of <paramref name="original"/>.</summary>

@@ -844,7 +844,7 @@ test.describe('Escalation summary panel — collapsible + compact', () => {
     await expect(page.getByTestId('escalation-recommendation')).toHaveText('Needs decision');
     await expect(panel.getByTestId('escalation-action-reissue-escalated')).toHaveCount(0);
 
-    // 3. The section is fully borderless. Separation comes from its quiet wash.
+    // 3. The section is fully borderless. The state panel around it has the frame (AGT-5867).
     const borders = await panel.evaluate((el) => {
       const s = getComputedStyle(el);
       return {
@@ -854,9 +854,9 @@ test.describe('Escalation summary panel — collapsible + compact', () => {
         bottom: s.borderBottomWidth,
       };
     });
-    expect(borders.left).toBe('1px');
+    expect(borders.left).toBe('0px');
     expect(borders.right).toBe(borders.left);
-    expect(borders.top).toBe('1px');
+    expect(borders.top).toBe('0px');
     expect(borders.bottom).toBe(borders.top);
 
     const geometry = await panel.evaluate((el) => {

@@ -511,6 +511,26 @@ export function buildParkedBlockerView(
 }
 
 /**
+ * The park as the card page shows it: only while the card stands in the lane it was parked in.
+ * Human Review is also the ordinary acceptance lane. An operator-decision park nobody caused and that asks
+ * nothing is not a park there (AGT-3649-D13); one whose reason was never written keeps its lane statement,
+ * "Held for the owner's decision in Human review." (AGT-3873).
+ */
+export function visibleParkedBlocker(
+  info: Pick<TaskInfo, 'state' | 'parkedBlocker' | 'integration'>,
+  nowMs = Date.now(),
+  timeline: readonly ParkTimelineEvent[] = [],
+): ParkedBlockerView | null {
+  const park = info.parkedBlocker;
+  if (park?.lane !== info.state) return null;
+  const humanReview = info.state === '5-human-review';
+  if (humanReview && park.reason?.includes('Parked with no recorded cause.') && !park.decision?.question?.trim()) return null;
+  const view = buildParkedBlockerView(info, nowMs, timeline);
+  return view && humanReview && view.blockerType === 'operator-decision'
+    && !view.question && view.cause.origin === 'unknown' && view.reasonRecorded ? null : view;
+}
+
+/**
  * Board badge for a parked card. Two tones, because the operator's question at
  * board level is "which of these wait for ME?": `decision` is a card parked on a
  * person's choice, `parked` is a card parked by a failure somebody has to fix.

@@ -199,7 +199,7 @@ async function openCard(page: Page, c: Card, width: number): Promise<void> {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
   await page.goto(`/#/tasks/${c.key}`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   await expect(page.getByTestId('task-header-key')).toContainText(c.key, { timeout: 30_000 });
-  await expect(page.getByTestId('task-summary-tiles')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('card-figures')).toBeVisible({ timeout: 15_000 });
   await dismissDevErrorDialog(page);
   await page.evaluate(() => document.fonts.ready);
 }
@@ -416,15 +416,15 @@ test.describe('Frame of the card page (AGT-5859)', () => {
     await expect(page.getByTestId('task-pane-tab-overview')).toHaveAttribute('aria-selected', 'true');
   });
 
-  test('Overview asks for no usage analysis, the Now tile is no link and Tests shows no count', async ({ page }) => {
+  test('Overview asks for no usage analysis, the state is no link and Tests shows no count', async ({ page }) => {
     test.skip(!CHECKED);
     const traffic = await mockApplication(page);
     await openCard(page, DONE, 1440);
     await page.waitForLoadState('networkidle');
     expect(traffic.analysis).toEqual([]);
     await expect(page.getByTestId('task-pane-tab-tests-badge')).toHaveCount(0);
-    await expect(page.getByTestId('task-summary-tile-now')).toBeVisible();
-    await expect(page.locator('button[data-testid="task-summary-tile-now"]')).toHaveCount(0);
+    await expect(page.getByTestId('card-now')).toBeVisible();
+    await expect(page.getByTestId('card-now').getByRole('link')).toHaveCount(0);
     // The recorder sees the address, so the empty list above means no request.
     await page.evaluate(() => fetch('/api/projects/demo/token-usage/analysis/cards/probe'));
     expect(traffic.analysis).toEqual(['/api/projects/demo/token-usage/analysis/cards/probe']);

@@ -1,3 +1,4 @@
+import { cardNow } from '../card-now/card-now.model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
@@ -84,7 +85,9 @@ async function build(overrides: Overrides = {}) {
     ],
   }).compileComponents();
   const fixture = TestBed.createComponent(TaskHeaderComponent);
-  fixture.componentRef.setInput('info', overrides.info ?? info());
+  const shown = overrides.info ?? info();
+  fixture.componentRef.setInput('info', shown);
+  fixture.componentRef.setInput('now', cardNow({ info: shown, running: false, escalated: false, delivery: null }));
   fixture.componentRef.setInput('toolbar', overrides.toolbar === undefined ? toolbar() : overrides.toolbar);
   fixture.componentRef.setInput('mutationsBlocked', overrides.mutationsBlocked ?? false);
   fixture.componentRef.setInput('runControl', overrides.runControl ?? null);

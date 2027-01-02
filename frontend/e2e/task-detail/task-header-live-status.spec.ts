@@ -316,19 +316,17 @@ test.describe('Task-header live status', () => {
       const style = getComputedStyle(element);
       return {
         backgroundColor: style.backgroundColor,
-        borderRadius: style.borderRadius,
         borderLeftWidth: style.borderLeftWidth,
         borderRightWidth: style.borderRightWidth,
       };
     });
-    expect(chrome.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
-    expect(chrome).toMatchObject({ borderLeftWidth: '1px', borderRightWidth: '1px' });
-    expect(parseFloat(chrome.borderRadius)).toBeGreaterThan(0);
+    // The state panel around it has the frame (AGT-5867).
+    expect(chrome).toMatchObject({ backgroundColor: 'rgba(0, 0, 0, 0)', borderLeftWidth: '0px', borderRightWidth: '0px' });
 
     const [bar, tabs, live, outcome] = await Promise.all([
       taskSurface.getByTestId('task-header').boundingBox(),
       taskSurface.getByRole('tablist', { name: 'Task panes' }).boundingBox(),
-      status.boundingBox(),
+      taskSurface.getByTestId('card-now').boundingBox(),
       taskSurface.getByTestId('pane-prompt').boundingBox(),
     ]);
     expect(bar && tabs && tabs.y >= bar.y + bar.height).toBeTruthy();

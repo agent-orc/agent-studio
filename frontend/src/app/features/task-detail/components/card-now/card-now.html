@@ -1,0 +1,30 @@
+<section class="now" [class.now--person]="now().needsPerson" [attr.data-kind]="now().kind" aria-labelledby="card-now-title" data-testid="card-now"
+         [appDecisionFocus]="info()" [decisionFocusLabel]="null">
+  <div class="now__top">
+    <div class="now__text">
+      <h2 class="now__title" id="card-now-title" data-testid="card-now-headline">
+        <app-status-indicator [tone]="now().tone" [label]="now().headline" [compact]="true" [wrap]="true" />
+      </h2>
+      @for (sentence of now().sentences; track sentence) { <p class="now__sentence" data-testid="card-now-sentence">{{ sentence }}</p> }
+      @if (held(); as reason) { <p class="now__sentence now__sentence--held" role="status" data-testid="card-now-held">{{ reason }}</p> }
+      @if (since(); as text) { <p class="now__since" data-testid="card-now-since">{{ text }}</p> }
+    </div>
+    @switch (now().action) {
+      @case ('decide') {
+        <app-card-review-actions class="now__actions" [info]="info()" [triage]="triage()" [disabled]="disabled()" (accept)="accept.emit()" (decided)="decided.emit()" />
+      }
+      @case ('run') {
+        <button type="button" class="btn btn--primary now__actions" data-testid="card-now-run"
+                [disabled]="disabled() || !!held() || starting()" [appPendingButton]="starting()" pendingLabel="Starting…" (click)="run.emit()">Run now</button>
+      }
+      @case ('stop') {
+        <button type="button" class="btn now__actions" data-testid="card-now-stop" [disabled]="disabled()" (click)="stop.emit()">Stop run</button>
+      }
+      @case ('brief') {
+        <button type="button" class="btn btn--primary now__actions" data-testid="card-now-brief" (click)="openBrief.emit()">Open the brief</button>
+      }
+    }
+  </div>
+  <div class="now__stops" data-testid="card-now-stops"><ng-content /></div>
+  <app-card-way [steps]="way()" />
+</section>

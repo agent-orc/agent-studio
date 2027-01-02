@@ -96,7 +96,7 @@
         <app-copyable-task-key class="td-title__key" variant="detail" [key]="taskKey" testId="task-header-key" />
       }
       <button type="button" class="td-state" (click)="showOverview.emit()" [attr.aria-label]="state() + '. Open Overview'" [cacTooltip]="folded() ? state() : ''" data-testid="task-state">
-        <app-status-indicator [tone]="stateTone()" [label]="shownState()" [compact]="true" [wrap]="compact()" />
+        <app-status-indicator [tone]="now().labelTone" [label]="shownState()" [compact]="true" [wrap]="compact()" />
       </button>
     </div>
   </div>

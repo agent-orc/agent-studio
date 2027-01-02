@@ -69,6 +69,7 @@ public static class EndpointMapping
         tasks.MapReviewProjectionEndpoints();
         tasks.MapCardTestsEndpoints();
         tasks.MapCardStructureEndpoints();
+        tasks.MapCardFiguresEndpoints();
         tasks.MapTaskRegressionRadarEndpoints();
         tasks.MapTaskPipelineEndpoints();
         tasks.MapTaskMergeEndpoints();

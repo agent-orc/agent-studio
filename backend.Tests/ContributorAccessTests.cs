@@ -275,6 +275,16 @@ public sealed class ContributorAccessTests : IDisposable
         var outsiderInvite = store.InviteUser(new InviteUserRequest("other.developer", "Other Developer", StudioRoles.Operator, [restricted.DisplayName]));
         var outsider = store.AcceptInvitation(new AcceptInvitationRequest(outsiderInvite.Token, "other developer password!"));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(HttpMethod.Get, $"/api/tasks/{taskKey}/files/prompt.md", outsider.SessionToken));
+        // AGT-5867: Product reads the figures of a card without its cost.
+        foreach (var (session, hasCost) in new[] { (product.SessionToken, false), (owner.SessionToken, true) })
+        {
+            using var figures = await SendAsync(HttpMethod.Get, $"/api/tasks/{taskKey}/figures", session);
+            Assert.True(figures.IsSuccessStatusCode, await figures.Content.ReadAsStringAsync());
+            var body = await figures.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(hasCost, body.GetProperty("cost").ValueKind == JsonValueKind.Object);
+            Assert.Equal("none", body.GetProperty("delivery").GetProperty("state").GetString());
+        }
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(HttpMethod.Get, $"/api/tasks/{taskKey}/figures", outsider.SessionToken));
         using (var anonymous = await http.GetAsync($"/api/tasks/{taskKey}/files/prompt.md"))
             Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         foreach (var route in new[]

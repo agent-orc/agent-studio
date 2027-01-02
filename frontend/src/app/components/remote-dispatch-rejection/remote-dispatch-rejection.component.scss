@@ -51,3 +51,6 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+
+/* Inside the state panel of Overview, which has the frame (DR-22). */
+:host-context(.now__stops) .remote-rejection { margin: 0; padding: 0; border: 0; background: transparent; }

@@ -227,7 +227,7 @@ public static class TaskDetailResources
 
     // Same contract fallback as the full detail read (AGT-3621): a
     // code-free card is not-applicable before its first Git fact.
-    private static TaskIntegrationStatus? IntegrationOf(TaskListGitProjection snapshot, TaskInfo task, bool resident,
+    internal static TaskIntegrationStatus? IntegrationOf(TaskListGitProjection snapshot, TaskInfo task, bool resident,
         TaskIntegrationStatusService integrationStatus, ProjectSettingsService projectSettings)
     {
         var integration = snapshot.Integration.GetValueOrDefault(task.TaskKey);

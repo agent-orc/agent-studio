@@ -612,6 +612,7 @@
 /api/tasks/{jobId}/details/skills	free	-	-	-
 /api/tasks/{jobId}/details/usage	free	-	-	-
 /api/tasks/{jobId}/failure/continue	free	-	-	-
+/api/tasks/{jobId}/figures	reachable	measured-zero	-	-
 /api/tasks/{jobId}/files/{**path}	free	-	-	-
 /api/tasks/{jobId}/git/diff	reachable	frozen	AGT-3017 route ownership	AGT-3017 D2/D4 dev-seat retirement
 /api/tasks/{jobId}/git/file	reachable	frozen	AGT-3017 route ownership	AGT-3017 D2/D4 dev-seat retirement
