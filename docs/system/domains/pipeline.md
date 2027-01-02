@@ -5967,6 +5967,48 @@ in [Integration conflict evidence](../contracts/integration-conflicts.md). The
 project Pipeline panel shows seven days of daily rates, top files and card pairs.
 This evidence supports later selection work; it changes no transition policy.
 
+### Stops at the merge (AGT-5864)
+
+Every merge of a delivery that ends in a conflict (`Conflict` or
+`AgentRoundRequired` with conflicting files) adds one `merge_stopped` row to
+`logs/timeline.jsonl` of the delivering card. `MergeStopLog` writes it from the
+merge runner and from the agent-round service, which also ends the
+queued-delivery precheck and the batch gate. Rows are append-only. A further
+attempt of the same delivery with the same conflicting files adds no row, also
+when the integration branch moved in between; a new delivery or another set of
+files is a new stop. A failed write or an unreadable Git range is logged and
+never changes the outcome of the integration.
+
+| Detail | Meaning |
+|---|---|
+| `stopId` | SHA-256 of integration branch, delivery and sorted files |
+| `integrationBranch` | Branch the delivery was merged into |
+| `resultSha`, `integrationTipSha` | Delivered commit and commit of the integration branch; absent when the merge did not name them |
+| `files` | Conflicting repository paths, one per line |
+| `changedBy` | Keys of the cards that changed one of these files between the merge base of the delivery and the commit of the integration branch, newest change first, without the card itself. The integration records name the owner of a commit, else the card key at the start of its subject. Absent when the range could not be read |
+
+The conflict ledger above stays the evidence for selection and rates: it is
+updated in place and also holds collisions that were resolved mechanically, so it
+is not the record of stops.
+
+`GET /api/tasks/{jobId}/details/delivery?project=<project>` answers in the task
+detail resource envelope and starts neither Git nor a model. `data` holds:
+
+| Field | Meaning |
+|---|---|
+| `document` | The card delivers a document, so it has no full check and no deploy |
+| `deliveredAt`, `integrationStatus`, `integrationBranch` | Current delivery and its recorded integration verdict |
+| `merge` | `at`, `sha` and `throughKey`, the repair card that brought the change. Absent while the card is not on the integration branch; `at` is absent when no `integration_succeeded` row holds the time |
+| `fullCheck` | `green`, `red`, `running` or `waiting`. A run counts when its window closed after the merge. Absent for a project without a full check |
+| `lanes[]` | This card, then its repair cards, each with `attempts`, `reviews` and `stops` |
+| `deploys` | `live`, `liveId`, `next` (`containsCard`, `waiting`) and `items`, newest first: the last five and every deploy between the first event of the card and the deploy that took it live, at most 40 before the live one. Absent for a project without deploys. Only Production environments count |
+
+`lanes[].stops[]` joins the rows above with stops from before this record: recovery
+rows (`integration_recovery_queued`, `integration_failed`) and the conflict reports
+of the pipeline steps. A stop whose files no record holds has no `files`.
+`changedBy` carries at most six keys and `moreCards` counts the rest. A value that
+no record holds is absent; nothing is estimated.
+
 ## Dispatch conflict evidence (DS-2)
 
 `DispatchStore` keeps immutable `DispatchConflictRecordV1` records under the

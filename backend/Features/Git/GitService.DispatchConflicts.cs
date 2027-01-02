@@ -24,21 +24,8 @@ public partial class GitService
         string kind, string baseSha, string tip, IReadOnlyList<string> files,
         string evidenceId, DateTimeOffset at, bool backfilled, DispatchConflictAttribution attribution)
     {
-        var partners = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         card = attribution.Card(project, card);
-        if (files.Count > 0 && baseSha.Length > 0 && tip.Length > 0)
-        {
-            var (log, error, code) = RunGitArgs(repo, ["log", "--full-history", "--format=%H%x00%s%x00",
-                $"{baseSha}..{tip}", "--", .. files]);
-            if (code != 0) throw new IOException($"Dispatch conflict attribution failed: {error}");
-            var fields = log.Split('\0');
-            for (var index = 0; index + 1 < fields.Length; index += 2)
-            {
-                if (attribution.Owners(project, fields[index].Trim()) is { } owners) partners.UnionWith(owners);
-                else if (PrimaryConflictCard(fields[index + 1]) is { } owner) partners.Add(owner);
-            }
-        }
-        partners.Remove(card);
+        var partners = CardsInRange(repo, project, card, baseSha, tip, files, attribution);
         var ordered = partners.Order(StringComparer.Ordinal).ToArray();
         var id = DispatchStore.ConflictId(project, card, kind, evidenceId);
         var record = new DispatchConflictRecordV1(id, project, card, kind, baseSha, tip,
@@ -50,6 +37,43 @@ public partial class GitService
         };
         DispatchConflicts.AppendConflict(record);
         return record;
+    }
+
+    /// <summary>
+    /// The cards whose commits changed one of <paramref name="files"/> on the way from
+    /// <paramref name="baseSha"/> to <paramref name="tip"/>, newest change first and without
+    /// <paramref name="card"/>. The integration records name the owner of a commit; the card key
+    /// at the start of its subject does when no record holds it.
+    /// </summary>
+    private IReadOnlyList<string> CardsInRange(string repo, string project, string card,
+        string baseSha, string tip, IReadOnlyList<string> files, DispatchConflictAttribution attribution)
+    {
+        if (files.Count == 0 || baseSha.Length == 0 || tip.Length == 0) return [];
+        var cards = new List<string>();
+        var (log, error, code) = RunGitArgs(repo, ["log", "--full-history", "--format=%H%x00%s%x00",
+            $"{baseSha}..{tip}", "--", .. files]);
+        if (code != 0) throw new IOException($"Dispatch conflict attribution failed: {error}");
+        var fields = log.Split('\0');
+        for (var index = 0; index + 1 < fields.Length; index += 2)
+        {
+            if (attribution.Owners(project, fields[index].Trim()) is { } owners) cards.AddRange(owners);
+            else if (PrimaryConflictCard(fields[index + 1]) is { } owner) cards.Add(owner);
+        }
+        return cards.Where(key => !key.Equals(card, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    /// <summary>
+    /// AGT-5864: the cards that changed the files on the integration branch after the delivery
+    /// left it. A card the delivery already contains is not in the range.
+    /// </summary>
+    internal IReadOnlyList<string> CardsBehindMergeStop(string repo, string project, string card,
+        string deliverySha, string tip, IReadOnlyList<string> files)
+    {
+        var mergeBase = GetMergeBase(repo, deliverySha, tip)
+            ?? throw new IOException("The common base of the delivery and the integration branch is unavailable.");
+        var attribution = ReadDispatchConflictAttribution();
+        return CardsInRange(repo, project, attribution.Card(project, card), mergeBase, tip, files, attribution);
     }
 
     public void TryRecordDispatchRecovery(TaskInfo card, ReviewSubjectRecord subject,
