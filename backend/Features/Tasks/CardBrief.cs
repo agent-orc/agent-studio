@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using AgentStudio.Prompts;
 using CreateTaskRequest = AgentStudio.Shared.CreateTaskRequest;
 using AgentStudio.TaskServer.Contracts;
@@ -13,7 +14,7 @@ namespace AgentStudio.Tasks;
 /// source builds its card through this type, so its form matches the guide the
 /// authoring agents receive. Section bodies use <c>###</c> or deeper headings.
 /// </summary>
-public sealed record CardBrief(
+public sealed partial record CardBrief(
     string Summary,
     string Goal,
     string Why,
@@ -81,4 +82,19 @@ public sealed record CardBrief(
     /// <summary>Sets the summary and the brief on a create request; other fields stay as they are.</summary>
     public CreateTaskRequest Apply(CreateTaskRequest request) =>
         request with { Summary = CardSummary, PromptMarkdown = Prompt };
+
+    /// <summary>
+    /// The authored part of a stored brief. Continuation rounds and the prompt enrichment that the
+    /// platform appends behind a rule are left out.
+    /// </summary>
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(markdown))]
+    internal static string? Authored(string? markdown)
+    {
+        if (markdown is null) return null;
+        var suffix = GeneratedSuffix().Match(markdown);
+        return suffix.Success ? markdown[..suffix.Index] : markdown;
+    }
+
+    [GeneratedRegex(@"(?m)\r?\n\r?\n---\r?\n\r?\n## (?:Continuous Session Note - |Prompt enrichment\r?\n)")]
+    private static partial Regex GeneratedSuffix();
 }

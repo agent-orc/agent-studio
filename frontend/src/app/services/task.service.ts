@@ -7,6 +7,7 @@ import { Subject, catchError, finalize, forkJoin, map, of, switchMap, take, tap,
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
 import { ReadStatus } from '../utils/first-load';
 import { sortLaneLikeBoard } from './lane-sort.util';
+import type { ShortBriefResponse } from '../models/short-brief';
 import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
 import type {
   ArchivedTasksResponse,
@@ -1133,6 +1134,22 @@ export class TaskService {
         ? timer(100 + 50 * attempt).pipe(switchMap(() => this.getSkillReceipts(jobId, project, attempt + 1)))
         : throwError(() => new Error('Task still warming'))
       : [response.body!.data]));
+  }
+
+  /** The short form of the card's brief (AGT-5865). */
+  getShortBrief(task: TaskInfo): Observable<ShortBriefResponse> {
+    return this.http.get<ShortBriefResponse>(...this.shortBriefAddress(task));
+  }
+
+  /** Asks for the missing short brief of a finished card. Repeated requests share one model call. */
+  requestShortBrief(task: TaskInfo): Observable<ShortBriefResponse> {
+    const [url, options] = this.shortBriefAddress(task);
+    return this.http.post<ShortBriefResponse>(url, null, options);
+  }
+
+  private shortBriefAddress(task: TaskInfo): [string, { params: HttpParams }] {
+    return [`${this.baseUrl}/tasks/${encodeURIComponent(task.id)}/short-brief`,
+      { params: new HttpParams().set('watchPath', task.watchPath) }];
   }
 
   findCommitOwner(sha: string) {

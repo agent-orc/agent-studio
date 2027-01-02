@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, ViewChild, computed, effect, inject, input, linkedSignal, output, signal } from '@angular/core';
 import { LayoutPanesService } from '../../services/layout-panes.service';
-import type { CliType, PromptEnrichmentReport, TaskArtifact, TaskArtifactKind, TaskInfo, TaskPromptHistoryEntry, TaskTitleHistoryEntry, ReviewEvidenceEntry, ReviewEvidenceSource } from '../../../../models/task.model';
+import type { CliType, PromptEnrichmentReport, TaskArtifact, TaskArtifactKind, TaskInfo, TaskTitleHistoryEntry, ReviewEvidenceEntry, ReviewEvidenceSource } from '../../../../models/task.model';
 import type { CliModelInfo } from '../../../cli';
 import type { TaskRefinementEntry } from '../../../run-timeline';
 import type { TaskScreenshot } from '../../../screenshots/models/screenshots.model';
@@ -50,7 +50,6 @@ export class PromptPaneComponent {
   private keyboardSurface?: DetailKeyboardSurfaceDirective;
 
   readonly markdown = input<string>('');
-  readonly history = input<TaskPromptHistoryEntry[]>([]);
   readonly titleHistory = input<TaskTitleHistoryEntry[]>([]);
   readonly reviewEvidence = input<ReviewEvidenceEntry[]>([]);
   readonly otherReviewEvidence = computed(() => this.reviewEvidence().filter(entry => !entry.id.startsWith('quality-studio:')));

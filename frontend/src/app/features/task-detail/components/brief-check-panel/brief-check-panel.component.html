@@ -1,6 +1,8 @@
 @if (view(); as state) {
   <section class="brief-check" data-testid="brief-check-panel" aria-label="Brief check">
-    <app-status-indicator [tone]="state.tone" [label]="state.label" testId="brief-check-state" />
+    <h2 class="brief-check__title">Brief check
+      @if (state.note) { <span class="brief-check__meta">{{ state.note }}</span> }
+    </h2>
     @if (state.text) { <p class="brief-check__text">{{ state.text }}</p> }
     @if (findings().length > 0) {
       <ol class="brief-check__findings" data-testid="brief-check-findings">

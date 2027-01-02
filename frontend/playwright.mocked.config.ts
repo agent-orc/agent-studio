@@ -38,6 +38,7 @@ export default defineConfig({
       '**/dossier-item-links.spec.ts',
       '**/task-detail/pipeline-column-headers.spec.ts',
       '**/task-detail/escalation-summary.spec.ts',
+      '**/task-detail/brief-short-form.spec.ts',
       '**/system/semantic-contrast.spec.ts',
       '**/project/project-deploy-area.spec.ts',
       '**/project/main-scroll-keys.spec.ts',

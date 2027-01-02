@@ -1,16 +1,17 @@
+@use '../brief-sections/brief-panel' as brief;
+
 :host { display: contents; }
 
 .brief-check {
+  @include brief.panel;
+
   display: grid;
   gap: var(--studio-spacing-2);
-  padding: var(--studio-spacing-4);
-  background: var(--studio-bg-elevated);
   color: var(--studio-fg-strong);
-  border: 1px solid var(--studio-border-strong);
-  border-radius: var(--studio-compat-radius-5);
 }
 
-.brief-check > app-status-indicator { justify-self: start; }
+.brief-check__title { @include brief.title; margin: var(--studio-spacing-0); }
+.brief-check__title .brief-check__meta { margin-inline-start: var(--studio-spacing-1); font-weight: 400; }
 .brief-check p { margin: var(--studio-spacing-0); }
 .brief-check__text { color: var(--studio-fg-dim); font-size: var(--studio-compat-type-7); }
 

@@ -707,30 +707,54 @@ public sealed class SummaryGenerationService
 
     internal async Task<ShortVersionAnswer> GenerateShortVersionAsync(TaskInfo info, string input, CancellationToken ct)
     {
+        var (outcome, reply, error) = await RunReaderTextAsync(info, RuntimePromptService.CardShortVersion, () =>
+            new Dictionary<string, string?>
+            {
+                ["input"] = input,
+                ["evidence"] = SummaryEvidenceAssembler.ToPromptJson(
+                    SummaryEvidenceAssembler.ReadFromFolder(info, _pipelineLog, _timeline, null), 4096),
+            }, ct);
+        return outcome == ShortVersionOutcome.Generated ? CardShortVersion.ReadReply(reply) : new(outcome, Error: error);
+    }
+
+    /// <summary>AGT-5865: the short form of a brief, on the model route of the short version.</summary>
+    internal async Task<ShortBriefAnswer> GenerateShortBriefAsync(TaskInfo info, string brief, string language,
+        IReadOnlySet<string> knownKeys, string? lastRefusal, CancellationToken ct)
+    {
+        var conditions = ShortBriefReader.Conditions(brief);
+        var (outcome, reply, error) = await RunReaderTextAsync(info, RuntimePromptService.CardShortBrief, () =>
+            new Dictionary<string, string?>
+            {
+                ["input"] = System.Text.Json.JsonSerializer.Serialize(new { language, info.Title, conditions, knownCards = knownKeys, lastRefusal, brief }),
+            }, ct);
+        return outcome == ShortVersionOutcome.Generated
+            ? ShortBrief.ReadReply(reply, brief, conditions.Count, knownKeys) : new(outcome, Error: error);
+    }
+
+    /// <summary>One low-thinking call for a text that people read on a card.</summary>
+    private async Task<(ShortVersionOutcome Outcome, string? Reply, string? Error)> RunReaderTextAsync(TaskInfo info,
+        string template, Func<Dictionary<string, string?>> values, CancellationToken ct)
+    {
         var selection = ResolveStepSelection(info) with { ThinkingLevel = "low" };
-        if (PreviewDeferral(SummaryRequest(info, selection, "", RuntimePromptService.CardShortVersion)) is { } preview)
-            return new(ShortVersionOutcome.Deferred, Error: preview.Error);
-        var evidence = SummaryEvidenceAssembler.ReadFromFolder(info, _pipelineLog, _timeline, null);
-        var prompt = _prompts.Render(RuntimePromptService.CardShortVersion, new Dictionary<string, string?>
-        {
-            ["input"] = input,
-            ["evidence"] = SummaryEvidenceAssembler.ToPromptJson(evidence, 4096),
-        }, new PromptCallContext(info.ProjectName, PipelineCatalogue.SummaryAssessmentStepId, selection.Model));
+        if (PreviewDeferral(SummaryRequest(info, selection, "", template)) is { } preview)
+            return (ShortVersionOutcome.Deferred, null, preview.Error);
+        var prompt = _prompts.Render(template, values(),
+            new PromptCallContext(info.ProjectName, PipelineCatalogue.SummaryAssessmentStepId, selection.Model));
         SummaryModelResult result;
         try
         {
-            result = await RunModelAsync(prompt, info, selection, ct, RuntimePromptService.CardShortVersion);
+            result = await RunModelAsync(prompt, info, selection, ct, template);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            _logger.LogDebug(ex, "Short version call threw for {JobId}", info.Id);
-            return new(ShortVersionOutcome.Failed, Error: ex.Message);
+            _logger.LogDebug(ex, "{Template} call threw for {JobId}", template, info.Id);
+            return (ShortVersionOutcome.Failed, null, ex.Message);
         }
         AdHocClaudeInvoker.Record(_usage, AdHocUsageSources.SummaryGeneration, result.Model, result.Usage,
             result.DurationMs, ok: result.Ok, cliType: result.EffectiveCliType ?? selection.Cli,
             project: info.ProjectName, jobId: info.Id, thinkingLevel: selection.ThinkingLevel);
-        if (result.Ok) return CardShortVersion.ReadReply(result.Summary);
-        return new(result.Deferral is null ? ShortVersionOutcome.Failed : ShortVersionOutcome.Deferred, Error: result.Error);
+        if (result.Ok) return (ShortVersionOutcome.Generated, result.Summary, null);
+        return (result.Deferral is null ? ShortVersionOutcome.Failed : ShortVersionOutcome.Deferred, null, result.Error);
     }
 
     private async Task<SummaryModelResult> RunValidatedSummaryAsync(

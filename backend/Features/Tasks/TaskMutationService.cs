@@ -2122,6 +2122,22 @@ public partial class TaskMutationService
         }
     }
 
+    /// <summary>
+    /// Stores a short brief in the card folder (AGT-5865). False when the card moved or its brief
+    /// changed during the call; the stored one then stays.
+    /// </summary>
+    internal bool PublishShortBrief(TaskInfo card, ShortBrief shortBrief)
+    {
+        using var lane = _laneMutex.Acquire(card.WatchPath);
+        var current = _scanner.FindJob(card.Id, card.WatchPath);
+        if (current is null || current.TaskKey != card.TaskKey
+            || !string.Equals(current.FolderPath, card.FolderPath, StringComparison.Ordinal)
+            || ShortBrief.ReadBrief(current) is not { } brief || !shortBrief.Describes(brief)) return false;
+        (_keyFileWriter ?? new AtomicJsonFileWriter())
+            .ReplaceExisting(Path.Combine(current.FolderPath, ShortBrief.FileName), shortBrief.ToJson());
+        return true;
+    }
+
     internal TaskTextMutationResult WriteShortVersion(string jobId, string? text, string? watchPath)
         => WriteTaskText(jobId, watchPath, "shortVersion", CardShortVersion.Normalize(text));
 
