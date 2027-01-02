@@ -943,6 +943,7 @@ stylesheet. Angular counts 1 kB as 1,000 bytes.
 | 11 November 2026 (AGT-3745), after | AGT-3745 delivery | 1,922,039 B | 1,980 kB | 2,114 kB |
 | 28 November 2026 (AGT-4272) | Direction 4 synthesis | 1,998,675 B | 2,060 kB | 2,114 kB |
 | 15 December 2026 (AGT-5115) | Projects page Work area deferred | 2,041,394 B | 2,060 kB | 2,116 kB |
+| 2 January 2027 (AGT-5859) | Progress & Story view deferred | 2,057,760 B | 2,060 kB | 2,116 kB |
 
 The rule: `maximumWarning` sits about 3 % and `maximumError` about 10 %
 above the last measured initial total. Ordinary growth from several
@@ -1239,8 +1240,8 @@ change view resolves a stored verdict when opened. For releases after
 the first, its Quality Studio jump uses the merge-base of the previous and
 current release commits as base and the current commit as head. The first
 release has no range jump until an operator confirms the repository root range.
-The board and task detail
-share environment badges from `/api/deploy/cards`; the board can filter cards
+The board shows
+environment badges from `/api/deploy/cards` and can filter cards
 that are in Staging only, in Production, not yet in Production, or rolled back.
 Projects without deployment declarations show an empty environment state.
 
@@ -1755,20 +1756,20 @@ occur. It is not a claim about tunnel transfer time.
   Ordinary task selection reads the bounded `/core` projection first and paints
   identity, lane, pins, execution, status, prompt, and recent events before
   independent detail resources begin. Two documents load after core paint;
-  usage follows the rich view, Git waits for its pane (except the provenance
+  usage waits for Cost, Git waits for Code or Delivery (except the provenance
   read a Human Review card's Accept needs, which Accept awaits for at most
   8 s, AGT-3621; Accept waits only for a request in flight, never for a
   deferred one, AGT-3625), and Activity loads its
-  plan and output on selection. Review evidence and history wait for explicit
-  tabs. Neighbor core lookahead starts after the first 1.6 seconds. The event
-  ledger starts when Timeline first
-  opens, the screenshot list when Evidence opens, and the document manifest
-  when Docs opens. Docs reads expanded documents on its first selection and
+  plan, output and history on selection. Review evidence waits for Team or
+  Tests. Neighbor core lookahead starts after the first 1.6 seconds. The event
+  ledger starts when Timeline in Activity first
+  opens, the screenshot list when Pictures opens, and the document manifest
+  when Brief opens. Docs reads expanded documents on its first selection and
   collapsed artifacts when opened, then keeps their bodies through tab switches.
   Quality and Code Review panels stay mounted
   for the current task after their first visit. Ready resource replies are
   reused within the same core generation, including the evidence-bearing review
-  reply. Failed reads in Timeline, Evidence, Quality, Code Review, and Docs
+  reply. Failed reads in Timeline, Evidence, Pictures, Tests, Code Review, and Docs
   files show a retry control in the tab. The selection service keeps the pager and
   public URL identity guards while resource replies carry their own freshness,
   retry state, and task, attempt, and core generation checks. A reference the

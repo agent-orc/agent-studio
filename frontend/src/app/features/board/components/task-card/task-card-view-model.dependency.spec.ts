@@ -100,6 +100,17 @@ describe('buildDependencyChip', () => {
     expect(chip?.tooltip).toContain('current delivery integration or completion pending');
   });
 
+  it('says that an open dependency does not hold a merge round', () => {
+    const chip = buildDependencyChip(status({
+      blocked: false,
+      items: [item({ fulfilled: true, fulfillmentRule: 'merge-round' })],
+    }));
+    expect(chip?.tone).toBe('ready');
+    expect(chip?.label).toBe('merge round, not waiting for: DEP-1');
+    expect(chip?.tooltip).toContain('open dependencies do not hold this round');
+    expect(chip?.tooltip).toContain('◦ DEP-1 (open, does not hold this merge round)');
+  });
+
   it('keeps the completion rule for an explicit edge', () => {
     const chip = buildDependencyChip(status({
       items: [item({ requiresCompletion: true, fulfillmentRule: 'completion' })],

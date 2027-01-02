@@ -150,6 +150,9 @@ const EVENTS = [
     deliveryRef: 'task/timeline-density', resultSha: '1234567890abcdef',
     integrationBranch: 'develop', mode: 'steer',
   }),
+  event('merge_round_started_with_open_dependency', 'system', 'The merge round started although a dependency is open: AGT-2410 (3-progress).', {
+    dependencies: 'AGT-2410', reason: 'The reviewed delivery only has to be merged again.',
+  }),
 ];
 
 const EXECUTION_SOURCES = [
@@ -398,6 +401,28 @@ for (const eventFixture of fixtures) {
     }
   });
 }
+
+test('merge round row names its open dependency at both widths and in both themes', async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await stubApp(page, () => EVENTS.find(item => item.kind === 'merge_round_started_with_open_dependency')!);
+  await page.goto(`/#/tasks/${TASK_KEY}?view=timeline%3Aprotocol`, { waitUntil: 'commit' });
+  const row = page.getByTestId('timeline-event');
+  await expect(row.getByTestId('timeline-event-kind')).toContainText('Merge round started');
+  await expect(row.getByTestId('timeline-event-summary')).toContainText('AGT-2410 (3-progress)');
+
+  for (const [size, width] of [['desktop', 1440], ['phone', 390]] as const) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await row.scrollIntoViewIfNeeded();
+      expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await page.screenshot({ path: evidencePath(testInfo, 'merge-round', `${size}-${theme}.png`) });
+    }
+  }
+  expect(errors).toEqual([]);
+});
 
 test('shared decision record links from the card timeline in both themes', async ({ page }, testInfo) => {
   const errors: string[] = [];

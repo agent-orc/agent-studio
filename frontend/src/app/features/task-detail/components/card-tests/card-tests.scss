@@ -1,0 +1,32 @@
+@use '../../../../../styles/mixins' as m;
+
+:host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--studio-spacing-4);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--studio-spacing-4);
+  margin: 0;
+
+  > div { @include m.deck-panel; }
+  dt { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+  dd {
+    margin: 0;
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-font-size-2xl);
+    font-weight: 650;
+  }
+  .note { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 400; }
+
+  @media (width < 720px) { grid-template-columns: minmax(0, 1fr); }
+}
+.problem {
+  @include m.deck-panel;
+  margin: 0;
+}

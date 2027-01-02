@@ -1065,6 +1065,9 @@ export class App implements OnInit, OnDestroy {
         } else {
           const cameFromTask = this.studioActiveTabWasTask;
           this.studioActiveTabWasTask = false;
+          // Back on a board, the next card starts on Overview whichever control
+          // opens it: a dependency chip or a notice does not pass `openDetail`.
+          if (cameFromTask && tab?.kind === 'board') this.resetTaskPane();
           if (selected || cameFromTask) {
             this.jobSelection.clearSelectionForTabSwitch();
           }
@@ -1307,11 +1310,14 @@ export class App implements OnInit, OnDestroy {
   }
 
   openDetail(job: TaskInfo) {
+    this.resetTaskPane();
+    this.studioTabState.open({ kind: 'task', taskKey: job.taskKey });
+    this.jobSelection.openDetailAfterPaint(job);
+  }
+  private resetTaskPane(): void {
     this.onTaskDetailTabChange(null);
     this.taskPaneRoute.set(null);
     this.routedTaskReference = null;
-    this.studioTabState.open({ kind: 'task', taskKey: job.taskKey });
-    this.jobSelection.openDetailAfterPaint(job);
   }
   closeDetail() {
     this.jobSelection.closeDetail();
@@ -1454,6 +1460,14 @@ export class App implements OnInit, OnDestroy {
     laneOptions: this.studioLaneOptions,
     triage: this.studioTabActionsTriage(),
   } : null);
+
+  /** Why the open card's last move was refused. On the phone the head says it, so the banner steps back. */
+  readonly moveRefusalBanner = computed(() => {
+    const refusal = this.triage.moveRefusal();
+    const info = this.selectedJob()?.info;
+    if (!refusal || !info || info.taskKey !== refusal.taskKey) return null;
+    return this.triage.phone() && this.studioTaskToolbar()?.triage.refusal ? null : { refusal, info };
+  });
 
   studioCommitActionsAvailable(): boolean {
     return this.selectedJob() !== null && !!this.jobDetailRef?.commitActionsAvailable();

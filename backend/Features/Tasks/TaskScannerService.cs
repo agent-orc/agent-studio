@@ -1153,6 +1153,7 @@ public partial class TaskScannerService : ITaskScanner
                 Decision = ReadDecision(raw),
                 Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview
             };
+            info = WithMergeRoundFact(info);
             // A concurrent write can move the fingerprint after the facts were
             // read. Read it once more so those facts are never memoized under
             // the new fingerprint.
@@ -2939,7 +2940,7 @@ public partial class TaskScannerService : ITaskScanner
     internal TaskInfo ApplyVolatileMarkers(TaskInfo cached, string jobDir)
     {
         TaskIndexWork.MarkerRow();
-        return cached with
+        return WithMergeRoundFact(cached with
         {
             QuotaWait = QuotaWaitMarker.ToStatus(QuotaWaitMarker.TryRead(jobDir, _logger)),
             CauseWait = CauseWaitMarker.ToStatus(CauseWaitMarker.TryRead(jobDir, _logger)),
@@ -2953,7 +2954,14 @@ public partial class TaskScannerService : ITaskScanner
             ParkedBlocker = ReadParkedBlocker(jobDir, cached.State),
             NeedsInput = ReadNeedsInput(jobDir, cached.State),
             Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview,
-        };
+        });
+    }
+
+    // Reads the lane, the references and the pending intent of the card, so it runs after them.
+    private static TaskInfo WithMergeRoundFact(TaskInfo card)
+    {
+        var waives = AgentStudio.Integration.MergeRoundDependencies.AreWaived(card);
+        return card.MergeRoundWaivesDependencies == waives ? card : card with { MergeRoundWaivesDependencies = waives };
     }
 
     private static DateTime GetLastActivityTime(string dir)

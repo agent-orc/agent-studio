@@ -22,9 +22,11 @@
   text-align: left;
   cursor: pointer;
 
-  &:hover { background: var(--studio-bg-hover); }
+  &:not(.td-tile--here):hover { background: var(--studio-bg-hover); }
   &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
 }
+
+.td-tile--here { cursor: default; }
 
 .td-tile__label { @include m.type-label; }
 

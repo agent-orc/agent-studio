@@ -13,19 +13,31 @@ public sealed class CardDeliveryReader(TaskScannerService scanner, TimelineLog t
     AttemptAuthorityService attempts, DeployRecordStore deploys, InstanceDeployService installation,
     DeployService projectDeploys, PostMergeRunStore postMerge, ProjectSettingsService settings, TimeProvider clock)
 {
-    private sealed record LaneFacts(CardDeliveryLane Lane, IReadOnlyList<DateTimeOffset> Merges);
+    internal sealed record LaneFacts(CardDeliveryLane Lane, IReadOnlyList<DateTimeOffset> Merges, IReadOnlyList<MergeStop> Stops);
+
+    /// <summary>The events of a card and of its repair cards, and the merge that carries the delivery.</summary>
+    internal sealed record Way(LaneFacts Own, IReadOnlyList<(TaskInfo Card, LaneFacts Facts)> Repairs, CardDeliveryMerge? Merge);
+
+    /// <param name="integration">The published Git verdict of the card; null before the first Git read.</param>
+    internal Way ReadWay(TaskInfo card, TaskIntegrationStatus? integration) => ReadWay(card, timeline.ReadAll(card.FolderPath), integration);
+
+    private Way ReadWay(TaskInfo card, IReadOnlyList<TimelineEvent> ledger, TaskIntegrationStatus? integration)
+    {
+        var own = Lane(card, ledger, repair: false);
+        var repairs = new IntegrationConflictOwnership(scanner).RepairsOf(card)
+            .Select(link => (link.Card, link.Published, Facts: Lane(link.Card, timeline.ReadAll(link.Card.FolderPath), repair: true)))
+            .ToArray();
+        var merge = CardDeliveryPolicy.Merge(integration, own.Lane.Attempts.LastOrDefault()?.StartedAt,
+            own.Lane.Stops.LastOrDefault()?.At, own.Merges,
+            repairs.Select(repair => (repair.Facts.Lane.Key, repair.Published, repair.Facts.Merges)).ToArray());
+        return new(own, repairs.Select(repair => (repair.Card, repair.Facts)).ToArray(), merge);
+    }
 
     /// <param name="integration">The published Git verdict of the card; null before the first Git read.</param>
     internal CardDeliveryResponse Read(TaskInfo card, string projectId, TaskIntegrationStatus? integration)
     {
         var ledger = timeline.ReadAll(card.FolderPath);
-        var own = Lane(card, ledger, repair: false);
-        var repairs = new IntegrationConflictOwnership(scanner).RepairsOf(card)
-            .Select(link => (link.Published, Facts: Lane(link.Card, timeline.ReadAll(link.Card.FolderPath), repair: true)))
-            .ToArray();
-        var merge = CardDeliveryPolicy.Merge(integration, own.Lane.Attempts.LastOrDefault()?.StartedAt,
-            own.Lane.Stops.LastOrDefault()?.At, own.Merges,
-            repairs.Select(repair => (repair.Facts.Lane.Key, repair.Published, repair.Facts.Merges)).ToArray());
+        var (own, repairs, merge) = ReadWay(card, ledger, integration);
         var lanes = repairs.Select(repair => repair.Facts.Lane).Prepend(own.Lane).ToArray();
         var document = TaskModes.IsReadOnly(card.Mode);
 
@@ -68,7 +80,8 @@ public sealed class CardDeliveryReader(TaskScannerService scanner, TimelineLog t
                 stops.Select(stop => new CardDeliveryStop(stop.At, stop.DeliverySha, stop.DevelopSha, stop.Files,
                     stop.ChangedBy?.Take(CardDeliveryStop.MaxCards).ToArray(),
                     Math.Max(0, (stop.ChangedBy?.Count ?? 0) - CardDeliveryStop.MaxCards))).ToArray()),
-            ledger.Where(row => row.Kind == TimelineEventKinds.IntegrationSucceeded).Select(row => Utc(row.Ts)).Order().ToArray());
+            ledger.Where(row => row.Kind == TimelineEventKinds.IntegrationSucceeded).Select(row => Utc(row.Ts)).Order().ToArray(),
+            stops);
     }
 
     private static IReadOnlyList<CardDeliveryReview> Reviews(TaskInfo card, IReadOnlyList<TimelineEvent> ledger, string? currentAttempt)

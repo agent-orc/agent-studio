@@ -292,8 +292,10 @@ and the brief has the sections Goal, Do, Not in this card and Acceptance whose
 lines already meet every rule, it takes the lines from the brief without a model.
 Otherwise the prompt `card-short-brief.md` writes the whole short brief. An answer
 that breaks a rule is refused, counts as a failed call and leaves the stored file
-as it was. The next call names the reason. After three refused answers the worker
-leaves this brief alone until the brief changes or the server restarts.
+as it was. The next call names the reason. An answer that cannot be stored also
+counts as a try, and a failed write lengthens the pause like a failed call. After
+three such tries the worker leaves this brief alone until the brief changes or the
+server restarts, and `gaveUp` is true.
 
 Open cards get a short brief in the rounds, also after a change of the brief or
 of the reader language. A finished card gets one when a person opens its Brief
@@ -394,6 +396,40 @@ measures the loss again, stores the result in the field and writes one
 team as `task.json.improvement.lesson`, with the same rights. Fields,
 refusals and rules:
 [improvements](../../operations/improvements.md#improvement-of-a-card).
+
+### Card connections
+
+`GET /api/tasks/{id}/details/connections?project=<project>` answers the cards
+connected with one card (AGT-5868). It reads records only: it starts no Git
+process and calls no model. Each card has `key`, `title` and `lane`; title and
+lane are null when no card with the key exists.
+
+| Field | Cards |
+|---|---|
+| `neededFirst` | The `dependsOn` targets of the card |
+| `buildsOn` | The cards whose `dependsOn` names this card |
+| `repairs` | The repair cards of a stopped delivery; `broughtDelivery` marks the one that brought it to the integration branch |
+| `others` | Every other recorded relation in both directions, with `relation`. A card of a list above is not repeated, and a specific relation wins over `related` |
+| `sameFiles` | The cards that changed the same files, most shared files first, with `files` |
+| `subCards` | The cards created from a planning or concept card |
+
+`hidden` counts the cards the person may not read. They are in no list and
+their keys are not in the reply. `integrationBranch`, `branch`, `createdAt` and
+`dossier` describe the card itself.
+
+`sameFiles.rule` names where the files come from:
+
+- `stops`: the card stopped at the merge. Its files are those of the
+  [recorded stops](pipeline.md#stops-at-the-merge-agt-5864). `files` is null
+  when a stop names a card but no record holds the files.
+- `time`: the card never stopped. Its source files are compared with the cards
+  that reached the integration branch between its start and its first merge, or
+  until now while it is not merged.
+
+A file that more than 40 cards changed in the last 60 days is left out under
+both rules; `busyFiles` counts those files. Repair cards are not in the list,
+because they carry the same change. `sameFiles.gap` says why the record cannot
+answer: `not-started`, `no-files` or `no-merge-time`.
 
 ### Moving a batch member out of Auto Review
 
@@ -3745,6 +3781,12 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   branch. A newer pending delivery closes the edge again. Use
   `{ "key": "AGT-2050", "requiresCompletion": true }` to retain the completion
   rule on one edge. Concept and research predecessors use that rule by default.
+  One round does not wait for its dependencies (AGT-5878): a Ready card whose
+  reviewed delivery only has to be merged again after a conflict. Its open
+  edges then carry `fulfillmentRule: "merge-round"`. The first run, a
+  continuation by a person and a finding round of the review keep the check.
+  The facts behind the rule are in
+  [integration-conflicts.md](../contracts/integration-conflicts.md#a-merge-round-starts-with-an-open-dependency-agt-5878).
 - The release flag has an operator affordance on both ends of a gated edge
   (AGT-2709), because completion never sets it and a card would
   otherwise wait for a release screen that did not exist. The detail-view

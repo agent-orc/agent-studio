@@ -200,6 +200,20 @@ describe('AcceptanceRefusalComponent (AGT-3704)', () => {
         .contains('acceptance-refusal__button--primary')).toBe(true);
     });
 
+    it('opens the form in place of the reason on the phone, and brings both back on Cancel (AGT-5859)', async () => {
+      const { host, click } = await mount({ ...CONTENT, concern: 'The lane hides the reason.' }, {}, 'stacked');
+      const inHost = (testId: string) => host.querySelector(`[data-testid="${testId}"]`);
+      expect(inHost('acceptance-refusal-reason')?.textContent).toContain("The review's concern: The lane hides the reason.");
+      await click('acceptance-refusal-override');
+      expect(inHost('acceptance-refusal-form')).not.toBeNull();
+      expect(inHost('acceptance-refusal-reason')).toBeNull();
+      expect(inHost('acceptance-refusal-action')).toBeNull();
+      await click('acceptance-refusal-cancel');
+      expect(inHost('acceptance-refusal-form')).toBeNull();
+      expect(inHost('acceptance-refusal-reason')).not.toBeNull();
+      expect(document.activeElement).toBe(inHost('acceptance-refusal-override'));
+    });
+
     it('moves focus to the reason when a refused click asks for it', async () => {
       const { fixture, host } = await mount(CONTENT);
       // A refused Accept click removes the focused button from the detail.

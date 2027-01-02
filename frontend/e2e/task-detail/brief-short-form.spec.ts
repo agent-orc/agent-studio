@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { openPane } from '../helpers/task-panes';
 import { setSettledTheme } from '../helpers/theme';
 
@@ -87,13 +88,36 @@ const ORDERS = [
 
 const READY = { brief: SHORT, changed: false, waiting: false, canRequest: false, gaveUp: false };
 
-async function openCard(page: Page, answer: () => unknown = () => READY, posts: string[] = []): Promise<void> {
+const GAPS = {
+  status: 'findings', checkedAt: '2026-12-28T00:09:00Z', model: 'claude-opus-5-5', thinkingLevel: 'medium',
+  guideVersion: '1.0.0', costUsd: 0.0214,
+  findings: [
+    { item: '3', quote: 'Write the reason next to a loan that cannot be extended.',
+      proposal: 'Name the possible reasons in Do, for example "reserved by someone else" or "extended twice already".' },
+    { item: '5', quote: 'An extended loan | the new date after a reload',
+      proposal: 'Say in Acceptance which date counts when the loan is already overdue.' },
+  ],
+};
+
+interface Fixture { posts?: string[]; info?: Record<string, unknown>; brief?: string }
+
+async function openCard(page: Page, answer: () => unknown = () => READY, { posts = [], info: changes, brief = BRIEF }: Fixture = {}): Promise<void> {
   const info = {
     id: ID, taskKey: `${WATCH_PATH}::${ID}`, key: 'AGT-9101', displayKey: 'AGT-9101',
     title: 'Readers see and extend their loans', state: '6-completed', watchPath: WATCH_PATH,
     projectName: PROJECT, agent: 'codex', order: 1, commits: [],
     briefCheck: { status: 'pass', checkedAt: '2026-12-28T00:09:00Z', model: 'claude-opus-5-5', findings: [] },
+    ...changes,
   };
+  const waits = info.state === '1-preparation';
+  // A live connection, so a slow run does not show the offline banner in a picture.
+  await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
+    connectionId: 'brief', connectionToken: 'brief', negotiateVersion: 1,
+    availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
+  } }));
+  await page.routeWebSocket('**/hubs/v1/studio**', socket => socket.onMessage(message => {
+    if (message.toString().includes('"protocol":"json"')) socket.send('{}\u001e');
+  }));
   await page.route('**/api/**', route => {
     // After a reload the page reads the card by the public key in its address.
     const pathname = decodeURIComponent(new URL(route.request().url()).pathname).replace('/tasks/AGT-9101', `/tasks/${ID}`);
@@ -108,11 +132,11 @@ async function openCard(page: Page, answer: () => unknown = () => READY, posts: 
     }
     if (pathname === '/api/watch-paths') return json([{ name: PROJECT, path: WATCH_PATH, rootPath: WATCH_PATH }]);
     if (pathname === '/api/v1/studio/board') {
-      return json({ backlog: [], preparation: [], ready: [], orchestratorPrep: [], progress: [], failedPickup: [],
-        codeNotComplete: [], review: [], autoReview: [], humanReview: [], escalated: [], completed: [info], archive: [] });
+      return json({ backlog: [], preparation: waits ? [info] : [], ready: [], orchestratorPrep: [], progress: [], failedPickup: [],
+        codeNotComplete: [], review: [], autoReview: [], humanReview: [], escalated: [], completed: waits ? [] : [info], archive: [] });
     }
     if (pathname.endsWith(`/tasks/${ID}`)) {
-      return json({ info, promptMarkdown: BRIEF, statusMarkdown: null, log: [], promptHistory: [],
+      return json({ info, promptMarkdown: brief, statusMarkdown: null, log: [], promptHistory: [],
         titleHistory: [], contextUsage: null, reviewEvidence: [], summaryState: null });
     }
     if (pathname.endsWith(`/tasks/${ID}/runs`)) return json({ runs: [], refinements: ORDERS });
@@ -126,6 +150,7 @@ async function openCard(page: Page, answer: () => unknown = () => READY, posts: 
     if (pathname === '/api/usage/cockpit') return json({ workspaceId: null, clis: [], cost: null });
     if (pathname === '/api/tasks/reference-status') return json({ items: [] });
     if (pathname.endsWith('/dossier-item-references')) return json({ projectName: PROJECT, prefixes: {}, dossiers: [] });
+    if (pathname.endsWith('/milestones')) return json(fixtureMilestoneList([]));
     if (pathname.endsWith('/workbenches')) return json({ items: [] });
     if (pathname === '/api/tasks/archive') return json({ items: [], total: 0 });
     if (pathname === '/api/v1/studio/runner/status') return json({ projects: {} });
@@ -134,6 +159,15 @@ async function openCard(page: Page, answer: () => unknown = () => READY, posts: 
   });
   await page.goto(`/?job=${ID}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await openPane(page, 'brief');
+}
+
+/** How far the last table of the full text stays away from the inner left and right edge of its panel. */
+async function tableGaps(page: Page): Promise<number[]> {
+  return page.getByTestId('brief-section').nth(5).evaluate(panel => {
+    const outer = panel.getBoundingClientRect();
+    const table = panel.querySelector('table')!.getBoundingClientRect();
+    return [table.left - outer.left - panel.clientLeft, outer.right - panel.clientLeft - table.right].map(gap => Math.round(Math.abs(gap)));
+  });
 }
 
 async function picture(page: Page, view: string, width: number, theme: 'light' | 'dark'): Promise<void> {
@@ -181,9 +215,17 @@ test('the tab opens in Short, shows the full text on request and opens in Short 
   await expect(page.getByTestId('brief-order')).toHaveCount(2);
   await expect(page.getByTestId('brief-order').first()).toContainText('Use the word "extend" on the button.');
   await expect(page.getByTestId('pane-prompt')).toBeVisible();
+  const document = page.getByTestId('file-card-prompt.md');
+  if (STAGE === 'after') {
+    expect(await tableGaps(page)).toEqual([0, 0]);
+    await expect(document).not.toContainText('Readers find their loans on one page.');
+    await expect(document.getByTestId('file-card-prompt-edit')).toBeVisible();
+  }
   for (const theme of ['light', 'dark'] as const) await picture(page, 'brief-full', 1440, theme);
   await sections.nth(5).evaluate(element => element.scrollIntoView());
   await picture(page, 'brief-full-end', 1440, 'light');
+  await document.getByRole('button', { name: /^Toggle document/ }).click();
+  await expect(document).toContainText('Readers find their loans on one page.');
 
   await page.reload();
   await openPane(page, 'brief');
@@ -204,15 +246,40 @@ test('the full text fits on a phone and its table scrolls inside the panel', asy
   expect(await detail.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   await picture(page, 'brief-full', 390, 'light');
   await page.getByTestId('brief-section').nth(5).evaluate(element => element.scrollIntoView());
+  if (STAGE === 'after') expect(await tableGaps(page)).toEqual([0, 0]);
   await picture(page, 'brief-full-end', 390, 'light');
 });
+
+test('a table wider than a phone scrolls inside its panel', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 1500 });
+  const row = (cell: string) => `| ${Array.from({ length: 5 }, (_, index) => `${cell}${index}`).join(' | ')} |`;
+  await openCard(page, () => ({ ...READY, brief: null }), {
+    brief: `## Acceptance\n\n${row('Condition')}\n${row('---').replace(/\d/g, '')}\n${row('UninterruptedValue')}\n`,
+  });
+  const text = page.getByTestId('brief-section').locator('cac-markdown');
+  expect(await text.evaluate(element => element.scrollWidth - element.clientWidth)).toBeGreaterThan(50);
+  const detail = page.getByTestId('detail-panes');
+  expect(await detail.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+for (const [width, height, themes] of [[1440, 1100, ['light', 'dark']], [390, 1500, ['light']]] as const) {
+  test(`a brief with gaps shows its findings and actions at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await openCard(page, () => READY, { info: { state: '1-preparation', briefCheck: GAPS } });
+    await expect(page.getByTestId('brief-check-state')).toContainText('Has gaps');
+    await expect(page.getByTestId('brief-head')).toContainText('2 findings');
+    await expect(page.getByTestId('brief-check-findings').getByRole('listitem')).toHaveCount(2);
+    await expect(page.getByTestId('brief-check-run-anyway')).toBeVisible();
+    for (const theme of themes) await picture(page, 'brief-gaps', width, theme);
+  });
+}
 
 test('a finished card without a short version asks once and offers Short when it is ready', async ({ page }) => {
   const posts: string[] = [];
   const none = { ...READY, brief: null };
   let reads = 0;
   await openCard(page, () => posts.length === 0 ? { ...none, canRequest: true }
-    : reads++ < 2 ? { ...none, waiting: true } : READY, posts);
+    : reads++ < 2 ? { ...none, waiting: true } : READY, { posts });
   await expect(page.getByTestId('brief-note')).toHaveText('The short version is being written.');
   await expect(page.getByTestId('brief-form-short')).toHaveCount(0);
   await expect(page.getByTestId('brief-section')).toHaveCount(6);

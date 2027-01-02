@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { TaskDetailPane } from '../../../../core/navigation/task-detail-pane';
@@ -14,7 +15,7 @@ import { buildSummaryTiles } from './task-summary-tiles.model';
   selector: 'app-task-summary-tiles',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [StatusIndicatorComponent],
+  imports: [NgTemplateOutlet, StatusIndicatorComponent],
   templateUrl: './task-summary-tiles.component.html',
   styleUrl: './task-summary-tiles.component.scss',
 })
@@ -26,6 +27,8 @@ export class TaskSummaryTilesComponent {
   readonly commits = input(0);
   /** The card's pipeline and its current execution, as the detail polls it. */
   readonly pipeline = input<TaskPipelineResponse | null>(null);
+  /** The open tab: a tile that leads there is text, not a link to itself. */
+  readonly openTab = input<TaskDetailPane>('overview');
   readonly openPipeline = output<void>();
   readonly openPane = output<TaskDetailPane>();
 

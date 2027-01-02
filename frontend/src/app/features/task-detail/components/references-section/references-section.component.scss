@@ -4,6 +4,8 @@
 // flex item and inherits the column's section gap.
 :host {
   display: contents;
+  // The `sm` step of the shape scale, which small chips use (DR-23).
+  --refs-radius: var(--studio-compat-radius-6);
 }
 
 .refs {
@@ -35,7 +37,7 @@
   min-width: 16px;
   height: 16px;
   padding: var(--studio-spacing-0) var(--studio-compat-space-7);
-  border-radius: var(--studio-compat-radius-2);
+  border-radius: var(--refs-radius);
   background: color-mix(in srgb, var(--studio-accent) 16%, transparent);
   color: var(--studio-accent-strong);
   font-size: var(--studio-compat-type-1);
@@ -67,7 +69,7 @@
 
 .refs__row {
   display: grid;
-  grid-template-columns: 92px 1fr;
+  grid-template-columns: 92px minmax(0, 1fr);
   align-items: start;
   gap: var(--studio-spacing-2);
 }
@@ -93,7 +95,7 @@
   align-items: center;
   border: 1px solid var(--studio-border);
   background: var(--studio-bg-elevated);
-  border-radius: var(--studio-compat-radius-2);
+  border-radius: var(--refs-radius);
   overflow: hidden;
   max-width: 100%;
 }
@@ -122,6 +124,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 240px;
+  text-decoration: none;
 }
 .refs__chip-link:hover {
   color: var(--studio-link-ink);
@@ -151,7 +154,7 @@
   width: 88px;
   border: 1px dashed var(--studio-border);
   background: transparent;
-  border-radius: var(--studio-compat-radius-2);
+  border-radius: var(--refs-radius);
   color: var(--studio-fg);
   font: inherit;
   font-size: var(--studio-compat-type-6);

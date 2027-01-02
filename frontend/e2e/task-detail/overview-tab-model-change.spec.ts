@@ -8,10 +8,10 @@ import { createJob, getJob } from '../helpers/jobs';
  *   "Auf dem Overview vom Task-Detail kann ich das Modell nicht aendern.
  *    Der Dialog geht zwar auf, aber ich kann es nicht setzen."
  *
- * The Related tab renders the same model selector as the chat
+ * The Cost tab renders the same model selector as the chat
  * composer. The badge's Done button must drive the canonical
- * `PUT /api/tasks/{id}/model` round-trip via the command-deck ->
- * Related -> task-detail event forwarding chain, AND the rendered
+ * `PUT /api/tasks/{id}/model` round-trip via the Cost ->
+ * task-detail event forwarding chain, AND the rendered
  * badge text must reflect the new model after the parent re-fetches
  * the detail (no manual reload required).
  */
@@ -65,9 +65,9 @@ test.describe('Related tab model picker', () => {
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
       await page.getByTestId('studio-triage-overflow-btn').click();
       await page.getByTestId('studio-triage-overflow-item-change-model').click();
-      await expect(page.getByTestId('task-pane-tab-related')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByTestId('task-pane-tab-cost')).toHaveAttribute('aria-selected', 'true');
 
-      // Scope to the Related tab Agent block so we don't accidentally
+      // Scope to the agent settings on Cost so we don't accidentally
       // grab the chat-composer badge that lives in the protocol pane.
       const agentBadge = page.getByTestId('overview-agent').getByTestId('chat-compose-model');
       await expect(agentBadge).toBeVisible({ timeout: 10_000 });
@@ -160,7 +160,7 @@ test.describe('Related tab model picker', () => {
       });
 
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
-      await page.getByTestId('task-pane-tab-related').click();
+      await page.getByTestId('task-pane-tab-cost').click();
       const agentBadge = page.getByTestId('overview-agent').getByTestId('chat-compose-model');
       await expect(agentBadge).toBeVisible({ timeout: 10_000 });
       await expect(agentBadge).toContainText(/5\.6-sol/i);

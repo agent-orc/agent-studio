@@ -1,8 +1,11 @@
 @let info = card().detail().info;
-<section class="pane detail__padded">
+<section class="pane detail__padded" data-testid="pane-pictures">
   <h2 class="detail__section-title">Pictures</h2>
   @if (card().screenshotsPoll.loadError()) {
-    <p role="alert">Screenshots could not load. <button type="button" class="studio-button" (click)="card().screenshotsPoll.refresh()">Retry</button></p>
+    <div class="pictures-error" role="alert">
+      <p>Screenshots could not load.</p>
+      <button type="button" class="studio-button" (click)="card().screenshotsPoll.refresh()">Retry</button>
+    </div>
   } @else if (card().screenshots().length) {
     <app-screenshot-strip [screenshots]="card().screenshots()" variant="task"
       (viewed)="focus.select({ kind: 'picture', pictureId: $event.relativePath, caption: $event.caption })" />

@@ -5,7 +5,7 @@ namespace AgentStudio.Tasks;
 /// <summary>
 /// What the Brief tab shows in Short. <c>Brief</c> is null while there is none for the current brief.
 /// <c>Changed</c>: the stored one describes an earlier brief. <c>Waiting</c>: a requested one is being written.
-/// <c>CanRequest</c>: a finished card without one; a POST writes it. <c>GaveUp</c>: every answer was refused.
+/// <c>CanRequest</c>: a finished card without one; a POST writes it. <c>GaveUp</c>: no try left a stored answer.
 /// </summary>
 public sealed record ShortBriefResponse(ShortBrief? Brief, bool Changed, bool Waiting, bool CanRequest, bool GaveUp);
 

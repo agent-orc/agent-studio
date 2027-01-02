@@ -24,6 +24,8 @@ public sealed class CardDeliveryTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "card-delivery-" + Guid.NewGuid().ToString("N"));
     private string Jobs => Path.Combine(_root, "jobs");
     private string Repo => Path.Combine(_root, "repo");
+    private IConfiguration _config = null!;
+    private TaskScannerService _scanner = null!;
 
     public CardDeliveryTests() => Directory.CreateDirectory(Repo);
 
@@ -34,7 +36,7 @@ public sealed class CardDeliveryTests : IDisposable
     {
         var (git, card, delivery) = Conflict();
         using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
-        var result = git.MergeBranchIntoIntegration(Repo, "task/agt-2", "develop");
+        var result = git.MergeBranchIntoIntegration(Repo, "task/AGT-2", "develop");
         Assert.Equal(MergeIntoIntegrationOutcome.AgentRoundRequired, result.Outcome);
 
         MergeStopLog.Record(timeline, git, card, "develop", delivery, result, NullLogger.Instance);
@@ -47,25 +49,85 @@ public sealed class CardDeliveryTests : IDisposable
     }
 
     [Fact, Trait("Category", "MachineBound")]
+    public async Task The_merge_runner_records_one_row_for_each_stop()
+    {
+        var (git, card, delivery) = Conflict();
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
+        pipeline.Begin(card.FolderPath, PipelineCatalogue.Standard, card.ProjectName, card.Id);
+        var runner = new MergeIntoDevelopRunner(git, pipeline, NullLogger<MergeIntoDevelopRunner>.Instance,
+            taskScanner: _scanner, timeline: timeline);
+        async Task Merge() => Assert.Equal(MergeIntoIntegrationOutcome.AgentRoundRequired, (await runner.RunAsync(
+            card.ProjectName, card.Id, card.FolderPath, Jobs, "develop", CancellationToken.None)).Outcome);
+
+        await Merge();
+        await Merge();
+        AssertStopRow(Assert.Single(StopRows(timeline, card.FolderPath)), delivery);
+
+        Commit("task/AGT-2", "shared.cs", "second delivery\n", "AGT-2: next round");
+        await Merge();
+        var rows = StopRows(timeline, card.FolderPath);
+        Assert.Equal(2, rows.Length);
+        AssertStopRow(rows[1], Git("rev-parse", "task/AGT-2"));
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task The_agent_round_records_one_row_for_a_conflict_it_receives()
+    {
+        foreach (var state in TaskStates.All) Directory.CreateDirectory(Path.Combine(Jobs, state));
+        var (git, card, delivery) = Conflict(TaskStates.AutoReview);
+        ReviewSubjectStore.Write(card.FolderPath, Subject(card) with { ResultSha = delivery });
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var notifier = new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance);
+        var mutations = new TaskMutationService(_scanner,
+            new ClientIdentityStore(_config, NullLogger<ClientIdentityStore>.Instance),
+            new ProjectRegistry(_config, NullLogger<ProjectRegistry>.Instance), notifier,
+            NullLogger<TaskMutationService>.Instance);
+        var states = new TaskStateMachine(_scanner, NullLogger<TaskStateMachine>.Instance, notifier: notifier, timeline: timeline);
+        var service = new IntegrationAgentRoundService(_scanner, mutations, states, timeline,
+            NullLogger<IntegrationAgentRoundService>.Instance, git: git);
+        var request = new RemoteDeliveryIntegrationRequest(card.ProjectName, card.Id, card.FolderPath, Jobs,
+            "develop", IntegrationStrategies.DirectMerge, PipelineTypes.Task, Day);
+        // The queued-delivery precheck hands over a conflict that the merge runner never saw.
+        var conflict = git.MergeBranchIntoIntegration(Repo, "task/AGT-2", "develop");
+
+        Assert.Equal(MergeIntoIntegrationOutcome.AgentRoundRequired, conflict.Outcome);
+
+        var started = await service.TryStartAsync(request, conflict);
+        Assert.True(started.Started, started.Reason);
+        // The same conflict again, as after a restart, starts no second round and records no second stop.
+        Assert.False((await service.TryStartAsync(request, conflict)).Started);
+
+        AssertStopRow(Assert.Single(StopRows(timeline, _scanner.FindJob(card.Id, Jobs)!.FolderPath)), delivery);
+    }
+
+    private static TimelineEvent[] StopRows(TimelineLog timeline, string folder)
+        => timeline.ReadAll(folder).Where(row => row.Kind == TimelineEventKinds.MergeStopped).ToArray();
+
+    private void AssertStopRow(TimelineEvent row, string delivery)
+    {
+        Assert.Equal("shared.cs", row.Details!["files"]);
+        Assert.Equal("AGT-4, AGT-3", row.Details["changedBy"]);
+        Assert.Equal((delivery, Git("rev-parse", "develop")), (row.Details["resultSha"], row.Details["integrationTipSha"]));
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
     public void A_retry_adds_no_second_stop_also_after_develop_moved()
     {
         var (git, card, delivery) = Conflict();
         using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
         void Merge(string sha) => MergeStopLog.Record(timeline, git, card, "develop", sha,
-            git.MergeBranchIntoIntegration(Repo, "task/agt-2", "develop"), NullLogger.Instance);
+            git.MergeBranchIntoIntegration(Repo, "task/AGT-2", "develop"), NullLogger.Instance);
         Merge(delivery);
         Merge(delivery);
         // An unrelated change moves develop. The same lines still clash.
         Commit("develop", "other.cs", "moved\n", "AGT-6: another file");
         Merge(delivery);
-        Assert.Single(Stops());
+        Assert.Single(StopRows(timeline, card.FolderPath));
 
-        Commit("task/agt-2", "shared.cs", "second delivery\n", "AGT-2: next round");
-        Merge(Git("rev-parse", "task/agt-2"));
-        Assert.Equal(2, Stops().Length);
-
-        TimelineEvent[] Stops() => timeline.ReadAll(card.FolderPath)
-            .Where(row => row.Kind == TimelineEventKinds.MergeStopped).ToArray();
+        Commit("task/AGT-2", "shared.cs", "second delivery\n", "AGT-2: next round");
+        Merge(Git("rev-parse", "task/AGT-2"));
+        Assert.Equal(2, StopRows(timeline, card.FolderPath).Length);
     }
 
     [Fact]
@@ -425,7 +487,7 @@ public sealed class CardDeliveryTests : IDisposable
     }
 
     /// <summary>AGT-2 leaves develop after AGT-1; AGT-3 and AGT-4 then change the same file, AGT-5 another one.</summary>
-    private (GitService Git, TaskInfo Card, string Delivery) Conflict()
+    private (GitService Git, TaskInfo Card, string Delivery) Conflict(string state = TaskStates.HumanReview)
     {
         Git("init", "-q", "-b", "develop");
         Git("config", "user.name", "Test");
@@ -433,20 +495,20 @@ public sealed class CardDeliveryTests : IDisposable
         File.WriteAllText(Path.Combine(Repo, "shared.cs"), "start\n");
         Git("add", ".");
         Git("commit", "-qm", "AGT-1: before the base");
-        Git("branch", "task/agt-2");
-        Commit("task/agt-2", "shared.cs", "delivery\n", "AGT-2: delivery");
+        Git("branch", "task/AGT-2");
+        Commit("task/AGT-2", "shared.cs", "delivery\n", "AGT-2: delivery");
         Commit("develop", "shared.cs", "third\n", "AGT-3: same lines");
         Commit("develop", "other.cs", "fifth\n", "AGT-5: another file");
         Commit("develop", "shared.cs", "fourth\n", "AGT-4: same lines");
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        _config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Dispatch:StoragePath"] = Path.Combine(_root, "dispatch"),
             ["WatchPaths:0:Name"] = "Core Project", ["WatchPaths:0:Path"] = Jobs, ["WatchPaths:0:RootPath"] = Repo,
         }).Build();
-        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
-            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
-        return (new GitService(NullLogger<GitService>.Instance, scanner, config),
-            Seed("AGT-2", TaskStates.HumanReview, []), Git("rev-parse", "task/agt-2"));
+        _scanner = new TaskScannerService(_config, NullLogger<TaskScannerService>.Instance,
+            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, _config));
+        return (new GitService(NullLogger<GitService>.Instance, _scanner, _config),
+            Seed("AGT-2", state, []), Git("rev-parse", "task/AGT-2"));
     }
 
     private void Commit(string branch, string file, string content, string subject)

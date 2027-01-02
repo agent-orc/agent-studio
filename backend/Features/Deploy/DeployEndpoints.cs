@@ -14,7 +14,7 @@ public static class DeployEndpoints
             deploy.DeploySettings(projectName) is { } settings
                 ? Results.Ok(new { settings.DeployClass, settings.HoldAutomatic,
                     settings.QuickChanges, settings.QuickScope, settings.IsStudio, settings.QuickChangesNote, settings.BetaReleaseBy,
-                    settings.QuickChangeGoal, settings.QuickChangeHoldLine,
+                    settings.QuickChangeGoal, settings.QuickChangeHoldLine, settings.HoldReason,
                     CanEdit = Actor(context, projectName).ApprovalRole == "Owner" })
                 : UnknownProject(projectName));
 

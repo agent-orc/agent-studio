@@ -28,7 +28,7 @@
   @if (isHealthIncident()) {
     <app-health-incident-card [detail]="detail()" />
   } @else {
-    <app-pane-tabs class="detail__pane-tabs" variant="header" overflow="scroll" ariaLabel="Task panes" panelId="task-pane-panel"
+    <app-pane-tabs class="detail__pane-tabs" variant="header" overflow="scroll" [minimumTabWidth]="0" ariaLabel="Task panes" panelId="task-pane-panel"
       [tabs]="paneTabs()" [activeTabId]="activePane()" (tabChange)="onPaneTab($event)" />
     <div class="detail__content" id="task-pane-panel" data-testid="detail-panes" [attr.data-pane]="activePane()"
          role="tabpanel" tabindex="0" [attr.aria-labelledby]="'task-pane-panel-tab-' + activePane()">

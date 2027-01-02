@@ -1,5 +1,4 @@
 @use '../../../../../styles/work-panel' as work;
-@use '../../../../../styles/lane-tone' as lane-tone;
 
 :host { display: block; min-width: 0; }
 
@@ -41,7 +40,9 @@
 
 .td-btn {
   @include work.button;
+  flex: none;
   min-height: 28px;
+  border-radius: var(--studio-action-radius-sm);
   white-space: nowrap;
 
   &:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -64,67 +65,8 @@
   display: block;
   width: 72px;
   height: 10px;
-  border-radius: var(--studio-radius-pill);
+  border-radius: var(--studio-compat-radius-6);
   background: color-mix(in srgb, var(--studio-on-accent) 45%, transparent);
-}
-
-.td-pager {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--studio-compat-space-1);
-  border: 1px solid var(--studio-border);
-  border-radius: var(--studio-radius-pill);
-  background: var(--studio-bg-elevated);
-}
-
-.td-pager__step {
-  min-width: 26px;
-  min-height: 24px;
-  border: 0;
-  border-radius: var(--studio-radius-pill);
-  background: transparent;
-  color: var(--studio-fg-dim);
-  font: inherit;
-  cursor: pointer;
-
-  &:hover { background: var(--studio-bg-hover); color: var(--studio-fg-strong); }
-  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
-}
-
-.td-pager__position {
-  padding: var(--studio-spacing-0) var(--studio-spacing-2);
-  color: var(--studio-fg);
-  font-family: var(--font-mono);
-  font-size: var(--studio-font-size-sm);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-// The lane the pager pages through, tinted with the lane's one tone (AGT-2715).
-.td-lane-select {
-  @include lane-tone.vars;
-  // A bordered pill with an explicit chevron reads as a control, not a label.
-  appearance: none;
-  min-height: 28px;
-  padding: var(--studio-spacing-0) var(--studio-spacing-5) var(--studio-spacing-0) var(--studio-spacing-3);
-  border: 1px solid var(--lane-tone-border, var(--studio-border-strong));
-  border-radius: var(--studio-radius-pill);
-  background-color: var(--lane-tone-bg, var(--studio-bg-surface));
-  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
-                    linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position: calc(100% - 14px) 55%, calc(100% - 10px) 55%;
-  background-size: 4px 4px, 4px 4px;
-  background-repeat: no-repeat;
-  color: var(--lane-tone-fg, var(--studio-fg));
-  font: inherit;
-  font-size: var(--studio-font-size-sm);
-  font-weight: 600;
-  cursor: pointer;
-
-  &:hover { border-color: currentColor; }
-  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
-
-  option { color: var(--studio-fg); background: var(--studio-bg-elevated); font-weight: 400; }
 }
 
 .td-header__triage:focus-visible {
@@ -138,6 +80,7 @@
   color: var(--studio-fg-dim);
   font-size: var(--studio-font-size-sm);
   line-height: 1.3;
+  overflow-wrap: break-word;
 }
 
 .td-title {
@@ -260,35 +203,42 @@
   min-width: 0;
 }
 .td-header__actions { order: 2; }
-.td-state, .td-pager__position {
+.td-state {
+  min-width: 0;
+  padding: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
   &:hover { text-decoration: underline; }
 }
-.td-state { min-width: 0; padding: 0; }
-.td-list {
-  @include work.panel;
-  &:not([open]) { display: none; }
-  position: fixed;
-  inset: 12% auto auto 50%;
-  z-index: 20;
-  transform: translateX(-50%);
-  width: min(460px, 85vw);
-  max-height: 65dvh;
-  overflow: auto;
-  color: var(--studio-fg);
-}
-.td-list__item {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: var(--studio-spacing-2);
-  background: transparent;
-  color: inherit;
-  border: 0;
-  cursor: pointer;
-  &:hover, &.td-list__item--current { background: var(--studio-bg-hover); }
+// Two rows at every desktop width: the reason of a held action gives way
+// first, and the title shortens behind its tooltip.
+@container task-detail (width >= 760px) {
+  .td-header__top,
+  .td-header__title-row,
+  .td-header__nav,
+  .td-header__actions,
+  .td-header__triage { flex-wrap: nowrap; }
+  .td-header__nav, .td-header__state { flex: none; }
+  .td-header__actions { flex: 1 1 0; }
+  // Only a refusal has text that can shorten; a button keeps its width.
+  .td-header__triage { flex: none; }
+  .td-header__triage:has(app-acceptance-refusal) { flex: 0 1 auto; }
+  .td-header__run-reason {
+    flex: 0 1 auto;
+    min-width: var(--studio-spacing-5);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .td-header__title-row > .td-header__identity { flex: 1 1 0; flex-wrap: nowrap; }
+  .td-title { flex-wrap: nowrap; }
+  .td-title__text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .td-project { flex: none; }
 }
 @container task-detail (width < 1050px) {
   .td-wide { display: none; }
@@ -297,16 +247,15 @@
   // A held acceptance brings its reason along; the actions then take a row of their own (AGT-5860).
   .td-header__actions:has(app-acceptance-refusal) { flex-basis: 100%; }
 }
+@container task-detail (width < 1200px) {
+  .td-header--explains .td-wide { display: none; }
+}
 @container task-detail (width < 640px) {
   .td-header__top { display: contents; }
-  .td-header__nav .td-pager__position { min-width: 0; white-space: nowrap; }
-  .td-header__nav .td-pager__step { min-width: 23px; }
   .td-header__actions > .td-btn--icon { padding-inline: var(--studio-spacing-1); }
   .td-header__actions .td-header__triage { min-width: 0; justify-content: flex-start; }
   .td-header__nav .td-btn { min-width: 30px; }
   .td-header__nav, .td-header__actions { min-width: 0; }
-  .td-header__nav .td-pager { min-width: 0; }
-  .td-header__nav .td-pager__position { font-size: var(--studio-font-size-sm); }
   .td-header__nav .td-btn, .td-header__actions > .td-btn { padding-inline: var(--studio-spacing-2); }
   .td-title__text { line-height: 1.35; }
   .td-header {
@@ -329,10 +278,8 @@
   .td-header__actions > .td-btn:not(.td-btn--icon, [data-testid='task-chat'], [data-testid='task-reading-mode']),
   .td-header__run-reason { grid-column: 1 / -1; }
   .td-header__nav { flex-wrap: nowrap; }
-  .td-pager__position { padding-inline: var(--studio-spacing-1); }
   .td-header__identity { min-width: 0; }
   .td-btn { min-height: 34px; }
-  .td-pager__step { min-height: 28px; }
   .td-header__identity, .td-title { flex-basis: 100%; }
   .td-title { font-size: var(--studio-font-size-lg); }
   .td-header > :not(.td-header__top, .td-header__title-row) { grid-column: 1 / -1; }

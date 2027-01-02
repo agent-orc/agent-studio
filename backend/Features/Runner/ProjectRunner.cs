@@ -3127,6 +3127,7 @@ public partial class ProjectRunner
                         Message: $"Could not move job '{jobId}' to {TaskStates.Progress}: {move.Status} {move.Message}"));
                 }
 
+                var readyInfo = info;
                 var movedInfo = FindRunJob(jobId);
                 info = movedInfo
                        ?? (!string.IsNullOrWhiteSpace(move.NewFolderPath)
@@ -3138,6 +3139,9 @@ public partial class ProjectRunner
                 plan = RebindPlanJobPaths(plan, promptPath, jobFolder);
                 movedToProgressThisCall = true;
                 admissionInfo = info;
+                // A person's direct continuation is new work, not the queued merge round.
+                if (intent != RunIntent.UserContinue || consumedIntent is not null)
+                    RecordMergeRoundStart(readyInfo, jobFolder);
             }
             else if (intent == RunIntent.UserContinue)
             {
@@ -9518,6 +9522,25 @@ public partial class ProjectRunner
            // dependency never deadlocks the runner.
            && !IsBlockedByWaitsOn(job, waitsOnIndex);
 
+    private IReadOnlyDictionary<string, TaskIntegrationStatus>? ReadDependencyIntegration(
+        TaskInfo job, TaskReferenceIndex waitsOnIndex)
+    {
+        var targets = waitsOnIndex.DependencyTargets([job]);
+        return _dependencyGitProjection is not null
+            ? _dependencyGitProjection.ReadDependencyIntegration(targets)
+            : _dependencyIntegration?.BuildLookup(targets);
+    }
+
+    /// <summary>AGT-5878: names the open dependencies of a merge round this pickup started.</summary>
+    private void RecordMergeRoundStart(TaskInfo ready, string folder)
+    {
+        if (_timeline is null || !ready.MergeRoundWaivesDependencies) return;
+        var references = _scanner.GetReferenceIndex();
+        MergeRoundDependencies.RecordStart(_timeline, folder, ready, references,
+            ReadDependencyIntegration(ready, references),
+            _projectSettings.Get(ready.ProjectName).IntegrationBranch, runId: null);
+    }
+
     /// <summary>
     /// AGT-2029 waits-on pickup gate. Returns true when <paramref name="job"/>
     /// must not be auto-picked because a dependency it waits on is unfulfilled
@@ -9535,10 +9558,7 @@ public partial class ProjectRunner
     {
         if (job.References == null || job.References.DependsOn.Count == 0) return false;
 
-        var targets = waitsOnIndex.DependencyTargets([job]);
-        var integration = _dependencyGitProjection is not null
-            ? _dependencyGitProjection.ReadDependencyIntegration(targets)
-            : _dependencyIntegration?.BuildLookup(targets);
+        var integration = ReadDependencyIntegration(job, waitsOnIndex);
         var status = waitsOnIndex.EvaluateWaitsOn(job, integration,
             _projectSettings.Get(job.ProjectName).IntegrationBranch);
         var cardKey = job.Key ?? job.Id;

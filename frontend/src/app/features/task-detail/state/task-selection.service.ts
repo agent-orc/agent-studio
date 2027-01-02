@@ -520,7 +520,7 @@ export class TaskSelectionService {
       shortVersion: core.shortVersion ?? null, shortVersionGenerated: core.shortVersionGenerated ?? false, goal: core.goal ?? null, projectName: core.projectName, state: core.lane,
       archiveState: core.archiveState, enteredLaneAt: core.enteredLaneAt,
       order: core.order, mode: core.mode as TaskInfo['mode'],
-      kind: core.kind as TaskInfo['kind'], released: core.released,
+      kind: core.kind as TaskInfo['kind'], taskType: core.taskType as TaskInfo['taskType'], released: core.released,
       model: core.pins.model ?? null, modelExplicit: core.pins.modelExplicit, pinMode: core.pins.pinMode ?? 'preference',
       thinkingLevel: core.pins.thinkingLevel ?? null,
       thinkingLevelExplicit: core.pins.thinkingLevelExplicit,

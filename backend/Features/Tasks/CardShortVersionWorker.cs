@@ -146,12 +146,26 @@ internal sealed class CardShortVersionWorker(
                 answer = await summaries.GenerateShortBriefAsync(current, brief, language, known,
                     requests.LastRefusal(current, hash), ct);
                 ct.ThrowIfCancellationRequested();
-                if (answer.Refused) requests.Refuse(current, hash, answer.Error ?? "");
+                if (answer.Refused) requests.CountTry(current, hash, answer.Error ?? "");
                 written = answer.Brief;
             }
             if (written is not null)
-                mutations.PublishShortBrief(current, written with
-                { BriefHash = hash, Language = language, Source = source, WrittenAt = time.GetUtcNow().UtcDateTime });
+            {
+                var stored = false;
+                try
+                {
+                    stored = mutations.PublishShortBrief(current, written with
+                    { BriefHash = hash, Language = language, Source = source, WrittenAt = time.GetUtcNow().UtcDateTime });
+                }
+                catch (Exception ex) when (answer is not null && !ct.IsCancellationRequested)
+                {
+                    logger.LogWarning(ex, "Cannot store the short brief of {Card}", card.TaskKey);
+                    answer = answer with
+                    { Outcome = ShortVersionOutcome.Failed, Error = $"{ShortBrief.FileName} could not be written: {ex.Message}" };
+                }
+                // The call is paid. Without a stored result it counts as a try, or calls never end.
+                if (!stored && answer is not null) requests.CountTry(current, hash, null);
+            }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

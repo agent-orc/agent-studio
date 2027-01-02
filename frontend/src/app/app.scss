@@ -283,9 +283,6 @@
       font-size: var(--studio-font-size-sm);
       letter-spacing: 0;
     }
-    .studio .pane__title-icon {
-      font-size: var(--studio-font-size-sm);
-    }
     /* Hide the verbose telemetry chips on the protocol header until the
        "i" toggle inside the protocol pane reveals them. */
     .studio:not(.studio--telemetry-open) .pane__telemetry,
@@ -294,11 +291,6 @@
       display: none;
     }
     .studio .pane__body {
-      padding: var(--studio-spacing-0);
-    }
-    /* Inspector tabs ride on `<app-pane-tabs variant="pill">` since F38;
-     * the wrapper container keeps `.inspector__header` for layout. */
-    .studio .inspector__header {
       padding: var(--studio-spacing-0);
     }
     /* AGT-5129: the board filter load status keeps one fixed line, so showing

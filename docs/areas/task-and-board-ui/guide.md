@@ -12,8 +12,8 @@ This area covers the surfaces an operator works in every day: the board with its
 |---|---|
 | Board | Three lane groups (Backlog, Active, Done & Decide) plus a Delivery group, for all projects or one project |
 | Lanes | Ten canonical lane keys in one presentation catalogue; Escalated and Code not complete only show when they hold cards |
-| Task detail | Increment 3 layout: header, notices, deck, four summary tiles, then one pane at a time (Brief, Concept, Runs, Review, Changes, Relations, Result) on its own hash route |
-| Task switch | Board record, then `GET /api/tasks/{id}/core`, then `/details/*` resources per pane tab |
+| Task detail | A fixed head of two rows and ten tabs: Overview, Brief, Code, Tests, Delivery, Pictures, Team, Activity, Cost and Related; concept cards add Concept after Brief. Only the content below scrolls, and each tab has its own hash route |
+| Task switch | Board record, then `GET /api/tasks/{id}/core`, then `/details/*` resources of the open tab |
 | Escalations | Escalated lane grouped by cause burst; escalation summary panel in the task detail |
 | Decisions | Decision Desk tab with Open and Answered views, opened from the header bell |
 | Scripting | `studio-op` board working set and single-card commands; Task API skill for bulk work |
@@ -41,11 +41,11 @@ This area covers the surfaces an operator works in every day: the board with its
 |---|---|
 | Progressive load | Paints the resident board record, then the 16 KiB core, then git, usage, review, documents and history resources; each section has its own loading, stale and retry state |
 | Core cache | 48 cores or 512 KiB, ETag revalidation, two adjacent cores prefetched for the pager |
-| Runs | Pipeline with the run history for this card only, newest first, with CLI, model and thinking level per run; Activity beside it |
-| Timeline | The per-task event ledger (`logs/timeline.jsonl`) with the latest completion-loop verdict pinned on top |
-| Result | Metric head, problem to solution overview, then the `status.md` body; one derived run outcome drives banner, chip and pipeline verdict |
-| Activity | Conversation transcript with one composer; sending to a running task stops it with reason `followup` and continues |
-| Changes pane | Diff grouped per file, path hints for colliding names, sandboxed Markdown and HTML preview |
+| Activity, pipeline | Pipeline with the run history for this card only, newest first, with CLI, model and thinking level per run; the conversation stands above it |
+| Activity, timeline | The per-task event ledger (`logs/timeline.jsonl`) with the latest completion-loop verdict pinned on top |
+| Overview, result | Metric head, problem to solution overview, then the `status.md` body; one derived run outcome drives banner, chip and pipeline verdict |
+| Activity, conversation | Conversation transcript with one composer; sending to a running task stops it with reason `followup` and continues |
+| Code | Diff grouped per file, path hints for colliding names, sandboxed Markdown and HTML preview |
 | Triage | j/k and arrow keys walk lane peers; actions auto-advance; Back and Forward restore the task and its lane position |
 
 ### Escalation and decision views
@@ -167,7 +167,7 @@ The board is the single owner of the grouped store and refreshes on mutations, h
 |---|---|---|
 | Workspace board | `#/board`, "All projects" row in the Explorer project picker | Every project's cards in the lane groups |
 | Project board | `#/projects/<project>/board`, project row in the Explorer | One project's lanes; filters as `#filters=...` |
-| Task detail | `#/tasks/<KEY>` or `#/tasks/<KEY>/<pane>` with the panes `brief`, `concept`, `runs`, `review`, `changes`, `relations`, `result`; an old `?view=<tab>:<inspector>` opens its pane (AGT-5021) | Increment 3 header, deck, summary tiles, one pane at a time |
+| Task detail | `#/tasks/<KEY>` or `#/tasks/<KEY>/<pane>` with the tabs `overview`, `brief`, `concept` (concept cards), `code`, `tests`, `delivery`, `pictures`, `team`, `activity`, `cost`, `related`; the old names `runs`, `review`, `changes`, `relations`, `result` and an old `?view=<tab>:<inspector>` open the tab that took over | Head, tab row and one tab at a time; a card opened from a board starts on Overview |
 | Decision Desk | `#/decision-desk`, bell control in the header | Open and Answered decisions with detail |
 | Journal | `#/journal`, `#/journal/<project>`, item of the group Work | Changes, results of improvements and open decisions with the opened entry; see [the journal](../../operations/journal.md) |
 | Activity Feed | `#/feed`, Activity icon in the left rail | Owner actions and task events across projects |

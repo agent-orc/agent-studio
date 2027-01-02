@@ -169,7 +169,7 @@ public sealed class TaskTransitionService
             cause: TimelineActors.System, reason: $"Waiting for {key} delivery integration: {reason}",
             authorityWrite: authorityWrite, suppressProductExecution: authorityWrite is not null,
             expectedSourceState: expectedSourceState ?? task.State,
-            transitionCause: LaneChangeCauses.Promoted, transitionDetail: "waiting-for-integration");
+            transitionCause: LaneChangeCauses.Promoted, transitionDetail: LaneChangeCauses.DetailWaitingForIntegration);
     }
 
     /// <summary>
