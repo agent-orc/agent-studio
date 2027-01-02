@@ -23,9 +23,15 @@ async function expectReadable(page: Page): Promise<void> {
   })).toEqual([0, 0]);
 }
 
+/** One picture of the whole tab: the window grows until nothing below the tabs has to scroll. */
 async function picture(page: Page, name: string): Promise<void> {
   const root = process.env['JOB_RESULTS_DIR'];
-  if (root) await page.screenshot({ path: path.join(root, name), animations: 'disabled' });
+  if (!root) return;
+  const window = page.viewportSize()!;
+  const hidden = await page.getByTestId('detail-panes').evaluate(content => content.scrollHeight - content.clientHeight);
+  await page.setViewportSize({ width: window.width, height: window.height + hidden });
+  await page.screenshot({ path: path.join(root, name), animations: 'disabled' });
+  await page.setViewportSize(window);
 }
 
 test('Activity: three levels, a row that opens and the log of an attempt', async ({ page }) => {
@@ -129,10 +135,34 @@ test('Cost: the sum, its parts, the neighbours, the records and the model', asyn
   await expect(page.getByTestId('card-records-sum')).toHaveText([/Sum of attempts\s*\$10\.80/, /Sum of reviews\s*\$0\.75/]);
 
   await expect(page.getByTestId('card-model-level')).toHaveText('high');
-  await expect(page.getByTestId('card-model-change')).toBeDisabled();
+  await expect(page.getByTestId('chat-compose-model')).toBeDisabled();
   await page.getByTestId('card-cost-more-toggle').click();
   await expect(page.getByTestId('pipeline-token-usage')).toBeVisible();
   await expect(page.getByTestId('pipeline-token-usage')).not.toContainText('$20.80');
+});
+
+test('Cost: the model stands there once and Change model sets the route of the next round', async ({ page }) => {
+  await page.setViewportSize(size(1440));
+  await installCard(page, 'not-started');
+  const models = [['claude-opus-5', 'Opus 5', true], ['claude-sonnet-5', 'Sonnet 5', false]].map(([id, label, isDefault]) => ({
+    id, label, isDefault, multiplier: 1, vendor: 'anthropic', available: true, thinkingLevels: ['medium', 'high'], defaultThinkingLevel: 'high',
+  }));
+  await page.route(/\/api\/cli\/[^/]+\/models/, route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ models }) }));
+  const writes: { path: string; body: unknown }[] = [];
+  page.on('request', request => {
+    if (request.method() === 'PUT') writes.push({ path: new URL(request.url()).pathname.split('/').at(-1)!, body: request.postDataJSON() });
+  });
+  await openCard(page, 'cost');
+
+  const content = page.getByTestId('detail-panes');
+  await expect(content.getByRole('heading', { name: /model/i })).toHaveText(['Model']);
+  await expect(content.getByText(/opus.5/i)).toHaveCount(1);
+  await expect(content.getByTestId('card-model-name')).toHaveText('Opus 5');
+
+  await content.getByRole('button', { name: /^Change model/ }).click();
+  await page.getByTestId('chat-model-picker-model-claude-sonnet-5').click();
+  await expect(content.getByTestId('card-model-name')).toHaveText('Sonnet 5');
+  await expect.poll(() => writes).toContainEqual({ path: 'model', body: expect.objectContaining({ model: 'claude-sonnet-5' }) });
 });
 
 test('Both tabs say why they are empty', async ({ page }) => {
@@ -143,8 +173,8 @@ test('Both tabs say why they are empty', async ({ page }) => {
   await expect(page.getByTestId('card-attempts-empty')).toContainText('has not started');
   await openCard(page, 'cost');
   await expect(page.getByTestId('card-cost-empty')).toContainText('has not started');
-  await expect(page.getByTestId('card-model-change')).toBeEnabled();
-  await page.getByTestId('card-model-change').click();
+  await expect(page.getByTestId('chat-compose-model')).toBeEnabled();
+  await page.getByTestId('chat-compose-model').click();
   await expect(page.getByTestId('chat-model-picker')).toBeVisible();
 
   await installCard(page, 'no-usage');
@@ -160,15 +190,13 @@ for (const width of WIDTHS) {
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       await page.setViewportSize(size(width));
-      await installCard(page, 'finished', theme);
       for (const pane of ['activity', 'cost'] as const) {
+        // A card in review still takes another model, so the picture shows the button as it is used.
+        await installCard(page, pane === 'activity' ? 'finished' : 'in-review', theme);
         await openCard(page, pane);
         await expect(page.getByTestId(pane === 'activity' ? 'card-event' : 'card-record').first()).toBeAttached();
         await expectReadable(page);
-        await picture(page, `${pane}/after-${width}-${theme}.png`);
-        await page.getByTestId(pane === 'activity' ? 'card-events-panel' : 'card-cost-records').scrollIntoViewIfNeeded();
-        await page.getByTestId(pane === 'activity' ? 'card-events-panel' : 'card-cost-records').evaluate(item => item.scrollIntoView({ block: 'start' }));
-        await picture(page, `${pane}/after-scrolled-${width}-${theme}.png`);
+        await picture(page, `${pane}/${width}-${theme}.png`);
       }
       expect(errors).toEqual([]);
     });

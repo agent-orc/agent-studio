@@ -64,6 +64,8 @@ export class CliModelSelectorComponent {
   readonly ariaLabelOverride = input<string | null>(null);
   /** Override the default chip tooltip. Falls back to the canonical "cli · model" text. */
   readonly tooltipOverride = input<string | null>(null);
+  /** Makes the trigger a standard button with this text, for a panel that shows model and level itself. */
+  readonly triggerLabel = input<string | null>(null);
   /** Testid for the trigger chip; call-sites pass their legacy value (e.g. "chat-compose-model"). */
   readonly triggerTestid = input<string>('cli-model-selector-trigger');
   /** Prefix for every testid inside the popover; legacy call-sites pass e.g. "chat-model-picker". */
@@ -143,7 +145,7 @@ export class CliModelSelectorComponent {
       ? `${this.currentBadgeText()}\n${reason}`
       : `${this.currentBadgeText()} - click to change`;
   });
-  readonly ariaLabel = computed(() => nameWithVisibleText(`${this.displayName()} ${this.thinkingLevel() ?? ''}`, // visible text first (WCAG 2.5.3)
+  readonly ariaLabel = computed(() => nameWithVisibleText(this.triggerLabel() ?? `${this.displayName()} ${this.thinkingLevel() ?? ''}`, // visible text first (WCAG 2.5.3)
     this.ariaLabelOverride() ?? `Model: ${this.currentBadgeText()}`));
   readonly hasChanges = computed(() => {
     if (!this.pickerOpen()) return false;
