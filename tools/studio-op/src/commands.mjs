@@ -363,7 +363,7 @@ export const COMMANDS = {
   },
 
   archive: {
-    summary: 'Archive cards without unintegrated delivery with --reason; --batch submits protected cards for the Owner.',
+    summary: 'Archive cards with --reason; --batch submits cards with unintegrated delivery for the Owner.',
     spec: { batch: 'string', project: 'string', source: 'string', reason: 'string', noWait: 'boolean' },
     async run(ctx, positionals, options) {
       if (options.batch) {

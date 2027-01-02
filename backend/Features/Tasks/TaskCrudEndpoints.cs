@@ -734,10 +734,9 @@ public static partial class TaskCrudEndpoints
                 return refusal;
             if (req.ArchiveOverride && req.TargetState != TaskStates.Archive)
                 return Results.BadRequest(new { error = "archiveOverride is valid only for a move to 7-archive." });
-            if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath)))
-                return OverridePermissionRefusal(ArchiveOverrideAuthorityRequired);
-            if (req.ArchiveOverride && !CompletionContractPolicy.IsUsableReason(req.Reason?.Trim()))
-                return Results.BadRequest(new { error = OverrideReasonRequired });
+            if (req.ArchiveOverride && CheckArchiveOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath),
+                    req) is { } archiveRefusal)
+                return archiveRefusal;
 
             // T2b: these two routes are the operator-initiated move (board drag /
             // detail-view lane button), so the lane-change ledger trigger is the
@@ -1833,6 +1832,21 @@ public static partial class TaskCrudEndpoints
         + "or for an operator session the Owner's approval of this request.";
 
     /// <summary>
+    /// The boundary checks of an <c>archiveOverride</c>. For an operator
+    /// principal <see cref="OperatorArchivePolicy"/> checks the reason and the
+    /// confirmation level under the claim gate (AGT-5883); everyone else needs
+    /// <c>project.cards.override</c> and a usable reason here.
+    /// </summary>
+    private static IResult? CheckArchiveOverride(HttpContext context, string? project, MoveJobRequest request)
+    {
+        if (OperatorArchivePolicy.Applies(context, request, project)) return null;
+        if (!ProjectAccessAuthorization.HoldsCardOverride(context, project))
+            return OverridePermissionRefusal(ArchiveOverrideAuthorityRequired);
+        return CompletionContractPolicy.IsUsableReason(request.Reason?.Trim()) ? null
+            : Results.BadRequest(new { error = OverrideReasonRequired });
+    }
+
+    /// <summary>
     /// AGT-4782: the live run of a card, local or remote, or null. A local CLI
     /// execution or an unexpired run lease counts; a run whose completion is
     /// pending has ended and does not. A runner may hold the lease under the
@@ -2043,10 +2057,9 @@ public static partial class TaskCrudEndpoints
             return refusal;
         if (req.ArchiveOverride && req.TargetState != TaskStates.Archive)
             return Results.BadRequest(new { error = "archiveOverride is valid only for a move to 7-archive." });
-        if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath)))
-            return OverridePermissionRefusal(ArchiveOverrideAuthorityRequired);
-        if (req.ArchiveOverride && !CompletionContractPolicy.IsUsableReason(req.Reason?.Trim()))
-            return Results.BadRequest(new { error = OverrideReasonRequired });
+        if (req.ArchiveOverride && CheckArchiveOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath),
+                req) is { } archiveRefusal)
+            return archiveRefusal;
 
         return await MoveOperatorWithRunIntentAsync(jobId, watchPath, req, ctx,
             transitions, scanner, leases, authority, timeline, isolation, ct,

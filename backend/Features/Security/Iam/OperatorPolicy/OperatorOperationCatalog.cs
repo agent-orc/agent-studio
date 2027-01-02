@@ -39,7 +39,7 @@ public static class OperatorOperationIds
     public const string CardRequeue = "card.requeue";
     public const string CardSteer = "card.steer";
     public const string CardAttention = "card.attention";
-    /// <summary>AGT-4743: archive a card whose archive discards no work, with a written reason.</summary>
+    /// <summary>AGT-4743: archive a card with a written reason; the level of <see cref="CardArchiveOverride"/> decides whether it may discard delivery.</summary>
     public const string CardArchive = "card.archive";
     /// <summary>
     /// AGT-4747: accept a card in Human Review by a plain move into Completed.
@@ -175,7 +175,8 @@ public enum OperatorRouteRefinement
     /// Completed is an override acceptance, and with <c>archiveOverride</c> a
     /// move into Archive is an archive override (ES-2); a plain move into
     /// Archive is the routine archive (AGT-4743), which the move route refuses
-    /// for a card with unintegrated delivery, and a plain move into Completed
+    /// for a card with unintegrated delivery unless the level of the archive
+    /// override is <c>free</c> (AGT-5883), and a plain move into Completed
     /// is the acceptance the completion check admits only with green evidence
     /// (AGT-4747).
     /// </summary>
@@ -239,7 +240,7 @@ public static class OperatorOperationCatalog
         new(OperatorOperationIds.CardSteer, OperatorTier.T1, OperatorScopeKinds.Project, "Steer a card's run"),
         new(OperatorOperationIds.CardAttention, OperatorTier.T1, OperatorScopeKinds.Project, "Take card attention"),
         new(OperatorOperationIds.CardArchive, OperatorTier.T1, OperatorScopeKinds.Project,
-            "Archive a card without unintegrated delivery, with a written reason"),
+            "Archive a card with a written reason"),
         new(OperatorOperationIds.CardAccept, OperatorTier.T1, OperatorScopeKinds.Project,
             "Accept a card in Human Review whose evidence the completion check admits"),
         new(OperatorOperationIds.CardAcceptance, OperatorTier.T1, OperatorScopeKinds.Project,

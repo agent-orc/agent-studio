@@ -307,8 +307,8 @@ public sealed partial class OperatorApprovalFlowTests : IDisposable
     }
 
     /// <summary>
-    /// ES-2: an archive override by an operator session takes the same
-    /// approval path; without a written reason it is refused with the move
+    /// ES-2: at a raised level (AGT-5883) an archive override by an operator
+    /// session takes the same approval path; without a written reason it is refused with the move
     /// routes' reason error and opens no approval request. A plain move into
     /// Archive is the routine archive and needs its standing grant (AGT-4743).
     /// </summary>
@@ -316,6 +316,7 @@ public sealed partial class OperatorApprovalFlowTests : IDisposable
     public async Task An_archive_override_by_an_operator_session_follows_the_approval_path_and_needs_its_reason()
     {
         using var factory = BuildFactory(("alpha-done", TaskStates.Completed));
+        SetArchiveLevel(factory, OperatorOperationIds.CardArchiveOverride, OperatorConfirmationLevels.Click);
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
         var (agentId, sessionId, token) = StartSession(factory, new IamGrantRequest(IamRoles.OperatorAgent, IamScope.ForProject("alpha")));
         using var owner = await OwnerClientAsync(factory);

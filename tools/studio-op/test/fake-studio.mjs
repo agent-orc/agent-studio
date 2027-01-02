@@ -237,7 +237,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         roles: [{ role: 'operator-agent', scope: 'project', project: 'Demo App' }],
         levels: [
           { operation: 'card.archive', level: 'free' }, { operation: 'card.accept', level: 'free' },
-          { operation: 'card.accept-override', level: 'click' }, { operation: 'card.archive-override', level: 'click' },
+          { operation: 'card.accept-override', level: 'click' }, { operation: 'card.archive-override', level: 'free' },
           { operation: 'gate.bypass', level: 'second-factor' }, { operation: 'data.delete', level: 'second-factor' },
         ],
         switch: 'Settings > Access > Confirmation levels' });

@@ -58,7 +58,7 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
     [InlineData(OperatorOperationIds.DossierMove, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.DossierDecision, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardAcceptOverride, OperatorConfirmationLevels.Click)]
-    [InlineData(OperatorOperationIds.CardArchiveOverride, OperatorConfirmationLevels.Click)]
+    [InlineData(OperatorOperationIds.CardArchiveOverride, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.ProductionPromote, OperatorConfirmationLevels.Click)]
     [InlineData(OperatorOperationIds.SecretsChange, OperatorConfirmationLevels.SecondFactor)]
     [InlineData(OperatorOperationIds.KeysRotate, OperatorConfirmationLevels.SecondFactor)]
@@ -284,6 +284,25 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
         var reloaded = new AccessSecurityStore(factory.Services.GetRequiredService<IConfiguration>(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<AccessSecurityStore>.Instance, _clock);
         Assert.Equal(OperatorConfirmationLevels.Click, reloaded.OperatorConfirmationLevel(OperatorOperationIds.CardArchive));
+    }
+
+    /// <summary>AGT-5883: the Owner chooses every level for the archive override; a stored level wins over the default.</summary>
+    [Fact]
+    public async Task The_owner_chooses_every_level_for_the_archive_override()
+    {
+        using var factory = BuildFactory();
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        using var owner = await OwnerClientAsync(factory);
+        Assert.Equal(OperatorConfirmationLevels.Free, store.OperatorConfirmationLevel(OperatorOperationIds.CardArchiveOverride));
+
+        foreach (var level in new[] { OperatorConfirmationLevels.Click, OperatorConfirmationLevels.SecondFactor, OperatorConfirmationLevels.Free })
+        {
+            await SetLevel(factory, owner, OperatorOperationIds.CardArchiveOverride, level);
+            Assert.Equal(level, store.OperatorConfirmationLevel(OperatorOperationIds.CardArchiveOverride));
+        }
+        var view = (await owner.GetFromJsonAsync<JsonElement>("/api/auth/iam/operator-confirmation-levels")).EnumerateArray()
+            .Single(entry => entry.GetProperty("operation").GetString() == OperatorOperationIds.CardArchiveOverride);
+        Assert.Equal((OperatorConfirmationLevels.Free, true), (view.GetProperty("floor").GetString(), view.GetProperty("changeable").GetBoolean()));
     }
 
     [Fact]

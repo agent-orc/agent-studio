@@ -331,6 +331,23 @@ public sealed class PermissionEvaluatorTests
         Assert.Equal((false, false), (missing.Allowed, missing.ScopeDenied));
     }
 
+    [Fact]
+    public void A_role_is_held_only_through_a_workspace_or_project_binding_that_covers_the_project()
+    {
+        var roles = new HashSet<string>(StringComparer.Ordinal) { IamRoles.Admin, IamRoles.OperatorAgent };
+
+        Assert.True(Holds(IamRoles.Admin, Workspace));
+        Assert.True(Holds(IamRoles.OperatorAgent, Project("alpha")));
+        Assert.False(Holds(IamRoles.Admin, Project("beta")));
+        Assert.False(Holds(IamRoles.Developer, Project("alpha")));
+        Assert.False(Holds(IamRoles.Admin, Environment("alpha", "stage")));
+        Assert.False(Holds(IamRoles.Admin, Workspace, "usr_other"));
+
+        bool Holds(string role, IamScope scope, string principal = UserId)
+            => PermissionEvaluator.HoldsRole(roles, User(), [Binding(IamPrincipalKind.User, principal, role, scope)], "alpha",
+                (left, right) => string.Equals(left, right, StringComparison.Ordinal));
+    }
+
     private static PermissionDecision Evaluate(string permission, IamSubject subject, IEnumerable<RoleBinding> bindings, PermissionTarget target)
         => PermissionEvaluator.Evaluate(permission, subject, bindings, target);
 

@@ -12,13 +12,14 @@ Operator package for card work: archive cards, prepare cards and follow-up round
 
 ## Archive cards
 
-Archiving is routine for the operator role (Owner decision 06.12.2026). Archive
-cards that hold no unintegrated delivery directly, with one reason line:
-`studio-op archive KEY... --reason "<why>"`. A card whose delivery is not in the
-integration branch comes back as `archive-needs-owner`; for a Completed card
-Studio has already put the request on the card for the Owner, so tell the Owner
-and do not retry. Use the batch below only when the Owner asks for archive
-overrides in one dialog. See
+Archiving is routine for the operator role and not an Owner matter (Owner
+decisions 06.12.2026 and 02.01.2027). Archive any card directly, also with
+unintegrated delivery, with one reason line:
+`studio-op archive KEY... --reason "<why>"`. Only when the Owner raised the
+level of `card.archive-override` does a card with unintegrated delivery come
+back as `archive-needs-owner`; for a Completed card Studio has then already put
+the request on the card, so tell the Owner and do not retry. Use the batch below
+only when the Owner asks for archive overrides in one dialog. See
 [studio-op Archive](../../../docs/operations/setup/studio-op.md#archive).
 
 ## Prepare cards and follow-up rounds
@@ -83,8 +84,8 @@ carry the review's reservation in one line. Set `--source` to the actual
 instruction source.
 
 Give the Owner the confirmation link printed by the CLI. The Owner selects
-items in Needs you and confirms once: with a click at level `click` (the
-default for overrides), with a passkey or authenticator step-up at
+items in Needs you and confirms once: with a click at level `free` or `click`
+(the defaults for overrides), with a passkey or authenticator step-up at
 `second-factor`; never confirm on their behalf. The CLI waits for Studio's per-item results.
 Read and log those results: deselected, changed and nonqualifying items do not
 execute, and rejection or the 30-minute lapse executes nothing. After an

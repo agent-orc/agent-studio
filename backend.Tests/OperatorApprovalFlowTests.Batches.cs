@@ -240,7 +240,7 @@ public sealed partial class OperatorApprovalFlowTests
     }
     /// <summary>
     /// AGT-4747: an operator API token submits an override batch without a
-    /// terminal session or elevated class; at the default level click the
+    /// terminal session or elevated class; below second-factor the
     /// Owner confirms it with a click, and the card timeline names the token.
     /// </summary>
     [Fact]
@@ -257,7 +257,7 @@ public sealed partial class OperatorApprovalFlowTests
         var batch = await ReadOk(agent.PostAsJsonAsync(OperatorBatchEndpoints.SessionPath, new SubmitOperatorBatchRequest("cards.archive-override",
             [new OperatorBatchItemRequest("alpha-done", TaskStates.Archive, "Duplicate without delivery", "alpha")], "owner-chat")));
         var id = batch.GetProperty("id").GetString()!;
-        Assert.Equal((OperatorConfirmationLevels.Click, actor),
+        Assert.Equal((OperatorConfirmationLevels.Free, actor),
             (batch.GetProperty("level").GetString(), batch.GetProperty("actor").GetString()));
         Assert.Equal(JsonValueKind.Null, batch.GetProperty("items")[0].GetProperty("refusal").ValueKind);
 

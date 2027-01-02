@@ -24,6 +24,7 @@ export function levelCatalogue(): OperatorConfirmationLevelView[] {
     levelView({ operation: 'observe', title: 'Read board', tier: 'T0', changeable: false }),
     levelView(),
     levelView({ operation: 'card.accept-override', title: 'Accept a card with an override', tier: 'T2', level: 'click', defaultLevel: 'click', floor: 'click' }),
+    levelView({ operation: 'card.archive-override', title: 'Archive a card with an override', tier: 'T2' }),
     levelView({ operation: 'gate.rerun', title: 'Re-run a gate', changedAt: '2026-12-06T10:00:00Z', changedBy: 'usr_owner' }),
     levelView({ operation: 'production.promote', title: 'Promote a commit', level: 'click', defaultLevel: 'click' }),
     levelView({ operation: 'project.route-request.apply', title: 'Confirm one scoped route operation', tier: 'T2' }),

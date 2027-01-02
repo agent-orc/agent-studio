@@ -446,7 +446,7 @@ describe('TriageController · optimistic navigation on Accept', () => {
     expect(errorDialog).toHaveBeenCalledTimes(1);
     const refusal = errorDialog.mock.calls[0][1]!.refusal!;
     expect(refusal.nextAction).toBe('Integrate its work first, or archive it anyway with a written reason. '
-      + 'The delivered commits stay on their branch.');
+      + 'The delivered commits stay on their branch for a limited time; the branch cleanup may delete them later.');
     expect(refusal.nextAction).not.toContain('delete the card');
     expect(refusal.override?.actionLabel).toBe('Archive anyway');
     expect(await refusal.override!.submit('Develop already contains this fix.')).toBeNull();
