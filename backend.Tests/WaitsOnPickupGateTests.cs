@@ -46,6 +46,29 @@ public sealed class WaitsOnPickupGateTests : IDisposable
     }
 
     [Fact]
+    public void MergeRoundOfAReviewedDelivery_IsPickedUp_WhileItsDependencyIsOpen()
+    {
+        WriteJob(_libWatch, TaskStates.Ready, "dep", "LIB-1", order: 1);
+        WriteJob(_appWatch, TaskStates.Ready, "consumer", "APP-1", order: 1, dependsOn: new[] { "LIB-1" });
+        var folder = Path.Combine(_appWatch, TaskStates.Ready, "consumer");
+        var sha = new string('b', 40);
+        Assert.Null(AgentStudio.Integration.IntegrationConflictRecovery.PrepareQueued(
+            new(App, "consumer", folder, _appWatch, "develop", IntegrationStrategies.DirectMerge,
+                PipelineTypes.Task, DateTimeOffset.UnixEpoch), sha,
+            MergeIntoIntegrationResult.RequiresAgentRound(["shared.cs"], "Conflict.")));
+        new TimelineLog(NullLogger<TimelineLog>.Instance).Append(folder, TimelineEventKinds.LaneChanged,
+            TimelineActors.System, "Lane changed", details: new()
+            {
+                ["from"] = TaskStates.AutoReview, ["to"] = TaskStates.Ready,
+                [LaneChangeCauses.DetailKey] = LaneChangeCauses.IntegrationRecovery,
+            });
+        Assert.Null(BuildAppRunner().GetNextReadyJob());
+
+        AgentStudio.Review.ReviewVerificationStore.Write(folder, new() { Outcome = "Pass", ResultSha = sha });
+        Assert.Equal("consumer", BuildAppRunner().GetNextReadyJob()!.Id);
+    }
+
+    [Fact]
     public void BlockedCard_IsSkipped_NextPickableIsChosen()
     {
         // consumer is blocked; a sibling with no dependency is pickable. The

@@ -287,6 +287,15 @@ through `MonolithTransitionAdapter.GoalPickup`; the local pickup, the remote
 claim, the board hold, the hold sweep and the starvation watchdog apply the
 same decision.
 
+AGT-5878: `MergeRoundDependencyPolicy.StartsWithOpenDependencies(MergeRoundDependencyFacts)`
+is true only for a Ready card with an active conflict recovery round whose
+delivery passed its review. The host `MergeRoundDependencies` reads the facts
+beside the card and submits them through
+`MonolithTransitionAdapter.MergeRoundStartsWithOpenDependencies`; the shared
+waits-on evaluation applies the answer for claim, `why` and board. The
+[integration conflict contract](integration-conflicts.md#a-merge-round-starts-with-an-open-dependency-agt-5878)
+lists the conditions.
+
 AGT-5481: `CodexSignInAdmissionPolicy.Decide(CodexSignInFacts)` admits a Codex
 card while the host has more valid sign-in entries than Codex processes. The
 facts are the reported entries, the report time and the start times of the

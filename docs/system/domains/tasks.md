@@ -3781,6 +3781,12 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   branch. A newer pending delivery closes the edge again. Use
   `{ "key": "AGT-2050", "requiresCompletion": true }` to retain the completion
   rule on one edge. Concept and research predecessors use that rule by default.
+  One round does not wait for its dependencies (AGT-5878): a Ready card whose
+  reviewed delivery only has to be merged again after a conflict. Its open
+  edges then carry `fulfillmentRule: "merge-round"`. The first run, a
+  continuation by a person and a finding round of the review keep the check.
+  The facts behind the rule are in
+  [integration-conflicts.md](../contracts/integration-conflicts.md#a-merge-round-starts-with-an-open-dependency-agt-5878).
 - The release flag has an operator affordance on both ends of a gated edge
   (AGT-2709), because completion never sets it and a card would
   otherwise wait for a release screen that did not exist. The detail-view

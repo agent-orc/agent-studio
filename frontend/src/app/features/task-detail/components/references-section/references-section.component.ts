@@ -263,7 +263,8 @@ export class ReferencesSectionComponent {
     const rule = this.info().waitsOn?.items.find(item => item.key.toUpperCase() === key.trim().toUpperCase())?.fulfillmentRule;
     const ruleText = rule === 'completion' ? ' · completion required'
       : rule === 'integrated-delivery' ? ' · released by integrated delivery'
-      : rule === 'delivery-integration' ? ' · waiting for current delivery integration or completion' : '';
+      : rule === 'delivery-integration' ? ' · waiting for current delivery integration or completion'
+      : rule === 'merge-round' ? ' · open, does not hold this merge round' : '';
     return title ? `${key}: ${title}${releaseGate}${ruleText}`
       : `${key} (not loaded in this workspace view)${releaseGate}${ruleText}`;
   }

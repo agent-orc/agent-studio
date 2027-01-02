@@ -2176,6 +2176,9 @@ public static partial class LeaseEndpoints
                     // the card badge / status bar reflect the fallback exactly as
                     // they do for a local run.
                     var claimedFolderPath = move.NewFolderPath ?? candidate.FolderPath;
+                    AgentStudio.Integration.MergeRoundDependencies.RecordStart(timeline, claimedFolderPath, candidate,
+                        waitsOn, dependencyStatuses, settings.Get(candidate.ProjectName).IntegrationBranch,
+                        acquire.Lease.AttemptId);
                     if (candidateQuotaPlan is not null)
                     {
                         var claimedInfo = candidate with { FolderPath = claimedFolderPath };
