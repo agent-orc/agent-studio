@@ -1,9 +1,8 @@
-<section class="pane detail__padded">
-  <h2 class="detail__section-title">Test evidence</h2>
-  @if (evidence()) {
+<app-card-tests [task]="card().detail().info" />
+@if (evidence()) {
+  <section class="pane detail__padded" aria-labelledby="test-evidence-title">
+    <h2 class="detail__section-title title" id="test-evidence-title">Evidence and reports</h2>
     <app-test-evidence-status [task]="card().detail().info" variant="panel" testId="evidence-tab-test-evidence" />
-  } @else {
-    <p>No test evidence has been recorded for this card.</p>
-  }
-</section>
+  </section>
+}
 <app-quality-panel [job]="card().detail().info" [evidence]="card().detail().reviewEvidence || []" />

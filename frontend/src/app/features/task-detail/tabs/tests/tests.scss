@@ -1,1 +1,4 @@
 :host { display: contents; }
+
+// The pane already has the panel inset, so the title shares the edge of the rows below it.
+.title.title { padding: 0 0 var(--studio-spacing-3); }

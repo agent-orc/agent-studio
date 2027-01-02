@@ -9,6 +9,7 @@ import { Subject, catchError, finalize, forkJoin, map, of, switchMap, take, tap,
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
 import { ReadStatus } from '../utils/first-load';
 import { sortLaneLikeBoard } from './lane-sort.util';
+import type { CardTestsView } from '../models/card-tests.model';
 import type { ShortBriefResponse } from '../models/short-brief';
 import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
 import type {
@@ -1151,6 +1152,17 @@ export class TaskService {
         ? timer(100 + 50 * attempt).pipe(switchMap(() => this.readCardDetail<T>(jobId, project, resource, attempt + 1)))
         : throwError(() => new Error('Task still warming'))
       : [response.body!.data]));
+  }
+
+  /** What the card tested (AGT-5863). Git facts that are not stored yet answer 202 and are asked for again. */
+  getCardTests(jobId: string, project: string, attempt = 0): Observable<CardTestsView> {
+    return this.http.get<CardTestsView>(`${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/tests`,
+      { params: new HttpParams().set('project', project), observe: 'response' },
+    ).pipe(switchMap(response => response.status === 202
+      ? attempt < 30
+        ? timer(1000).pipe(switchMap(() => this.getCardTests(jobId, project, attempt + 1)))
+        : throwError(() => new Error('Card tests still warming'))
+      : [response.body!]));
   }
 
   /** The short form of the card's brief (AGT-5865). */

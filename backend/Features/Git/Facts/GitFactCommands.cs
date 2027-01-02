@@ -292,6 +292,46 @@ internal static class GitFactCommands
         return Encoding.UTF8.GetString(result.StandardOutput);
     }
 
+    /// <summary>
+    /// The files of one commit in two batched reads: sizes first, then the
+    /// content of every file within <see cref="GitFileObjectFact.MaxBytes"/>.
+    /// A path the commit does not have is <see cref="GitFileObjectFact.Missing"/>.
+    /// </summary>
+    internal static IReadOnlyList<GitFileObjectFact> ReadFiles(string root, string sha, IReadOnlyList<string> paths)
+    {
+        var files = new List<GitFileObjectFact>(paths.Count);
+        foreach (var batch in paths.Where(path => !path.Contains('\n')).Chunk((int)(MaxPatchBytes / GitFileObjectFact.MaxBytes / 2)))
+        {
+            var sizes = Run(root, ["cat-file", "--batch-check=%(objecttype) %(objectsize)"], Specs(batch));
+            var lines = Lines(sizes.StandardOutput);
+            if (!sizes.Success || lines.Count != batch.Length) throw new GitFactReadException("cat-file", sizes.StandardError);
+            var readable = new List<string>();
+            for (var i = 0; i < batch.Length; i++)
+            {
+                if (lines[i].Split(' ') is not ["blob", var length]) files.Add(new(sha, batch[i], "", GitFileObjectFact.Missing, true));
+                else if (long.Parse(length, CultureInfo.InvariantCulture) > GitFileObjectFact.MaxBytes)
+                    files.Add(new(sha, batch[i], "", GitFileObjectFact.Oversized, true));
+                else readable.Add(batch[i]);
+            }
+            if (readable.Count == 0) continue;
+            var contents = RunBinary(root, ["cat-file", "--batch=%(objectsize)"], Specs(readable), MaxPatchBytes);
+            if (!contents.Success || contents.OutputTruncated) throw new GitFactReadException("cat-file", contents.StandardError);
+            var output = contents.StandardOutput.AsSpan();
+            foreach (var path in readable)
+            {
+                // Each object is "<size>\n<content>\n".
+                var header = output.IndexOf((byte)'\n');
+                var length = int.Parse(output[..header], CultureInfo.InvariantCulture);
+                var text = Encoding.UTF8.GetString(output.Slice(header + 1, length));
+                files.Add(new(sha, path, text, AgentStudio.Tasks.ResultHistoryContent.Hash(text), false));
+                output = output[(header + length + 2)..];
+            }
+        }
+        return files;
+
+        string Specs(IEnumerable<string> names) => string.Concat(names.Select(name => $"{sha}:{name}\n"));
+    }
+
     internal static string? MergeBase(string root, string a, string b)
     {
         var result = Run(root, ["merge-base", a, b]);

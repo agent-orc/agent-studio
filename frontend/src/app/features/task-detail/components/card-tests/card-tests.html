@@ -1,0 +1,37 @@
+@if (tests.view(); as view) {
+  @let totals = view.totals;
+  @let known = view.delivery === 'ready';
+  <dl class="figures" data-testid="card-test-figures">
+    <div>
+      <dt>New tests</dt>
+      <dd>{{ known ? (totals.newTests | number) : missing }}</dd>
+      @if (known && totals.newTests) {
+        <dd class="note">in {{ totals.filesWithNewTests | number }} {{ totals.filesWithNewTests === 1 ? 'file' : 'files' }}</dd>
+      }
+    </div>
+    <div>
+      <dt>Tests in the files it touches</dt>
+      <dd>{{ known ? (totals.tests | number) : missing }}</dd>
+      @if (known) { <dd class="note">{{ totals.testFiles | number }} test {{ totals.testFiles === 1 ? 'file' : 'files' }}</dd> }
+    </div>
+    <div>
+      <dt>Lines with a test</dt>
+      @if (totals.lines) {
+        <dd>{{ 100 * totals.coveredLines / totals.lines | number: '1.0-1' }} %</dd>
+        <dd class="note">{{ totals.coveredLines | number }} of {{ totals.lines | number }} in the changed files</dd>
+      } @else { <dd>{{ missing }}</dd> }
+    </div>
+  </dl>
+  @if (tests.error()) {
+    <p class="problem" role="alert">The newest tests could not be loaded, so this is the earlier state.
+      <button type="button" class="btn btn--ghost" (click)="retry()">Retry</button></p>
+  }
+  <app-card-test-rounds [rounds]="view.rounds" [develop]="view.develop" />
+  <app-card-test-files [view]="view" [codeHref]="codeHref()" />
+  <app-card-test-coverage [view]="view" [codeHref]="codeHref()" />
+} @else if (tests.error()) {
+  <p class="problem" role="alert" data-testid="card-tests-error">The tests of this card could not be loaded.
+    <button type="button" class="btn btn--ghost" (click)="retry()">Retry</button></p>
+} @else {
+  <app-loading-surface kind="list" label="Loading tests…" />
+}

@@ -8,6 +8,10 @@ A bare `#/tasks/<key>` opens Overview in every lane. `#/tasks/<key>/<pane>` sele
 
 The header owns the lane snapshot, editable title, current state, Reading mode, More actions and Chat. Selecting a blocking state opens Overview. Reading mode persists in this browser. Chat toggles the Orchestrator sheet. The active tab labels the panel. Arrow keys, Home and End move focus, and Enter or Space selects the focused tab.
 
+## Tests tab
+
+`CardTestsComponent` (`components/card-tests/`) shows `GET /api/tasks/{id}/tests`: three figures, then the panels Checks in each round, Tests by file and Coverage of each changed file. Evidence with its report links and the quality panel stay below. `CardTestsService` holds the view for the open card. It asks again while the server answers 202 and keeps the earlier rows when a refresh fails. It is the one read that does not wait for its tab: a card with commits loads it at once, because the tab row shows the number of tests. Every empty panel gives its reason in one sentence, and a value that was not recorded is "–". Test and file names link to the Code tab. See [the read](../../../../../docs/system/domains/review.md#tests-of-a-card-agt-5863).
+
 ## Public API
 
 Imports via `from './features/job-detail'`. See [`index.ts`](./index.ts).

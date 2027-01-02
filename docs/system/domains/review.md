@@ -3291,6 +3291,39 @@ aspect and delivered SHA. The previous finding remains in the full-review prompt
 This affects review depth only, not the task's
 acceptance or transition decision.
 
+## Tests of a card (AGT-5863)
+
+`GET /api/tasks/{id}/tests` is the read behind the Tests tab. `CardTestsReader`
+builds it from stored facts: the published Git facts, the settled review reports,
+the post-merge runs and the coverage measurement. The request starts no Git
+process, no test and no model call. While the producer still has to store a Git
+fact, the reply is 202 with `state: "warming"`, and the client asks again. An
+unknown card answers 404. A value that was not recorded is null, never zero. The
+optional query values `project` and `watchPath` choose the project when a key is
+not unique.
+
+- `files`: every test file that the card's own commits changed, with the tests at
+  the card's last commit. `TestDeclarations` reads the names and lines: `Fact` and
+  `Theory` methods, `it` and `test` calls, and `def test_` functions. A theory
+  with several cases is one test. A test is new when one of the card's commits added its declaration
+  line, so a renamed test is new and a moved one is not. Tests that another
+  card added to the same file are not new. Commits that merge the integration
+  branch do not count as work of the card. A deleted file has the state
+  `deleted`. When the stored patch is cut off, `newTests` is null.
+- `rounds`: every settled review attempt, oldest first. `passed` and `failed` count
+  the verification commands on the delivery, without baselines and repeats. A
+  command that all its repeats cleared counts as passed, and its failed tests
+  stay listed with `repeat: "passed"`. `red-elsewhere` means that every remaining
+  failure was diagnosed as a defect of the integration branch. A round whose full
+  report is gone shows only what its grade report states.
+- `develop`: the first finished post-merge run whose commit contains the change. A
+  run without a verdict is used only when no later run has one. `repairCard`
+  names the card that published the change when a repair carried it.
+- `coverage`: the measured files among the changed ones. `olderThanChange` is true when
+  the measured commit does not contain the integrated change. For a card that is not
+  integrated it is true when another commit than the card's last one was measured.
+- `totals`: the sums of the rows above.
+
 ## Quality Studio change ranges on cards
 
 The Review Plane workspace proof supplies the reviewed merge base and immutable
