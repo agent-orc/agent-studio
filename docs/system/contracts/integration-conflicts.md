@@ -161,6 +161,36 @@ plus repeated receipt and Git reads while waiting. Reservation-wait sleeps are
 capped at one second. An already running merge
 cannot be preempted. Batch formation, gates and review verdicts are unchanged.
 
+### A merge round starts with an open dependency (AGT-5878)
+
+A card that only has to merge its reviewed delivery again does not wait for its
+`references.dependsOn`. Otherwise the two cards could hold each other: the
+waiting card keeps its conflicting paths reserved, and the card it depends on
+may need those paths to integrate. `MergeRoundDependencyPolicy` in the decision
+library decides this. All of these facts must hold:
+
+- The card is in Ready and its queued conflict receipt names a delivery.
+- Its last entry into Ready or Progress has the cause `integration-recovery`.
+- `logs/review-verification.json` names the same delivery with the outcome
+  `Pass` or `IntegrationBranchDefect`.
+- No continuation by a person is queued on the card.
+- The round did not return to Ready with the detail `waiting-for-integration`.
+  Such a round reported that it needs the dependency; starting it again would
+  only repeat that result.
+
+Missing or unreadable evidence keeps the dependency check. Every other round
+keeps it too: the first run, a continuation by a person, a finding round of the
+review, and a conflict round whose delivery has not passed its review. A
+dependency cycle remains a configuration error and holds the card in every
+round.
+
+The scanner reads the facts beside the card, and the shared waits-on evaluation
+applies them. An open edge is then reported as fulfilled by the rule
+`merge-round`, so the local pickup, the remote claim, `studio-op why` and the
+board give the same answer. When the round is claimed, the card timeline gets one
+`merge_round_started_with_open_dependency` row that names the open dependencies.
+The reservation itself is unchanged.
+
 ## Red-develop repair priority (AGT-4656)
 
 While a red-develop repair is waiting, the individual integration queue orders

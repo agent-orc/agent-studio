@@ -3576,6 +3576,8 @@ unreported claim expires with its lease and is queued again.
   A newer pending predecessor delivery closes the edge until it is integrated.
   `requiresCompletion: true` retains the terminal-lane rule per edge, and
   concept and research predecessors use it by default.
+  The [merge round of a reviewed delivery](../contracts/integration-conflicts.md#a-merge-round-starts-with-an-open-dependency-agt-5878)
+  does not wait for open dependencies (AGT-5878).
   A dependency object with `releaseGate: true` additionally requires the
   terminal target card to carry its explicit `released: true` flag. Completion
   does not infer release, and legacy string dependencies retain the existing

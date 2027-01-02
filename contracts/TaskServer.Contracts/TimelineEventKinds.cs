@@ -459,6 +459,13 @@ public static class TimelineEventKinds
     /// </summary>
     public const string MergeStopped = "merge_stopped";
     /// <summary>
+    /// AGT-5878: a runner claimed the merge round of a reviewed delivery although
+    /// a dependency of the card is open. <see cref="TimelineEvent.Details"/>
+    /// carries <c>dependencies</c> (the comma-separated keys of the open
+    /// dependencies) and <c>reason</c>.
+    /// </summary>
+    public const string MergeRoundStartedWithOpenDependency = "merge_round_started_with_open_dependency";
+    /// <summary>
     /// AGT-2861: a remote run ended without a recognized terminal outcome (the
     /// observed case is a hit run timeout) but its worktree had been salvaged,
     /// so the platform started one bounded automatic round to finish the

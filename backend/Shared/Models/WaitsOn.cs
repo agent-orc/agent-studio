@@ -87,7 +87,8 @@ public record WaitsOnItem
     public bool PendingDecision { get; init; }
 
     /// <summary>
-    /// True when the selected edge rule is met.
+    /// True when the selected edge rule is met, or when the card's merge round
+    /// does not wait for it (<see cref="WaitsOnEvaluator.MergeRoundRule"/>).
     /// </summary>
     public bool Fulfilled { get; init; }
 
@@ -179,6 +180,12 @@ public record TransitiveWaitersStatus
 /// </summary>
 public static class WaitsOnEvaluator
 {
+    /// <summary>
+    /// The rule of an open edge that does not hold the card, because the card only
+    /// merges its reviewed delivery again (AGT-5878).
+    /// </summary>
+    public const string MergeRoundRule = "merge-round";
+
     private static readonly StringComparer KeyComparer = StringComparer.OrdinalIgnoreCase;
 
     /// <summary>True when a target has reached the completed or archive lane.</summary>
@@ -214,6 +221,9 @@ public static class WaitsOnEvaluator
         var seen = new HashSet<string>(KeyComparer);
         var blocked = false;
         var unsatisfiableGate = false;
+        var cyclePath = FindCyclePath(self, dependsOnGraph);
+        // A cycle is a configuration error and keeps holding the card in every round.
+        var mergeRound = job.MergeRoundWaivesDependencies && cyclePath.Count == 0;
 
         foreach (var dependency in deps)
         {
@@ -242,11 +252,14 @@ public static class WaitsOnEvaluator
                         : string.IsNullOrWhiteSpace(job.IntegrationBranch) ? "develop" : job.IntegrationBranch,
                     StringComparison.OrdinalIgnoreCase);
             var integrated = sameBranch && integration!.Status == IntegrationStatuses.Integrated;
-            var waitingForRelease = terminal && releaseGate && !target!.Released;
-            var fulfilled = releaseGate
+            var ruleMet = releaseGate
                 ? terminal && target!.Released
                 : terminal || !requiresCompletion && integrated;
-            var rule = releaseGate ? "explicit-release"
+            var waived = mergeRound && !ruleMet;
+            var fulfilled = ruleMet || waived;
+            var waitingForRelease = !waived && terminal && releaseGate && !target!.Released;
+            var rule = waived ? MergeRoundRule
+                : releaseGate ? "explicit-release"
                 : requiresCompletion ? "completion"
                 : terminal ? "completion"
                 : integrated ? "integrated-delivery" : "delivery-integration";
@@ -258,7 +271,7 @@ public static class WaitsOnEvaluator
             {
                 Key = key,
                 Resolved = resolved,
-                PendingDecision = target is not null && TaskKinds.IsDecision(target.Kind)
+                PendingDecision = !waived && target is not null && TaskKinds.IsDecision(target.Kind)
                     && DecisionStatuses.IsOpen(target.Decision?.Status),
                 Fulfilled = fulfilled,
                 ReleaseGate = releaseGate,
@@ -279,7 +292,6 @@ public static class WaitsOnEvaluator
             });
         }
 
-        var cyclePath = FindCyclePath(self, dependsOnGraph);
         return new WaitsOnStatus
         {
             Items = items,
