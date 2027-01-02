@@ -71,7 +71,7 @@ public sealed class MergeRoundDependencyPolicyTests : IDisposable
         Assert.True(MergeRoundDependencies.AreWaived(card));
 
         Move(TaskStates.Ready, TaskStates.Progress, LaneChangeCauses.Claimed, null);
-        Move(TaskStates.Progress, TaskStates.Ready, LaneChangeCauses.Promoted, LaneChangeCauses.WaitingForIntegration);
+        Move(TaskStates.Progress, TaskStates.Ready, LaneChangeCauses.Promoted, LaneChangeCauses.DetailWaitingForIntegration);
         Assert.False(MergeRoundDependencies.AreWaived(card));
     }
 

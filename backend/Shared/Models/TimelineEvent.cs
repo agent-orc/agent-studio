@@ -90,7 +90,7 @@ public static class LaneChangeCauses
     /// <summary>Key of the short qualifier in <see cref="TimelineEvent.Details"/>.</summary>
     public const string DetailQualifierKey = "causeDetail";
     /// <summary>Qualifier of a run that returned to Ready because it needs the delivery of a dependency.</summary>
-    public const string WaitingForIntegration = "waiting-for-integration";
+    public const string DetailWaitingForIntegration = "waiting-for-integration";
 
     // forward / lateral
     public const string Promoted = "promoted";

@@ -68,5 +68,5 @@ internal static class MergeRoundDependencies
 
     private static bool ReturnedForIntegration(string folder)
         => Timeline.ReadAll(folder).LastOrDefault(row => row.Kind == TimelineEventKinds.LaneChanged)
-            ?.Details?.GetValueOrDefault(LaneChangeCauses.DetailQualifierKey) == LaneChangeCauses.WaitingForIntegration;
+            ?.Details?.GetValueOrDefault(LaneChangeCauses.DetailQualifierKey) == LaneChangeCauses.DetailWaitingForIntegration;
 }
