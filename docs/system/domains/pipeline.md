@@ -3552,7 +3552,9 @@ comparison before Quality Studio's verdict contract can decide a review.
   quarantined under the Git common directory's `studio-damaged-objects/` folder.
   Studio fetches the advertised origin refs without moving local refs. After
   damage it resumes integration only after `git fsck --connectivity-only`
-  succeeds. Unrecoverable
+  succeeds. After a failed repair, the next attempt
+  [waits 5, 15 and then 60 minutes](../../operations/operator-api.md);
+  integration stays paused meanwhile. Unrecoverable
   damage leaves accepted cards in Completed. The acceptance backstop checks
   registered checkouts at startup and on its periodic sweep, including after an
   unclean stop. The 2026-12-22 Coding Agent Runner repair uses the recorded
