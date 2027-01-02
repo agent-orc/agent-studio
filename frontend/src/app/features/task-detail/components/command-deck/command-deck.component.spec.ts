@@ -23,9 +23,7 @@ async function build(overrides: Partial<TaskInfo> = {}, isRunning = false) {
   const fixture = TestBed.createComponent(CommandDeckComponent);
   fixture.componentRef.setInput('job', job(overrides));
   fixture.componentRef.setInput('watchPaths', [{ path: '/workspace', name: 'demo' }]);
-  fixture.componentRef.setInput('cliTypeDraft', 'codex');
   fixture.componentRef.setInput('modelDraft', 'gpt-6');
-  fixture.componentRef.setInput('thinkingLevelDraft', 'high');
   fixture.componentRef.setInput('isRunning', isRunning);
   fixture.detectChanges();
   return fixture;
@@ -37,18 +35,19 @@ const query = (fixture: Awaited<ReturnType<typeof build>>, testId: string) =>
 afterEach(() => TestBed.resetTestingModule());
 
 describe('CommandDeckComponent (AGT-5021 deck)', () => {
-  it('shows agent settings immediately in Related', async () => {
+  it('shows its settings immediately in Related', async () => {
     const fixture = await build();
     expect(query(fixture, 'deck-toggle')).toBeNull();
     expect(query(fixture, 'deck-body')).not.toBeNull();
   });
 
-  it('shows project, agent, pin mode, worktree and branch when open', async () => {
+  it('shows project, pin mode, worktree and branch when open', async () => {
     const fixture = await build({
       executionLocation: { state: 'running', executionKind: 'local', worktreePath: '/wt/agt-1', branch: 'task/agt-1' } as unknown as TaskInfo['executionLocation'],
     });
     expect(query(fixture, 'commandbar-project')).not.toBeNull();
-    expect(query(fixture, 'overview-agent')).not.toBeNull();
+    // The model and thinking level are on Cost (AGT-5859).
+    expect(query(fixture, 'overview-agent')).toBeNull();
     expect(query(fixture, 'deck-worktree')?.textContent).toBe('/wt/agt-1');
     expect(query(fixture, 'deck-branch')?.textContent).toBe('task/agt-1');
   });
@@ -67,20 +66,5 @@ describe('CommandDeckComponent (AGT-5021 deck)', () => {
     query(fixture, 'deck-cli-log')!.click();
     query(fixture, 'open-in-vscode')!.click();
     expect(seen).toEqual(['log', 'vscode']);
-  });
-
-  it.each(['6-completed', '7-archive'])('keeps the agent selection read-only in terminal state %s', async state => {
-    const fixture = await build({ state });
-    const trigger = fixture.nativeElement.querySelector(
-      '[data-testid="overview-agent"] [data-testid="chat-compose-model"]') as HTMLButtonElement;
-    expect(trigger.disabled).toBe(true);
-  });
-
-  it('keeps the agent selection editable before delivery and locked while the agent runs', async () => {
-    const trigger = (fixture: Awaited<ReturnType<typeof build>>) => fixture.nativeElement.querySelector(
-      '[data-testid="overview-agent"] [data-testid="chat-compose-model"]') as HTMLButtonElement;
-    expect(trigger(await build()).disabled).toBe(false);
-    expect(trigger(await build({}, true)).disabled).toBe(true);
-    expect(query(await build(), 'overview-agent-cli')?.textContent).toContain('Codex');
   });
 });

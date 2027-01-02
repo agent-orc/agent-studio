@@ -33,8 +33,8 @@ Imports via `from './features/job-detail'`. See [`index.ts`](./index.ts).
 
 ## Sub-folders
 
-- `components/` holds the header, summary, review, documents, protocol, Git and relations panels. The project, agent, pin and worktree controls sit in Related.
-- `tabs/` owns one component per destination and a shared prompt section for local controls.
+- `components/` holds the header, summary, review, documents, protocol, Git and relations panels. The project, pin and worktree controls sit in Related, the model and thinking level in Cost, and the release gate in Delivery.
+- `tabs/` owns one component per destination and two shared sections, `prompt` and `protocol`, that bind one pane for several tabs.
 - `services/` — `git-pane.service`, `layout-panes.service` (job-detail-private, not exported via barrel).
 - `state/` — the two cross-shell state services exported above.
 

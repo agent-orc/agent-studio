@@ -1755,20 +1755,20 @@ occur. It is not a claim about tunnel transfer time.
   Ordinary task selection reads the bounded `/core` projection first and paints
   identity, lane, pins, execution, status, prompt, and recent events before
   independent detail resources begin. Two documents load after core paint;
-  usage follows the rich view, Git waits for its pane (except the provenance
+  usage waits for Cost, Git waits for Code or Delivery (except the provenance
   read a Human Review card's Accept needs, which Accept awaits for at most
   8 s, AGT-3621; Accept waits only for a request in flight, never for a
   deferred one, AGT-3625), and Activity loads its
-  plan and output on selection. Review evidence and history wait for explicit
-  tabs. Neighbor core lookahead starts after the first 1.6 seconds. The event
-  ledger starts when Timeline first
-  opens, the screenshot list when Evidence opens, and the document manifest
-  when Docs opens. Docs reads expanded documents on its first selection and
+  plan, output and history on selection. Review evidence waits for Team or
+  Tests. Neighbor core lookahead starts after the first 1.6 seconds. The event
+  ledger starts when Timeline in Activity first
+  opens, the screenshot list when Pictures opens, and the document manifest
+  when Brief opens. Docs reads expanded documents on its first selection and
   collapsed artifacts when opened, then keeps their bodies through tab switches.
   Quality and Code Review panels stay mounted
   for the current task after their first visit. Ready resource replies are
   reused within the same core generation, including the evidence-bearing review
-  reply. Failed reads in Timeline, Evidence, Quality, Code Review, and Docs
+  reply. Failed reads in Timeline, Evidence, Pictures, Tests, Code Review, and Docs
   files show a retry control in the tab. The selection service keeps the pager and
   public URL identity guards while resource replies carry their own freshness,
   retry state, and task, attempt, and core generation checks. A reference the

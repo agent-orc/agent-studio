@@ -62,6 +62,21 @@ describe('AcceptanceRefusalActions (AGT-3873)', () => {
       .toEqual(['Accept with a written reason', 'Review again']);
   });
 
+  it('records the refusal without a toast on the phone, where the head shows it (AGT-5859)', () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      matches: true, media, addEventListener: () => undefined, removeEventListener: () => undefined,
+    }));
+    try {
+      const phone = TestBed.runInInjectionContext(() => new AcceptanceRefusalActions());
+      phone.report(CARD, { taskKey: CARD.taskKey, code: 'completion-content-gap', message: 'Acceptance refused.' });
+      expect(notify).not.toHaveBeenCalled();
+      expect(tasks.refresh).toHaveBeenCalledWith(true);
+      expect(TestBed.inject(AcceptanceRefusalStore).forTask(CARD.taskKey)?.message).toBe('Acceptance refused.');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('leaves a refusal no override can admit to the caller', () => {
     const open = vi.spyOn(selection, 'openDetail').mockImplementation(() => undefined);
     const missing = { status: 409, error: { code: 'completion-content-gap',

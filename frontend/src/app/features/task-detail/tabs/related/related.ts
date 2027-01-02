@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, input, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import type { TaskDetailComponent } from '../../task-detail';
 import { CommandDeckComponent } from '../../components/command-deck/command-deck.component';
 import { RelationsPaneComponent } from '../../components/relations-pane/relations-pane.component';
@@ -14,5 +14,4 @@ import { SkillReceiptsPanelComponent } from '../../components/skill-receipts-pan
 })
 export class TaskRelatedTabComponent {
   readonly card = input.required<TaskDetailComponent>();
-  readonly deck = viewChild.required(CommandDeckComponent);
 }

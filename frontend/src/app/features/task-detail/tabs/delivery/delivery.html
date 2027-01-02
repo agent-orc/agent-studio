@@ -3,3 +3,4 @@
 <app-batch-detail [task]="card().detail().info" />
 <app-quick-change-panel [task]="card().detail().info" />
 <app-git-pane [deliveryOnly]="true" [isRunning]="card().isRunning()" [isActiveJob]="card().isActiveJob()" />
+<app-release-gate-section [info]="card().detail().info" [dependents]="dependents()" (changed)="card().fileSaved.emit()" />

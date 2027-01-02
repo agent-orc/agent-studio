@@ -72,11 +72,6 @@
   &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
 }
 
-.td-deck__cli {
-  color: var(--studio-fg-dim);
-  font-size: var(--studio-font-size-sm);
-}
-
 .td-deck__code {
   overflow: hidden;
   max-width: 48ch;
