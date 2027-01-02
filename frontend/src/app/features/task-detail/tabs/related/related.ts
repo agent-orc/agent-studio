@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, signal } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import type { CardConnection, CardConnections } from '../../../../models/card-connections.model';
 import { TaskService } from '../../../../services/task.service';
@@ -27,7 +27,6 @@ export class TaskRelatedTabComponent {
   private readonly tasks = inject(TaskService);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly card = input.required<TaskDetailComponent>();
-  readonly deck = viewChild.required(CommandDeckComponent);
 
   protected readonly info = computed(() => this.card().detail().info);
   protected readonly self = computed<CardConnection>(() => {

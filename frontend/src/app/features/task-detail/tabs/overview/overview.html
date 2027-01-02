@@ -2,6 +2,7 @@
     [archiveState]="card().detail().info.archiveState ?? null" (restored)="card().fileSaved.emit()" />
 
 <app-task-live-status [task]="card().liveRunInfo()" variant="detail" />
+<app-remote-dispatch-rejection [execution]="card().detail().info.executionLocation" />
 @if (card().detail().info.state === '4-auto-review') {
     <app-review-capability-blockers [projectName]="card().detail().info.projectName"
       [taskKey]="card().detail().info.key ?? card().detail().info.taskKey"
@@ -24,29 +25,4 @@
 <app-task-summary-tiles [info]="card().detail().info" [outcome]="card().runOutcomePresentation()" [running]="card().effectiveRunActive()"
     [elapsed]="card().elapsedTime()" [commits]="card().gitCommitCount()" [pipeline]="card().pipeline()" (openPane)="card().selectPane($event)" (openPipeline)="card().selectPane('activity')" />
 <app-task-prompt-section [card]="card()" heading="Run outcome" />
-<app-protocol-pane
-  [detail]="card().detail()"
-  [activeInspectorTab]="'protocol'"
-  [pageSection]="true"
-  [isRunning]="card().effectiveRunActive()"
-  [isActiveJob]="card().isActiveJob()"
-  [reviewAttemptFocus]="card().reviewAttemptFocus()"
-  [followupPrompt]="card().followupPrompt()"
-  [canSendChat]="card().canSendChat()"
-  [chatSendLabel]="card().chatSendLabel()"
-  [sending]="card().continuing()"
-  [pauseBeforeSend]="card().isRunning()"
-  [savedFollowUp]="card().savedFollowUp()"
-  [chatError]="card().chatError()"
-  [queuedFollowUp]="card().showQueuedFollowUp()"
-  [pendingFollowUp]="card().showPendingFollowUp()"
-  [mutationsBlocked]="card().mutationsBlocked()"
-  [regenerating]="card().regeneratingSummary()"
-  [runOutcome]="card().runOutcomePresentation()"
-  (followupPromptChange)="card().followupPrompt.set($event)"
-  (openLogOverlay)="card().showLogOverlay.set(true)"
-  (sendChat)="card().sendChatMessage()"
-  (decisionApplied)="card().fileSaved.emit()"
-  (regenerateSummary)="card().regenerateProtocol()"
-  (evidenceMutated)="card().fileSaved.emit()"
-  (followupCreatedFromEvidence)="card().fileSaved.emit()" />
+<app-task-protocol-section [card]="card()" inspector="protocol" />

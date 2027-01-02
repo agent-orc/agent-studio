@@ -1,6 +1,6 @@
 <section class="td-deck" data-testid="commandbar">
   <div class="td-deck__bar">
-    <h2 class="td-deck__title">Model and worktree</h2>
+    <h2 class="td-deck__title">Project and worktree</h2>
     <span class="td-deck__spacer"></span>
     <button type="button" class="td-deck__action" data-testid="open-in-vscode"
             [cacTooltip]="'Open the project root in VS Code (-r reuses an existing window).'"
@@ -17,19 +17,6 @@
           }
         </select>
       </label>
-      <div class="td-deck__field" data-testid="overview-agent">
-        <span class="td-deck__label">Agent</span>
-        <app-cli-model-selector
-          [cliType]="cliTypeDraft()"
-          [model]="modelDraft()"
-          [thinkingLevel]="thinkingLevelDraft()"
-          [availableModels]="availableModels()" [betterCandidates]="job().betterCandidates ?? null"
-          [disabled]="isRunning() || readOnly()"
-          [disabledReason]="readOnly() ? 'Agent configuration is read-only after delivery. Re-open the task to change it.' : null"
-          triggerTestid="chat-compose-model" pickerTestidPrefix="chat-model-picker"
-          (commit)="agentConfigCommit.emit($event)" />
-        <span class="td-deck__cli" data-testid="overview-agent-cli">{{ cliTypeLabel(cliTypeDraft()) }}</span>
-      </div>
       <app-card-pin-mode class="td-deck__pin" [job]="job()" [model]="modelDraft() || null"
                          [disabled]="isRunning() || readOnly()" (saved)="pinSaved.emit()" />
       @if (worktree(); as path) {

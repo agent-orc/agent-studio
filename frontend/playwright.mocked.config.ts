@@ -78,6 +78,7 @@ export default defineConfig({
       '**/task-detail/parked-cause-copy.spec.ts',
       '**/task-detail/move-merge-notice.spec.ts',
       '**/task-detail/exclusive-mark.spec.ts',
+      '**/task-detail/card-page-frame.spec.ts',
       '**/task-detail/delivery-tab.spec.ts',
       '**/task-detail/related-tab.spec.ts',
       '**/task-detail/web-access-level.spec.ts',

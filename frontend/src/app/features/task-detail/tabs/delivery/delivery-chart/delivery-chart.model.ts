@@ -7,6 +7,8 @@ const HOUR = 60 * MINUTE;
 /** A longer time without an event is shortened to a fixed width. */
 const PAUSE_MS = 8 * HOUR;
 const PAUSE_WIDTH = 44;
+/** The least room for each stretch of work between two pauses. The plot grows when the pauses leave less. */
+const MIN_STRETCH = 24;
 const EDGE = 14;
 /** Upper bounds of one character of the 12 px label font, so a label that fits by count also fits on screen. */
 const DIGIT = 7.8;
@@ -68,7 +70,10 @@ function deploysInSpan(delivery: CardDelivery, first: number): { time: number; n
   return items.filter(item => item.time >= first && (!live || item.time <= live.time)).sort((a, b) => a.time - b.time);
 }
 
-/** The time scale: proportional, with every pause over eight hours cut to a fixed width. */
+/**
+ * The time scale: proportional, with every pause over eight hours cut to a fixed width.
+ * Its width is the given one, or more when many pauses would use up the room of the work.
+ */
 function timeScale(spans: Span[], width: number, right: number) {
   const ordered = [...spans].sort((a, b) => a.from - b.from);
   const active: Span[] = [];
@@ -78,7 +83,9 @@ function timeScale(spans: Span[], width: number, right: number) {
     else active.push({ ...span });
   }
   const total = active.reduce((sum, span) => sum + span.to - span.from, 0);
-  const perMs = Math.max(0, width - EDGE - right - PAUSE_WIDTH * (active.length - 1)) / Math.max(total, MINUTE);
+  const fixed = EDGE + right + PAUSE_WIDTH * (active.length - 1);
+  const room = Math.max(width - fixed, MIN_STRETCH * active.length);
+  const perMs = room / Math.max(total, MINUTE);
   let x = EDGE;
   const parts = active.map(span => {
     const part = { ...span, x };
@@ -89,7 +96,7 @@ function timeScale(spans: Span[], width: number, right: number) {
     const part = parts.filter(item => item.from <= time).at(-1) ?? parts[0];
     return part.x + (Math.min(time, part.to) - part.from) * perMs;
   };
-  return { parts, perMs, position };
+  return { parts, perMs, position, width: fixed + room };
 }
 
 /** Takes the free places for labels on one line, so two labels never touch. */
@@ -145,8 +152,8 @@ function layoutTicks(scale: ReturnType<typeof timeScale>, pauses: ChartPause[], 
   return ticks;
 }
 
-/** Places every event of the delivery. Null when the card has no event yet. */
-export function layoutDeliveryChart(delivery: CardDelivery, now: number, width: number): DeliveryChartLayout | null {
+/** Places every event of the delivery. Null when the card has no event yet. The plot is at least `available` wide. */
+export function layoutDeliveryChart(delivery: CardDelivery, now: number, available: number): DeliveryChartLayout | null {
   const lanes = delivery.lanes.map(lane => ({ lane, items: intervals(lane, now) }));
   const mergedAt = delivery.merge?.at ? at(delivery.merge.at) : null;
   const points = [...lanes.flatMap(({ lane }) => lane.stops.map(stop => at(stop.at))), ...(mergedAt === null ? [] : [mergedAt])];
@@ -156,8 +163,8 @@ export function layoutDeliveryChart(delivery: CardDelivery, now: number, width: 
   // The merge is mostly the last event. Its label gets its own room at the right edge.
   const mergeLabel = mergedAt === null ? '' : `Merged ${clock(mergedAt)}`;
   const right = mergedAt === null ? EDGE : MARK + GAP + textWidth(mergeLabel);
-  const scale = timeScale([...own, ...deploys.map(item => ({ from: item.time, to: item.time }))], width, right);
-  const { position } = scale;
+  const scale = timeScale([...own, ...deploys.map(item => ({ from: item.time, to: item.time }))], available, right);
+  const { position, width } = scale;
 
   const pauses = scale.parts.slice(1).map((part, index): ChartPause => {
     const before = scale.parts[index];

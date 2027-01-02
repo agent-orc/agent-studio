@@ -410,3 +410,54 @@ describe('TaskHeaderComponent - actions', () => {
     expect((query(held, 'task-header-run') as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe('TaskHeaderComponent - short rows (AGT-5859)', () => {
+  const REFUSED = toolbar({ triage: { ...WITH_PRIMARY, refusal: {
+    reason: 'The requirement-fit review returned concerns.', action: 'review-again', actionLabel: 'Review again',
+    source: 'server', replacesAccept: true, secondaryAction: { action: 'override', actionLabel: 'Accept with a reason…' },
+  } } });
+
+  async function at(width: number, overrides: Overrides) {
+    let report: (entries: { contentRect: { width: number } }[]) => void = () => undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: typeof report) { report = callback; }
+      observe() { /* reported below */ }
+      unobserve() { /* unused */ }
+      disconnect() { /* unused */ }
+    });
+    try {
+      const fixture = await build(overrides);
+      report([{ contentRect: { width } }]);
+      fixture.detectChanges();
+      return fixture;
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+  const menuIds = (fixture: Awaited<ReturnType<typeof build>>) =>
+    fixture.componentInstance.moreItems().flatMap(item => item.kind === 'row' ? [item.id] : []);
+
+  it('moves the secondary action and Reading mode into More actions when a reason needs the room', async () => {
+    const fixture = await at(812, { toolbar: REFUSED });
+    expect(query(fixture, 'acceptance-refusal-override')).toBeNull();
+    expect(query(fixture, 'task-reading-mode')).toBeNull();
+    expect(query(fixture, 'acceptance-refusal-action')?.textContent).toContain('Review again');
+    expect(menuIds(fixture).slice(0, 2)).toEqual(['refusal-secondary', 'reading-mode']);
+    expect(query(fixture, 'task-state')?.textContent?.trim()).toBe('You decide');
+    expect(query(fixture, 'task-state')?.getAttribute('aria-label')).toContain('You decide: accept or send back');
+
+    fixture.componentInstance.onOverflowItemClick({ id: 'refusal-secondary' } as never);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(document.querySelector('[data-testid="acceptance-refusal-form"]')).not.toBeNull();
+  });
+
+  it('keeps every action in the row when it is wide or nothing is held', async () => {
+    const wide = await at(1068, { toolbar: REFUSED });
+    expect(query(wide, 'acceptance-refusal-override')).not.toBeNull();
+    expect(menuIds(wide)).not.toContain('refusal-secondary');
+    const calm = await at(812, { toolbar: toolbar({ triage: WITH_PRIMARY }) });
+    expect(query(calm, 'task-reading-mode')).not.toBeNull();
+    expect(menuIds(calm)).not.toContain('reading-mode');
+  });
+});

@@ -48,6 +48,18 @@ for (const [width, theme] of [[1440, 'light'], [390, 'light'], [1440, 'dark'], [
 
     await page.getByTestId('delivery-deploys').scrollIntoViewIfNeeded();
     await capture(page, `after-${width}-${theme}-tables`);
+
+    // The content reaches the lower edge of the editor and scrolls to its last line.
+    const panes = page.getByTestId('detail-panes');
+    await panes.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    const edges = await panes.evaluate(element => ({
+      last: [...element.querySelectorAll('.delivery-panel')].at(-1)!.getBoundingClientRect().bottom,
+      panes: element.getBoundingClientRect().bottom,
+      editor: document.querySelector('.studio-editor__main')!.getBoundingClientRect().bottom,
+    }));
+    expect(edges.last).toBeLessThanOrEqual(edges.panes);
+    expect(Math.abs(edges.editor - edges.panes)).toBeLessThanOrEqual(1);
+    await capture(page, `after-${width}-${theme}-end`);
   });
 }
 
@@ -83,7 +95,23 @@ test('opens a file of a stop on the Code tab and a card from its key', async ({ 
   await open(page, 1440, waitingDelivery());
   const stop = page.getByTestId('delivery-stop').nth(1);
   await expect(stop).toContainText('and 3 more');
-  await stop.getByTestId('delivery-stop-files').click();
+  const files = stop.getByTestId('delivery-stop-files');
+  const arrow = () => files.evaluate(button => {
+    const middle = (selector: string) => {
+      const box = button.querySelector(selector)!.getBoundingClientRect();
+      return { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
+    };
+    return { glyph: middle('app-disclosure-marker svg'), count: middle('span') };
+  });
+  // The arrow stands on the line of its count and only turns when the row opens.
+  const closed = await arrow();
+  expect(Math.abs(closed.glyph.y - closed.count.y)).toBeLessThan(1);
+  await files.click();
+  await expect(files).toHaveAttribute('aria-expanded', 'true');
+  const opened = await arrow();
+  expect(Math.abs(opened.glyph.x - closed.glyph.x)).toBeLessThan(1);
+  expect(Math.abs(opened.glyph.y - closed.glyph.y)).toBeLessThan(1);
+  await page.getByTestId('delivery-stops').scrollIntoViewIfNeeded();
   await capture(page, 'after-1440-light-files');
   await stop.getByRole('button', { name: 'RunnerPlanes.cs' }).click();
   await expect(page.getByTestId('task-pane-tab-code')).toHaveAttribute('aria-selected', 'true');

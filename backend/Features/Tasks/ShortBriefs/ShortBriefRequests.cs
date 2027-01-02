@@ -14,7 +14,7 @@ internal sealed class ShortBriefRequests
     internal const int Tries = 3;
 
     private readonly ConcurrentDictionary<string, TaskInfo> _waiting = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, (string BriefHash, int Count, string Reason)> _refused = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (string BriefHash, int Count, string? Refusal)> _tries = new(StringComparer.Ordinal);
     private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
     { FullMode = BoundedChannelFullMode.DropWrite });
 
@@ -33,13 +33,14 @@ internal sealed class ShortBriefRequests
 
     public async Task WaitAsync(CancellationToken ct) => await _wake.Reader.ReadAsync(ct);
 
-    public void Refuse(TaskInfo card, string briefHash, string reason) => _refused.AddOrUpdate(card.TaskKey,
-        _ => (briefHash, 1, reason), (_, last) => (briefHash, last.BriefHash == briefHash ? last.Count + 1 : 1, reason));
+    /// <summary>Counts an answer that was not stored. <paramref name="refusal"/> is null when the answer itself was good.</summary>
+    public void CountTry(TaskInfo card, string briefHash, string? refusal) => _tries.AddOrUpdate(card.TaskKey,
+        _ => (briefHash, 1, refusal), (_, last) => (briefHash, last.BriefHash == briefHash ? last.Count + 1 : 1, refusal));
 
     /// <summary>Why the last answer for this brief was refused. The next call tells the model.</summary>
     public string? LastRefusal(TaskInfo card, string briefHash) =>
-        _refused.TryGetValue(card.TaskKey, out var last) && last.BriefHash == briefHash ? last.Reason : null;
+        _tries.TryGetValue(card.TaskKey, out var last) && last.BriefHash == briefHash ? last.Refusal : null;
 
     public bool GaveUp(TaskInfo card, string briefHash) =>
-        _refused.TryGetValue(card.TaskKey, out var last) && last.BriefHash == briefHash && last.Count >= Tries;
+        _tries.TryGetValue(card.TaskKey, out var last) && last.BriefHash == briefHash && last.Count >= Tries;
 }

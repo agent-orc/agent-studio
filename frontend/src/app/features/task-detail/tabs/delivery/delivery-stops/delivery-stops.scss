@@ -10,7 +10,8 @@
 .sub { display: block; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); line-height: 16px; }
 .table td { vertical-align: top; }
 .toggle { @include m.disclosure-control; width: auto; margin-left: calc(-1 * var(--studio-spacing-2)); padding-block: 0; font-variant-numeric: tabular-nums; }
-.toggle app-disclosure-marker { display: grid; }
+// The line height of the table would push the 12 px glyph below its box, and the turn would move it sideways.
+.toggle app-disclosure-marker { line-height: 0; }
 .list { display: grid; gap: var(--studio-spacing-1); margin: var(--studio-spacing-1) 0 0; padding: 0; list-style: none; }
 .file { padding: 0; border: 0; background: none; color: var(--studio-fg); font-family: var(--font-mono, monospace); font-size: var(--studio-font-size-sm); overflow-wrap: anywhere; text-align: left; }
 button.file { color: var(--studio-link-ink); cursor: pointer; }

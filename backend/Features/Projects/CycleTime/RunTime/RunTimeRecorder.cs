@@ -406,11 +406,8 @@ public sealed class RunTimeRecorder : BackgroundService
 
     private static IEnumerable<(string AttemptId, AgentStudio.Runner.RemoteReviewSettlementEntry Entry)> Settlements(string folder)
     {
-        var logs = TaskPaths.LogsDir(folder);
-        if (!Directory.Exists(logs)) yield break;
-        foreach (var path in Directory.EnumerateFiles(logs, "remote-review-settlement-*.json"))
+        foreach (var id in AgentStudio.Runner.RemoteReviewSettlementJournal.AttemptIds(folder))
         {
-            var id = Path.GetFileNameWithoutExtension(path)["remote-review-settlement-".Length..];
             var read = AgentStudio.Runner.RemoteReviewSettlementJournal.Read(folder, id);
             if (read.Entry is not null) yield return (id, read.Entry);
         }

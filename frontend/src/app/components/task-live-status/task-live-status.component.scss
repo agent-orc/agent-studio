@@ -37,6 +37,8 @@
   @include work.panel;
   margin: 0;
   gap: var(--studio-spacing-1);
+  // The card page breaks anywhere by default; a label or state here keeps its words whole.
+  overflow-wrap: break-word;
 }
 
 .task-live__current {
@@ -57,6 +59,7 @@
   font-weight: 800;
   letter-spacing: 0.09em;
   text-transform: uppercase;
+  white-space: nowrap;
   flex: 0 0 auto;
 }
 
@@ -146,7 +149,7 @@
 .task-live--detail .task-live__current,
 .task-live--detail .task-live__next {
   display: grid;
-  grid-template-columns: 3rem 8px minmax(0, 1fr) auto;
+  grid-template-columns: 3.5rem 8px minmax(0, 1fr) auto;
   align-items: baseline;
   column-gap: var(--studio-spacing-2);
 }
@@ -263,7 +266,7 @@
 
 @media (max-width: 600px) {
   .task-live--manual-remote.task-live--detail .task-live__current {
-    grid-template-columns: 3rem 8px minmax(0, 1fr);
+    grid-template-columns: 3.5rem 8px minmax(0, 1fr);
     align-items: start;
   }
 
@@ -283,7 +286,7 @@
 
   // Keep the full wait reason and activity time on separate lines on narrow cards.
   .task-live--wrap-wait.task-live--detail .task-live__current {
-    grid-template-columns: 3rem 8px minmax(0, 1fr);
+    grid-template-columns: 3.5rem 8px minmax(0, 1fr);
   }
 
   .task-live--wrap-wait.task-live--detail .task-live__summary {
