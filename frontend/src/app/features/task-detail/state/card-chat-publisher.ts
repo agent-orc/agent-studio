@@ -5,7 +5,7 @@ import { isDecisionCard, isDecisionOpen } from '../../../models/decision-card-pr
 import { TaskState, type TaskDetail, type TaskInfo } from '../../../models/task.model';
 import { BatchGateService } from '../../../services/batch-gate.service';
 import { visibleTestEvidence } from '../../test-evidence';
-import { CardFocusService } from './card-focus.service';
+import { CardChatFocusService } from './card-chat-focus.service';
 import type { CardQuestionFacts } from './card-questions.model';
 
 /** What the card page reads to tell the chat about itself. */
@@ -21,11 +21,11 @@ interface CardChatSource {
 
 /**
  * AGT-5860: publishes the open card, its tab and the facts behind the
- * suggested questions to {@link CardFocusService} while the card page is
+ * suggested questions to {@link CardChatFocusService} while the card page is
  * open. Call it in an injection context.
  */
 export function publishCardToChat(page: CardChatSource): void {
-  const focus = inject(CardFocusService);
+  const focus = inject(CardChatFocusService);
   const batches = inject(BatchGateService);
   effect(() => {
     const detail = page.detail();

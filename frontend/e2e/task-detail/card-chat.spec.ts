@@ -210,6 +210,8 @@ for (const [pane, size, theme] of [['code', WIDE, 'light'], ['cost', WIDE, 'ligh
     await page.setViewportSize(size);
     await openCard(page);
     await openPane(page, pane);
+    // On a phone the list of files starts closed.
+    if (pane === 'code' && size === PHONE) await page.getByTestId('code-list-toggle').click();
     if (pane === 'code') await page.getByRole('treeitem', { name: /TeamPresentation\.cs/ }).click();
     if (size === PHONE) await chatButton(page).click();
     await expect(recipient(page)).toHaveText(pane === 'code' ? 'Quinn, Quality lead' : 'Cora, Cost controller');

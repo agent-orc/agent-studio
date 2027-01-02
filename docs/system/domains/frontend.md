@@ -2655,6 +2655,11 @@ header chip, and Result header agree on word and resolved colour, both themes).
   has an empty state while saved chat drafts have no session API. Explicit
   contextual chat controls can dock a conversation for the current view.
   Navigating away or reloading closes the dock. Its preferred width is saved.
+  The card page is the exception: from 1000 px the chat is open by default
+  beside the tabs, with a saved width of its own. Once the person closes it
+  there, it stays closed on other tabs, other cards and after a reload of this
+  browser until they open it again. See
+  [The chat beside a card](../../concepts/orchestrator-chat.md#the-chat-beside-a-card-agt-5860).
 - Overview's Chat sessions page (`#/chats`) retains the Active, Recent, and
   collapsed Archived groups, archive and restore actions, and the ability
   to open a session in the project chat dock. `#/chat-history` redirects to

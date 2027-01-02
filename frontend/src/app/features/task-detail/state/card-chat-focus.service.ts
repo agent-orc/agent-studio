@@ -27,7 +27,7 @@ interface Choice {
  * tab or card starts again from the tab; Overview starts from the whole card.
  */
 @Injectable({ providedIn: 'root' })
-export class CardFocusService {
+export class CardChatFocusService {
   private readonly card = signal<OpenCard | null>(null);
   private readonly place = computed(() => {
     const card = this.card();
