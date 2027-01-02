@@ -86,6 +86,8 @@
   .file-head { padding: var(--studio-spacing-2) var(--studio-spacing-3); }
   .file-head__row { column-gap: var(--studio-spacing-2); }
   .file-head__steps { flex: 1 1 100%; }
+  // A line of its own, so this fact and the next one do not read as one sentence.
+  .file-head__changes { flex: 1 1 100%; }
 }
 .file-lines { flex: 1 1 auto; min-height: 0; }
 .file-preview {

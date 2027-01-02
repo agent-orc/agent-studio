@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { noTests } from '../helpers/code-tab-fixture';
 import { openPane } from '../helpers/task-panes';
 
 /**
@@ -187,7 +188,7 @@ async function installRoutes(page: Page) {
   await page.route('**/api/**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
-  await stubMockedStudioSession(page);
+  await stubMockedStudioSession(page, { projectName: PROJECT, storagePath: WATCH_PATH });
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({
       status: 200,
@@ -223,8 +224,6 @@ async function installRoutes(page: Page) {
     }));
   await page.route(/\/api\/(?:workspaces|v1\/workspaces(?:\?|$))/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
-  await page.route(/\/api\/(?:projects|v1\/projects(?:\?|$))/, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
   await page.route('**/api/git/summary**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
   await page.route(/\/api\/git\/hygiene(\?|$)/, (route) =>
@@ -250,6 +249,8 @@ async function installRoutes(page: Page) {
   const idEsc = JOB_ID.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const detail = makeDetail();
 
+  await page.route(new RegExp(`/api/tasks/(?:${idEsc}|${SLIM_CARD.key})/tests(\\?|$)`), (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(noTests(COMMITS[2].sha)) }));
   await page.route(new RegExp(`/api/tasks/${idEsc}/output(\\?|$)`), (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
   await page.route(new RegExp(`/api/tasks/${idEsc}/runs(\\?|$)`), (route) =>
@@ -551,10 +552,10 @@ test.describe('Task-detail multi-commit chain', () => {
   test('slim board card opens the full commit chain on demand', async ({ page }) => {
     test.setTimeout(90_000);
     await installRoutes(page);
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.goto('/#/board', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     const card = page.locator('[data-testid="task-card"]', { hasText: SLIM_CARD.title });
     await expect(card).toBeVisible({ timeout: 15_000 });
-    await expect(card).toContainText('3 commits');
+    // The compact board card names no commits; the card page lists them.
 
     await card.dispatchEvent('click');
     await openPane(page, 'delivery');

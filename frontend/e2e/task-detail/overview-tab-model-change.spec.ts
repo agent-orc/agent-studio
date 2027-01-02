@@ -71,7 +71,8 @@ test.describe('Related tab model picker', () => {
       // grab the chat-composer badge that lives in the protocol pane.
       const agentBadge = page.getByTestId('overview-agent').getByTestId('chat-compose-model');
       await expect(agentBadge).toBeVisible({ timeout: 10_000 });
-      await expect(agentBadge).toContainText(/opus\s+4\.7/i);
+      const modelName = page.getByTestId('overview-agent').getByTestId('card-model-name');
+      await expect(modelName).toContainText(/opus[\s-]+4[.-]7/i);
 
 
       const picker = page.getByTestId('chat-model-picker');
@@ -116,7 +117,7 @@ test.describe('Related tab model picker', () => {
 
       // Related badge re-renders to the new model. The operator-visible
       // bit: the open Related tab updates without a manual reload.
-      await expect(agentBadge).toContainText(/sonnet\s+4\.6/i, { timeout: 10_000 });
+      await expect(modelName).toContainText(/sonnet[\s-]+4[.-]6/i, { timeout: 10_000 });
 
       // And the backend actually persisted it.
       const persisted = await getJob(job.id, watchPath);
@@ -163,7 +164,7 @@ test.describe('Related tab model picker', () => {
       await page.getByTestId('task-pane-tab-cost').click();
       const agentBadge = page.getByTestId('overview-agent').getByTestId('chat-compose-model');
       await expect(agentBadge).toBeVisible({ timeout: 10_000 });
-      await expect(agentBadge).toContainText(/5\.6-sol/i);
+      await expect(page.getByTestId('overview-agent').getByTestId('card-model-name')).toContainText(/5\.6[\s-]sol/i);
       await expect(agentBadge).toBeDisabled();
 
       // Native click() on a disabled button is a no-op. This mirrors the

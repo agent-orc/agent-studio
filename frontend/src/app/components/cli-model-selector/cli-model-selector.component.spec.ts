@@ -96,6 +96,19 @@ describe('CliModelSelectorComponent', () => {
     expect(chip.getAttribute('aria-label')).toBe(`${visible}, Model: Claude Code · claude-opus-4-7 · high`);
   });
 
+  it('is a standard button with its own text where the panel shows model and level (AGT-5866)', async () => {
+    const { fixture, component } = await create({ cliType: 'claude', model: 'claude-opus-4-7', thinkingLevel: 'high', availableModels: claudeModels, triggerLabel: 'Change model' });
+    const button = fixture.nativeElement.querySelector('[data-testid="cli-model-selector-trigger"]') as HTMLButtonElement;
+    expect(button.textContent!.trim()).toBe('Change model');
+    expect(button.classList).toContain('studio-button');
+    expect(button.classList).not.toContain('model-selector');
+    expect(button.getAttribute('aria-label')).toBe('Change model, Model: Claude Code · claude-opus-4-7 · high');
+    button.click();
+    fixture.detectChanges();
+    expect(component.pickerOpen()).toBe(true);
+    expect(button.classList).toContain('studio-button');
+  });
+
   it('surfaces a codex gpt-5.6 catalog with its display label and ultra ladder (AGT-2025)', async () => {
     const codexModels: CliModelInfo[] = [
       { id: 'gpt-5.6-sol', label: 'GPT-5.6-Sol', multiplier: null, vendor: 'openai', isDefault: true, thinkingLevels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'ultra'], defaultThinkingLevel: 'ultra' },

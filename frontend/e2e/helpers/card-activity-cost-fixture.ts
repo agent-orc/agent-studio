@@ -11,7 +11,7 @@ const JOB_ID = 'card-activity-fixture';
 export const CARD_KEY = 'FIX-100';
 const FIXTURE_NOW = '2026-12-28T12:00:00Z';
 
-export type CardHistory = 'finished' | 'running' | 'not-started' | 'no-usage';
+export type CardHistory = 'finished' | 'running' | 'not-started' | 'no-usage' | 'in-review';
 
 interface TimelineRow {
   ts: string;
@@ -159,7 +159,7 @@ function costFor(history: CardHistory) {
 }
 
 function detail(history: CardHistory) {
-  const state = { finished: '6-completed', running: '3-progress', 'not-started': '0-backlog', 'no-usage': '5-human-review' }[history];
+  const state = { finished: '6-completed', running: '3-progress', 'not-started': '0-backlog', 'no-usage': '5-human-review', 'in-review': '5-human-review' }[history];
   return {
     info: {
       id: JOB_ID, key: CARD_KEY, taskKey: `${WATCH_PATH}::${JOB_ID}`, title: 'Show where the time of a card went', state,
@@ -181,6 +181,7 @@ export async function installCard(page: Page, history: CardHistory = 'finished',
   const started = history !== 'not-started';
   const runs = started ? history === 'running' ? [...RUNS, LIVE_RUN] : RUNS : [];
   const task = `/api/tasks/${JOB_ID}`;
+  const card = detail(history);
 
   await answer('**/api/**', []);
   await answer('**/api/v1/studio/auth/status', { profile: 'local', bootstrapRequired: false, authenticated: true, user: null });
@@ -205,7 +206,12 @@ export async function installCard(page: Page, history: CardHistory = 'finished',
   await answer(new RegExp(`${task}/session-events(\\?|$)`), { events: [], sessionChain: [] });
   await answer(new RegExp(`${task}/claude-session(\\?|$)`), null);
   await answer(new RegExp(`${task}/git/status(\\?|$)`), { isRepo: true, branch: 'main', filesChanged: 0, totalAdded: 0, totalRemoved: 0, files: [], error: null });
-  await answer(new RegExp(`/api/v1/projects/[^/]+/tasks/(?:${JOB_ID}|${CARD_KEY})(\\?|$)`), detail(history));
+  await answer(new RegExp(`/api/v1/projects/[^/]+/tasks/(?:${JOB_ID}|${CARD_KEY})(\\?|$)`), card);
+  // A saved model stays, as the page reads the card again after the write.
+  await page.route(new RegExp(`${task}/model(\\?|$)`), route => {
+    card.info.model = (route.request().postDataJSON() as { model: string }).model;
+    return route.fulfill({ contentType: 'application/json', body: '{}' });
+  });
   await answer(/\/cycle-time\/tasks\//, {
     project: PROJECT, capturedAt: FIXTURE_NOW, task: null, taskKey: CARD_KEY, state: detail(history).info.state,
     phases: !started ? null : history === 'running' ? phases(LIVE_SPANS, true) : phases(SPANS, false),

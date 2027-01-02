@@ -1,0 +1,18 @@
+@use '../structure-table' as structure;
+
+@include structure.table;
+
+.file { width: 45%; }
+.share {
+  display: grid;
+  grid-template-columns: 48px minmax(80px, 1fr);
+  align-items: center;
+  gap: var(--studio-spacing-3);
+}
+.track {
+  height: var(--studio-spacing-2);
+  border-radius: var(--studio-radius-pill);
+  background: var(--studio-chart-track);
+  overflow: hidden;
+}
+.bar { display: block; height: 100%; background: var(--studio-chart-data); }

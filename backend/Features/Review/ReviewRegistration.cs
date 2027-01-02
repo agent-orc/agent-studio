@@ -32,7 +32,9 @@ internal static class ReviewRegistration
 
         // AGT-2717: canonical read-time merge of local + remote review attempts.
         registrations.AddSingleton<ReviewProjectionService>();
+        registrations.AddSingleton<CardIntegrationReader>();
         registrations.AddSingleton<CardTestsReader>();
+        registrations.AddSingleton<CardStructureReader>();
         registrations.AddSingleton<AcceptanceHintReader>();
         registrations.AddSingleton<SummaryGenerationService>();
         // AGT-2850: a delivered remote result is acknowledged as soon as its artefacts

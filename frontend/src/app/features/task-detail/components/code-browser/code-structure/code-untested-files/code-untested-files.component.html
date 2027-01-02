@@ -1,0 +1,45 @@
+<section class="tests-panel" aria-labelledby="code-untested-title" data-testid="code-untested">
+  <header class="tests-panel__head">
+    <h2 class="tests-panel__title" id="code-untested-title">Look here first @if (!empty()) { <span class="note">{{ note() }}</span> }</h2>
+  </header>
+  @if (empty(); as reason) {
+    <p class="empty" data-testid="code-untested-empty">{{ reason }}</p>
+  } @else {
+    <div class="scroll" tabindex="0" role="region" aria-labelledby="code-untested-title">
+      <table id="code-untested-files">
+        <thead>
+          <tr>
+            <th scope="col">File</th>
+            <th scope="col">Lines without a test</th>
+            <th scope="col" class="number">Branches</th>
+            <th scope="col" class="number">Changes in 60 days</th>
+            <th scope="col" class="number">Used by</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (file of rows(); track file.path) {
+            <tr data-testid="code-untested-file">
+              <td class="file"><button type="button" class="link" (click)="state.openAt(file.path)">{{ file.name }}</button>
+                <span class="folder">{{ file.folder }}</span></td>
+              <td>
+                <span class="share"><span class="number">{{ file.without }}</span>
+                  @if (file.share !== null) { <span class="track" aria-hidden="true"><span class="bar" [style.width.%]="file.share"></span></span> }
+                </span>
+              </td>
+              <td class="number">{{ file.branches }}</td>
+              <td class="number">{{ file.changes }}</td>
+              <td class="number">{{ file.usedBy }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    @if (files().length > firstRows) {
+      <div class="more">
+        <button type="button" [attr.aria-expanded]="all()" aria-controls="code-untested-files" data-testid="code-untested-more" (click)="all.set(!all())">
+          <app-disclosure-marker [open]="all()" />{{ all() ? 'Show the first ' + firstRows : 'Show all ' + files().length }}
+        </button>
+      </div>
+    }
+  }
+</section>

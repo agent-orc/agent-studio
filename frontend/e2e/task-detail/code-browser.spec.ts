@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   BOARD_FILE, BOARD_LINES, CODE_CARD, COMMITS, FILES, LARGE_FILE, TOO_LARGE_FILE, installCodeCard, type CodeCardOptions,
 } from '../helpers/code-tab-fixture';
+import { structureFixture } from '../helpers/code-structure-fixture';
 
 /** AGT-5861: the Code tab as a code browser. */
 
@@ -15,6 +16,17 @@ async function open(page: Page, address = `/#/tasks/${CODE_CARD}/code`, options:
   await page.goto(address);
   await expect(page.getByTestId('code-view-files')).toBeVisible({ timeout: 20_000 });
 }
+
+/** Files above the open one, so its row starts far below the visible part of the tree. */
+const MANY_FILES = [...Array.from({ length: 60 }, (_, index) => (
+  { status: 'M', path: `backend/Features/Area${index}/Entry${index}.cs`, added: 1, removed: 0 })), ...FILES];
+
+/** How far the row of the open file is from the upper and lower edge of the tree. Negative: outside. */
+const openRowRoom = (page: Page): Promise<number> => page.getByTestId('git-files').evaluate(tree => {
+  const row = tree.querySelector('[aria-selected="true"]')!.getBoundingClientRect();
+  const { top, bottom } = tree.getBoundingClientRect();
+  return Math.round(Math.min(row.top - top, bottom - row.bottom));
+});
 
 test.describe('Code tab', () => {
   test.use({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
@@ -217,6 +229,51 @@ test.describe('Code tab', () => {
     await expect(page.getByTestId('task-pane-tab-code')).toBeInViewport();
   });
 
+  for (const [name, address] of [['opened by itself', undefined], ['of the address', code(BOARD_FILE)]] as const) {
+    test(`the row of the file ${name} is in view, also when the panel gets lower, and only the tree scrolls`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 600 });
+      await open(page, address, { files: MANY_FILES });
+      await expect(page.getByTestId('code-file-name')).toContainText('board-column.ts');
+      await expect.poll(() => openRowRoom(page)).toBeGreaterThanOrEqual(0);
+      // The panel is higher than the room below the tabs, so the page could scroll too.
+      const scrolled = await page.getByTestId('git-files').evaluate(tree => {
+        const moved: string[] = [];
+        for (let box = tree.parentElement; box; box = box.parentElement) if (box.scrollTop) moved.push(box.className);
+        return { tree: tree.scrollTop, moved };
+      });
+      expect(scrolled.tree).toBeGreaterThan(0);
+      expect(scrolled.moved).toEqual([]);
+
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await expect.poll(() => openRowRoom(page)).toBeGreaterThanOrEqual(0);
+      await page.setViewportSize({ width: 1440, height: 700 });
+      await expect.poll(() => openRowRoom(page)).toBeGreaterThanOrEqual(0);
+
+      // Who scrolled away from the file stays there.
+      const tree = page.getByTestId('git-files');
+      await tree.evaluate(element => { element.scrollTop = 0; });
+      await page.setViewportSize({ width: 1440, height: 800 });
+      await expect.poll(() => tree.evaluate(element => element.scrollTop)).toBe(0);
+    });
+  }
+
+  test('the chat names a file only after the person chose it, also after a reload', async ({ page }) => {
+    await open(page, `/#/tasks/${CODE_CARD}/code/structure`, structureFixture(6));
+    await page.getByRole('button', { name: /^Git, Server, 6 files/ }).click();
+    await expect(page.getByTestId('code-file-name')).toContainText('GitCard.cs');
+    await expect(page).toHaveURL(/GitCard\.cs/);
+    const about = page.locator('.ask__chip-text');
+    await expect(about).toHaveText('About Code');
+    await page.reload();
+    await expect(page.getByTestId('code-file-name')).toContainText('GitCard.cs', { timeout: 20_000 });
+    await expect(about).toHaveText('About Code');
+    await page.getByTestId('git-tree-file').filter({ hasText: 'GitList.cs' }).click();
+    await expect(about).toHaveText('About GitList.cs');
+    await page.getByTestId('code-mode-whole').click();
+    await expect(page).toHaveURL(/show=whole/);
+    await expect(about).toHaveText('About GitList.cs');
+  });
+
   test('the list and the file fill the window, and Escape takes that back', async ({ page }) => {
     await open(page);
     const panel = page.getByTestId('code-panel');
@@ -237,6 +294,9 @@ test.describe('Code tab', () => {
       await open(page, code(BOARD_FILE));
       await expect(page.getByTestId('code-file-name')).toContainText('board-column.ts');
       await expect(page.getByTestId('git-files')).toHaveCount(0);
+      const changes = (await page.getByTestId('code-changes').boundingBox())!;
+      const usedBy = (await page.getByTestId('code-used-by').boundingBox())!;
+      expect(usedBy.y).toBeGreaterThanOrEqual(changes.y + changes.height);
       await page.getByTestId('code-list-toggle').click();
       const list = (await page.getByTestId('git-files').boundingBox())!;
       const lines = (await page.getByTestId('code-lines').boundingBox())!;

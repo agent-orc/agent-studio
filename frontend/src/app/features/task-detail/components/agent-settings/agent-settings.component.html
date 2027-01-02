@@ -1,13 +1,20 @@
-<section class="agent-settings" data-testid="overview-agent">
-  <h2 class="agent-settings__title">Model and thinking level</h2>
-  <app-cli-model-selector
-    [cliType]="cliTypeDraft()"
-    [model]="modelDraft()"
-    [thinkingLevel]="thinkingLevelDraft()"
-    [availableModels]="availableModels()" [betterCandidates]="job().betterCandidates ?? null"
-    [disabled]="isRunning() || readOnly()"
-    [disabledReason]="readOnly() ? 'Agent configuration is read-only after delivery. Re-open the task to change it.' : null"
-    triggerTestid="chat-compose-model" pickerTestidPrefix="chat-model-picker"
-    (commit)="agentConfigCommit.emit($event)" />
-  <span class="agent-settings__cli" data-testid="overview-agent-cli">{{ cliLabel() }}</span>
+<section class="agent-settings" aria-labelledby="agent-settings-title" data-testid="overview-agent">
+  <header class="agent-settings__head">
+    <h2 class="agent-settings__title" id="agent-settings-title">Model</h2>
+    <span class="agent-settings__note">for the next attempt</span>
+    <app-cli-model-selector class="agent-settings__change" triggerLabel="Change model"
+      [cliType]="cliTypeDraft()"
+      [model]="modelDraft()"
+      [thinkingLevel]="thinkingLevelDraft()"
+      [availableModels]="availableModels()" [betterCandidates]="job().betterCandidates ?? null"
+      [disabled]="isRunning() || readOnly() || mutationsBlocked()"
+      [disabledReason]="disabledReason()"
+      triggerTestid="chat-compose-model" pickerTestidPrefix="chat-model-picker"
+      (commit)="agentConfigCommit.emit($event)" />
+  </header>
+  <dl class="agent-settings__values">
+    <div><dt>Model</dt><dd data-testid="card-model-name">{{ modelName() || '–' }}</dd></div>
+    <div><dt>Level</dt><dd data-testid="card-model-level">{{ (thinkingLevelDraft() ?? defaultThinkingLevel()) || '–' }}</dd></div>
+    <div><dt>CLI</dt><dd data-testid="overview-agent-cli">{{ cliLabel() }}</dd></div>
+  </dl>
 </section>

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TaskInfo } from '../../../../../models/task.model';
 import { CardFocusService } from '../../../../../services/card-focus.service';
 import type { GitFileChange } from '../../../../git';
-import { CardFocusService as CardChatFocusService } from '../../../state/card-focus.service';
+import { CardChatFocusService } from '../../../state/card-chat-focus.service';
 import { GitPaneService } from '../../../services/git-pane.service';
 import { CodeBrowserComponent } from './code-browser.component';
 
@@ -138,9 +138,54 @@ describe('CodeBrowserComponent', () => {
     expect(chat.focus()).toMatchObject({ kind: 'file', path: 'src/card.ts' });
   });
 
+  it('keeps the subject of the chat when the tab opens a file by itself or the mode changes', async () => {
+    const chat = TestBed.inject(CardChatFocusService);
+    chat.showCard({ taskKey: 'AGT-1', tab: 'code' } as Parameters<CardChatFocusService['showCard']>[0]);
+    open('/structure');
+    http.match(request => request.url.endsWith('/code-structure')).forEach(request => request.flush({ delivery: 'ready',
+      parts: [{ id: 'web', name: 'Web' }], files: [{ path: 'src/card.ts', part: 'web' }, { path: 'src/moved.ts', part: 'web' }] }));
+    await new Promise(resolve => setTimeout(resolve));
+    const { state } = fixture.componentInstance;
+    const tab = { kind: 'tab', tab: 'code' };
+    const subjectAfter = (act: () => void): unknown => { act(); TestBed.tick(); return chat.focus(); };
+
+    expect(subjectAfter(() => state.openPart('web'))).toEqual(tab);
+    expect(location.hash).toBe('#/tasks/AGT-1/code/files/src/card.ts?part=web');
+    expect(subjectAfter(() => state.showMode('whole'))).toEqual(tab);
+    // A reload reads the same history entry.
+    expect(subjectAfter(() => window.dispatchEvent(new PopStateEvent('popstate')))).toEqual(tab);
+    expect(subjectAfter(() => state.openPart(null))).toEqual(tab);
+    expect(subjectAfter(() => state.show('files'))).toEqual(tab);
+
+    // A click on the file that is open already is a choice.
+    expect(subjectAfter(() => state.open('src/card.ts'))).toMatchObject({ kind: 'file', path: 'src/card.ts' });
+    expect(subjectAfter(() => state.showMode('whole'))).toMatchObject({ kind: 'file', path: 'src/card.ts' });
+    chat.askAboutWholeCard();
+    expect(subjectAfter(() => state.showMode('changes'))).toBeNull();
+    expect(subjectAfter(() => state.selectLine({ side: 'new', number: 2 }))).toMatchObject({ kind: 'line', line: 2 });
+    expect(subjectAfter(() => state.openPart('web'))).toEqual(tab);
+  });
+
   it('names the card whose repair brought the files to develop', () => {
     open('', { landed: { sha: 'c'.repeat(40), branch: 'develop', repairKey: 'AGT-5631' } });
     expect(text('code-landed')).toBe('On develop through AGT-5631');
+  });
+
+  it('limits the list to the files of the part in the address, and drops an unknown part', async () => {
+    const structure = { delivery: 'ready', parts: [{ id: 'server/src/Git', name: 'Git' }],
+      files: [{ path: 'src/fresh.ts', part: 'server/src/Git' }, { path: 'src/card.ts', part: 'server/src/Other' }] };
+    open('/files/src/fresh.ts?part=server%2Fsrc%2FGit');
+    http.expectOne(request => request.url.endsWith('/code-structure')).flush(structure);
+    await new Promise(resolve => setTimeout(resolve));
+    fixture.detectChanges();
+    expect(text('code-part-note')).toContain('Files of Git');
+    expect(all('git-tree-file').map(row => row.dataset['path'])).toEqual(['src/fresh.ts']);
+    click('code-part-all');
+    expect(all('git-tree-file')).toHaveLength(6);
+    fixture.componentInstance.state.openPart('server/src/Gone');
+    fixture.detectChanges();
+    expect(all('git-tree-file')).toHaveLength(6);
+    expect(all('code-part-note')).toHaveLength(0);
   });
 
   it('lists the commits with their kind, and one opens its files', () => {

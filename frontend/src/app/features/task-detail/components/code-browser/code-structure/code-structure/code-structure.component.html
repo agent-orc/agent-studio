@@ -1,0 +1,14 @@
+@if (structure.view(); as view) {
+  @if (empty(); as reason) {
+    <p class="message" role="status" data-testid="code-structure-empty">{{ reason }}</p>
+  } @else {
+    <app-code-parts [view]="view" />
+    <app-code-untested-files [view]="view" />
+    <app-code-new-things [view]="view" />
+  }
+} @else if (structure.failed()) {
+  <p class="message" role="alert" data-testid="code-structure-error">The structure could not be loaded.
+    <button type="button" class="code-button" (click)="structure.retry()">Try again</button></p>
+} @else {
+  <app-loading-surface kind="list" label="Loading structure…" />
+}
