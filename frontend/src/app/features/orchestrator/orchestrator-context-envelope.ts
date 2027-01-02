@@ -1,3 +1,4 @@
+import type { CardFocus } from '../../models/card-focus.model';
 import type {
   ChatNavigationContext,
   OrchestratorContextEnvelope,
@@ -11,6 +12,7 @@ export function buildOrchestratorContextEnvelope(
   navigation: ChatNavigationContext | null,
   explicitReferences: OrchestratorContextReference[] = [],
   now: () => Date = () => new Date(),
+  focus: CardFocus | null = null,
 ): OrchestratorContextEnvelope {
   const parsed = parseOrchestratorContextKey(contextKey);
   if (!parsed?.projectId || parsed.kind === 'global') {
@@ -50,5 +52,6 @@ export function buildOrchestratorContextEnvelope(
       charactersPerEstimatedToken: 4,
     },
     capturedAt: now().toISOString(),
+    ...(focus ? { focus } : {}),
   };
 }

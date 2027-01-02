@@ -162,7 +162,7 @@
                 [files]="git.commitFiles()"
                 [selected]="git.selectedDiffPath()"
                 [fill]="wide()"
-                (selectRequest)="git.selectDiffPath($event)" />
+                (selectRequest)="pickFile($event)" />
             </div>
 
             <div class="git-view__splitter"
@@ -229,7 +229,7 @@
                 [files]="g.files"
                 [selected]="git.selectedDiffPath()"
                 [fill]="wide()"
-                (selectRequest)="git.selectDiffPath($event)" />
+                (selectRequest)="pickFile($event)" />
             </div>
 
             <div class="git-view__splitter"

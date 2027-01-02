@@ -1,3 +1,4 @@
+import type { CardFocus } from '../../../../models/card-focus.model';
 import { buildChatNavigationContext } from '../../chat-navigation-context';
 import { buildOrchestratorContextEnvelope } from '../../orchestrator-context-envelope';
 import type { OrchestratorContextReference } from '../../models/orchestrator.model';
@@ -21,6 +22,8 @@ export interface ChatSendSnapshot {
   recipient?: FollowUpSendBody['recipient'];
   /** AGT-5102: the handover offer this message confirms; the offered member answers instead of the recipient. */
   handover?: FollowUpSendBody['handover'];
+  /** AGT-5860: the part of the open card the message is about. */
+  focus?: CardFocus | null;
   /** AGT-5437: the message was sent with the Artifact switch on. */
   artifact?: boolean;
 }
@@ -37,7 +40,7 @@ export function buildChatSendBody(snapshot: ChatSendSnapshot): FollowUpSendBody 
     text: snapshot.text,
     navigationContext,
     contextEnvelope: buildOrchestratorContextEnvelope(snapshot.contextKey, navigationContext,
-      snapshot.explicitReferences, now),
+      snapshot.explicitReferences, now, snapshot.focus),
     cliType: snapshot.cliType,
     model: snapshot.model,
     thinkingLevel: snapshot.thinkingLevel,

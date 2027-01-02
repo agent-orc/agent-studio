@@ -245,6 +245,10 @@
       "kind": "staged-adoption",
       "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
     },
+    "src/app/features/orchestrator/components/card-chat-ask/card-chat-ask.html": {
+      "kind": "popup-trigger",
+      "reason": "AGT-5860: the recipient button of the card chat opens the shared menu of team members over the sheet; nothing expands in place."
+    },
     "src/app/features/task-detail/components/task-header/task-header.component.html": {
       "kind": "popup-trigger",
       "reason": "Task header triage overflow: aria-haspopup=\"menu\" trigger that opens an overlay menu, not an in-place body (AGT-5021). Menu grammar, see chapter 02."

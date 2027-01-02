@@ -68,6 +68,7 @@ import type { MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { isTaskDetailPane, subTabsOfPane, type TaskDetailPane } from '../../core/navigation/task-detail-pane';
 import { availableTaskPanes, buildTaskPaneTabs, changedFileCount, resolveTaskPane } from './state/task-panes.model';
 import type { TaskToolbar } from './state/task-toolbar.model';
+import { publishCardToChat } from './state/card-chat-publisher';
 import { formatStepDuration } from './components/prompt-pane/overview-pane/overview-pane-formatters';
 import { taskPhoneLayout } from './state/phone-layout';
 import { freshestRunInfo, isTaskRunActive } from '../../services/run-activity.util';
@@ -129,6 +130,7 @@ export class TaskDetailComponent implements OnDestroy {
   private readonly injector = inject(Injector);
   private readonly overview = viewChild(TaskOverviewTabComponent);
   private readonly related = viewChild(TaskRelatedTabComponent);
+  readonly chatOpen = input(false);
   readonly chatToggle = output<void>();
   readonly phone = taskPhoneLayout();
   private jobService = inject(TaskService);
@@ -696,6 +698,10 @@ export class TaskDetailComponent implements OnDestroy {
 
   private readonly taskPipelinePoll = inject(TaskPipelinePollService);
   readonly pipeline = this.taskPipelinePoll.pipeline;
+  private readonly cardToChat = publishCardToChat({
+    detail: this.detail, activePane: this.activePane, effectiveRunActive: this.effectiveRunActive, isEscalated: this.isEscalated,
+    gitCommitCount: this.gitCommitCount, pipeline: this.pipeline, pictures: computed(() => this.screenshots().length),
+  });
   readonly runDuration = computed(() => {
     if (this.effectiveRunActive() && this.elapsedTime()) return this.elapsedTime();
     const execution = this.pipeline()?.execution;

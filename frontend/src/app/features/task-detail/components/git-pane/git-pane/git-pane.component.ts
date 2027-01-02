@@ -1,10 +1,11 @@
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 import { GitPaneService } from '../../../services/git-pane.service';
 import { LayoutPanesService } from '../../../services/layout-panes.service';
+import { CardFocusService } from '../../../state/card-focus.service';
 import { GitFileTreeComponent } from '../git-file-tree/git-file-tree.component';
 import type { TaskLandedLadder } from '../../../../git';
 import type { CodeReviewListEntry } from '../../../../../services/task.service';
@@ -81,6 +82,27 @@ export class GitPaneComponent {
 
   readonly git = inject(GitPaneService);
   private readonly layout = inject(LayoutPanesService);
+  private readonly cardFocus = inject(CardFocusService);
+  /** The file the person clicked; the file the pane opens by itself is no question of theirs. */
+  private readonly pickedPath = signal<string | null>(null);
+  private readonly publishPickedFile = effect(() => {
+    const path = this.git.selectedDiffPath();
+    if (this.deliveryOnly() || this.pickedPath() === null) return;
+    const picked = path === this.pickedPath() ? path : null;
+    untracked(() => {
+      const commit = this.git.selectedCommitSha() ?? undefined;
+      this.cardFocus.select(picked === null ? null : { kind: 'file', path: picked, commit });
+      if (picked === null) this.pickedPath.set(null);
+    });
+  });
+
+  pickFile(path: string): void {
+    // The pane opened this file by itself: the first click asks about it, the next one closes it.
+    const openedByPane = this.git.selectedDiffPath() === path && this.pickedPath() !== path;
+    if (!openedByPane) this.git.selectDiffPath(path);
+    this.pickedPath.set(path);
+  }
+
   private readonly sanitizer = inject(DomSanitizer);
 
   /** Diff section fullscreen toggle, scoped to this component. */

@@ -300,7 +300,7 @@
                                   [detail]="detail"
                                   [watchPaths]="watchPaths()"
                                   [mutationsBlocked]="updateClient.mutationsBlocked()"
-                                  (chatToggle)="toggleOrchestratorChat()"
+                                  [chatOpen]="orchestratorPanelOpen()" (chatToggle)="toggleOrchestratorChat()"
                                   [routePane]="routeTaskPane()"
                                   [routeDetailTab]="routeDetailTab()"
                                   [toolbar]="studioTaskToolbar()"

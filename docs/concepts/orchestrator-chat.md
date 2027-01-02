@@ -23,9 +23,10 @@ The pattern is clear: the user's feeling that a session is "still open" does not
 The app exposes **Orchestrator Chat** as an always-available project-level
 surface. Chat remains a resizable push-layout side sheet that can be pinned or
 hidden; it is not a new full-screen route and does not replace the Board,
-Project Hub, status-bar toggle, or other existing entries. Its open/closed
-posture and width survive navigation and reload. Ordinary navigation never
-opens it.
+Project Hub, status-bar toggle, or other existing entries. Its
+width survives navigation and reload, and opening another view closes it.
+Ordinary navigation does not open it, with one exception: the card page (see
+[The chat beside a card](#the-chat-beside-a-card-agt-5860)).
 
 The per-user **Open project Chat on project entry** preference defaults to
 Open, but applies only to an explicit Board or Project Overview entry when the
@@ -317,6 +318,63 @@ An unchanged chat or board heartbeat therefore does not invalidate every
 Markdown body. This is load-bearing for task microcards: they are host-hydrated
 inside rendered Markdown, so an unnecessary `safeHtml` refresh would discard
 and recreate only those enriched nodes while ordinary text appeared stable.
+
+### The chat beside a card (AGT-5860)
+
+On a card page the side sheet is the chat of that card. From 1000 px it is open
+beside the tabs, 336 px wide and resizable with a width of its own. Closing it
+is a choice of the person: it stays closed on other tabs, other cards and after
+a reload of this browser, until the person opens it again. Below 1000 px the
+card opens without it, a window that gets narrower than that closes it, and up
+to 600 px the "Chat" button opens it over the
+full screen.
+
+**Who answers.** The recipient comes from the open tab, by role and never by
+name. If the team has no member with that role, Studio chooses as in every
+other conversation. A recipient the person chooses stays for that card in this
+browser. A handle in the text still wins for its own message.
+
+| Tab | Role |
+|---|---|
+| Overview, Team | `review-lead` |
+| Brief, Concept, Activity, Related | `chief-of-staff` |
+| Code, Tests, Pictures | `quality-lead` |
+| Delivery | `release-manager` |
+| Cost | `cost-controller` |
+
+The recipient preview names the role in `roleId`. A member whose own scope does
+not cover the card can still be asked here.
+
+**What it is about.** `contextEnvelope.focus` is optional and names the part of
+the card the person looks at. A client without it keeps working, and its prompt
+does not change.
+
+| `kind` | Fields | Server check | Refusal codes |
+|---|---|---|---|
+| `tab` | `tab` | The card has this tab. | `context-focus-tab-unknown` |
+| `file` | `path`, optional `commit` and `tab` | The card changed the file. | `context-focus-file-not-in-card` |
+| `line` | `path`, `line`, `commit`, optional `tab` | As for a file, and the file has this line at this commit. | `context-focus-line-not-found` and the codes of a file |
+| `picture` | `pictureId`, optional `tab` | The picture belongs to the card. | `context-focus-picture-not-in-card` |
+
+Another kind is refused with `context-focus-kind-unknown`, and a focus outside
+a card conversation with `context-focus-scope`. A refused focus is never
+dropped: the message is not sent, and the sheet shows the reason. The prompt
+gets the focus as its first explicit context block. For a line that block has
+the line itself and the 20 lines before and after it. Two queued messages share
+a turn only when they have the same focus.
+
+**Suggested questions.** Up to three stand above the recipient. Their texts are
+fixed in `features/task-detail/state/card-questions.model.ts`; no model writes
+them. A question appears only when the card has the data for its answer, and it
+goes away once somebody asked it in this conversation.
+
+**The Agent.** The recipient list also has "Agent, Builds this card". A message
+to a team member is a question and never starts, stops or changes the card. A
+message to the Agent uses `POST .../tasks/{id}/continue` with its usual rights:
+while the Agent works, the message goes to its run as a `steer`. Otherwise
+nothing starts. The sheet offers "Start a new round with it", and the round
+begins after a confirmation. Pictures cannot go to the Agent, and the sheet
+says so.
 
 ## Streamed Chat Turns (CH-1)
 

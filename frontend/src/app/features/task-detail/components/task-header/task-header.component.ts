@@ -70,6 +70,7 @@ export class TaskHeaderComponent {
   readonly compact = taskPhoneLayout();
   readonly reading = inject(TaskReadingService);
   readonly peers = input<readonly LanePagerEntry[]>([]);
+  readonly chatOpen = input(false);
   readonly chatToggle = output<void>();
   readonly showOverview = output<void>();
   readonly changeModel = output<void>();

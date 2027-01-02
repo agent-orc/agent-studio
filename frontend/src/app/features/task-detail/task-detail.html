@@ -3,7 +3,7 @@
 <div class="detail" [attr.data-dossier-item-project]="detail().info.projectName" [attr.data-pane]="activePane()">
   <app-task-header
     [info]="detail().info"
-    (chatToggle)="chatToggle.emit()"
+    [chatOpen]="chatOpen()" (chatToggle)="chatToggle.emit()"
     (jump)="jumpToCard($event)"
     (showOverview)="selectPane('overview')"
     (changeModel)="changeModel()"
