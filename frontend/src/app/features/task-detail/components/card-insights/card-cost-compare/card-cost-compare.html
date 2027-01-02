@@ -1,0 +1,33 @@
+@if (view(); as shown) {
+  <section class="cp" aria-labelledby="card-compare-title" data-testid="card-cost-compare">
+    <header class="cp__head">
+      <h2 class="cp__title" id="card-compare-title">Compared with other cards</h2>
+      @if (!shown.empty) { <span class="cp__note">{{ shown.note }}</span> }
+    </header>
+    @if (shown.each) {
+      <p class="cp__each" data-testid="card-cost-per-100"><strong>{{ shown.each }}</strong> for each 100 changed lines</p>
+    }
+    @if (shown.empty; as empty) {
+      <p class="cp__sentence" data-testid="card-compare-empty">{{ empty }}</p>
+    } @else {
+      <div class="cp__row cp__row--head" aria-hidden="true">
+        <span>Card</span><span>Cost</span><span class="cp__num">Each 100 lines</span>
+      </div>
+      <ul class="cp__list">
+        @for (card of shown.cards; track card.key) {
+          <li class="cp__row" [class.cp__row--this]="card.thisCard" data-testid="card-compare-row">
+            <span class="cp__card">
+              @if (card.thisCard) { <span class="cp__key">{{ card.key }}</span> <span class="cp__name">This card</span> }
+              @else { <a class="cp__key" [href]="card.href">{{ card.key }}</a> <span class="cp__name">{{ card.title }}</span> }
+            </span>
+            <span class="cp__track">
+              <span class="cp__bar" aria-hidden="true" [style.--share]="card.share"></span>
+              <span class="cp__cost" data-chart-label>{{ card.cost }}</span>
+            </span>
+            <span class="cp__num">{{ card.each }}</span>
+          </li>
+        }
+      </ul>
+    }
+  </section>
+}

@@ -9,7 +9,7 @@
     [hideable]="false">
     <ng-container tabs>
       @if (pageSection()) {
-        <h2 class="detail__section-title">{{ activeInspectorTab() === 'activity' ? 'Live protocol & steer' : 'Result' }}</h2>
+        <h2 class="detail__section-title">{{ activeInspectorTab() !== 'activity' ? 'Result' : isRunning() ? 'Live protocol & steer' : 'Log' }}</h2>
       } @else {
       <app-pane-tabs variant="header"
                      [ariaLabel]="activeInspectorTab() === 'activity' ? 'Activity' : 'Result'"

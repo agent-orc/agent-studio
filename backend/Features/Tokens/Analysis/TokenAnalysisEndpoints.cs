@@ -13,6 +13,8 @@ namespace AgentStudio.Tokens;
 ///   outside cards, and the quota windows with tokens per quota point.</item>
 ///   <item><c>GET /api/projects/{project}/token-usage/analysis/cards/{jobId}</c>:
 ///   the drill-down timeline of one card.</item>
+///   <item><c>GET /api/projects/{project}/token-usage/analysis/cards/{jobId}/cost</c>:
+///   the cost of one card with its parts, records, and the finished cards near it.</item>
 /// </list>
 /// Visibility, not enforcement: nothing here influences scheduling.
 /// </summary>
@@ -86,26 +88,46 @@ public static class TokenAnalysisEndpoints
             string projectName, string jobId, TaskScannerService scanner, ProjectRegistry registry,
             TokenAnalysisService analysis) =>
         {
-            if (string.IsNullOrWhiteSpace(projectName))
-                return Results.BadRequest(new { error = "project required" });
-            if (string.IsNullOrWhiteSpace(jobId))
-                return Results.BadRequest(new { error = "job id required" });
-            var record = registry.List().FirstOrDefault(candidate => !candidate.Archived && Names(candidate, projectName));
-            if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
-                && (record is null || !ProjectAccessAuthorization.Allows(human.User, record.Id, registry)))
-                return Results.StatusCode(StatusCodes.Status403Forbidden);
-            var entry = scanner.GetWatchPaths().FirstOrDefault(candidate =>
-                string.Equals(candidate.Name, record?.DisplayName ?? projectName, StringComparison.OrdinalIgnoreCase));
-            if (record is null && entry is null)
-                return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
-            var source = record is not null
-                ? new TokenAnalysisProjectSource(record.Id, record.DisplayName, record.StorageLocation)
-                : new TokenAnalysisProjectSource(null, entry!.Name, entry.Path);
+            if (CardSource(context, projectName, jobId, scanner, registry) is var (source, refusal) && source is null)
+                return refusal!;
             var detail = analysis.CardDetail(source, jobId);
             return detail is null
                 ? Results.NotFound(new { error = $"No token activity recorded for card '{jobId}'." })
                 : Results.Ok(detail);
         });
+
+        app.MapGet("/api/projects/{projectName}/token-usage/analysis/cards/{jobId}/cost", (HttpContext context,
+            string projectName, string jobId, TaskScannerService scanner, ProjectRegistry registry,
+            CardCostService costs, QuotaService quota) =>
+        {
+            if (CardSource(context, projectName, jobId, scanner, registry) is var (source, refusal) && source is null)
+                return refusal!;
+            var cost = costs.Read(source.Name, source.Path, jobId, CardCostFold.SubscriptionClis(quota.GetCached().Snapshots));
+            return cost is null
+                ? Results.NotFound(new { error = $"Unknown card '{jobId}'." })
+                : Results.Ok(cost);
+        });
+    }
+
+    /// <summary>The project of a card read, or the answer that refuses it.</summary>
+    private static (TokenAnalysisProjectSource? Source, IResult? Refusal) CardSource(HttpContext context,
+        string projectName, string jobId, TaskScannerService scanner, ProjectRegistry registry)
+    {
+        if (string.IsNullOrWhiteSpace(projectName))
+            return (null, Results.BadRequest(new { error = "project required" }));
+        if (string.IsNullOrWhiteSpace(jobId))
+            return (null, Results.BadRequest(new { error = "job id required" }));
+        var record = registry.List().FirstOrDefault(candidate => !candidate.Archived && Names(candidate, projectName));
+        if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
+            && (record is null || !ProjectAccessAuthorization.Allows(human.User, record.Id, registry)))
+            return (null, Results.StatusCode(StatusCodes.Status403Forbidden));
+        var entry = scanner.GetWatchPaths().FirstOrDefault(candidate =>
+            string.Equals(candidate.Name, record?.DisplayName ?? projectName, StringComparison.OrdinalIgnoreCase));
+        if (record is null && entry is null)
+            return (null, Results.NotFound(new { error = $"Unknown project '{projectName}'" }));
+        return (record is not null
+            ? new TokenAnalysisProjectSource(record.Id, record.DisplayName, record.StorageLocation)
+            : new TokenAnalysisProjectSource(null, entry!.Name, entry.Path), null);
     }
 
     private static bool Names(ProjectRecord record, string name)

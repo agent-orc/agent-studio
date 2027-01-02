@@ -1,0 +1,40 @@
+@use '../card-insights' as ci;
+
+:host { @include ci.host; }
+.cc { @include ci.panel; }
+.cc__head { @include ci.head; }
+.cc__title { @include ci.title; }
+.cc__sentence { @include ci.sentence; }
+.cc__body { padding: 0 var(--studio-spacing-4) var(--studio-spacing-4); }
+
+.cc__sum {
+  margin: 0 0 var(--studio-spacing-3);
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-2xl);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.cc__bar { display: flex; gap: var(--studio-spacing-1); height: 16px; }
+.cc__part { flex: 0 1 0; min-width: 3px; border-radius: 3px; }
+
+.cc__part, .cc__key {
+  background: ci.$work;
+
+  &[data-part='repairs'] { background: ci.$work-light; }
+  &[data-part='reviews'] { background: ci.$work-lighter; }
+}
+
+.cc__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-5);
+  margin: var(--studio-spacing-3) 0 0;
+  padding: 0;
+  list-style: none;
+
+  li { display: flex; align-items: center; gap: var(--studio-spacing-2); }
+}
+
+.cc__key { width: 10px; height: 10px; border-radius: 2px; }
+.cc__value { color: var(--studio-fg-strong); font-weight: 600; font-variant-numeric: tabular-nums; }

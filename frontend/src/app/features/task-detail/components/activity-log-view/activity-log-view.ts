@@ -17,7 +17,7 @@ import {
   parseOrchestratorSteer
 } from '../activity-log.parser';
 import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
-import { RenderedTurn, buildToolChips, escapeForPlain, isDebugNoise, liveStatusTone, roleHeading } from './activity-log-view-model';
+import { RenderedTurn, buildToolChips, escapeForPlain, isDebugNoise, liveStatusTone, roleHeading, sameTurnContent } from './activity-log-view-model';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ConversationHistoryWindow } from './activity-log-windowing';
 
@@ -104,8 +104,8 @@ export class ActivityLogViewComponent implements OnDestroy {
     () => buildConversationTurns(this.parsedGroups())
   );
 
-  /** Memoized presentation for stable turn ids; the DOM only receives the history window. */
-  private renderTurnCache = new Map<string, RenderedTurn>();
+  /** Memoized presentation for unchanged turns; a turn that grew keeps its id and renders again. The DOM only receives the history window. */
+  private renderTurnCache = new Map<string, { source: ConversationTurn; rendered: RenderedTurn }>();
   readonly conversationWindowSize = this.historyWindow.size;
 
   readonly filteredConversationTurns = computed<ConversationTurn[]>(() => {
@@ -121,9 +121,9 @@ export class ActivityLogViewComponent implements OnDestroy {
     }
     return turns.map((turn) => {
       const cached = this.renderTurnCache.get(turn.id);
-      if (cached) return cached;
+      if (cached && sameTurnContent(cached.source, turn)) return cached.rendered;
       const rendered = this.renderTurn(turn);
-      this.renderTurnCache.set(turn.id, rendered);
+      this.renderTurnCache.set(turn.id, { source: turn, rendered });
       return rendered;
     });
   });

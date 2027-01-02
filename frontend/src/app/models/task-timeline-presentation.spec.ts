@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TIMELINE_KIND, type TaskTimelineEvent } from '../models/task-timeline.model';
+import { TIMELINE_KIND, type TaskTimelineEvent } from '../domain/tasks/task-timeline-event';
 import {
   executionContextDisclosure,
   timelineDecisionRecordLink,

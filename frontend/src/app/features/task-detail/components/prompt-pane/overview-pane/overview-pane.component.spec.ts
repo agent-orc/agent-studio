@@ -516,7 +516,7 @@ describe('OverviewPaneComponent (smoke)', () => {
     expect(host.textContent).not.toContain('$0.00');
   });
 
-  it('shows the only available all-runs total when a single-run card has no pipeline total', async () => {
+  it('shows the runs without a task total when a single-run card has no pipeline total', async () => {
     const fixture = await build(baseJob({ state: '4-auto-review' }));
     const pipe = agentPipeline('claude-haiku-4-5');
     pipe.execution = null;
@@ -537,11 +537,11 @@ describe('OverviewPaneComponent (smoke)', () => {
 
     fixture.componentRef.setInput('section', 'cost');
     fixture.detectChanges();
-    expect(host.querySelector('[data-testid="pipeline-token-usage-total"]')?.textContent)
-      .toContain('All runs · task total');
+    expect(host.querySelector('[data-testid="pipeline-token-usage-run"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="pipeline-token-usage-total"]')).toBeNull();
   });
 
-  it('shows both scoped totals for a multi-run card', async () => {
+  it('shows the run total in the pipeline and no second card total in Cost', async () => {
     const fixture = await build(baseJob({ state: '4-auto-review' }));
     const pipe = agentPipeline('claude-haiku-4-5');
     pipe.tokensByModel = {
@@ -562,8 +562,8 @@ describe('OverviewPaneComponent (smoke)', () => {
 
     fixture.componentRef.setInput('section', 'cost');
     fixture.detectChanges();
-    expect(host.querySelector('[data-testid="pipeline-token-usage-total"]')?.textContent)
-      .toContain('All runs · task total');
+    expect(host.querySelector('[data-testid="pipeline-token-usage-run"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="pipeline-token-usage-total"]')).toBeNull();
   });
 
   it('pipeline block: step rows surface a per-step prompt trigger fed from the step-prompts read-model', async () => {

@@ -807,6 +807,7 @@ public partial class TaskMutationService
                         };
                     var entry = (original ?? source) with
                     {
+                        CountsOnlyAdded = source.CountsOnlyAdded ?? original?.CountsOnlyAdded,
                         ParticipantId = ((isRemoteAttempt &&
                             (source.ParticipantId?.StartsWith(participantId + ":usage:", StringComparison.Ordinal) ?? false))
                             || (isReviewAttempt &&

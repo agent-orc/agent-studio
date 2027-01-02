@@ -83,7 +83,8 @@ public sealed record TokenAnalysisResponse(
     IReadOnlyList<TokenAnalysisProjectRemainder> Remainders,
     IReadOnlyList<TokenAnalysisQuotaWindow> Quota,
     ProjectTokenDataFreshness Freshness,
-    string Disclaimer);
+    string Disclaimer,
+    ContinuedConversationEffect? ContinuedConversations = null);
 
 /// <summary>
 /// One step of a card's drill-down timeline: a coding or fix-round run, a

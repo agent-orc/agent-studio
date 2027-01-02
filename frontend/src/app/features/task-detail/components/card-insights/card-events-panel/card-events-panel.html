@@ -1,0 +1,44 @@
+<section class="ce" aria-labelledby="card-events-title" data-testid="card-events-panel">
+  <header class="ce__head">
+    <h2 class="ce__title" id="card-events-title">What happened</h2>
+    <app-segmented-control class="ce__switch" ariaLabel="How much to show" [options]="options()" [value]="level()" (valueChange)="level.set($event)" />
+  </header>
+  @for (day of days(); track day.day) {
+    <h3 class="ce__day">{{ day.day }}</h3>
+    <ul class="ce__list">
+      @for (event of day.events; track event.id) {
+        <li class="ce__row" data-testid="card-event" [attr.data-level]="event.level">
+          <span class="ce__time">{{ event.time }}</span>
+          <span class="ce__who">{{ event.who }}</span>
+          @if (event.more.length > 0) {
+            @let open = opened().has(event.id);
+            <div class="ce__text">
+              <button type="button" class="ce__toggle" data-testid="card-event-toggle" [attr.aria-expanded]="open" (click)="toggle(event.id)">
+                <app-disclosure-marker [open]="open" />
+                <span>{{ event.sentence }}</span>
+              </button>
+              @if (open) {
+                <div class="ce__more" data-testid="card-event-more">
+                  @for (line of event.more; track $index) { <p>{{ line }}</p> }
+                </div>
+              }
+            </div>
+          } @else {
+            <span class="ce__text ce__text--plain">{{ event.sentence }}</span>
+          }
+        </li>
+      }
+    </ul>
+  } @empty {
+    <p class="ce__sentence" data-testid="card-events-empty">
+      @switch (loadState()) {
+        @case ('idle') { Loading what happened… }
+        @case ('error') { The history of this card could not be read. }
+        @default { Nothing is recorded for this card yet. }
+      }
+    </p>
+  }
+  @if (hidden() > 0) {
+    <button type="button" class="ce__older studio-button studio-button--ghost" data-testid="card-events-older" (click)="showMore()">Show older ({{ hidden() }})</button>
+  }
+</section>

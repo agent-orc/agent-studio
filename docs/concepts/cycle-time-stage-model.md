@@ -310,7 +310,11 @@ most backward moves and their cause mix). Per-task transition lists are omitted
 from the list response unless `detail=transitions` is set;
 `GET /api/projects/{project}/cycle-time/tasks/{taskKey}` returns one task with
 its full history independent of the window, which the drill-down row loads on
-demand.
+demand. `task` is null for a card that is not finished. `phases` answers for open
+and finished cards (AGT-5866): `CardPhaseTimes` divides the span from the first
+time in Ready to the acceptance, or to now, into `building`, `review`, `waiting`
+and `waits-for-you`. The spans follow each other without gap and overlap, so the
+four totals add up to the span. `phases` is null for a card that was never in Ready.
 
 Real-data reading on 2026-08-23 (Agent Studio, last 30 days, 416 tasks): 5842
 moves, 1187 backward in 259 tasks. Operator requeue (354 moves, rework median

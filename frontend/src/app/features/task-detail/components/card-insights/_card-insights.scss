@@ -1,0 +1,69 @@
+/* Shared look of the panels in the Activity and Cost tabs of a card (AGT-5866). */
+@use '../../../../../styles/mixins' as m;
+
+$phone: 40rem;
+$work: var(--studio-accent-3);
+$work-light: color-mix(in srgb, var(--studio-accent-3) 38%, var(--studio-card-bg));
+$work-lighter: color-mix(in srgb, var(--studio-accent-3) 18%, var(--studio-card-bg));
+$waiting: color-mix(in srgb, var(--studio-fg-dim) 45%, var(--studio-card-bg));
+
+@mixin host { display: block; min-width: 0; container-type: inline-size; }
+
+@mixin panel {
+  @include m.deck-panel(0);
+
+  overflow: hidden;
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+}
+
+@mixin head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  min-height: 48px;
+  padding: var(--studio-spacing-2) var(--studio-spacing-4);
+}
+
+@mixin title {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+
+@mixin note {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The one sentence of an empty panel, or the explanation below its content. */
+@mixin sentence {
+  margin: 0;
+  padding: 0 var(--studio-spacing-4) var(--studio-spacing-4);
+  color: var(--studio-fg-muted);
+}
+
+@mixin table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+
+  th, td {
+    padding: var(--studio-spacing-2) var(--studio-spacing-4);
+    border-top: 1px solid var(--studio-border);
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  th { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 500; }
+}
+
+/* A table wider than its panel scrolls here, never the page. */
+@mixin scroll {
+  overflow-x: auto;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}

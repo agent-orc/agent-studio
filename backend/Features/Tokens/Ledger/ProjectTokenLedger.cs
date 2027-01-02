@@ -36,6 +36,7 @@ public sealed class ProjectTokenLedger
     private readonly TaskIndexCache? _indexCache;
     private readonly TeamMemberSchedulingService? _teamMembers;
     private readonly GenerationSingleFlightCache<ProjectTokenLedgerSnapshot> _snapshotCache = new();
+    private readonly CardRunSessionReader _sessions = new();
 
     public ProjectTokenLedger(
         AgentMessageBusStore store,
@@ -159,6 +160,12 @@ public sealed class ProjectTokenLedger
             sources.Add("chat-usage-fallback");
             if (!string.IsNullOrWhiteSpace(fallback.Warning)) warnings.Add(fallback.Warning!);
         }
+        // A continued conversation restates its earlier runs. Every consumer reads
+        // this snapshot, so the difference is taken here and nowhere else.
+        entries = ContinuedConversationUsage.CountOnce(entries,
+            jobId => receiptRead.Folders.TryGetValue(jobId, out var folder) ? _sessions.Runs(folder) : [],
+            (jobId, usage) => receiptRead.Folders.TryGetValue(jobId, out var folder)
+                && _sessions.WrittenAsDifference(folder, usage));
         var asOf = entries
             .Where(entry => entry.TokenUsage is not null)
             .Select(entry => (DateTime?)entry.Ts.ToUniversalTime())

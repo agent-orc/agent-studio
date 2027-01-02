@@ -1,0 +1,31 @@
+<section class="ca" aria-labelledby="card-attempts-title" data-testid="card-attempts-panel">
+  <header class="ca__head">
+    <h2 class="ca__title" id="card-attempts-title">Attempts of the agent</h2>
+    @if (rows().length > 0) { <span class="ca__note">{{ rows().length }}</span> }
+  </header>
+  @if (rows().length > 0) {
+    <div class="ca__scroll" role="region" aria-labelledby="card-attempts-title" tabindex="0">
+      <table class="ca__table">
+        <thead>
+          <tr><th scope="col">Attempt</th><th scope="col">Result</th><th scope="col">Machine</th><th scope="col">From</th><th scope="col" class="ca__num">Duration</th></tr>
+        </thead>
+        <tbody>
+          @for (row of rows(); track row.run.index) {
+            <tr class="ca__row" data-testid="card-attempt-row">
+              <td>
+                <button type="button" class="ca__open" [attr.data-testid]="'card-attempt-' + row.run.index"
+                        [attr.aria-label]="'Open the log of attempt ' + row.run.index" (click)="openLog.emit(row.run)">{{ row.run.index }}</button>
+              </td>
+              <td><app-status-indicator [tone]="row.tone" [label]="row.result" [compact]="true" testId="card-attempt-result" /></td>
+              <td>{{ row.machine }}</td>
+              <td>{{ row.from }}</td>
+              <td class="ca__num">{{ row.duration }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="ca__sentence" data-testid="card-attempts-empty">The agent has not started on this card yet.</p>
+  }
+</section>
