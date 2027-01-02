@@ -12,6 +12,10 @@ import xml.etree.ElementTree as ET
 
 
 SOLUTION = Path("agent-taskboard.sln")
+# Folders and root documents whose changes run only the .NET guards that read them.
+READ_PLACES = ("frontend", "docs", "root")
+GUARD_READERS = Path("backend.Tests/Architecture/agent-check-guard-readers.json")
+DOTNET_SUFFIXES = {".cs", ".csproj", ".props", ".targets", ".sln", ".slnf", ".slnx", ".razor", ".cshtml", ".resx"}
 PROJECT_LINE = re.compile(r'^Project\("[^"]+"\) = "[^"]+", "([^"]+\.csproj)", "([^"]+)"', re.MULTILINE)
 
 
@@ -134,6 +138,20 @@ def build_files(project):
         directory = directory.parent
 
 
+def project_references(document, source, project):
+    """The literal references one file declares for a project, or None when MSBuild must resolve them."""
+    found = set()
+    for item in document.iter("ProjectReference"):
+        value = item.get("Include", "")
+        base = project.parent
+        if source != project and value.startswith(THIS_FILE):
+            value, base = value[len(THIS_FILE):], source.parent
+        if not value or re.search(r"[$@%*?;]", value):
+            return None
+        found.add(local_path(base, value))
+    return found
+
+
 def affected_projects(solution, projects, changed, owners):
     # Solution-only edges and imported or computed references require MSBuild's
     # full solution. Literal conditional references are safe to overinclude.
@@ -161,17 +179,10 @@ def affected_projects(solution, projects, changed, owners):
                     return None
                 if local_path(source.parent, value[len(THIS_FILE):]) in changed:
                     roots.add(project)
-            for item in document.iter("ProjectReference"):
-                value = item.get("Include", "")
-                base = project.parent
-                if source != project and value.startswith(THIS_FILE):
-                    value, base = value[len(THIS_FILE):], source.parent
-                if not value or re.search(r"[$@%*?;]", value):
-                    return None
-                dependency = local_path(base, value)
-                if dependency not in projects:
-                    return None
-                references[project].add(dependency)
+            dependencies = project_references(document, source, project)
+            if dependencies is None or not dependencies <= projects:
+                return None
+            references[project] |= dependencies
         for item in xml.iter("Compile"):
             value = item.get("Include")
             if value:
@@ -208,6 +219,114 @@ def build_scope(solution, projects, changed, inputs, tests, full):
         return "solution", projects
     affected, references = graph
     selected = closure(affected | tests, references)
+    return ("solution", projects) if selected == projects else ("project-graph", selected)
+
+
+def changed_place(path):
+    """The place of READ_PLACES that holds this path, or None for every other path."""
+    if path.suffix.lower() in DOTNET_SUFFIXES:
+        return None
+    if len(path.parts) == 1:
+        return "root" if path.suffix.lower() == ".md" else None
+    return path.parts[0] if path.parts[0] in ("frontend", "docs") else None
+
+
+def input_pattern(directory, value):
+    """A regular expression for the repository paths that one MSBuild path names.
+
+    A property or item metadata in the path can hold anything, so it matches
+    like a wildcard. That can only overinclude project inputs.
+    """
+    value = value.strip().replace("\\", "/")
+    if value.startswith(THIS_FILE):
+        value = value[len(THIS_FILE):]
+    value = re.sub(r"\$\((?:[^()]|\([^()]*\))*\)", "**/", value)
+    value = re.sub(r"%\([^()]*\)", "*", value)
+    if "$(" in value or not value or value.startswith("@("):
+        return None
+    if not value.startswith("**"):
+        value = os.path.normpath(directory / value)
+    parts = re.split(r"(\*\*/?|\*|\?)", value)
+    wildcards = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    return re.compile("".join(wildcards.get(part, re.escape(part)) for part in parts) + "$", re.IGNORECASE)
+
+
+def project_inputs(changed, inputs):
+    """The changed paths that a .NET project file names as an input of any kind."""
+    found = set()
+    for source in inputs:
+        if source.suffix not in {".csproj", ".props", ".targets"} or not source.is_file():
+            continue
+        for element in ET.parse(source).iter():
+            # Commands such as Exec and property values name their files as plain text.
+            for value in (*element.attrib.values(), element.text or ""):
+                text = value.replace("\\", "/")
+                found.update(path for path in changed if str(path) in text)
+            for name in ("Include", "Update", "SourceFiles", "Inputs", "Project"):
+                for value in element.get(name, "").split(";"):
+                    pattern = input_pattern(source.parent, value)
+                    if pattern is not None:
+                        found.update(path for path in changed if pattern.match(str(path)))
+    return found
+
+
+def read_scope(changed, inputs, full, recovery):
+    """The changed places when only their guards must run, and why the full checks run otherwise."""
+    if full:
+        return None, "--full was given"
+    if recovery:
+        return None, "the build outputs of an interrupted check must be replaced"
+    if not changed:
+        return None, "no changed path was found"
+    places = {path: changed_place(path) for path in changed}
+    other = sorted(path for path, place in places.items() if place is None)
+    if other:
+        return None, f"{other[0]} is not a frontend file, a document or Markdown in the repository root"
+    taken = sorted(project_inputs(changed, inputs))
+    if taken:
+        return None, f"a .NET project takes {taken[0]} as an input"
+    return [place for place in READ_PLACES if place in places.values()], None
+
+
+def recorded_guards(places):
+    """Test folder to the recorded guard classes that read one of these places."""
+    record = json.loads(GUARD_READERS.read_text(encoding="utf-8"))
+    guards = {}
+    for key in (*places, "undetermined"):
+        for folder, classes in record[key].items():
+            guards.setdefault(folder, set()).update(classes)
+    return {folder: sorted(classes) for folder, classes in sorted(guards.items()) if classes}
+
+
+def tests_scope(solution, projects, tests):
+    """The test projects and everything they reference, for a change outside all .NET inputs."""
+    if not tests:
+        return "none", set()
+    if "ProjectSection(ProjectDependencies)" in solution:
+        return "solution", projects
+    references = {}
+    for project in projects:
+        references[project] = set()
+        sources = [project, *build_files(project)]
+        for source in sources:
+            document = ET.parse(source).getroot()
+            if document.tag != "Project" or document.findall(".//MSBuild"):
+                return "solution", projects
+            for item in document.iter("Import"):
+                value = item.get("Project", "")
+                if CHAINED_IMPORT.search(value):
+                    continue
+                if not value.startswith(THIS_FILE) or re.search(r"[$@%*?;]", value[len(THIS_FILE):]):
+                    return "solution", projects
+                imported = local_path(source.parent, value[len(THIS_FILE):])
+                if imported not in sources:
+                    sources.append(imported)
+            dependencies = project_references(document, source, project)
+            if dependencies is None:
+                return "solution", projects
+            # MSBuild itself builds a referenced project that the solution does not list.
+            references[project] |= dependencies & projects
+    selected = closure(tests, references)
     return ("solution", projects) if selected == projects else ("project-graph", selected)
 
 
