@@ -266,8 +266,7 @@
         min-width: 0;
         height: auto;
       }
-      .pane:not(.detail__feed, .pane--git) > .pane__body { overflow-y: visible; }
-      .pane--git { height: max(460px, 70dvh); }
+      .pane:not(.detail__feed) > .pane__body { overflow-y: visible; }
       .detail__padded { padding: var(--studio-spacing-4); }
       .detail__section-title {
         margin: var(--studio-spacing-0);
@@ -278,10 +277,14 @@
       }
       .detail__feed .chat-compose { margin: var(--studio-spacing-3); }
     }
+    .detail-relations--window { --related-page-size: calc(100dvh - var(--studio-topbar-h)); }
+    // The code browser fills the window; its list and its code scroll on their own.
+    .detail__content[data-pane='code'] { display: flex; flex-direction: column; }
+    .detail__content[data-pane='code'] > app-task-code-tab { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
     .detail > app-health-incident-card { min-height: 0; overflow: auto; }
-    .detail__content .pane:not(.detail__feed, .pane--git) > .pane__body { flex: 0 0 auto; }
+    .detail__content .pane:not(.detail__feed) > .pane__body { flex: 0 0 auto; }
     .detail__content > :empty { display: none; }
-    .detail__content .pane > .pane__body:not(.git-view) {
+    .detail__content .pane > .pane__body {
       min-width: 0;
       height: auto;
       flex: 0 0 auto;

@@ -401,6 +401,7 @@ internal sealed class GitCardFactProducer
         {
             foreach (var commit in task.Commits) Need(repo, needed, commit.Sha);
             if (task.Commit is { } recorded) Need(repo, needed, recorded.Sha);
+            if (GitCardChange.LandedRecord(task) is { } landed) Need(repo, needed, landed.IntegrationSha);
         }
         foreach (var shas in repo.RunCommits.Values) foreach (var sha in shas) Need(repo, needed, sha);
         foreach (var shas in newRanges.Values) foreach (var sha in shas) Need(repo, needed, sha);
@@ -560,7 +561,7 @@ internal sealed class GitCardFactProducer
         }
     }
 
-    /// <summary>The default-diff objects of every live card, as the Git pane selects them.</summary>
+    /// <summary>The diff objects of every live card, as its Code tab opens them.</summary>
     private static IEnumerable<GitFactWork> LiveDefaultDiffs(RepoFacts repo, IReadOnlyList<TaskInfo> tasks,
         GitPublishedFacts draft)
     {
@@ -571,7 +572,8 @@ internal sealed class GitCardFactProducer
             var aggregate = GitCardFactJoins.Commits(task, repo.Runs(task), draft, misses, orderingOnly: true);
             // A card whose facts are still missing gets its objects on read.
             if (misses.Count > 0) continue;
-            foreach (var item in GitCardFactJoins.DefaultDiffWork(task, GitCardFactJoins.ActiveShas(task, aggregate)))
+            foreach (var item in GitCardFactJoins.DefaultDiffWork(task,
+                         GitCardFactJoins.ActiveShas(task, aggregate), repo.Catalog))
                 yield return item;
         }
     }

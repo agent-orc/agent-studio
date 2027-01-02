@@ -288,9 +288,9 @@ public sealed class GitRepositoryFactCatalog
         var store = _readCommit is null ? "Git (producer pass)" : "git facts store";
         int knownCount;
         lock (_known) knownCount = _known.Count;
-        // Tree node plus two SHA strings, conservatively charged even when shared.
+        // Tree node plus three SHA strings, conservatively charged even when shared.
         yield return new AgentStudio.Diagnostics.BoundedCacheReading(nameof(GitRepositoryFactCatalog), "known-commits",
-            knownCount, knownCount * 368L, null, null, store);
+            knownCount, knownCount * 480L, null, null, store);
         yield return Usage("commits", _commits, store);
         yield return Usage("abbreviations", _abbreviations, store);
         yield return Usage("ranges", _ranges, store);

@@ -16,6 +16,25 @@ public sealed record TaskIntegrationRecord
     public bool IsSupersedingRepair => Classification == IntegrationRecordClasses.IntegratedVerified
         && Id.StartsWith(SupersedingRepairPrefix, StringComparison.Ordinal);
 
+    private const string SupersedingRepairSubject = "Explicitly linked repair ";
+
+    /// <summary>The evidence sentence of a superseding repair; <see cref="RepairCardKey"/> reads it back.</summary>
+    public static string SupersedingRepairEvidence(string repairKey, string proof)
+        => $"{SupersedingRepairSubject}{repairKey} published the same change. {proof}";
+
+    /// <summary>The card that published this change, for a superseding repair; null when the record names none.</summary>
+    [JsonIgnore]
+    public string? RepairCardKey
+    {
+        get
+        {
+            if (!IsSupersedingRepair || !Evidence.StartsWith(SupersedingRepairSubject, StringComparison.Ordinal)) return null;
+            var rest = Evidence[SupersedingRepairSubject.Length..];
+            var end = rest.IndexOf(' ');
+            return end > 0 ? rest[..end] : null;
+        }
+    }
+
     [JsonPropertyName("id")]
     public string Id { get; init; } = "";
 

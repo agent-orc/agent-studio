@@ -2,4 +2,4 @@
 @defer (when !!card().detail().info.preview) { <app-task-preview [preview]="card().detail().info.preview" variant="detail" /> }
 <app-batch-detail [task]="card().detail().info" />
 <app-quick-change-panel [task]="card().detail().info" />
-<app-git-pane [deliveryOnly]="true" [isRunning]="card().isRunning()" [isActiveJob]="card().isActiveJob()" />
+<app-git-pane [isActiveJob]="card().isActiveJob()" />

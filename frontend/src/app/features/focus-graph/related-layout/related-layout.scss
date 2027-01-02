@@ -92,7 +92,8 @@ li { margin-block-start: var(--studio-spacing-1); }
   .related-layout--scoped { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
   .related-layout--fill { overflow: auto; }
   .related-layout--fill .page-content {
-    block-size: max(34rem, 70dvh);
+    // A page that fills the window, like the Code tab of a card, names its own height.
+    block-size: var(--related-page-size, max(34rem, 70dvh));
     overflow: auto;
   }
   .related-layout--fill .rail { overflow: visible; }

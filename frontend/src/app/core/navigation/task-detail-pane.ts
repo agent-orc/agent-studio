@@ -64,3 +64,18 @@ export function taskPanePath(reference: string, pane: TaskDetailPane | null): st
   const base = `/tasks/${encodeURIComponent(reference)}`;
   return pane ? `${base}/${pane}` : base;
 }
+
+/** Only the Code pane has addresses below its own: `files[/<path>]` and `commits` (AGT-5861). */
+export function isTaskPaneTail(pane: string, tail: readonly string[]): boolean {
+  if (!tail.length) return true;
+  return pane === 'code' && (tail[0] === 'files' || (tail[0] === 'commits' && tail.length === 1));
+}
+
+/** What a Code address of this task says after its pane, query included, or an empty text. */
+export function codeTailOfTask(route: string, reference: string): string {
+  const match = /^\/tasks\/([^/?]+)\/code(\/(?:files(?=[/?]|$)|commits(?=\?|$)).*)$/.exec(route);
+  if (!match) return '';
+  let key = match[1];
+  try { key = decodeURIComponent(key); } catch { /* keep the raw reference */ }
+  return key.toLowerCase() === reference.toLowerCase() ? match[2] : '';
+}

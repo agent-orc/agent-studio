@@ -555,6 +555,13 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         Assert.Equal(new[] { 0, 0 }, page.UsedByCount);
         Assert.Equal(new[] { 0, 0 }, page.DirectTestCount);
         Assert.Equal("backend/Widgets/File0.cs", page.Path[0]);
+
+        var one = await client.GetFromJsonAsync<CodeQualityFilesResponse>(
+            $"/api/projects/{project}/code-quality/files?path=backend/Widgets/File3.cs");
+        Assert.Equal(["backend/Widgets/File3.cs"], one!.Path);
+        var none = await client.GetFromJsonAsync<CodeQualityFilesResponse>(
+            $"/api/projects/{project}/code-quality/files?path=backend/Widgets/Unknown.cs");
+        Assert.Equal((0, Sha1), (none!.Total, none.Commit));
     }
 
     [Fact]

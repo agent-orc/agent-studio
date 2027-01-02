@@ -4,9 +4,13 @@ using System.Text;
 namespace AgentStudio.Git;
 
 /// <summary>The object names and timestamp needed to select and order default diffs.</summary>
-internal readonly record struct GitCommitIdentity(string Sha, string? FirstParent, DateTime AuthorDateUtc)
+internal readonly record struct GitCommitIdentity(string Sha, string? FirstParent, DateTime AuthorDateUtc,
+    string? SecondParent = null)
 {
-    internal static GitCommitIdentity From(GitCommitFact fact) => new(fact.Sha, fact.Parents.FirstOrDefault(), fact.AuthorDateUtc);
+    internal static GitCommitIdentity From(GitCommitFact fact)
+        => new(fact.Sha, fact.Parents.FirstOrDefault(), fact.AuthorDateUtc, fact.Parents.Skip(1).FirstOrDefault());
+
+    internal bool IsMerge => SecondParent is not null;
 }
 
 /// <summary>One path of a commit's first-parent diff: name-status and numstat.</summary>

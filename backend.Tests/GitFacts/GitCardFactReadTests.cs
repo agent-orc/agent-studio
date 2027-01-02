@@ -48,14 +48,15 @@ public sealed class GitCardFactReadTests(GitFactsBoardFixture board)
         Assert.Equal(3, shas.Count);
 
         using var files = await Ready(host, host.TaskUrl(review, "commits/files"));
-        Assert.Contains(Json(files).GetProperty("files").EnumerateArray(),
-            file => file.GetProperty("path").GetString() == "src/Facts/Review.cs");
+        // The change against its base: develop's docs commit of the run range is not in it.
+        Assert.Equal([GitFactsBoardFixture.WikiPage, "src/Facts/Review.cs"], Paths(Json(files)));
+        Assert.Equal(board.ReviewCommits[1], Json(files).GetProperty("headSha").GetString());
 
-        // The default diff of the multi-commit card is the aggregate object.
+        // One net diff of both commits, so the file appears once.
         using var diff = await Ready(host, host.TaskUrl(review, "commits/diff", "&path=src/Facts/Review.cs"));
         var text = Json(diff).GetProperty("diff").GetString()!;
         Assert.Contains("public int Id", text);
-        Assert.Equal(2, text.Split("diff --git a/src/Facts/Review.cs").Length - 1);
+        Assert.Equal(1, text.Split("diff --git a/src/Facts/Review.cs").Length - 1);
 
         using var single = await Ready(host, host.TaskUrl(review, $"commits/{board.ReviewCommits[0]}/diff"));
         Assert.Contains("+namespace Facts; public sealed class Review { }", Json(single).GetProperty("diff").GetString());
@@ -83,6 +84,60 @@ public sealed class GitCardFactReadTests(GitFactsBoardFixture board)
             merge => merge.GetProperty("taskKey").GetString() == "AGT-9001");
 
         AssertNoSpawns(host);
+    }
+
+    [Fact]
+    public async Task A_card_that_joined_develop_twice_lists_only_its_own_files()
+    {
+        await using var host = await PublishedHost();
+        var card = GitFactsBoardFixture.JoinedTwice;
+
+        using var response = await Ready(host, host.TaskUrl(card, "commits/files"));
+        var change = Json(response);
+        var files = change.GetProperty("files").EnumerateArray().ToDictionary(file => file.GetProperty("path").GetString()!);
+        Assert.Equal(["legacy/new-name.txt", "legacy/remove.txt", "src/Facts/Joined.cs", "src/Facts/logo.bin"], files.Keys);
+        Assert.StartsWith("R", files["legacy/new-name.txt"].GetProperty("status").GetString());
+        Assert.Equal("legacy/old-name.txt", files["legacy/new-name.txt"].GetProperty("oldPath").GetString());
+        Assert.Equal("D", files["legacy/remove.txt"].GetProperty("status").GetString());
+        Assert.Equal("A", files["src/Facts/Joined.cs"].GetProperty("status").GetString());
+        Assert.True(files["src/Facts/logo.bin"].GetProperty("binary").GetBoolean());
+        Assert.Equal((2, 1), (change.GetProperty("added").GetInt32(), change.GetProperty("removed").GetInt32()));
+        Assert.Equal(JsonValueKind.Null, change.GetProperty("landed").ValueKind);
+
+        using var diff = await Ready(host, host.TaskUrl(card, "commits/diff"));
+        var text = Json(diff).GetProperty("diff").GetString()!;
+        Assert.Contains("+public sealed class Joined { }", text);
+        Assert.DoesNotContain("OtherCard", text);
+
+        using var commits = await Ready(host, host.TaskUrl(card, "commits"));
+        var kinds = Json(commits).GetProperty("commits").EnumerateArray()
+            .ToDictionary(row => row.GetProperty("sha").GetString()!, row => row.GetProperty("kind").GetString());
+        Assert.Equal(["built", "joined", "built", "joined"], board.JoinedCommits.Select(sha => kinds[sha]));
+        AssertNoSpawns(host);
+    }
+
+    [Fact]
+    public async Task A_card_landed_by_a_repair_card_lists_the_landed_files_and_names_the_card()
+    {
+        await using var host = await PublishedHost();
+        var card = GitFactsBoardFixture.LandedByRepair;
+
+        using var response = await Ready(host, host.TaskUrl(card, "commits/files"));
+        var landed = Json(response).GetProperty("landed");
+        Assert.Equal(["src/Facts/Repaired.cs"], Paths(Json(response)));
+        Assert.Equal("AGT-9008", landed.GetProperty("repairKey").GetString());
+        Assert.Equal("develop", landed.GetProperty("branch").GetString());
+        Assert.Equal(board.RepairLanding, landed.GetProperty("sha").GetString());
+
+        using var diff = await Ready(host, host.TaskUrl(card, "commits/diff", "&path=src/Facts/Repaired.cs"));
+        Assert.Contains("class Repaired", Json(diff).GetProperty("diff").GetString());
+
+        // The landed commit is a commit of the card for the single-commit routes.
+        using var file = await Ready(host, host.TaskUrl(card, $"commits/{board.RepairLanding}/file", "&path=src/Facts/Repaired.cs"));
+        Assert.Contains("class Repaired", Json(file).GetProperty("content").GetString());
+        using var commits = await Ready(host, host.TaskUrl(card, "commits"));
+        var rows = Json(commits).GetProperty("commits").EnumerateArray().ToList();
+        Assert.Equal(["repaired", "built"], rows.Select(row => row.GetProperty("kind").GetString()));
     }
 
     [Theory]
@@ -216,6 +271,9 @@ public sealed class GitCardFactReadTests(GitFactsBoardFixture board)
         await GitFactsBudgetTests.Until(() => reader.Read(board.WatchPath).Facts?.ProjectView is not null);
         return host;
     }
+
+    private static List<string?> Paths(JsonElement body)
+        => body.GetProperty("files").EnumerateArray().Select(file => file.GetProperty("path").GetString()).ToList();
 
     private static string FirstCommit(GitReadCensusHost host, string id)
         => host.Services.GetRequiredService<TaskScannerService>().FindJob(id)!.Commits[0].Sha;

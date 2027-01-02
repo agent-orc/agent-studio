@@ -4,8 +4,10 @@ import { TaskState, type TaskInfo } from '../../../models/task.model';
 import type {
   GitFileChange,
   GitStatus,
+  TaskChange,
   TaskCommitDetail,
   TaskCommitInfo,
+  TaskCommitRecord,
   TaskProvenanceView,
 } from '../../../features/git';
 import { TaskService } from '../../../services/task.service';
@@ -17,9 +19,11 @@ import {
   VisibleIntervalHandle,
 } from '../../../utils/visible-interval';
 import { isGitFactsWarming } from '../../../utils/git-facts-warming';
+import { serverErrorMessage } from '../../../utils/server-error-message';
+import { firstFileToOpen } from '../components/code-browser/code-files.model';
 
-/** Shown when a commit diff object is still being written by the Git fact producer (AGT-3323). */
-export const DIFF_WARMING_TEXT = '(The diff is still being prepared. Select the file again in a moment.)';
+/** Shown while the Git fact producer still writes the diff or the file (AGT-3323). */
+const WARMING_TEXT = 'Git still prepares this file. Try again in a moment.';
 
 /**
  * Longest time the git-dependent acceptance primary waits for the provenance
@@ -29,12 +33,12 @@ export const DIFF_WARMING_TEXT = '(The diff is still being prepared. Select the 
  */
 export const PROVENANCE_WAIT_MS = 8000;
 
-type GitRead = 'status' | 'commitFiles' | 'diff' | 'preview' | 'reviews' | 'provenance';
+type GitRead = 'status' | 'commitFiles' | 'diff' | 'file' | 'reviews' | 'provenance' | 'commits';
 
 type GitRef =
   | { readonly kind: 'worktree' }
   | { readonly kind: 'commit'; readonly sha: string }
-  | { readonly kind: 'aggregate'; readonly range: string; readonly previewSha: string | null }
+  | { readonly kind: 'change'; readonly range: string }
   | { readonly kind: 'chain'; readonly range: string };
 
 interface GitReadContext {
@@ -68,36 +72,37 @@ export class GitPaneService implements OnDestroy {
   readonly loading = signal(false);
   readonly selectedDiffPath = signal<string | null>(null);
   readonly diffText = signal<string>('');
+  readonly diffState = signal<'idle' | 'loading' | 'loaded' | 'error'>('idle');
+  /** Why there is no diff to show: too large, not written yet, or a failed read. */
+  readonly diffReason = signal<string | null>(null);
 
-  // --- md/html preview (AGT-2008) --------------------------------------
-  // The git-pane can render a changed .md/.html file as a formatted preview
-  // instead of its diff. Content is fetched lazily the first time the preview
-  // is shown for a path, from the same ref the diff came from (working tree,
-  // the selected commit, or - in the aggregated view - the newest task
-  // commit) so the preview matches what the diff shows.
-  readonly previewContent = signal<string | null>(null);
-  readonly previewLoading = signal(false);
-  readonly previewError = signal<string | null>(null);
-  readonly previewIsBinary = signal(false);
-  private readonly PREVIEW_CACHE_LIMIT = 16;
-  private previewCache = new Map<string, { content: string; isBinary: boolean }>();
+  /**
+   * The full text of the selected file, for the whole file and the rendered
+   * preview. It is read on demand from the ref the diff came from: the working
+   * tree, the selected commit, or the commit that shows the result of the card.
+   */
+  readonly fileContent = signal<string | null>(null);
+  readonly fileLoading = signal(false);
+  readonly fileError = signal<string | null>(null);
+  readonly fileIsBinary = signal(false);
+  private readonly FILE_CACHE_LIMIT = 16;
+  private fileCache = new Map<string, { content: string; isBinary: boolean }>();
   readonly commitMessage = signal('');
   readonly committing = signal(false);
   readonly generatingMsg = signal(false);
 
   /**
    * Small LRU diff cache keyed by task, Git ref and path. Selecting a file in
-   * the tree fires a backend `git diff` / `git show` round-trip; without
-   * a cache, clicking back-and-forth across files repeatedly pays the
-   * network cost and the diff2html re-render. The cache invalidates
+   * the tree fires a backend round-trip; without a cache, clicking
+   * back-and-forth across files repeatedly pays the network cost. The cache invalidates
    * whenever `setJob` is called for a different job, when the working
    * tree refreshes (`refresh()` resets the worktree slice), and on
    * commit (history changes). 32 entries keeps memory bounded for the
    * largest realistic change sets.
    */
   private readonly DIFF_CACHE_LIMIT = 32;
-  private diffCache = new Map<string, string>();
-  private cacheGet(key: string): string | undefined {
+  private diffCache = new Map<string, DiffBody>();
+  private cacheGet(key: string): DiffBody | undefined {
     const v = this.diffCache.get(key);
     if (v !== undefined) {
       // Touch LRU order.
@@ -106,7 +111,7 @@ export class GitPaneService implements OnDestroy {
     }
     return v;
   }
-  private cachePut(key: string, value: string): void {
+  private cachePut(key: string, value: DiffBody): void {
     if (this.diffCache.has(key)) this.diffCache.delete(key);
     this.diffCache.set(key, value);
     while (this.diffCache.size > this.DIFF_CACHE_LIMIT) {
@@ -116,7 +121,7 @@ export class GitPaneService implements OnDestroy {
     }
   }
   private invalidateWorktreeCaches(): void {
-    for (const cache of [this.diffCache, this.previewCache]) {
+    for (const cache of [this.diffCache, this.fileCache]) {
       for (const key of cache.keys()) {
         if (key.startsWith('worktree|')) cache.delete(key);
       }
@@ -146,7 +151,7 @@ export class GitPaneService implements OnDestroy {
    * click.
    */
   readonly commitReview = computed<CodeReviewListEntry | null>(() => {
-    const sha = this.commitDetail()?.commit?.sha ?? null;
+    const sha = this.shownCommit()?.sha ?? null;
     if (!sha) return null;
     return this.codeReviews().find((r) => reviewMatchesSha(r.commit, sha)) ?? null;
   });
@@ -197,21 +202,25 @@ export class GitPaneService implements OnDestroy {
     this.commitChain().filter((commit) => !isSuperseded(commit)),
   );
   /**
-   * SHA of the commit the detail view is filtered to. `null` is the
-   * default for multi-commit tasks and means "all commits aggregated":
-   * the file list + per-file diffs are combined across every commit
-   * attributed to the task. A non-null SHA filters the view down to that
-   * single commit. Single-commit tasks pin this to their one SHA (no
-   * filter is offered).
+   * SHA of the commit the view is filtered to. `null` is the default and
+   * shows the change of the card against its base.
    */
   readonly selectedCommitSha = signal<string | null>(null);
 
-  /**
-   * File list aggregated across every commit attributed to this task.
-   * Populated only while {@link isAggregate} is active; the single-commit
-   * file list lives on {@link commitDetail}.
-   */
-  readonly aggregateFiles = signal<GitFileChange[]>([]);
+  /** The one commit a header can name: the selected one, or the only one of the card. */
+  readonly shownCommit = computed<TaskCommitInfo | null>(() => {
+    const sha = this.selectedCommitSha();
+    if (sha !== null) return this.commitChain().find(commit => commit.sha === sha) ?? null;
+    const active = this.activeCommitChain();
+    if (active.length > 1) return null;
+    return active[0] ?? this.commitChain().at(-1) ?? null;
+  });
+
+  /** The change of the card against its base. It stays while one commit is shown. */
+  readonly change = signal<TaskChange | null>(null);
+  /** Lines and kinds of the commits, for the commit table. */
+  readonly commitRecords = signal<TaskCommitRecord[]>([]);
+  readonly commitRecordsState = signal<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   /** Only a completed file read can establish that a commit has no files. */
   readonly commitFilesState = signal<'idle' | 'loading' | 'error' | 'loaded'>('idle');
 
@@ -220,20 +229,23 @@ export class GitPaneService implements OnDestroy {
     this.commitChain().length > 0 ? 'commit' : 'worktree',
   );
 
-  /**
-   * True when the detail view shows the combined diff across all task
-   * commits. Only reachable for multi-commit tasks; a lone commit always
-   * renders as itself so the redundant "all = the one commit" filter is
-   * never shown.
-   */
+  /** True while the change of the card is shown, not one of its commits. */
   readonly isAggregate = computed<boolean>(
-    () => this.activeCommitChain().length > 1 && this.selectedCommitSha() === null,
+    () => this.viewMode() === 'commit' && this.selectedCommitSha() === null,
   );
 
-  /** Files backing the commit-mode tree: aggregated set, or the single commit's. */
+  /** Files of the current view: the change of the card, or the selected commit's. */
   readonly commitFiles = computed<GitFileChange[]>(() =>
-    this.isAggregate() ? this.aggregateFiles() : this.commitDetail()?.files ?? [],
+    this.isAggregate() ? this.change()?.files ?? [] : this.commitDetail()?.files ?? [],
   );
+
+  /** Files the browser lists, in commit mode and for the working tree of a running card. */
+  readonly files = computed<readonly GitFileChange[]>(() =>
+    this.viewMode() === 'commit' ? this.commitFiles() : this.status()?.files ?? [],
+  );
+
+  /** The file the address asks for. It opens as soon as the list that holds it is loaded. */
+  private wantedPath: string | null = null;
 
   private currentJob: TaskInfo | null = null;
   private readGeneration = 0;
@@ -249,7 +261,7 @@ export class GitPaneService implements OnDestroy {
     if (this.viewMode() === 'worktree') return { kind: 'worktree' };
     const sha = this.selectedCommitSha();
     return sha === null
-      ? { kind: 'aggregate', range: commitChainSignature(this.commitChain()), previewSha: this.newestCommitSha() }
+      ? { kind: 'change', range: commitChainSignature(this.commitChain()) }
       : { kind: 'commit', sha };
   }
 
@@ -400,7 +412,7 @@ export class GitPaneService implements OnDestroy {
     this.clearProvenanceWait();
     this.codeReviews.set([]);
     this.diffCache.clear();
-    this.previewCache.clear();
+    this.fileCache.clear();
     const chain = info?.commits ?? (info?.commit ? [info.commit] : []);
     this.commitChain.set(chain);
     if (visible) {
@@ -489,45 +501,50 @@ export class GitPaneService implements OnDestroy {
     this.provenanceWaitTimer = null;
   }
 
-  /**
-   * Pick the default commit-detail view for a freshly-set chain:
-   *   - empty chain  -> no commit view (worktree mode).
-   *   - one commit   -> that commit (no aggregate filter is offered).
-   *   - many commits -> the aggregated "all commits" diff.
-   */
+  /** Show the change of the card for a freshly set chain; a card without commits has none. */
   private applyCommitDefault(chain: TaskCommitInfo[]): void {
     if (chain.length === 0) return;
-    const active = chain.filter((commit) => !isSuperseded(commit));
-    if (active.length > 1) {
-      this.selectedCommitSha.set(null);
-      this.loadAggregate();
-    } else {
-      const selected = active[0] ?? chain[chain.length - 1];
-      this.selectedCommitSha.set(selected.sha);
-      this.loadCommitDetail();
-    }
+    this.selectedCommitSha.set(null);
+    this.loadChange();
   }
 
-  /**
-   * Switch the detail view back to the aggregated "all commits" diff.
-   * No-op when already aggregated. Drops the single-commit detail so the
-   * aggregate header + combined file list take over.
-   */
+  /** Leave the single commit and show the change of the card again. */
   selectAllCommits(): void {
     if (this.selectedCommitSha() === null) return;
     this.selectedCommitSha.set(null);
-    this.loadAggregate();
+    const change = this.change();
+    if (!change) {
+      this.loadChange();
+      return;
+    }
+    this.cancelReads('commitFiles');
+    this.commitDetail.set(null);
+    this.clearFileSelection();
+    this.commitFilesState.set('loaded');
+    this.openPreferredFile(change.files);
   }
 
-  /**
-   * Load the file list aggregated across every commit attributed to this
-   * task. Default-selects the first changed file so the combined diff is
-   * visible without a click.
-   */
-  private loadAggregate(): void {
+  private loadChange(): void {
     const context = this.readContext(this.selectedRef());
-    if (!context || context.ref.kind !== 'aggregate') return;
-    this.loadCommitFiles(context, null, this.jobService.getJobCommitFilesAggregate(context.taskId, context.watchPath));
+    if (!context || context.ref.kind !== 'change') return;
+    this.change.set(null);
+    this.loadCommitFiles(context, null, this.jobService.getTaskChange(context.taskId, context.watchPath));
+  }
+
+  /** Load lines and kinds of the commits once per chain, when the commit table opens. */
+  loadCommitRecords(): void {
+    const context = this.chainContext();
+    if (!context || this.viewMode() !== 'commit'
+      || this.commitRecordsState() === 'loading' || this.commitRecordsState() === 'loaded') return;
+    this.commitRecordsState.set('loading');
+    this.read('commits', context, this.jobService.getTaskCommits(context.taskId, context.watchPath), {
+      next: response => {
+        const ready = !isGitFactsWarming(response) && Array.isArray(response?.commits);
+        this.commitRecords.set(ready ? response.commits : []);
+        this.commitRecordsState.set(ready ? 'loaded' : 'error');
+      },
+      error: () => this.commitRecordsState.set('error'),
+    });
   }
 
   /**
@@ -538,94 +555,79 @@ export class GitPaneService implements OnDestroy {
    * gate refuses unrelated SHAs.
    */
   selectChainCommit(sha: string): void {
-    const info = this.currentJob;
-    if (!info) return;
-    const entry = this.commitChain().find((c) => c.sha === sha);
-    if (!entry) return;
-    if (this.selectedCommitSha() === sha) return;
+    if (!this.currentJob || this.selectedCommitSha() === sha || !this.isKnownCommit(sha)) return;
     this.selectedCommitSha.set(sha);
-    this.loadChainCommit(entry);
+    this.loadCommit(sha);
+  }
+
+  private isKnownCommit(sha: string): boolean {
+    return this.commitChain().some(commit => commit.sha === sha)
+      || this.commitRecords().some(commit => commit.sha === sha)
+      || this.change()?.landed?.sha === sha;
   }
 
   /** Retry the current selection without changing its SHA or aggregate mode. */
   retryCommitFiles(): void {
     if (this.commitFilesState() !== 'error' || this.viewMode() !== 'commit') return;
     const sha = this.selectedCommitSha();
-    if (sha === null) this.loadAggregate();
-    else {
-      const entry = this.commitChain().find(commit => commit.sha === sha);
-      if (entry) this.loadChainCommit(entry);
-    }
+    if (sha === null) this.loadChange();
+    else this.loadCommit(sha);
   }
 
-  private loadChainCommit(entry: TaskCommitInfo): void {
-    const context = this.readContext({ kind: 'commit', sha: entry.sha });
+  private loadCommit(sha: string): void {
+    const context = this.readContext({ kind: 'commit', sha });
     if (!context) return;
-    this.loadCommitFiles(context, entry,
-      this.jobService.getJobCommitFilesBySha(context.taskId, entry.sha, context.watchPath));
-  }
-
-  /**
-   * Load the recorded-commit snapshot for the current job. Tasks that have
-   * been auto-committed on progress→review carry a TaskCommitInfo on
-   * job.json — the backend re-derives the file list from `git show` so the
-   * pane stays accurate even after history rewrites.
-   */
-  loadCommitDetail(): void {
-    const entry = this.commitChain().find(commit => commit.sha === this.selectedCommitSha());
-    if (!entry) return;
-    const context = this.readContext({ kind: 'commit', sha: entry.sha });
-    if (!context) return;
-    const recordedSha = this.currentJob?.commit?.sha;
-    if (recordedSha && recordedSha !== entry.sha) {
-      this.loadChainCommit(entry);
-      return;
-    }
-    this.loadCommitFiles(context, entry, this.jobService.getJobCommit(context.taskId, context.watchPath));
+    this.loadCommitFiles(context, sha,
+      this.jobService.getJobCommitFilesBySha(context.taskId, sha, context.watchPath));
   }
 
   private resetCommitFiles(): void {
     this.selectedCommitSha.set(null);
     this.commitDetail.set(null);
-    this.aggregateFiles.set([]);
+    this.change.set(null);
+    this.commitRecords.set([]);
+    this.commitRecordsState.set('idle');
     this.clearFileSelection();
     this.commitFilesState.set('idle');
   }
 
   private loadCommitFiles(
     context: GitReadContext,
-    entry: TaskCommitInfo | null,
-    source: Observable<{ files: GitFileChange[]; sha?: string; commit?: TaskCommitInfo | null }>,
+    sha: string | null,
+    source: Observable<TaskChange & { sha?: string }>,
   ): void {
     // Keep the known chain header while the files load, including on retry.
-    this.commitDetail.set(entry ? { commit: entry, files: [] } : null);
-    this.aggregateFiles.set([]);
+    const entry = this.commitChain().find(commit => commit.sha === sha) ?? null;
+    this.commitDetail.set(sha ? { commit: entry, files: [] } : null);
     this.clearFileSelection();
     this.commitFilesState.set('loading');
     this.read('commitFiles', context, source, {
       next: response => {
-        const replySha = response?.sha ?? response?.commit?.sha;
-        const wrongCommit = entry && replySha && replySha !== entry.sha;
-        this.settleCommitFiles(
-          isGitFactsWarming(response) || wrongCommit ? undefined : response?.files,
-          entry && response?.commit?.sha === entry.sha ? response.commit : entry,
-        );
+        // A warming, foreign or missing payload has not confirmed an empty change set.
+        const foreign = sha !== null && !!response?.sha && response.sha !== sha;
+        if (isGitFactsWarming(response) || foreign || !Array.isArray(response?.files)) {
+          this.commitFilesState.set('error');
+          return;
+        }
+        if (sha) this.commitDetail.set({ commit: entry, files: response.files });
+        else this.change.set(response);
+        this.commitFilesState.set('loaded');
+        this.openPreferredFile(response.files);
       },
       error: () => this.commitFilesState.set('error'),
     });
   }
 
-  private settleCommitFiles(files: GitFileChange[] | undefined, entry: TaskCommitInfo | null): void {
-    // A warming or missing payload has not confirmed an empty change set.
-    if (!Array.isArray(files)) {
-      this.commitFilesState.set('error');
-      return;
-    }
-    if (entry) this.commitDetail.set({ commit: entry, files });
-    else this.aggregateFiles.set(files);
-    this.commitFilesState.set('loaded');
-    const first = files[0]?.path;
-    if (first) this.selectDiffPath(first);
+  /** Open the file the address asked for, or the first one worth reading. */
+  private openPreferredFile(files: readonly GitFileChange[]): void {
+    const wanted = files.some(file => file.path === this.wantedPath) ? this.wantedPath : firstFileToOpen(files);
+    if (wanted) this.selectDiffPath(wanted);
+  }
+
+  /** Open a file now, or once the list that holds it has loaded. */
+  openFile(path: string): void {
+    this.wantedPath = path;
+    if (this.files().some(file => file.path === path)) this.selectDiffPath(path);
   }
 
   refresh(): void {
@@ -647,9 +649,9 @@ export class GitPaneService implements OnDestroy {
         // If a previously selected file is no longer in the change set,
         // clear the diff so we don't keep stale text on screen.
         const selected = this.selectedDiffPath();
-        if (this.viewMode() === 'worktree' && selected && !status.files.some((f) => f.path === selected)) {
-          this.clearFileSelection();
-        }
+        if (this.viewMode() !== 'worktree') return;
+        if (selected && !status.files.some((f) => f.path === selected)) this.clearFileSelection();
+        if (!this.selectedDiffPath()) this.openPreferredFile(status.files ?? []);
       },
       error: (err) => {
         this.loading.set(false);
@@ -659,19 +661,26 @@ export class GitPaneService implements OnDestroy {
   }
 
   selectDiffPath(path: string): void {
-    if (!this.currentJob) return;
-    const toggleOff = this.selectedDiffPath() === path;
+    if (!this.currentJob || this.selectedDiffPath() === path) return;
     this.clearFileSelection();
-    if (toggleOff) return;
+    this.wantedPath = path;
     this.selectedDiffPath.set(path);
     this.loadDiff(path);
   }
 
   private clearFileSelection(): void {
-    this.cancelReads('diff', 'preview');
+    this.cancelReads('diff', 'file');
     this.selectedDiffPath.set(null);
     this.diffText.set('');
-    this.resetPreview();
+    this.diffState.set('idle');
+    this.diffReason.set(null);
+    this.resetFile();
+  }
+
+  /** Read the selected diff again after a failed or unfinished read. */
+  retryDiff(): void {
+    const path = this.selectedDiffPath();
+    if (path) this.loadDiff(path);
   }
 
   private loadDiff(path: string): void {
@@ -680,87 +689,88 @@ export class GitPaneService implements OnDestroy {
     if (!context) return;
     const { taskId, watchPath } = context;
     const cacheKey = gitContextKey(context);
+    const show = ({ text, reason }: DiffBody): void => {
+      this.diffText.set(text);
+      this.diffReason.set(reason);
+      this.diffState.set('loaded');
+    };
     const cached = this.cacheGet(cacheKey);
-    if (cached !== undefined) {
-      this.diffText.set(cached);
+    if (cached) {
+      show(cached);
       return;
     }
-    const source: Observable<string | { diff: string }> = ref.kind === 'worktree'
+    const fail = (reason: string): void => {
+      this.diffReason.set(reason);
+      this.diffState.set('error');
+    };
+    this.diffState.set('loading');
+    const source: Observable<string | { diff: string; emptyReason?: string | null }> = ref.kind === 'worktree'
       ? this.jobService.getGitDiff(taskId, path, watchPath)
       : ref.kind === 'commit'
         ? this.jobService.getJobCommitDiffBySha(taskId, ref.sha, path, watchPath)
-        : this.jobService.getJobCommitDiffAggregate(taskId, path, watchPath);
+        : this.jobService.getTaskChangeDiff(taskId, path, watchPath);
     this.read('diff', context, source, {
       next: (res, identity) => {
         if (isGitFactsWarming(res)) {
-          this.diffText.set(DIFF_WARMING_TEXT);
+          fail(WARMING_TEXT);
           return;
         }
-        const text = typeof res === 'string' ? res : typeof res?.diff === 'string' ? res.diff : '';
-        if (text && this.canCache(identity)) this.cachePut(cacheKey, text);
-        this.diffText.set(text);
+        const body: DiffBody = typeof res === 'string' ? { text: res, reason: null }
+          : { text: typeof res?.diff === 'string' ? res.diff : '', reason: res?.emptyReason ?? null };
+        if (body.text && this.canCache(identity)) this.cachePut(cacheKey, body);
+        show(body);
       },
-      error: () => this.diffText.set('(failed to load diff)'),
+      error: error => fail(serverErrorMessage(error, 'The diff could not be loaded.')),
     });
   }
 
   /**
-   * Fetch the formatted-preview source for a path (md/html rendering). Serves
-   * from an LRU cache when possible so toggling Diff <-> Preview is instant;
-   * otherwise pulls the file text from the ref that backs the current view
-   * (working tree, the selected commit, or the newest task commit for the
-   * aggregated diff). Late responses are dropped when the selection has moved
-   * on, mirroring {@link selectDiffPath}'s stale-guard.
+   * Read the full text of the selected file, from the cache when it holds it.
+   * A late answer is dropped when the selection has moved on.
    */
-  loadPreview(path: string): void {
-    if (!path || this.selectedDiffPath() !== path || this.reads.has('preview')) return;
+  loadFile(path: string): void {
+    if (!path || this.selectedDiffPath() !== path || this.reads.has('file')) return;
     const ref = this.selectedRef();
     const context = this.readContext(ref, path);
     if (!context) return;
     const { taskId, watchPath } = context;
-
     const key = gitContextKey(context);
-    const cached = this.previewCacheGet(key);
+    const cached = this.fileCacheGet(key);
+    this.resetFile();
     if (cached) {
-      this.previewContent.set(cached.isBinary ? '' : cached.content);
-      this.previewIsBinary.set(cached.isBinary);
-      this.previewError.set(null);
-      this.previewLoading.set(false);
+      this.fileContent.set(cached.content);
+      this.fileIsBinary.set(cached.isBinary);
       return;
     }
 
-    this.previewContent.set(null);
-    this.previewIsBinary.set(false);
-    this.previewError.set(null);
-    this.previewLoading.set(true);
-
-    const sha = ref.kind === 'commit' ? ref.sha : ref.kind === 'aggregate' ? ref.previewSha : null;
+    const sha = ref.kind === 'commit' ? ref.sha
+      : ref.kind === 'change' ? this.change()?.headSha ?? this.newestCommitSha() : null;
     if (ref.kind !== 'worktree' && !sha) {
-      this.previewLoading.set(false);
-      this.previewError.set('No commit to preview.');
+      this.fileError.set('This card has no commit that holds the file.');
       return;
     }
+    this.fileLoading.set(true);
     const source = sha
       ? this.jobService.getJobCommitFileBySha(taskId, sha, path, watchPath)
       : this.jobService.getGitFileContent(taskId, path, watchPath);
-    const fail = () => {
-      this.previewLoading.set(false);
-      this.previewError.set('Failed to load preview.');
+    const fail = (reason: string): void => {
+      this.fileLoading.set(false);
+      this.fileError.set(reason);
     };
-    this.read('preview', context, source, {
+    this.read('file', context, source, {
       next: (res, identity) => {
         if (isGitFactsWarming(res)) {
-          fail();
+          fail(WARMING_TEXT);
           return;
         }
-        const content = typeof res?.content === 'string' ? res.content : '';
         const isBinary = res?.isBinary === true;
-        if (this.canCache(identity)) this.previewCachePut(key, { content, isBinary });
-        this.previewLoading.set(false);
-        this.previewIsBinary.set(isBinary);
-        this.previewContent.set(isBinary ? '' : content);
+        const content = !isBinary && typeof res?.content === 'string' ? res.content : '';
+        if (this.canCache(identity)) this.fileCachePut(key, { content, isBinary });
+        this.fileLoading.set(false);
+        this.fileIsBinary.set(isBinary);
+        this.fileContent.set(content);
       },
-      error: fail,
+      error: error => fail(serverErrorMessage(error, 'The file could not be loaded.')),
     });
   }
 
@@ -771,25 +781,25 @@ export class GitPaneService implements OnDestroy {
     return chain.length ? chain[chain.length - 1].sha : null;
   }
 
-  private previewCacheGet(key: string): { content: string; isBinary: boolean } | undefined {
-    const v = this.previewCache.get(key);
-    if (v !== undefined) { this.previewCache.delete(key); this.previewCache.set(key, v); }
+  private fileCacheGet(key: string): { content: string; isBinary: boolean } | undefined {
+    const v = this.fileCache.get(key);
+    if (v !== undefined) { this.fileCache.delete(key); this.fileCache.set(key, v); }
     return v;
   }
-  private previewCachePut(key: string, value: { content: string; isBinary: boolean }): void {
-    if (this.previewCache.has(key)) this.previewCache.delete(key);
-    this.previewCache.set(key, value);
-    while (this.previewCache.size > this.PREVIEW_CACHE_LIMIT) {
-      const oldest = this.previewCache.keys().next().value;
+  private fileCachePut(key: string, value: { content: string; isBinary: boolean }): void {
+    if (this.fileCache.has(key)) this.fileCache.delete(key);
+    this.fileCache.set(key, value);
+    while (this.fileCache.size > this.FILE_CACHE_LIMIT) {
+      const oldest = this.fileCache.keys().next().value;
       if (oldest === undefined) break;
-      this.previewCache.delete(oldest);
+      this.fileCache.delete(oldest);
     }
   }
-  private resetPreview(): void {
-    this.previewContent.set(null);
-    this.previewIsBinary.set(false);
-    this.previewError.set(null);
-    this.previewLoading.set(false);
+  private resetFile(): void {
+    this.fileContent.set(null);
+    this.fileIsBinary.set(false);
+    this.fileError.set(null);
+    this.fileLoading.set(false);
   }
 
   generateCommitMessage(): void {
@@ -837,6 +847,11 @@ export class GitPaneService implements OnDestroy {
         this.errorDialog.show(err, { title: 'Open in VS Code failed', source: `Task ${info.id}` }),
     });
   }
+}
+
+interface DiffBody {
+  readonly text: string;
+  readonly reason: string | null;
 }
 
 function sameJobIdentity(a: TaskInfo | null, b: TaskInfo | null): boolean {

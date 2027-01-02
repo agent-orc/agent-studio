@@ -1,0 +1,40 @@
+<div class="code-bar">
+  <app-segmented-control [options]="views()" [value]="state.view()" ariaLabel="Code view"
+    (valueChange)="state.show($event)" />
+  @if (sums(); as sums) { <p class="code-bar__sums" data-testid="code-sums">{{ sums }}</p> }
+  <button type="button" class="code-button code-bar__editor" data-testid="code-open-editor" (click)="openEditor.emit()">Open in VS Code</button>
+</div>
+@if (landedThrough(); as key) {
+  <p class="code-note" data-testid="code-landed">On {{ landedBranch() }} through {{ key }}</p>
+}
+@if (state.view() === 'commits') {
+  <app-code-commits />
+} @else {
+  @if (shownCommit(); as commit) {
+    <p class="code-note" data-testid="code-commit-note">Files of commit <span class="code-note__sha">{{ commit }}</span>
+      <button type="button" class="code-button" data-testid="code-show-all" (click)="state.showCommit(null)">Show the whole change</button>
+    </p>
+  } @else if (git.viewMode() === 'worktree' && isActiveJob() && git.status(); as status) {
+    <p class="code-note" data-testid="git-run-location">Working files of {{ status.branch || 'a detached commit' }}
+      ({{ status.isWorktree ? 'worktree of this card' : 'main checkout' }})
+      <button type="button" class="code-button" data-testid="code-refresh" [disabled]="git.loading()" (click)="git.refresh()">Refresh</button>
+    </p>
+  }
+  <section class="code-panel" data-testid="code-panel" aria-label="Files" [class.code-panel--single]="!listOpen()"
+    [class.code-panel--maximized]="state.maximized()">
+    @if (notice(); as notice) {
+      <div class="code-panel__notice" role="status" data-testid="code-notice">
+        <p>{{ notice.text }}</p>
+        @if (notice.retry) {
+          <button type="button" class="code-button" data-testid="code-retry" (click)="retry()">Try again</button>
+        }
+      </div>
+    } @else {
+      @if (listOpen()) {
+        <app-code-file-tree id="code-file-list" class="code-panel__tree" [files]="state.files()" [nodes]="state.tree()"
+          [selected]="state.path()" [(query)]="state.query" [(area)]="state.area" (openFile)="openFile($event)" />
+      }
+      <app-code-file-view class="code-panel__file" [(listOpen)]="listOpen" />
+    }
+  </section>
+}

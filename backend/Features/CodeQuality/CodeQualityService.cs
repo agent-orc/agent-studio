@@ -187,12 +187,14 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
             m.History, m.Trend, record.FileCount ?? m.Files.Count, counts.Sum(c => c.Current), counts, m.Rings, m.BaseRings);
     }
 
-    public CodeQualityFilesResponse? Files(string project, int page, int pageSize)
+    /// <summary>A page of the measured files; with <paramref name="path"/> only the file of that exact path.</summary>
+    public CodeQualityFilesResponse? Files(string project, int page, int pageSize, string? path = null)
     {
         var record = store.Latest(project);
         if (record is null) return null;
         var (safePage, safeSize) = SafePaging(page, pageSize);
-        var files = record.Measurement.Files;
+        IReadOnlyList<FileMetrics> files = string.IsNullOrWhiteSpace(path) ? record.Measurement.Files
+            : record.Measurement.Files.Where(file => file.Path == path).ToList();
         var slice = files.Skip((safePage - 1) * safeSize).Take(safeSize).ToList();
         return new CodeQualityFilesResponse(record.Measurement.Commit, files.Count, safePage, safeSize,
             slice.Select(f => f.Path).ToList(),

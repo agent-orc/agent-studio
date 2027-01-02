@@ -98,7 +98,7 @@ The underlined tabs share one labelled scroll region. Panels use the full availa
 | Overview | Notices in priority order, outcome, summary tiles, operator decision and full result |
 | Brief | Prompt, documents, attachments, rename history, extensions and brief checks |
 | Concept | Concept review |
-| Code | Git commits, file tree, diffs, previews and commit actions |
+| Code | File tree with search, changes or whole file of each file, line selection for the chat, previews, commits and commit actions |
 | Tests | Test evidence and quality |
 | Delivery | Integration, release gate, environments, preview, batch and quick change |
 | Pictures | Screenshot strip and picture pairs |
@@ -109,7 +109,7 @@ The underlined tabs share one labelled scroll region. Panels use the full availa
 
 ### Task addresses
 
-`#/tasks/<key>` opens Overview. A tab writes its lower-case name to `#/tasks/<key>/<tab>` using history replacement. The lane pager retains the current tab if available. A new board selection starts on Overview. A missing Concept tab falls back to Overview. Both legacy path segments and `?view=` values resolve through the same parser. The aliases are `runs` to Activity, `review` to Team, `changes` to Code, `relations` to Related and `result` to Overview. Local selections such as Timeline and Code Review continue to resolve inside their parent tab.
+`#/tasks/<key>` opens Overview. A tab writes its lower-case name to `#/tasks/<key>/<tab>` using history replacement. The lane pager retains the current tab if available. A new board selection starts on Overview. A missing Concept tab falls back to Overview. Both legacy path segments and `?view=` values resolve through the same parser. The aliases are `runs` to Activity, `review` to Team, `changes` to Code, `relations` to Related and `result` to Overview. Code adds the open file, its line and its view: `#/tasks/<key>/code/files/<path>?line=42&show=whole`, or `#/tasks/<key>/code/commits`. Local selections such as Timeline and Code Review continue to resolve inside their parent tab.
 
 The pins panel reads the included, versioned rules in the recorded prompt-enrichment report. The catalogue tracks instruction revisions separately. The task page has no sync action until a task-scoped drift and update API exists.
 

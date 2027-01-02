@@ -1,0 +1,67 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../code-controls' as controls;
+
+.code-button { @include controls.button; }
+
+:host { display: block; }
+
+.commits {
+  @include m.deck-panel(var(--studio-spacing-0));
+  min-width: 0;
+  overflow: hidden;
+}
+.commits__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+}
+.commits__title {
+  margin: var(--studio-spacing-0);
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-weight: 650;
+}
+.commits__note,
+.commits__message {
+  margin: var(--studio-spacing-0);
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+}
+.commits__message { padding: var(--studio-spacing-0) var(--studio-spacing-4) var(--studio-spacing-3); }
+.commits__scroll {
+  overflow-x: auto;
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}
+.commits__table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+
+  th, td {
+    padding: var(--studio-spacing-2) var(--studio-spacing-4);
+    border-top: 1px solid var(--studio-card-border);
+    text-align: left;
+    vertical-align: top;
+  }
+  th { white-space: nowrap; color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); font-weight: 600; }
+}
+.commits__table .commits__number { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.commits__when { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.commits__subject { display: block; color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); overflow-wrap: anywhere; }
+.commits__sha {
+  white-space: nowrap;
+  padding: var(--studio-spacing-0);
+  border: 0;
+  background: none;
+  color: var(--studio-link-ink);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--studio-font-size-md);
+  cursor: pointer;
+
+  &:hover { text-decoration: underline; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}

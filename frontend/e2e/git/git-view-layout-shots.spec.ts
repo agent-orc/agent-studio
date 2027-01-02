@@ -1,15 +1,13 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-import { openPane } from '../helpers/task-panes';
 
 /**
  * AGT-2453 Git-View topology and layout evidence shots.
  *
- * Drives the two surfaces the layout overhaul targets, with every backend
- * route mocked, and writes full-page screenshots for both themes:
- *   1. Project Hub · Git View  (`project-git-panel`) with a commit + diff open.
- *   2. Extended Git/Diff pane   (`git-pane`) maximized into its split layout.
+ * Drives the Project Hub · Git View (`project-git-panel`) with a commit and its
+ * diff open, with every backend route mocked, and writes full-page screenshots
+ * for both themes.
  *
  * The output directory + phase label are driven by env so the same spec can be
  * run against the stable frontend (BEFORE) and the worktree dev frontend
@@ -18,7 +16,7 @@ import { openPane } from '../helpers/task-panes';
  *   SHOT_PHASE "before" | "after"        (default: "before")
  *
  * This spec is evidence-only; the behavioural regressions live in the existing
- * project-hub-git-view / git-tree-and-split / gitview-polish specs.
+ * project-hub-git-view spec.
  */
 
 const PROJECT = 'demo-project';
@@ -177,109 +175,6 @@ async function openHubOnGit(page: Page): Promise<void> {
   await expect(page.getByTestId('app-root')).toBeVisible({ timeout: BOOT_TIMEOUT });
 }
 
-/* --------------------------------------------------------------------- */
-/* Surface 2: Extended Git/Diff pane (task detail, maximized split)       */
-/* --------------------------------------------------------------------- */
-
-const WATCH_PATH = 'C:/fixtures/git-view-layout';
-const JOB_ID = 'git-view-layout-shot';
-
-const PANE_COMMIT = {
-  sha: 'feedbeef1234567890feedbeef1234567890feed',
-  shortSha: 'feedbee',
-  message: 'feat: git view layout overhaul\n\nFill the available surface, tighten the header, and let the tree + diff grow.',
-  filesChanged: COMMIT_FILES.length,
-  files: COMMIT_FILES.map(f => f.path),
-  at: '2026-07-09T08:00:00Z',
-};
-
-function makePaneDetail(): unknown {
-  return {
-    info: {
-      id: JOB_ID,
-      jobKey: `${WATCH_PATH}::${JOB_ID}`,
-      title: 'Git view layout fixture',
-      state: '5-human-review',
-      agent: 'claude',
-      cliType: 'claude',
-      model: 'claude-opus-4-8',
-      watchPath: WATCH_PATH,
-      projectName: PROJECT,
-      folderPath: `${WATCH_PATH}/.orchestrator/jobs/5-human-review/${JOB_ID}`,
-      sessionName: null,
-      lastUsage: null,
-      execution: null,
-      order: 1,
-      commit: PANE_COMMIT,
-      commits: [PANE_COMMIT],
-      ownerClientId: 'local-default',
-    },
-    promptMarkdown: 'Git view layout fixture prompt.',
-    statusMarkdown: '',
-    log: [],
-    promptHistory: [],
-    contextUsage: null,
-    reviewEvidence: [],
-    summaryState: { status: 'none', startedAt: null, finishedAt: null, errorMessage: null },
-  };
-}
-
-async function installPaneRoutes(page: Page): Promise<void> {
-  const idEsc = JOB_ID.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const detail = makePaneDetail();
-  const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-
-  await page.route('**/api/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => { /* late */ }));
-  await page.route('**/api/runner/orchestrator-feed**', r => r.fulfill(json({ entries: [], generatedAtUtc: '2026-07-31T00:00:00Z' })));
-  await page.route('**/api/v1/studio/auth/status', r => r.fulfill(json({
-    profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
-  })));
-  await page.route(/\/api\/(?:jobs|tasks)(\?|$)/, r => r.fulfill(json([])));
-  await page.route(/\/api\/v1\/studio\/board/, r => r.fulfill(json(EMPTY_GROUPED)));
-  await page.route('**/api/watch-paths**', r => r.fulfill(json([{ name: PROJECT, path: WATCH_PATH, rootPath: WATCH_PATH, repositoryPath: WATCH_PATH }])));
-  await page.route('**/api/v1/workspaces**', r => r.fulfill(json([])));
-  await page.route('**/api/v1/projects**', r => r.fulfill(json([])));
-  await page.route('**/api/environment**', r => r.fulfill(json({ isDev: false, devTools: { updateStableEnabled: false, deleteE2EJobsEnabled: false } })));
-  await page.route('**/api/clients', r => r.fulfill(json([])));
-  await page.route('**/api/cli/usage**', r => r.fulfill(json({ items: [] })));
-  await page.route('**/api/cli/quota**', r => r.fulfill(json({ items: [] })));
-  await page.route(/\/api\/v1\/studio\/runner\/status(\?|$)/, r => r.fulfill(json({
-    projects: { [PROJECT]: { projectName: PROJECT, mode: 'manual', activeJobId: null, activeExecution: null, queuedJobIds: [] } },
-  })));
-  await page.route(new RegExp(`/api/(?:jobs|tasks)/${idEsc}/output(\\?|$)`), r => r.fulfill(json([])));
-  await page.route(new RegExp(`/api/(?:jobs|tasks)/${idEsc}/runs(\\?|$)`), r => r.fulfill(json({ runs: [] })));
-  await page.route(new RegExp(`/api/(?:jobs|tasks)/${idEsc}/session-events(\\?|$)`), r => r.fulfill(json({ events: [], sessionChain: [] })));
-  await page.route(new RegExp(`/api/(?:jobs|tasks)/${idEsc}/claude-session(\\?|$)`), r => r.fulfill({ status: 200, contentType: 'application/json', body: 'null' }));
-  await page.route(new RegExp(`/api/(?:jobs|tasks)/${idEsc}/git/hygiene(\\?|$)`), r => r.fulfill(json({
-    projectName: PROJECT, isRepo: true, isDirty: false, hasUpstream: true, ahead: 0, behind: 0,
-    job: { jobId: JOB_ID, state: '5-human-review', jobInfoCommitPresent: true, stampedCommitSha: PANE_COMMIT.sha, acceptedTaskUncommitted: false },
-    error: null,
-  })));
-  await page.route(new RegExp(`/api/(?:jobs|tasks)/${idEsc}/git/status(\\?|$)`), r => r.fulfill(json({
-    isRepo: true, branch: 'main', filesChanged: 0, totalAdded: 0, totalRemoved: 0, files: [], error: null,
-  })));
-  // Commit-mode per-file diff: the endpoint returns JSON `{ diff }` (both the
-  // aggregate `commits/diff` and per-sha `commits/{sha}/diff`). Returning text
-  // here makes Angular's JSON parse throw -> a spurious error dialog + blank
-  // diff, so this MUST be JSON.
-  await page.route(new RegExp(`/api/(?:jobs|tasks)/${idEsc}/commits/(?:[0-9a-f]+/)?diff\\b`), r => {
-    const p = new URL(r.request().url()).searchParams.get('path') ?? PANE_COMMIT.files[0];
-    return r.fulfill(json({ diff: diffBody(p), hasDiff: true, emptyReason: null }));
-  });
-  // Worktree-mode diff is served as text/plain.
-  await page.route(new RegExp(`/api/(?:jobs|tasks)/${idEsc}/git/diff\\?.*`), r => {
-    const p = new URL(r.request().url()).searchParams.get('path') ?? PANE_COMMIT.files[0];
-    return r.fulfill({ status: 200, contentType: 'text/plain', body: diffBody(p) });
-  });
-  await page.route(new RegExp(`/api/(?:jobs|tasks)/${idEsc}/commits/(?:[0-9a-f]+/)?files`), r => r.fulfill(json({ sha: PANE_COMMIT.sha, files: COMMIT_FILES })));
-  await page.route(new RegExp(`/api/(?:jobs|tasks)/${idEsc}/commit(\\?|$)`), r => r.fulfill(json({ commit: PANE_COMMIT, files: COMMIT_FILES })));
-  await page.route(new RegExp(`/api/v1/projects/[^/]+/tasks/${idEsc}(\\?|$)`), r => r.fulfill(json(detail)));
-}
-
-/* --------------------------------------------------------------------- */
-/* Shared helpers                                                         */
-/* --------------------------------------------------------------------- */
-
 async function setTheme(page: Page, theme: 'dark' | 'light'): Promise<void> {
   await page.evaluate((t) => {
     document.documentElement.dataset['studioTheme'] = t;
@@ -354,51 +249,6 @@ test.describe('AGT-2453 Git-View topology and layout shots (mocked)', () => {
       await page.waitForTimeout(150);
 
       await save(page, testInfo, `git-hub-panel--${theme}`);
-    });
-
-    test(`Extended Git pane (split) — ${theme}`, async ({ page }, testInfo) => {
-      await page.addInitScript(() => {
-        try {
-          localStorage.setItem('taskboard.panesVisible', JSON.stringify({ prompt: false, protocol: true, git: true }));
-          localStorage.setItem('taskboard.activeInspectorTab', '"activity"');
-        } catch { /* private mode */ }
-        // Suppress any transient mock-fixture error dialog so it never obscures
-        // the layout evidence. A CSP nonce blocks injected <style>, so remove the
-        // overlay node in JS via a MutationObserver — it re-fires on every
-        // re-render, keeping the surface clean for the screenshot.
-        const kill = () => document
-          .querySelectorAll('[data-testid="error-dialog-overlay"]')
-          .forEach(el => el.remove());
-        const start = () => { kill(); new MutationObserver(kill).observe(document.documentElement, { childList: true, subtree: true }); };
-        if (document.documentElement) start();
-        else document.addEventListener('DOMContentLoaded', start);
-      });
-      await installPaneRoutes(page);
-      await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
-      // Guard: keep any transient (mock-fixture) error dialog from obscuring the
-      // layout evidence. With the JSON diff mock this should not fire at all.
-      await page.addStyleTag({ content: '[data-testid="error-dialog-overlay"]{display:none !important;}' }).catch(() => { /* pre-nav */ });
-      await openPane(page, 'changes');
-      await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 15_000 });
-      await setTheme(page, theme);
-      await dismissErrorDialog(page);
-
-      // Select the first changed file so the diff column is populated. Click
-      // via evaluate so a transient error-dialog overlay cannot intercept it.
-      const firstFile = page.locator('[data-testid="git-tree-file"]').first();
-      await expect(firstFile).toBeVisible({ timeout: 15_000 });
-      await dismissErrorDialog(page);
-      await page.evaluate(() => document.querySelector<HTMLElement>('[data-testid="git-tree-file"]')?.click());
-      await expect(page.getByTestId('git-diff')).toBeVisible({ timeout: 15_000 });
-
-      // The wide Changes pane shows the tree-left / diff-right split.
-      await dismissErrorDialog(page);
-      await expect(page.getByTestId('git-tree-col')).toBeVisible({ timeout: 10_000 });
-      await expect(page.getByTestId('git-diff-col')).toBeVisible();
-      await page.waitForTimeout(200);
-      await dismissErrorDialog(page);
-
-      await save(page, testInfo, `git-pane-split--${theme}`);
     });
   }
 });

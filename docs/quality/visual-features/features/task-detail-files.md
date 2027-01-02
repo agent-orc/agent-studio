@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Brief holds the prompt, documents, attachments, history and extensions. Open Docs to inspect rendered results and raw sources.
+Brief holds the prompt, documents, attachments, history and extensions. Open Docs to inspect rendered results and raw sources. The changed source files of a card are in the [Code tab](task-detail-git-focus.md).
 
 ![Task detail Docs tab](../../../assets/images/detail-files--pinned.png)
 

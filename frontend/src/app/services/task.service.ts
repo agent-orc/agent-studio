@@ -64,7 +64,7 @@ import { boardCardReferenceKey, STATE_TO_LANE, TaskState } from '../models/task.
 import type { CouncilFindingAction, CouncilReactionDisposition } from '../models/council-review.model';
 import type { ClaudeSessionResponse } from '../features/claude';
 import type { CliModelCatalog, CliCompletionContract, CliUsageReport, ModelMigrationCatalog } from '../features/cli';
-import type { GitFileChange, GitStatus, TaskCommitDetail, TaskProvenanceView } from '../features/git';
+import type { GitFileChange, GitStatus, TaskChange, TaskCommitRecord, TaskProvenanceView } from '../features/git';
 import type {
   OrchestratorLogResponse,
   OrchestratorSessionResponse,
@@ -2249,40 +2249,26 @@ export class TaskService {
     ).pipe(retryWhileWarming());
   }
 
-  // Per-task commit snapshot — what the auto-commit recorded on the
-  // progress→review transition, plus a live re-derivation of the file list.
-  getJobCommit(jobId: string, watchPath?: string) {
-    return this.http.get<TaskCommitDetail>(
-      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/commit`,
+  /** The commits of this task with their lines and kind, newest first. */
+  getTaskCommits(jobId: string, watchPath?: string) {
+    return this.http.get<{ commits: TaskCommitRecord[] }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/commits`,
       this.withWatchPath(watchPath),
     ).pipe(retryWhileWarming());
   }
 
-  getJobCommitDiff(jobId: string, path: string | null, watchPath?: string) {
-    // See getGitDiff: scope the commit diff to one path via HttpParams.set,
-    // not a plain property on the immutable HttpParams (which is dropped).
-    const opts = path ? this.withWatchPathAndPath(watchPath, path) : this.withWatchPath(watchPath);
-    return this.getUtf8Text(`${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/commit/diff`, opts);
-  }
-
-  /**
-   * Aggregated file list across every commit attributed to this task. This is
-   * the default review view when a task carries a commit chain.
-   */
-  getJobCommitFilesAggregate(jobId: string, watchPath?: string) {
-    return this.http.get<{ files: GitFileChange[] }>(
+  /** The change of this task against its base: files, sums and where it landed. */
+  getTaskChange(jobId: string, watchPath?: string) {
+    return this.http.get<TaskChange>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/commits/files`,
       this.withWatchPath(watchPath),
     ).pipe(retryWhileWarming());
   }
 
-  /**
-   * Aggregated diff across every commit attributed to this task, optionally
-   * scoped to one path. The backend concatenates only the task-owned commits.
-   */
-  getJobCommitDiffAggregate(jobId: string, path: string | null, watchPath?: string) {
+  /** The diff of the same change, optionally scoped to one path. */
+  getTaskChangeDiff(jobId: string, path: string | null, watchPath?: string) {
     const opts = path ? this.withWatchPathAndPath(watchPath, path) : this.withWatchPath(watchPath);
-    return this.http.get<{ diff: string; state?: string }>(
+    return this.http.get<{ diff: string; state?: string; emptyReason?: string | null }>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/commits/diff`,
       opts,
     ).pipe(retryWhileWarming());
@@ -2309,7 +2295,7 @@ export class TaskService {
     // See getGitDiff: scope to one path via HttpParams.set, not a plain
     // property on the immutable HttpParams (which is dropped).
     const opts = path ? this.withWatchPathAndPath(watchPath, path) : this.withWatchPath(watchPath);
-    return this.http.get<{ diff: string; state?: string }>(
+    return this.http.get<{ diff: string; state?: string; emptyReason?: string | null }>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/commits/${encodeURIComponent(sha)}/diff`,
       opts,
     ).pipe(retryWhileWarming());

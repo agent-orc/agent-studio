@@ -1836,10 +1836,12 @@ occur. It is not a claim about tunnel transfer time.
   The Runs modal also shows the current operator-owned review-attempt epoch and
   the closed cycle history, including requeue reason, lane crossing, and rotated
   artifact count.
-  The Git pane treats commits without `supersededByAttempt` or `supersededBySha`
-  as the current delivery. Its aggregate diff and count exclude replaced rounds, while a
-  separate history disclosure keeps those commits selectable and labels their
-  relationship, for example `Round 1, replaced by round 2`.
+  The Delivery tab treats commits without `supersededByAttempt` or `supersededBySha`
+  as the current delivery. A separate history disclosure keeps replaced rounds
+  selectable and labels their relationship, for example `Round 1, replaced by round 2`.
+  The Code tab shows the [change of the card](tasks.md#the-change-of-a-card-agt-5861)
+  against its base and reads coverage, changes and users of a file from the
+  last code quality measurement.
   Timeline and steering text is ANSI-sanitised before rendering. Timeline rows
   project each fact once across title, summary, and badges, omit permanent
   defaults and zero counts, and disclose the exact members behind source counts.
