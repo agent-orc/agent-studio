@@ -63,13 +63,15 @@ public static partial class TaskCrudEndpoints
                 && human.User.Role == StudioRoles.Owner;
             if (CheckCardWriteCoordination(context, card, attention, requireRevision: false) is { } coordinationRefusal)
                 return coordinationRefusal;
-            // AGT-4743: an operator archives with a reason, and only what discards no work;
+            // AGT-4743, AGT-5883: an operator archives with a reason; the Owner's confirmation
+            // level decides whether it may discard unintegrated delivery;
             // after the lease check, because a refusal may record the request on the card.
-            var operatorArchive = OperatorArchivePolicy.Applies(context, request);
+            var operatorArchive = OperatorArchivePolicy.Applies(context, request, card.ProjectName);
             var archiveLogger = operatorArchive ? context.RequestServices.GetRequiredService<ILoggerFactory>()
                 .CreateLogger(typeof(OperatorArchivePolicy)) : null;
-            if (operatorArchive && OperatorArchivePolicy.Refusal(context, card, request, timeline, archiveLogger!) is { } archiveRefusal)
-                return archiveRefusal;
+            var archive = operatorArchive ? OperatorArchivePolicy.Decide(context, card, request, timeline, archiveLogger!) : null;
+            if (archive?.Refusal is { } archiveRefusal) return archiveRefusal;
+            if (archive is not null) request = request with { ArchiveOverride = archive.Admission is not null };
             // AGT-3483: a requeue would replace the delivery an isolating batch
             // is probing. Eject is the member action until isolation ends.
             if (AgentStudio.Gates.BatchIsolationGuardPolicy.IsRequeue(card.State, request.TargetState)
@@ -157,7 +159,8 @@ public static partial class TaskCrudEndpoints
                 expectedSourceEnteredLaneAt: fenceSourceGeneration ? card.EnteredLaneAt : null,
                 requireVerifiedPublication: requireVerifiedPublication,
                 preparedPublication: preparedPublication,
-                revokeRun: intent == RunMoveIntent.Revoke);
+                revokeRun: intent == RunMoveIntent.Revoke,
+                archiveAdmission: archive?.Admission);
             checks.Dispose();
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);
@@ -216,8 +219,8 @@ public static partial class TaskCrudEndpoints
                 WarnReadyWithPendingCompletion(leases, timeline, held.Key,
                     moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath,
                     OperatorActor(context));
-            if (operatorArchive && moved.Status == MoveJobStatus.Success)
-                await OperatorArchivePolicy.LogAsync(context, card, request.Reason!.Trim(), archiveLogger!);
+            if (archive is not null && moved.Status == MoveJobStatus.Success && card.State != TaskStates.Archive)
+                await OperatorArchivePolicy.LogAsync(context, card, request.Reason!.Trim(), archive, archiveLogger!);
             return MoveResult(moved);
         }
         finally

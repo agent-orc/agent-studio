@@ -69,7 +69,7 @@ describe('AccessConfirmationLevelsComponent', () => {
     expect(groups).toEqual(['Cards', 'Deploy and hosts', 'Gates', 'Models and routing', 'Access, secrets and data']);
     const archive = text('access-level-row-card.archive');
     expect(archive).toContain('Archive a card');
-    expect(archive).toContain('Archive a card that discards no unintegrated work, with a written reason.');
+    expect(archive).toContain('Archive a card with a written reason.');
     expect(text('access-level-default-card.archive')).toBe('Default: Free');
     expect(text('access-level-meta-card.archive')).toContain('Never changed');
     expect(text('access-level-meta-gate.rerun')).toContain('Changed by First Owner, 6 Dec 2026, 10:00 UTC');
@@ -88,6 +88,8 @@ describe('AccessConfirmationLevelsComponent', () => {
     expect(byTestId<HTMLButtonElement>('access-level-card.accept-override-second-factor')!.disabled).toBe(false);
     expect(text('access-level-reason-card.accept-override')).toBe('At least Click: this runs only on your decision of the exact request.');
     expect(byTestId('access-level-reason-card.archive')).toBeNull();
+    for (const level of ['free', 'click', 'second-factor'])
+      expect(byTestId<HTMLButtonElement>(`access-level-card.archive-override-${level}`)!.disabled, level).toBe(false);
 
     await choose('card.accept-override', 'free');
     expect(byTestId('access-levels-pending')).toBeNull();

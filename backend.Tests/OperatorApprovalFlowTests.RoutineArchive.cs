@@ -15,7 +15,8 @@ namespace AgentStudio.Tests;
 /// AGT-4743 (Owner decision 06.12.2026): archiving is routine for the
 /// operator role. An operator token or session archives a card that holds no
 /// unintegrated delivery with a one-line reason; a card whose delivery is not
-/// in the integration branch waits for the Owner, who confirms it on the card.
+/// in the integration branch waits for the Owner, who confirms it on the card,
+/// once the Owner raised <c>card.archive-override</c> above <c>free</c> (AGT-5883).
 /// The guarded delivery chain is on, as in production.
 /// </summary>
 public sealed partial class OperatorApprovalFlowTests
@@ -72,6 +73,7 @@ public sealed partial class OperatorApprovalFlowTests
             commits = new[] { new { sha = new string('a', 40), message = "Delivery" } },
         }));
         factory.Services.GetRequiredService<TaskScannerService>().InvalidateCache();
+        SetArchiveLevel(factory, OperatorOperationIds.CardArchiveOverride, OperatorConfirmationLevels.Click);
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
         var ownerId = store.ListUsers().Single(user => user.Username == "first.owner").Id;
         var (_, secret) = store.CreateApiToken(new CreateApiTokenRequest("ops token", StudioRoles.Operator, ["alpha"]), ownerId);

@@ -209,7 +209,7 @@ describe('archive refusal of a started card (AGT-5128)', () => {
     key: 'AGT-4856', state: TaskState.Backlog, commit, commits: [commit], integration: integration('pending'),
   });
   const archiveAnyway = 'Integrate its work first, or archive it anyway with a written reason. '
-    + 'The delivered commits stay on their branch.';
+    + 'The delivered commits stay on their branch for a limited time; the branch cleanup may delete them later.';
 
   it('offers Archive anyway for each delivery refusal category and drops the delete hint', () => {
     for (const category of ['integration-pending', 'integration-conflict', 'missing-delivery']) {

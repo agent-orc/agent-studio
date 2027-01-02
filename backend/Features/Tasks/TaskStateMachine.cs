@@ -187,7 +187,8 @@ public class TaskStateMachine
         IReadOnlyDictionary<string, object>? acceptedResearchFields = null,
         TaskCompletionClaim? checkoutIncidentAcceptance = null,
         IReadOnlyList<TaskDesignDecision>? designBlockers = null,
-        bool revokeRun = false)
+        bool revokeRun = false,
+        FreeArchiveAdmission? archiveAdmission = null)
     {
         if (!TaskStates.All.Contains(targetState))
             return new MoveJobOutcome(MoveJobStatus.Failure, $"Invalid state: {targetState}");
@@ -257,14 +258,13 @@ public class TaskStateMachine
 
         // AGT-4727: a claim that raced the pickup filters cannot start a card
         // whose brief check is still open. The hold expires on its own.
-        if (targetState == TaskStates.Progress && BriefCheckGate.Holds(recheck))
+        if (targetState == TaskStates.Progress && !archiveOverrideRollback && BriefCheckGate.Holds(recheck))
             return new MoveJobOutcome(MoveJobStatus.Failure,
                 "brief-check-pending: the brief check of this card has not finished. Wait for it, or skip the check.");
 
-        if (archiveOverrideRollback && (recheck.State != TaskStates.Archive
-            || targetState != TaskStates.Completed))
+        if (archiveOverrideRollback && recheck.State != TaskStates.Archive)
             return new MoveJobOutcome(MoveJobStatus.Failure,
-                "Archive override rollback is valid only from Archive to Completed.");
+                "Archive override rollback is valid only from Archive.");
 
         if (historicalAcceptanceRepair && (recheck.State != TaskStates.HumanReview
             || targetState != TaskStates.Completed
@@ -313,16 +313,13 @@ public class TaskStateMachine
                 return new MoveJobOutcome(MoveJobStatus.IntegrationFailed, DescribeRefusal(admission, status));
             }
             if (targetState == TaskStates.Archive && !archiveOverride
-                && !DeliveryLanePolicy.IsNeverDelivered(recheck.State, status?.Status)
-                && AcceptanceIntegrationPolicy.IsIntegrationRequired(recheck)
-                && DeliveryLanePolicy.IsAcceptedDeliveryStale(recheck, status))
+                && DeliveryLanePolicy.RefusesStaleArchive(recheck, status))
                 return new MoveJobOutcome(MoveJobStatus.IntegrationFailed,
                     "The accepted delivery changed or is no longer integrated. Reintegrate and review the current delivery.");
-            if (archiveOverride && (recheck.State != TaskStates.Completed
-                || targetState != TaskStates.Archive
-                || !ArchiveOverrideActorPolicy.Admits(cause)
+            if (archiveOverride && (targetState != TaskStates.Archive
+                || !ArchiveOverrideActorPolicy.Admits(cause, archiveAdmission)
                 || !CompletionContractPolicy.IsUsableReason(reason?.Trim())))
-                return new MoveJobOutcome(MoveJobStatus.Failure, ArchiveOverrideActorPolicy.Refusal);
+                return new MoveJobOutcome(MoveJobStatus.ArchiveOverrideRefused, ArchiveOverrideActorPolicy.Refusal);
         }
 
         using var moveGuard = acquireMoveGuard?.Invoke(recheck);
@@ -344,7 +341,9 @@ public class TaskStateMachine
         // canonical before the new attempt can start. The store retains one
         // invalidated copy for diagnosis; review and integration only read the
         // canonical filename.
-        if (targetState is TaskStates.Ready or TaskStates.Progress)
+        // A rolled back archive override restores the lane the card had; it
+        // opens no new attempt, so the delivery's review subject stays.
+        if (!archiveOverrideRollback && targetState is (TaskStates.Ready or TaskStates.Progress))
         {
             try
             {
@@ -399,7 +398,7 @@ public class TaskStateMachine
                     if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                         TaskJsonFile.RemoveField(recheck.FolderPath, "completionClaim", _logger);
                     ClearIncompatiblePhase(recheck.FolderPath, targetState, recheck.State);
-                    if (targetState == TaskStates.Ready
+                    if (targetState == TaskStates.Ready && !archiveOverrideRollback
                         && _briefCheck?.OnReadyEntry(recheck.FolderPath, recheck, cause, transitionCause) is { } briefCheckDetail)
                         transitionDetail ??= briefCheckDetail;
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
@@ -496,7 +495,7 @@ public class TaskStateMachine
             if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                 TaskJsonFile.RemoveField(targetDir, "completionClaim", _logger);
             ClearIncompatiblePhase(targetDir, targetState, recheck.State);
-            if (targetState == TaskStates.Ready
+            if (targetState == TaskStates.Ready && !archiveOverrideRollback
                 && _briefCheck?.OnReadyEntry(targetDir, recheck, cause, transitionCause) is { } briefCheckDetail)
                 transitionDetail ??= briefCheckDetail;
             // T2b: write the lane-change ledger row to the *new* folder (the

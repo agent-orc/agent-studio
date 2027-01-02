@@ -1251,8 +1251,8 @@ principals, for the optional terminal session, and for every operation at
 
   | Level | Operations |
   |---|---|
-  | `free` | `observe`, `host.inspect`, `host.logs.collect`, `card.requeue`, `card.steer`, `card.attention`, `card.archive` (no unintegrated delivery), `card.accept` (a plain move into Completed or the Decision Desk accept, which the completion check admits only with green evidence), `attention.dismiss`, `operator-artifact.retry`, `operator-log.append`, `project.route-request.preview`, `project.route-request.apply` (a confirmed scoped route request), `card.route` (route or model of a card that is not running, AGT-4746), `card.prompt-append` (prompt append, AGT-4746), `card.exclusive` (mark a card to run alone in its project with a reason, or clear the mark, AGT-5029), `card.improvement` (name the loss a card should reduce and its target, or remove both, AGT-5509), `project.step-route.set` (review step models and their undo, AGT-4746), `routing.provider-preference` (provider preference for new and waiting cards, AGT-4746), `gate.rerun`, `host.drain`, `host.resume`, `service.restart`, `stage.deploy` (only with full gate evidence, SM-D2), `deploy.record` |
-  | `click` | `card.accept-override`, `card.archive-override` (archive of a card with unintegrated delivery), `production.promote`, `host.configuration.apply`, `host.certificate.issue`, `host.certificate.revoke`, `project.testing.set`, `runner-capacity-trial`, `post-merge.stop-lift` |
+  | `free` | `observe`, `host.inspect`, `host.logs.collect`, `card.requeue`, `card.steer`, `card.attention`, `card.archive`, `card.archive-override` (archive of a card with unintegrated delivery, AGT-5883), `card.accept` (a plain move into Completed or the Decision Desk accept, which the completion check admits only with green evidence), `attention.dismiss`, `operator-artifact.retry`, `operator-log.append`, `project.route-request.preview`, `project.route-request.apply` (a confirmed scoped route request), `card.route` (route or model of a card that is not running, AGT-4746), `card.prompt-append` (prompt append, AGT-4746), `card.exclusive` (mark a card to run alone in its project with a reason, or clear the mark, AGT-5029), `card.improvement` (name the loss a card should reduce and its target, or remove both, AGT-5509), `project.step-route.set` (review step models and their undo, AGT-4746), `routing.provider-preference` (provider preference for new and waiting cards, AGT-4746), `gate.rerun`, `host.drain`, `host.resume`, `service.restart`, `stage.deploy` (only with full gate evidence, SM-D2), `deploy.record` |
+  | `click` | `card.accept-override`, `production.promote`, `host.configuration.apply`, `host.certificate.issue`, `host.certificate.revoke`, `project.testing.set`, `runner-capacity-trial`, `post-merge.stop-lift` |
   | `second-factor` | `secrets.change`, `keys.rotate`, `access.change`, `exposure.change`, `data.delete`, `history.rewrite`, `gate.bypass`, `host.enrollment`, `grant.change`, `catalogue.change` (changing a level), `deploy.blocker-override` |
 
   Deleting a card (`DELETE /api/tasks/{id}`) is `data.delete` and keeps the
@@ -1268,8 +1268,8 @@ principals, for the optional terminal session, and for every operation at
   `grant.change`, and `catalogue.change` are always `second-factor`, so
   changing a level is itself `second-factor`. Some handlers act only on an
   Owner's decision of the exact request, so their level is at least `click`:
-  `card.accept-override` and `card.archive-override` (the override permission
-  comes only with the approval, ES-D8 A), `gate.bypass`,
+  `card.accept-override` (the override permission comes only with the
+  approval, ES-D8 A), `gate.bypass`,
   `deploy.blocker-override`, and `post-merge.stop-lift`. A request below the
   floor answers 409 `confirmation-level-below-floor`, a fixed one 409
   `confirmation-level-fixed`.
@@ -1749,7 +1749,10 @@ of the former projected Admin or Owner role and the human-Owner check.
   request without approval opens an SM-5 approval request (403
   `approval-required`); after the Owner approves it with step-up, the exact
   replay carries `project.cards.override` for that one request and completes
-  or archives the card. No other operation, principal, or break-glass window
+  or archives the card. Since AGT-5883 an archive override opens that request
+  only when the Owner raised `card.archive-override` or `card.archive` above
+  `free`; at `free` it follows the [routine archive](#routine-archive-agt-4743).
+  No other operation, principal, or break-glass window
   gains the permission. One approval covers one card (ES-D9: the single
   request path until batch confirmation, ES-8).
 - **Reason.** The written reason stays mandatory (at least eight characters).
@@ -1764,15 +1767,17 @@ of the former projected Admin or Owner role and the human-Owner check.
   `approvedBy`. The operator session's control plane audit entry for the move
   carries `operation`, `approvalId`, `approvedBy` (the Owner's user id), and
   `reason`.
-- The lane write itself accepts an archive override only from a human actor
-  or from the operator session of an approved request, so an automated actor
-  cannot archive with an override even through an internal caller.
+- The lane write itself accepts an archive override only from a human actor,
+  from the operator session of an approved request, or from the operator
+  principal the level `free` admitted for this request. Any other automated
+  actor is refused with 403 `archive-override-refused`, also through an
+  internal caller.
 
 | Caller | Override with a reason | Without a reason |
 |---|---|---|
 | Owner, Admin of the card's project | 200, the card moves | 400 reason error |
 | Developer, Product, Reviewer, Viewer, Approver | 403 `operator-authority-required`, `permission: project.cards.override` | `operatorOverride`: 400 reason error; `archiveOverride`: 403 as with a reason |
-| Operator session, no approval | 403 `approval-required` (opens an SM-5 request) | 400 reason error, no approval request |
+| Operator session, no approval | 403 `approval-required` (opens an SM-5 request); an archive override at level `free`: 200 | 400 reason error, no approval request |
 | Operator session, replay under the Owner's approval | 200 once; a second replay 403 `approval-used` | not reachable: no approval opens |
 
 The move routes keep their order of checks: `operatorOverride` checks the
@@ -2789,19 +2794,36 @@ Owner decision of 06.12.2026: archiving is a routine operation for the
 operator role. This section supersedes the earlier statements that a plain
 move into Archive is not catalogued.
 
+Owner decision of 02.01.2027 (AGT-5883): archiving is not an Owner matter.
+Operator principals archive every card with a written reason, cards with
+unintegrated delivery included. This replaces the exception of AGT-4743.
+`card.archive-override` is `free` by default and has no floor; a level the
+Owner stored still wins. Acceptance without green evidence
+(`card.accept-override`) keeps its default and its floor `click`.
+
 - **Who.** An API token with the role `operator`, an operator agent session,
-  and since AGT-5016 a team member's occurrence session (see below).
-  For a session the plain move into Archive is the T1 operation `card.archive`
-  (project scope) and needs a standing grant that covers it. People keep their
-  move path unchanged.
+  since AGT-5016 a team member's occurrence session (see below), and since
+  AGT-5883 a service account with the Admin or Operator agent role in the
+  card's project. For a token or session the plain move into Archive is the T1
+  operation `card.archive` (project scope) and runs at the Owner's level. People
+  keep their move path: an Owner or Admin sends `archiveOverride: true`.
 - **What.** `POST /api/tasks/{id}/move` or `PUT /api/tasks/{id}/state` with
-  `{"targetState":"7-archive","reason":"..."}` and no `archiveOverride`. The
+  `{"targetState":"7-archive","reason":"..."}`. An operator principal needs no
+  `archiveOverride`; the flag changes nothing for it at level `free`. The
   reason is one line of 8 to 500 characters; otherwise 400
   `archive-reason-required`. The lane change timeline row names the actor and
   the reason, and Studio appends a `did` entry to the operator log.
-- **The exception.** When the archive would discard a delivery that is not in
-  the integration branch, or Studio cannot rule that out (the delivery guard
-  would refuse it, or Git reach is unavailable), the move is refused with 409
+- **Unintegrated delivery.** When the delivery guard would refuse the archive,
+  or Git reach is unavailable, the level of `card.archive-override` decides. At
+  `free` the card is archived at once, from any lane, as an archive override.
+  The `archive_override` event, the row in `.audit/archive-overrides.jsonl` and
+  the operator log name the actor, the reason, the integration status and the
+  delivery ref, and no approving Owner. The guards for a live run, an active
+  batch member, a decision card and an attention lease still apply. If the
+  evidence cannot be written, the card returns to the lane it came from. The
+  branch sweep in reclaim mode may delete the result refs of an archived card
+  after the project's result window (30 days by default).
+- **Raised level.** At `click` or `second-factor` the move is refused with 409
   `archive-needs-owner`. For a Completed card the answer has `requested: true`:
   Studio stores the request on the card (`archiveRequest` in `task.json`,
   timeline event `archive_requested`) and lists it in the attention view as an
@@ -2831,17 +2853,28 @@ move into Archive is not catalogued.
   team member's `card.archive` without a standing grant, as for an operator
   token or session; at a raised level the team member keeps its grant path,
   which holds no archive, so the request is refused with `grant-required`.
-  Archive overrides (`card.archive-override`, T2) and acceptance stay with the
-  Owner. Other service accounts (no operator session, no API token origin) stay
-  outside this rule and keep their own role path, unchanged: no reason rule, no
-  `archive-needs-owner` check by this rule, no operator log entry.
+  Since AGT-5883 its plain archive discards unintegrated delivery at level
+  `free` too. The explicit `archiveOverride` flag (T2) and acceptance stay
+  refused to a team member.
+- **Service accounts (AGT-5883).** A service account with the Admin or Operator
+  agent role in the card's project follows the same rule on the archive path
+  only; its other operations keep their admission. It passes no level gate in
+  the access middleware, so for unintegrated delivery the stricter level of
+  `card.archive` and `card.archive-override` applies, and a raised level answers
+  `archive-needs-owner`. A service account without such a role stays outside the
+  rule: the delivery guard refuses unintegrated delivery with 409
+  `integration-dead-end`, and `archiveOverride` needs `project.cards.override`.
+- **The flag never lowers a level.** When the Owner raises `card.archive`, a
+  token's or session's `archiveOverride` waits at that level as well.
 
 `OperatorApprovalFlowTests` cover the token archive with its reason and
 restore, the refusal and Owner confirmation, the session grant, the batch
 refusal texts and source text, and the batch read regression; its
 `TeamMemberArchive` part covers the team member archive with and without a
 reason, the `archive-needs-owner` refusal, the raised level, and a plain
-service account that stays outside the rule;
+service account that stays outside the rule; its `FreeArchive` part covers
+  every principal and lane at level `free`, the raised levels, a service account
+  without the role, the Owner's override, and the live run guard;
 `DeliveryLanePolicyTests` cover the never-delivered rule;
 `OperatorOperationCatalogInventoryTests` cover the catalogue entry.
 

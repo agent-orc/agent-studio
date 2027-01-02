@@ -135,6 +135,8 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof operato
   });
   await page.route('**/api/auth/status', route => json(route, status));
   await page.route('**/api/auth/sessions', route => json(route, []));
+  await page.route('**/api/auth/confirming-devices', route => json(route, { devices: [], hasSecurityKey: true, requests: [] }));
+  await page.route('**/api/magazine/owner-notifications', route => json(route, { notices: [] }));
   await page.route('**/api/v1/studio/auth/status', route => json(route, status));
   await page.route('**/api/projects', route => route.request().method() === 'GET'
     ? json(route, [{ id: 'PROJ-001', displayName: 'Website', shortCode: 'WEB', workspaceId: 'ws_main', storageLocation: '/w/website', sortOrder: 0 }])
@@ -1002,6 +1004,7 @@ test('owner flips confirmation levels on one page and saves them with one second
     levelEntry('observe', 'Read board', 'free', { tier: 'T0', changeable: false }),
     levelEntry('card.archive', 'Archive a card', 'free'),
     levelEntry('card.accept-override', 'Accept a card with an override', 'click', { tier: 'T2', floor: 'click' }),
+    levelEntry('card.archive-override', 'Archive a card with a written reason', 'free', { tier: 'T2' }),
     levelEntry('stage.deploy', 'Deploy a gate-verified commit to stage', 'free'),
     levelEntry('production.promote', 'Promote a commit', 'click', { changedAt: '2026-12-06T10:00:00Z', changedBy: 'usr_owner' }),
     levelEntry('gate.rerun', 'Re-run a gate', 'free'),
@@ -1033,6 +1036,8 @@ test('owner flips confirmation levels on one page and saves them with one second
   await expect(section.getByTestId('access-level-reason-observe')).toHaveText('Fixed at Free: reading is never asked.');
   await expect(section.getByTestId('access-level-card.accept-override-free')).toBeDisabled();
   await expect(section.getByTestId('access-level-reason-card.accept-override')).toContainText('At least Click');
+  for (const level of ['free', 'click', 'second-factor'])
+    await expect(section.getByTestId(`access-level-card.archive-override-${level}`)).toBeEnabled();
   await expect(section.getByTestId('access-levels-idle')).toBeVisible();
   await shoot(page, '[data-testid="access-confirmation-levels"]', 'confirmation-levels');
 

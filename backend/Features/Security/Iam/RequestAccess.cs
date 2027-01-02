@@ -45,6 +45,14 @@ public sealed class RequestAccess(
         => _approved.Contains(required) || AllowsProject(required, project);
 
     /// <summary>
+    /// True when a workspace or project binding gives the principal one of
+    /// <paramref name="roles"/> in <paramref name="project"/>.
+    /// </summary>
+    public bool HoldsRoleInProject(IReadOnlySet<string> roles, string? project)
+        => !string.IsNullOrWhiteSpace(project)
+           && PermissionEvaluator.HoldsRole(roles, subject, bindings, project, sameProject);
+
+    /// <summary>
     /// The strongest role that grants the route's permission in
     /// <paramref name="project"/>; an environment binding never ranks above
     /// Viewer there (see <see cref="PermissionEvaluator.StrongestRole"/>).

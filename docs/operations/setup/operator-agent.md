@@ -59,9 +59,8 @@ approval records do.
    projects it operates is a typical start. Owner cannot be bound. The
    Operator agent role works on the workspace as well as per project: its card
    writes resolve the card's project, so a workspace binding no longer refuses
-   them as installation-wide changes (ES-2). Do not bind Admin to accept or
-   archive cards with an override; the agent asks you for each one instead
-   (step 5).
+   them as installation-wide changes (ES-2). Do not bind Admin to accept
+   cards with an override; the agent asks you for each one instead (step 5).
 
 ## 2. Create its own OS user
 
@@ -319,49 +318,53 @@ once and, with `--wait`, waits for your decision and repeats the request.
 
 ### Overrides: accept or archive a card with a written reason
 
-**Archive is a routine operation (Owner decision 06.12.2026, AGT-4743).** An
-operator principal (an API token with role `operator`, or an operator agent
-session) archives a card without an override when the archive discards no
-work: a card that never delivered (Backlog, Preparation, Orchestrator prep,
-Ready), a card whose delivery is integrated, and decided or completed cards
-without unintegrated delivery. Send a plain move with a one-line reason of 8
-to 500 characters:
+**Archive is a routine operation (Owner decisions 06.12.2026, AGT-4743, and
+02.01.2027, AGT-5883).** Archiving is not an Owner matter. An operator
+principal archives a card from any lane with a one-line reason of 8 to 500
+characters, also when its delivery is not in the integration branch. Operator
+principals are an API token, an operator agent session, a team member session,
+and a service account with the Admin or Operator agent role in the card's
+project:
 
 ```sh
 studio-op archive AGT-3116 AGT-3117 --reason "Never ran; superseded by AGT-4724."
 ```
 
 The route is `POST /api/tasks/{id}/move` with
-`{"targetState":"7-archive","reason":"..."}`. For an operator session the
-request is the T1 operation `card.archive`, so it needs a standing grant that
-covers `card.archive` in the card's project, like `card.requeue`. Studio
-records the actor and the reason on the card timeline (the lane change row)
-and in the operator log (`did`). Restoring a card from the archive is a plain
-move back to a queue lane (`studio-op move AGT-3116 0-backlog`).
+`{"targetState":"7-archive","reason":"..."}`. Studio records the actor and the
+reason on the card timeline (the lane change row) and in the operator log
+(`did`). When the archive discards unintegrated delivery, the timeline event
+`archive_override` and the operator log also name the integration status and
+the delivery ref. Restoring a card from the archive is a plain move back to a
+queue lane (`studio-op move AGT-3116 0-backlog`).
 
 | Situation | Answer |
 |---|---|
 | No reason, more than one line, or shorter than 8 or longer than 500 characters | 400 `archive-reason-required` |
 | The card has no unintegrated delivery | 200; the card is archived |
-| The card's delivery is not in the integration branch, or Studio cannot rule that out | 409 `archive-needs-owner`; nothing moves |
-| Operator session without a standing grant for `card.archive` | 403 `grant-required` |
+| The delivery is not in the integration branch, or Studio cannot rule that out, and `card.archive-override` is at `free` (default) | 200; the card is archived as an archive override |
+| The same card while `card.archive-override` is at `click` or `second-factor` | 409 `archive-needs-owner`; nothing moves |
+| A service account without the Admin or Operator agent role, card with unintegrated delivery | 409 `integration-dead-end`, or 403 `operator-authority-required` with `archiveOverride` |
+| The card has a live run and the request has no `runIntent` | 400; nothing moves |
 
-**The only exception is unintegrated delivery.** Archiving such a card
-discards work, so it stays with you. When the card is Completed, the 409
-answer records the operator's request on the card (`requested: true`, timeline
-event `archive_requested`). The request appears in the attention view under
-Operator approvals and on the card detail as **Archive requested** with the
-operator's reason. **Archive and discard the delivery** confirms it with one
-click: Studio archives the card as an archive override in your name with the
-operator's reason, without a terminal sign-in. A card in another lane is
-refused without a request: integrate the delivery, or accept or send back the
-card, first.
+**You can make the rule stricter** in Settings > Access > Confirmation levels:
+set **Archive with an override** to Click or Second factor. Then, when the card
+is Completed, the 409 answer records the operator's request on the card
+(`requested: true`, timeline event `archive_requested`). The request appears in
+the attention view under Operator approvals and on the card detail as
+**Archive requested** with the operator's reason. **Archive and discard the
+delivery** confirms it with one click: Studio archives the card as an archive
+override in your name with the operator's reason, without a terminal sign-in.
+A card in another lane is refused without a request; you can archive it
+yourself with **Archive anyway** on the board.
 
 An override acceptance (a move to Completed with `operatorOverride`) and an
 archive override (a move to Archive with `archiveOverride`) need the
 permission `project.cards.override`, which only Owner and Admin hold. The
 agent's request is the T2 operation `card.accept-override` or
-`card.archive-override` and opens an approval request like any T2 request.
+`card.archive-override`. An acceptance opens an approval request. An archive
+override at level `free` follows the archive rule above and runs at once; at a
+raised level it opens an approval request too.
 When you approve it, the agent's replay of that exact request carries the
 permission for that one request and the card moves:
 
@@ -383,7 +386,7 @@ approval request shows it as `card.archive-override`. `PUT
 The `reason` field is mandatory (at least eight characters). Without it the
 agent gets the 400 reason error at once and no approval request opens. A plain
 move to Archive without `archiveOverride` is the routine archive above. Each
-card needs its own approval, or an elevated batch (`studio-op archive --batch`)
+card that waits needs its own approval, or an elevated batch (`studio-op archive --batch`)
 that you confirm in one dialog. The card timeline names the session as actor,
 you as `approvedBy`, and the reason.
 
@@ -791,9 +794,9 @@ remain hard refusals for the agent regardless of class or approval.
 Since 06.12.2026 (AGT-4747) an operator API token submits batches too, and
 neither a token nor a session needs the `cards.accept-override` or
 `cards.archive-override` class: the batch waits at the confirmation level of
-`card.accept-override` or `card.archive-override` (`click` by default; the
-batch answer names it as `level`). At `click` you confirm the selection with
-a click; at `second-factor` with a passkey or authenticator code. A class a
+`card.accept-override` (`click` by default) or `card.archive-override` (`free`
+by default; the batch answer names it as `level`). A batch always waits for
+you. At `free` or `click` you confirm the selection with a click; at `second-factor` with a passkey or authenticator code. A class a
 session armed still limits its hourly items.
 
 Prepare a JSON array with up to 25 items. Each item has `card`, `project` and

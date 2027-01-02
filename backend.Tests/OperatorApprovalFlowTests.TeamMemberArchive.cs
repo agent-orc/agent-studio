@@ -15,8 +15,9 @@ namespace AgentStudio.Tests;
 /// <summary>
 /// AGT-5016 (Owner decision 13.12.2026): archiving is not sensitive, so a
 /// team member's occurrence session archives by the operator rule of
-/// AGT-4743: a written one-line reason, and only when the archive discards no
-/// delivered work. Overrides and acceptance stay with the Owner.
+/// AGT-4743: a written one-line reason. Whether it may discard unintegrated
+/// delivery follows the level of <c>card.archive-override</c> (AGT-5883);
+/// the explicit override flag and acceptance stay with the Owner.
 /// </summary>
 public sealed partial class OperatorApprovalFlowTests
 {
@@ -64,6 +65,7 @@ public sealed partial class OperatorApprovalFlowTests
             commits = new[] { new { sha = new string('a', 40), message = "Delivery" } },
         }));
         factory.Services.GetRequiredService<TaskScannerService>().InvalidateCache();
+        SetArchiveLevel(factory, OperatorOperationIds.CardArchiveOverride, OperatorConfirmationLevels.Click);
         var (member, actor) = await TeamMemberClientAsync(factory);
         using var _ = member;
 
@@ -110,14 +112,14 @@ public sealed partial class OperatorApprovalFlowTests
     }
 
     [Fact]
-    public async Task Other_service_accounts_stay_outside_the_routine_archive()
+    public async Task Other_service_accounts_stay_outside_the_team_member_admission_and_the_archive_rule()
     {
         _guardedDelivery = true;
         using var factory = BuildFactory();
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
         var ownerId = store.ListUsers().Single(user => user.Username == "first.owner").Id;
-        var account = store.CreateServiceAccount(new CreateServiceAccountRequest("plain operator", null,
-            [new IamGrantRequest(IamRoles.OperatorAgent, IamScope.ForProject("alpha"))]), ownerId);
+        var account = store.CreateServiceAccount(new CreateServiceAccountRequest("plain developer", null,
+            [new IamGrantRequest(IamRoles.Developer, IamScope.ForProject("alpha"))]), ownerId);
         var token = store.CreateServiceAccountToken(account.Id, new CreateServiceAccountTokenRequest("test", null), ownerId);
         var principal = store.AuthenticateServiceAccount(token.Secret, recordOperatorUse: false)!;
         var (_, _, sessionToken) = StartSession(factory);
@@ -131,8 +133,8 @@ public sealed partial class OperatorApprovalFlowTests
         Assert.False(OperatorArchivePolicy.AdmitsTeamMemberArchive(operatorSession, OperatorOperationIds.CardArchive,
             OperatorConfirmationLevels.Free));
 
-        // A plain service account's archive keeps its role path, unchanged: the routine
-        // archive rule does not apply, so it writes no operator log entry.
+        // Without the Admin or Operator role (AGT-5883) a service account keeps its role path:
+        // the archive rule does not apply, so it writes no operator log entry.
         using var plain = BearerClient(factory, token.Secret);
         await ReadOk(Move(plain, "alpha-card", new { targetState = TaskStates.Archive, reason = StaleReason }));
         var log = await factory.Services.GetRequiredService<OperatorCoordinationStore>().ReadAsync("alpha", 0, CancellationToken.None);

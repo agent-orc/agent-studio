@@ -308,10 +308,13 @@ public class TaskBatchMoveTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, TaskStates.Completed)]
+    [InlineData(true, TaskStates.Completed)]
+    [InlineData(true, TaskStates.Backlog)]
+    [InlineData(true, TaskStates.Ready)]
+    [InlineData(true, TaskStates.Escalated)]
     [Trait("Category", "MachineBound")]
-    public async Task ArchiveOverride_EvidenceFailure_RestoresCompletedLane(bool blockAudit)
+    public async Task ArchiveOverride_EvidenceFailure_RestoresTheSourceLane(bool blockAudit, string lane)
     {
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -329,8 +332,8 @@ public class TaskBatchMoveTests : IDisposable
         // Let the startup reconciler finish before adding this deliberately
         // unintegrated coding card. The override must work for that case.
         var scanner = factory.Services.GetRequiredService<TaskScannerService>();
-        WriteJob(TaskStates.Completed, "override-evidence-failed");
-        var original = Path.Combine(_watchPath, TaskStates.Completed, "override-evidence-failed");
+        WriteJob(lane, "override-evidence-failed");
+        var original = Path.Combine(_watchPath, lane, "override-evidence-failed");
         scanner.InvalidateCache();
         if (blockAudit)
             File.WriteAllText(Path.Combine(_watchPath, ".audit"), "blocked");
@@ -364,7 +367,7 @@ public class TaskBatchMoveTests : IDisposable
         Assert.Equal(MoveJobStatus.Failure, outcome.Status);
         var card = factory.Services.GetRequiredService<TaskScannerService>()
             .FindJob("override-evidence-failed", _watchPath);
-        Assert.Equal(TaskStates.Completed, card?.State);
+        Assert.Equal(lane, card?.State);
         Assert.Equal(AttemptLifecycleState.Pending, authority.GetReview(review.AttemptId)?.State);
         Assert.False(Directory.Exists(Path.Combine(_watchPath, TaskStates.Archive,
             "override-evidence-failed")));

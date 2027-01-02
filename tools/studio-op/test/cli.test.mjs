@@ -224,12 +224,12 @@ test('auth status names the role and what waits for the Owner', async () => {
   const status = await run(['auth', 'status'], { home });
   assert.equal(status.code, 0, status.stderr);
   assert.match(status.stdout, /Role: {8}operator-agent \(Demo App\)/);
-  assert.match(status.stdout, /Waits for the Owner at click: card\.accept-override, card\.archive-override/);
+  assert.match(status.stdout, /Waits for the Owner at click: card\.accept-override\n/);
   assert.match(status.stdout, /Waits for the Owner at second-factor: gate\.bypass, data\.delete/);
   assert.match(status.stdout, /Settings > Access > Confirmation levels/);
   const json = await run(['auth', 'status', '--json'], { home });
   assert.deepEqual(json.json.asksOwner, [
-    { level: 'click', operations: ['card.accept-override', 'card.archive-override'] },
+    { level: 'click', operations: ['card.accept-override'] },
     { level: 'second-factor', operations: ['gate.bypass', 'data.delete'] },
   ]);
 });

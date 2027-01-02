@@ -131,6 +131,12 @@ public static class PermissionEvaluator
         return StrongestCovering(granting, target, matches);
     }
 
+    /// <summary>True when a workspace or project binding gives the subject one of the roles in the project.</summary>
+    public static bool HoldsRole(IReadOnlySet<string> roles, IamSubject subject, IEnumerable<RoleBinding> bindings,
+        string project, Func<string, string, bool> sameProject)
+        => bindings.Any(binding => AppliesTo(binding, subject) && roles.Contains(binding.Role)
+            && binding.Scope.Kind != IamScopeKind.Environment && Covers(binding, project, sameProject));
+
     public static bool AppliesTo(RoleBinding binding, IamSubject subject) => binding.PrincipalKind switch
     {
         IamPrincipalKind.User => subject.Kind == IamPrincipalKind.User && binding.PrincipalId == subject.Id,

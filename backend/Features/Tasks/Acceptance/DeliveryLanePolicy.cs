@@ -50,6 +50,15 @@ public static class DeliveryLanePolicy
     public static bool IsNeverDelivered(string source, string? status)
         => status == IntegrationStatuses.NoBranch && UndeliveredLanes.Contains(source);
 
+    /// <summary>
+    /// True when the lane guard refuses a plain archive because the card's
+    /// accepted delivery is missing, changed, or no longer integrated.
+    /// </summary>
+    public static bool RefusesStaleArchive(TaskInfo card, TaskIntegrationStatus? status)
+        => !IsNeverDelivered(card.State, status?.Status)
+           && AcceptanceIntegrationPolicy.IsIntegrationRequired(card)
+           && IsAcceptedDeliveryStale(card, status);
+
     public static DeliveryLaneDecision Decide(
         string source, string target, bool requiresIntegration, string? status,
         bool archiveOverride = false, bool operatorDecisionPark = false)
@@ -75,7 +84,7 @@ public static class DeliveryLanePolicy
         };
         return new(false, category,
             target == TaskStates.Archive
-                ? "Integrate the delivery or request an owner archive override for this card."
+                ? "Integrate the delivery or archive the card with an archive override and a written reason."
                 : category == "missing-delivery"
                     ? "Recover or attribute the expected code delivery, then integrate it."
                     : category == "integration-conflict"
