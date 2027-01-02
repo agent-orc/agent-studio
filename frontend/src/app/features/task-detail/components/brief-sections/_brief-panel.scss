@@ -1,0 +1,23 @@
+@use '../../../../../styles/mixins' as m;
+
+/* One panel of the Brief tab: title at the top left, a small note after it. */
+@mixin panel {
+  @include m.deck-panel;
+
+  display: block;
+  min-width: 0;
+}
+
+@mixin title {
+  margin: var(--studio-spacing-0) var(--studio-spacing-0) var(--studio-spacing-3);
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-weight: 650;
+}
+
+@mixin note {
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}

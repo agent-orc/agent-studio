@@ -44,25 +44,3 @@
                 [focusRequest]="focusRequest()"
                 (documentRequested)="documentRequested.emit($event)"
                 (save)="save.emit($event)" />
-
-  @if (history().length > 0) {
-    <section class="prompt-history" data-testid="prompt-history">
-      <header class="prompt-history__head">
-        <span class="prompt-history__title">Task extensions</span>
-        <span class="prompt-history__hint">Added via Extend mode in chat. Original task is above; entries below are read-only.</span>
-      </header>
-      @for (entry of history(); track entry.fileName) {
-        <article class="prompt-history__entry" [attr.data-testid]="'prompt-history-entry-' + entry.index">
-          <header class="prompt-history__entry-head">
-            <span class="prompt-history__badge">{{ entry.fileName }}</span>
-            <span class="prompt-history__time">{{ formatTime(entry.writtenAt) }}</span>
-          </header>
-          <cac-markdown class="prompt-history__body"
-                        [source]="entry.markdown"
-                        [dense]="true"
-                        [resolveImageSrc]="imageResolver()" />
-
-        </article>
-      }
-    </section>
-  }

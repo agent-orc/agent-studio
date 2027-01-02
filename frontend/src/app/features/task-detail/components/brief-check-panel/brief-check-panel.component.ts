@@ -1,15 +1,18 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { isTerminalTaskState, TaskState, type BriefCheckRecord, type TaskInfo } from '../../../../models/task.model';
 import { AuthService } from '../../../../services/auth.service';
+import { formatDayTime, shortModelName } from '../../../../services/format.util';
 import { TaskService } from '../../../../services/task.service';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
-import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 type BriefCheckAction = 'run-anyway' | 'disagree' | 'skip';
 
 interface BriefCheckView {
   tone: StatusTone;
   label: string;
+  /** Who checked the brief and when, or how many findings there are. */
+  note?: string;
   text: string;
 }
 
@@ -29,7 +32,7 @@ const REASONS: Readonly<Record<string, string>> = {
 @Component({
   selector: 'app-brief-check-panel',
   standalone: true,
-  imports: [PendingButtonDirective, StatusIndicatorComponent],
+  imports: [PendingButtonDirective],
   templateUrl: './brief-check-panel.component.html',
   styleUrl: './brief-check-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -45,9 +48,10 @@ export class BriefCheckPanelComponent {
 
   readonly record = computed<BriefCheckRecord | null>(() => this.task().briefCheck ?? null);
   readonly findings = computed(() => this.record()?.findings ?? []);
+  /** A passed check has nothing to read or do; the head of the tab names it. */
   readonly view = computed<BriefCheckView | null>(() => {
     const record = this.record();
-    return record ? describe(record, this.findings().length) : null;
+    return record && record.status !== 'pass' ? describeBriefCheck(record) : null;
   });
   readonly canRunAnyway = computed(() => this.record()?.status === 'findings'
     && (this.task().state === TaskState.Preparation || this.task().state === TaskState.Ready));
@@ -58,13 +62,7 @@ export class BriefCheckPanelComponent {
     return (status === 'pending' || status === 'running' || status === 'findings')
       && !isTerminalTaskState(this.task().state);
   });
-  readonly meta = computed(() => {
-    const record = this.record();
-    if (!record?.model || !record.checkedAt) return null;
-    const cost = typeof record.costUsd === 'number' ? `$${record.costUsd.toFixed(4)}` : 'cost unknown';
-    const level = record.thinkingLevel ? ` (${record.thinkingLevel})` : '';
-    return `${record.model}${level} · ${cost} · guide ${record.guideVersion ?? 'unknown'}`;
-  });
+  readonly meta = computed(() => briefCheckMeta(this.record()));
 
   act(action: BriefCheckAction): void {
     if (this.pending() !== null) return;
@@ -95,7 +93,17 @@ export class BriefCheckPanelComponent {
   }
 }
 
-function describe(record: BriefCheckRecord, findings: number): BriefCheckView | null {
+/** Model, cost and guide of a check, for the panel and the tooltip of the head. */
+export function briefCheckMeta(record: BriefCheckRecord | null | undefined): string | null {
+  if (!record?.model || !record.checkedAt) return null;
+  const cost = typeof record.costUsd === 'number' ? `$${record.costUsd.toFixed(4)}` : 'cost unknown';
+  const level = record.thinkingLevel ? ` (${record.thinkingLevel})` : '';
+  return `${record.model}${level} · ${cost} · guide ${record.guideVersion ?? 'unknown'}`;
+}
+
+/** State of a brief check in words, for the head of the Brief tab and the panel below it. */
+export function describeBriefCheck(record: BriefCheckRecord): BriefCheckView | null {
+  const findings = record.findings?.length ?? 0;
   const actor = record.actor ?? 'An operator';
   const because = record.actorReason ? ` Reason: ${record.actorReason}` : '';
   switch (record.status) {
@@ -110,11 +118,19 @@ function describe(record: BriefCheckRecord, findings: number): BriefCheckView | 
     case 'findings':
       return {
         tone: 'warning',
-        label: `Brief check: ${findings} finding${findings === 1 ? '' : 's'}`,
+        label: 'Has gaps',
+        note: `${findings} finding${findings === 1 ? '' : 's'}`,
         text: 'Revise the brief and move the card to Ready again, or run it anyway.',
       };
     case 'pass':
-      return { tone: 'success', label: 'Brief check passed', text: '' };
+      return {
+        tone: 'success',
+        label: 'Complete',
+        note: [record.model ? `checked by ${shortModelName(record.model).replace(/^(?:opus|sonnet|haiku)/, family =>
+          family[0].toUpperCase() + family.slice(1))}` : 'checked', record.checkedAt ? formatDayTime(record.checkedAt) : null]
+          .filter(Boolean).join(', '),
+        text: '',
+      };
     case 'unavailable':
       return {
         tone: 'neutral',

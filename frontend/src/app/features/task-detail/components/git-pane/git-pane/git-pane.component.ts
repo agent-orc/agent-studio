@@ -65,7 +65,6 @@ export class GitPaneComponent {
   readonly diffViewOptions = [{ value: 'line-by-line', label: 'Unified', testid: 'git-unified-option' }, { value: 'side-by-side', label: 'Side-by-side', testid: 'git-side-by-side-option' }] as const;
   /** Wide layout (the Changes pane, AGT-5021): the file tree beside the diff. */
   readonly sectionHeading = input<string | null>(null);
-  readonly deliveryOnly = input(false);
   readonly wide = input(true);
   /** Whether the job's CLI is currently running — disables commit/generate. */
   readonly isRunning = input(false);

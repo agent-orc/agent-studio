@@ -75,22 +75,11 @@ public static class TaskDetailResources
             if (lookup.Error is not null) return lookup.Error;
             var core = lookup.Core!;
             var key = core.TaskKey;
-            // AGT-3704: the projection is signed per task, so only the resident
-            // task facts match it. A key-only stub never matched and dropped
-            // every Git fact, which read as integration null on every card.
             var resident = index.GetDetailFacts(core.Id, core.WatchPath).Info;
-            var task = resident is not null && resident.TaskKey == key
-                ? resident : new TaskInfo { TaskKey = key, WatchPath = core.WatchPath };
+            var task = ResidentOrStub(resident, core);
             var snapshot = snapshots.ReadCacheOnly([task]);
             var freshness = snapshots.ReadFreshness([task]);
-            var integration = snapshot.Integration.GetValueOrDefault(key);
-            // Same contract fallback as the full detail read (AGT-3621): a
-            // code-free card is not-applicable before its first Git fact.
-            if (ReferenceEquals(task, resident))
-                integration = TaskEndpointHelpers.WithContractIntegration(
-                    new[] { task with { Integration = integration } }
-                        .WithRecordedIntegrationFailure(integrationStatus).Single(),
-                    projectSettings.Get(task.ProjectName).IntegrationBranch).Integration;
+            var integration = IntegrationOf(snapshot, task, ReferenceEquals(task, resident), integrationStatus, projectSettings);
             var data = new TaskGitResource(
                 snapshot.Merge.GetValueOrDefault(key), integration,
                 snapshot.Publish.GetValueOrDefault(key), snapshot.TestRuns.GetValueOrDefault(key),
@@ -183,6 +172,22 @@ public static class TaskDetailResources
                 Directory.Exists(core.FolderPath) ? Directory.GetLastWriteTimeUtc(core.FolderPath) : null);
         });
 
+        // AGT-5864: where the change is, how it got there and with which deploy it goes live.
+        group.MapGet("/{jobId}/details/delivery", (string jobId, string? project, long? generation,
+            HttpContext context, ProjectRegistry projects, TaskIndexCache index, ITaskCoreRuntime runtime,
+            TaskListGitProjectionCache snapshots, ProjectSettingsService projectSettings,
+            TaskIntegrationStatusService integrationStatus, CardDeliveryReader deliveries) =>
+        {
+            var lookup = Resolve(jobId, project, generation, context, projects, index);
+            if (lookup.Error is not null) return lookup.Error;
+            var core = lookup.Core!;
+            if (index.GetDetailFacts(core.Id, core.WatchPath).Info is not { } task || task.TaskKey != core.TaskKey)
+                return Results.NotFound();
+            var integration = IntegrationOf(snapshots.ReadCacheOnly([task]), task, resident: true, integrationStatus, projectSettings);
+            return Reply(context, core, lookup.ProjectId!, runtime, "delivery", "ready",
+                deliveries.Read(task, lookup.ProjectId!, integration), null, null);
+        });
+
         // AGT-5262: the Developer skill receipts of every attempt, read from the card's results.
         group.MapGet("/{jobId}/details/skills", (string jobId, string? project, long? generation,
             HttpContext context, ProjectRegistry projects, TaskIndexCache index, ITaskCoreRuntime runtime) =>
@@ -194,6 +199,25 @@ public static class TaskDetailResources
             return Reply(context, core, lookup.ProjectId!, runtime, "skills", "ready", data, null,
                 data.Receipts.Count == 0 ? null : data.Receipts.Max(receipt => receipt.WrittenUtc));
         });
+    }
+
+    // AGT-3704: the projection is signed per task, so only the resident
+    // task facts match it. A key-only stub never matched and dropped
+    // every Git fact, which read as integration null on every card.
+    private static TaskInfo ResidentOrStub(TaskInfo? resident, TaskCoreRecord core)
+        => resident is not null && resident.TaskKey == core.TaskKey
+            ? resident : new TaskInfo { TaskKey = core.TaskKey, WatchPath = core.WatchPath };
+
+    // Same contract fallback as the full detail read (AGT-3621): a
+    // code-free card is not-applicable before its first Git fact.
+    private static TaskIntegrationStatus? IntegrationOf(TaskListGitProjection snapshot, TaskInfo task, bool resident,
+        TaskIntegrationStatusService integrationStatus, ProjectSettingsService projectSettings)
+    {
+        var integration = snapshot.Integration.GetValueOrDefault(task.TaskKey);
+        return !resident ? integration : TaskEndpointHelpers.WithContractIntegration(
+            new[] { task with { Integration = integration } }
+                .WithRecordedIntegrationFailure(integrationStatus).Single(),
+            projectSettings.Get(task.ProjectName).IntegrationBranch).Integration;
     }
 
     /// <summary>

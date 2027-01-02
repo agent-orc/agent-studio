@@ -15,9 +15,6 @@
        [class.git-view--split]="wide()"
        data-testid="git-view-body">
     @if (git.viewMode() === 'commit') {
-      @if (deliveryOnly() && !git.provenance() && git.provenanceLoaded()) {
-        <p class="git-view__empty">No delivery gates are recorded for this card.</p>
-      }
       @if (git.provenance() || git.commitChain().length > 1 || git.commitDetail()?.commit) {
         <div class="git-view__head"
              [class.git-view__head--collapsed]="headCollapsed()"
@@ -142,7 +139,6 @@
           }
         </div>
       }
-      @if (!deliveryOnly()) {
       @if (git.commitFilesState() === 'loading') {
         <div class="git-view__empty" data-testid="git-files-loading" role="status" aria-live="polite" aria-busy="true">
           {{ git.isAggregate() ? 'Loading files across these commits…' : 'Loading files for this commit…' }}
@@ -190,9 +186,6 @@
       } @else {
         <div class="git-view__empty">Loading commit…</div>
       }
-      }
-    } @else if (deliveryOnly()) {
-      <p class="git-view__empty">No delivery gates are recorded for this card.</p>
     } @else if (!isActiveJob()) {
       <div class="git-view__empty" data-testid="git-view-suppressed-non-active">
         <p>No committed evidence yet for this task.</p>

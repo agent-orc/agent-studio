@@ -36,6 +36,12 @@ export async function openPaneTab(page: Page, tab: TaskPaneTab, timeout = 15_000
   await openPane(page, PANE_OF_TAB[tab], timeout);
   if (['overview', 'concept'].includes(tab)) return;
   const button = page.getByTestId(`prompt-tab-${tab}`);
+  if (PANE_OF_TAB[tab] === 'brief') {
+    // The documents and the prompt record stand below the full brief.
+    const full = page.getByTestId('brief-form-full');
+    await expect(full).toBeVisible({ timeout });
+    if (await full.getAttribute('aria-pressed') !== 'true') await full.click();
+  }
   await expect(button).toBeVisible();
   if (await button.getAttribute('aria-selected') !== 'true') await button.click();
   await expect(button).toHaveAttribute('aria-selected', 'true');
