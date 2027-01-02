@@ -1082,6 +1082,7 @@ public sealed partial class RemoteReviewWorkspace
             }
 
             ReviewVerdictDto? visualResult = null;
+            var secondPassJudged = false;
             if (ReviewsPictures(command) && ReviewCommandKinds.IsAgent(command.ExecutionKind)
                 && execution.Process.Success && execution.Signal is null
                 && VisualReviewScreenshotBundle.Continuation(AttemptRoot) is { } continuation)
@@ -1106,6 +1107,7 @@ public sealed partial class RemoteReviewWorkspace
                     ? ReviewVerdictCitationPolicy.Normalize(ParseVerdict(nextCommand, next.Process), semanticAspect: true) : null;
                 if (second?.Classification == ReviewCommandVerdictPolicy.UnparseableClassification)
                     second = null;
+                secondPassJudged = second is not null;
                 visualResult = VisualReviewEvidence.Combine(first, second);
                 _log($"visual review input tokens pass 1={execution.AgentUsage?.InputTokens} " +
                      $"pass 2={next?.AgentUsage?.InputTokens}");
@@ -1672,12 +1674,17 @@ public sealed partial class RemoteReviewWorkspace
                     commands, artifacts, ct);
             if (ReviewsPictures(command))
             {
+                var answered = (visualResult ?? verdict).Classification != ReviewCommandVerdictPolicy.UnparseableClassification;
                 verdict = VisualReviewEvidence.EnforceMissingScreenshots(visualResult ?? verdict,
                     containedDeliveryPaths ?? reviewedTargetPaths ?? await DeliveryChangedPathsAsync(ct),
                     VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot),
                     VisualReviewScreenshotBundle.TransferError(AttemptRoot));
                 if (VisualReviewScreenshotBundle.Comparison(AttemptRoot, _subject.Plan.DesignReference) is { } designComparison)
                     verdict = designComparison.Enforce(verdict);
+                verdict = verdict with
+                {
+                    Pictures = answered ? VisualReviewScreenshotBundle.JudgedPictures(AttemptRoot, secondPassJudged) : [],
+                };
             }
             var isSemantic = ReviewCommandKinds.IsAgent(command.ExecutionKind);
             if (isSemantic && command.FindingVerifier is not null && execution.Process.Success)

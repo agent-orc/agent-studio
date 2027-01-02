@@ -2,7 +2,7 @@ import { graphQuery, readGraphOptions, workbenchItemFocus, type GraphOptions } f
 import { routeSegmentOf, withRouteSegment } from './url-hash.util';
 import { studioProjectSlug } from './studio-project-slug.util';
 import { DECISIONS_VIEWS, RUN_AREA_VIEWS, isRunArea, isRunAreaView, type DecisionRecordTab, type DecisionsView, type GoalTab, type MagazineLocation, type RunPageTab, type StudioTab, type TeamTab, type WorkspacePage } from './studio-tab';
-import { codeTailOfTask, isTaskPaneTail, taskPaneFromPath, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
+import { isTaskPaneTail, paneTailOfTask, taskPaneFromPath, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
 
 const SETTINGS_PAGE_SECTIONS: Readonly<Record<string, string>> = {
   users: 'access',
@@ -362,12 +362,14 @@ export function replaceStudioRoute(route: string): void {
  * Show another pane of the open task without a history entry (AGT-5021). The
  * history state stays, so the lane pager's position survives a pane switch,
  * and so does the route query of the same task (an evidence `focus`), except
- * the retired `view`. The Code pane keeps the file and line its address names.
+ * the retired `view`. The Code pane keeps the file and line its address names,
+ * and the Pictures pane its scene.
  */
 export function replaceTaskPaneRoute(reference: string, pane: TaskDetailPane | null): void {
   if (typeof window === 'undefined') return;
   const current = routeSegmentOf(window.location.hash) ?? '';
-  if (codeTailOfTask(current, reference) && (pane === null || pane === 'code')) return;
+  const place = paneTailOfTask(current, reference);
+  if (place && (pane === null || pane === place.pane)) return;
   const query = new URLSearchParams(isTaskRouteOf(reference) ? current.split('?', 2)[1] ?? '' : '');
   for (const key of ['view', 'line', 'show', 'commit']) query.delete(key);
   const suffix = query.toString();

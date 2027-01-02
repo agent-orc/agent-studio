@@ -1,0 +1,41 @@
+@use '../picture-number' as n;
+
+:host {
+  display: block;
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-bg-muted);
+}
+
+.picture {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.failed {
+  margin: 0;
+  padding: var(--studio-spacing-4);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+// The second ring keeps the rectangle visible on a picture in the accent colour.
+.mark {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--studio-accent);
+  outline: 1px solid var(--studio-bg-surface);
+  pointer-events: none;
+}
+
+.number {
+  @include n.number;
+
+  position: absolute;
+  pointer-events: none;
+}

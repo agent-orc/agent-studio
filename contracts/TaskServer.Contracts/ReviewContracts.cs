@@ -983,6 +983,10 @@ public sealed record ReviewVerdictDto(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public NonBlockingReviewResult? NonBlockingReview { get; init; }
 
+    /// <summary>AGT-5869: the delivered pictures this verdict judged, by delivered name. Null: the reviewer did not record them.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Pictures { get; init; }
+
     /// <summary>On a settled block, null permits aspect-level fallback and an empty list records that no structured claim qualified.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingClaim>? FindingClaims { get; init; }

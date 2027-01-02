@@ -112,6 +112,8 @@ public class AspectRunnerTests : IDisposable
         Assert.Contains("one theme is a concern", prompts[0]);
         var verdict = Assert.Single(report.Verdicts);
         Assert.Equal(expected, verdict.Status);
+        var stored = AspectVerdictParsing.TryParseJson(await File.ReadAllTextAsync(Path.Combine(_jobFolder, "aspect-visual-review.json")));
+        Assert.Equal(Enumerable.Range(0, count).Select(index => $"results/bars-{index:D2}-after-390-light.png"), stored!.Pictures!);
         Assert.Contains("Bars fit.", verdict.Summary);
         if (calls == 2)
         {
@@ -119,6 +121,27 @@ public class AspectRunnerTests : IDisposable
             Assert.Contains("bars-12-after-390-light.png", prompts[1]);
             Assert.Contains("Footer clipped.", verdict.Summary);
         }
+    }
+
+    [Theory]
+    [InlineData(1, false, 0)]
+    [InlineData(13, true, 12)]
+    public async Task A_visual_pass_without_a_readable_answer_judged_no_picture(int count, bool firstReadable, int judged)
+    {
+        var results = Directory.CreateDirectory(Path.Combine(_jobFolder, "results"));
+        for (var index = 0; index < count; index++)
+            File.WriteAllBytes(Path.Combine(results.FullName, $"bars-{index:D2}-after-390-light.png"), ValidPng());
+        var calls = 0;
+        var runner = BuildRunner(_ => "");
+        runner.CliRunner = (_, _, _, _, _, _) => Task.FromResult(++calls == 1 && firstReadable
+            ? "[[ASPECT_VERDICT: status=pass; summary=Bars fit.; evidence_checked=bars-00-after-390-light.png: footer; missing=none]]"
+            : "I could not finish.");
+
+        await runner.RunAsync(BuildInputs() with { ChangedPaths = ["frontend/layout.scss"] },
+            ["visual-review"], "claude", "claude-sonnet-5", TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        var stored = AspectVerdictParsing.TryParseJson(await File.ReadAllTextAsync(Path.Combine(_jobFolder, "aspect-visual-review.json")));
+        Assert.Equal(judged, stored!.Pictures!.Count);
     }
 
     [Fact]

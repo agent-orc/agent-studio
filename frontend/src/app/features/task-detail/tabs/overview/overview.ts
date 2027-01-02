@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, input, viewChild } from '@angular/core';
 import type { TaskDetailComponent } from '../../task-detail';
 import { TaskProtocolSectionComponent } from '../protocol/protocol';
 import { EscalationSummaryComponent } from '../../components/escalation-summary/escalation-summary.component';
@@ -10,6 +10,9 @@ import { CardNowComponent } from '../../components/card-now/card-now';
 import { cardWay } from '../../components/card-now/card-way/card-way.model';
 import { CardFiguresComponent } from '../../components/card-figures/card-figures';
 import { cardFigureTiles } from '../../components/card-figures/card-figures.model';
+import { CardResultComponent } from '../../components/card-pictures/card-result/card-result';
+import { noPicturesReason } from '../../components/card-pictures/card-pictures.model';
+import { doneList } from '../../components/protocol-pane/result-document';
 import { CardWaitingLineComponent } from '../../../../components/card-waiting-line/card-waiting-line';
 import { TaskState } from '../../../../models/task.model';
 import { ReviewCapabilityBlockersComponent } from '../../../../components/review-capability-blockers/review-capability-blockers';
@@ -25,7 +28,7 @@ import { TaskPromptSectionComponent } from '../prompt/prompt';
   imports: [
     TaskProtocolSectionComponent, EscalationSummaryComponent, ParkedBlockerComponent,
     DecisionCardPanelComponent, DecisionBlockedNoticeComponent, CauseBreakerRecheckComponent,
-    CardNowComponent, CardFiguresComponent, CardWaitingLineComponent, ReviewCapabilityBlockersComponent, TaskLiveStatusComponent,
+    CardNowComponent, CardFiguresComponent, CardResultComponent, CardWaitingLineComponent, ReviewCapabilityBlockersComponent, TaskLiveStatusComponent,
     RemoteDispatchRejectionComponent, ArchivedTaskNoticeComponent, TaskPromptSectionComponent,
   ],
   templateUrl: './overview.html',
@@ -44,4 +47,21 @@ export class TaskOverviewTabComponent {
     return info.state === TaskState.Ready || info.state === TaskState.Progress || info.state === TaskState.AutoReview
       || !!info.pickupHold || this.card().effectiveRunActive();
   });
+
+  private readonly fullResult = viewChild(TaskProtocolSectionComponent, { read: ElementRef<HTMLElement> });
+  protected readonly done = computed(() => doneList(this.card().detail().statusMarkdown));
+  /** A card that delivered nothing has no result yet. */
+  protected readonly hasResult = computed(() => this.card().pictures.scenes().length > 0 || this.done().length > 0
+    || (this.card().figures.value()?.delivery.state ?? 'none') !== 'none');
+  protected readonly noPictures = computed(() =>
+    noPicturesReason(this.card().figures.value(), this.card().figures.loadState() === 'error'));
+
+  /** Goes to the result document below. */
+  protected showFullResult(): void {
+    const section = this.fullResult()?.nativeElement.querySelector('.pane') as HTMLElement | null | undefined;
+    if (!section) return;
+    section.tabIndex = -1;
+    section.focus({ preventScroll: true });
+    section.scrollIntoView?.({ block: 'start' });
+  }
 }

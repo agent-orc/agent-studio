@@ -912,6 +912,7 @@ AgentStudio.Tasks.BriefCheckService | Singleton | AgentStudio.Tasks.BriefCheckSe
 AgentStudio.Tasks.CardConnectionsReader | Singleton | AgentStudio.Tasks.CardConnectionsReader
 AgentStudio.Tasks.CardDeliveryReader | Singleton | AgentStudio.Tasks.CardDeliveryReader
 AgentStudio.Tasks.CardFiguresReader | Singleton | AgentStudio.Tasks.CardFiguresReader
+AgentStudio.Tasks.CardPicturesReader | Singleton | AgentStudio.Tasks.CardPicturesReader
 AgentStudio.Tasks.CardStewardCheck | Singleton | AgentStudio.Tasks.CardStewardCheck
 AgentStudio.Tasks.CliOutputLogMaintenanceService | Singleton | AgentStudio.Tasks.CliOutputLogMaintenanceService
 AgentStudio.Tasks.CompletedLaneAuditService | Singleton | AgentStudio.Tasks.CompletedLaneAuditService

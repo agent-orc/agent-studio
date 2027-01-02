@@ -9,7 +9,6 @@ import {
   linkedSignal,
   output,
   signal,
-  untracked,
 } from '@angular/core';
 
 import type { TaskScreenshot } from '../../../../features/screenshots';
@@ -30,15 +29,11 @@ export function screenshotStatusTone(status: string | null | undefined): StatusT
   return SCREENSHOT_STATUS_TONES[status ?? ''] ?? 'neutral';
 }
 /**
- * Visual-evidence strip + lightbox. Two surfaces share this component:
- *
- * 1. The per-task strip in the protocol pane, populated from
- *    `GET /api/tasks/{id}/screenshots` (every image under
- *    `<job>/results/`, including the harvested Playwright artefacts).
- * 2. The workspace "Visual evidence" reel, populated from
- *    `GET /api/workspace/screenshots` and grouped by hour bucket on
- *    the rendering side; entries are clickable thumbnails that link
- *    back to the originating task page.
+ * Visual-evidence strip + lightbox of the workspace "Visual evidence" reel,
+ * populated from `GET /api/workspace/screenshots` and grouped by hour bucket
+ * on the rendering side; entries are clickable thumbnails that link back to
+ * the originating task page. The pictures of one card stand in its gallery
+ * (`features/task-detail/tabs/pictures`, AGT-5869).
  *
  * The strip itself is only rendered when at least one screenshot is
  * present; this is enforced at the host site (no in-component "empty
@@ -60,12 +55,7 @@ export function screenshotStatusTone(status: string | null | undefined): StatusT
 })
 export class ScreenshotStripComponent {
   readonly screenshots = input.required<TaskScreenshot[]>();
-  /** 'task' = per-task strip in protocol pane; 'reel' = workspace reel. */
-  readonly variant = input<'task' | 'reel'>('task');
-
   readonly openTask = output<TaskScreenshot>();
-  /** The picture the person opened or paged to in the lightbox. */
-  readonly viewed = output<TaskScreenshot>();
 
   // A reel refresh can insert or remove shots ahead of the one being viewed.
   readonly activeIndex = linkedSignal<TaskScreenshot[], number>({
@@ -89,10 +79,6 @@ export class ScreenshotStripComponent {
     return i < all.length ? all[i] : null;
   });
 
-  readonly ariaLabel = computed(() =>
-    this.variant() === 'reel' ? 'Workspace visual evidence reel' : 'Task screenshots',
-  );
-
   readonly pathCopyState = signal<'idle' | 'copied' | 'failed'>('idle');
 
   pathButtonLabel(): string {
@@ -101,12 +87,6 @@ export class ScreenshotStripComponent {
     if (s === 'failed') return 'Copy failed';
     return 'Open in Explorer';
   }
-
-  private readonly emitViewed = effect(() => {
-    const url = this.current()?.url;
-    const shot = untracked(this.current);
-    if (url && shot) this.viewed.emit(shot);
-  });
 
   openLightbox(index: number): void {
     this.activeIndex.set(index);

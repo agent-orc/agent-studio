@@ -70,6 +70,8 @@ public sealed record AspectVerdict(
     /// </summary>
     public string? EvidenceChecked { get; init; }
     public string? Missing { get; init; }
+    /// <summary>The delivered pictures the reviewer judged (AGT-5869); null when that is not recorded.</summary>
+    public IReadOnlyList<string>? Pictures { get; init; }
     public string? ReviewClassification { get; init; }
 
     /// <summary>
@@ -128,7 +130,8 @@ public sealed record AspectDocument(
     IReadOnlyDictionary<string, string>? Metrics,
     string? EvidenceChecked = null,
     string? ReviewClassification = null,
-    string? Missing = null);
+    string? Missing = null,
+    IReadOnlyList<string>? Pictures = null);
 
 /// <summary>
 /// Pure helpers for the aspect-runner pipeline: parsing the fast-model
@@ -316,7 +319,8 @@ public static class AspectVerdictParsing
             Metrics: metrics is { Count: > 0 } ? metrics : null,
             EvidenceChecked: verdict.EvidenceChecked,
             ReviewClassification: verdict.ReviewClassification,
-            Missing: verdict.Missing);
+            Missing: verdict.Missing,
+            Pictures: verdict.Pictures);
         return RenderJson(doc);
     }
 

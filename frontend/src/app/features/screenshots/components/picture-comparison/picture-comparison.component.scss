@@ -63,8 +63,7 @@
 }
 
 .comparison__sides,
-.comparison__caption,
-.comparison__mark-stage {
+.comparison__caption {
   color: var(--studio-fg-muted);
   font-size: var(--studio-font-size-sm);
   font-weight: 600;
@@ -129,86 +128,3 @@
   min-width: 0;
   margin: 0;
 }
-
-.comparison__frame {
-  position: relative;
-  width: 100%;
-  box-sizing: border-box;
-  overflow: hidden;
-  border: 1px solid var(--studio-border);
-  background: var(--studio-bg-muted);
-}
-
-.comparison__picture {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.comparison__failed {
-  margin: 0;
-  padding: var(--studio-spacing-4);
-  color: var(--studio-fg-muted);
-  font-size: var(--studio-font-size-sm);
-  overflow-wrap: anywhere;
-}
-
-// The second ring keeps the rectangle visible on a picture in the accent colour.
-.comparison__mark {
-  position: absolute;
-  box-sizing: border-box;
-  border: 2px solid var(--studio-accent);
-  outline: 1px solid var(--studio-bg-surface);
-  pointer-events: none;
-}
-
-.comparison__number {
-  display: inline-grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
-  background: var(--studio-accent);
-  color: var(--studio-on-accent);
-  font-size: var(--studio-font-size-sm);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-.comparison__number--placed {
-  position: absolute;
-  pointer-events: none;
-}
-
-.comparison__marks {
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-spacing-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.comparison__mark-row {
-  display: grid;
-  grid-template-columns: 20px repeat(2, minmax(0, 1fr));
-  gap: var(--studio-spacing-1) var(--studio-spacing-3);
-  align-items: start;
-
-  @media (max-width: 699px) {
-    grid-template-columns: 20px minmax(0, 1fr);
-
-    .comparison__mark-text { grid-column: 2; }
-  }
-}
-
-.comparison__mark-text {
-  margin: 0;
-  font-size: var(--studio-font-size-md);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.comparison__mark-stage { margin-inline-end: var(--studio-spacing-1); }

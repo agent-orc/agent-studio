@@ -23,7 +23,7 @@ public sealed class ReviewReportRedactionTests
             [Command(stdout.Sha256, stderr.Sha256, ["--token", token])],
             [stdout, stderr, binary],
             [new Contract.ReviewVerdictDto("tests", "block", "product", $"saw {token}", $"log {token}", $"none {token}",
-                new Contract.DeliveryFailureDiagnosisResult("product", 1, [$"line {token}"]))]);
+                new Contract.DeliveryFailureDiagnosisResult("product", 1, [$"line {token}"])) { Pictures = [$"results/{token}.png"] }]);
 
         var redacted = ReviewReportRedaction.Redact(report);
 
@@ -44,7 +44,7 @@ public sealed class ReviewReportRedactionTests
     {
         var stdout = Artifact("stdout.txt", "all tests passed\n");
         var report = Report("Clean.", [Command(stdout.Sha256, stdout.Sha256, ["test"])], [stdout],
-            [new Contract.ReviewVerdictDto("tests", "pass", "none", "Clean.")]);
+            [new Contract.ReviewVerdictDto("tests", "pass", "none", "Clean.") { Pictures = ["results/board/after-1440-light.png"] }]);
 
         var redacted = ReviewReportRedaction.Redact(report);
 

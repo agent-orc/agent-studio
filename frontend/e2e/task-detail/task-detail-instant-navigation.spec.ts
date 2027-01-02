@@ -215,7 +215,7 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   let qualityFailures = 1;
   let fileFailures = 1;
   let codeReviewFailures = 1;
-  let screenshotFailures = 1;
+  let pictureFailures = 1;
   let artifactFailures = 1;
   page.on('request', request => {
     const url = new URL(request.url());
@@ -234,8 +234,8 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
       { name: 'notes.txt', kind: 'other', sizeBytes: 11, mtime: '2026-11-05T00:00:00Z' },
     ],
   }));
-  await page.route(`**/api/tasks/${TASK_ID}/screenshots**`, route => screenshotFailures-- > 0
-    ? json(route, { error: 'offline' }, 503) : json(route, { screenshots: [] }));
+  await page.route(`**/api/tasks/${TASK_ID}/pictures?**`, route => pictureFailures-- > 0
+    ? json(route, { error: 'offline' }, 503) : json(route, { scenes: [] }));
   await page.route(`**/api/tasks/${TASK_ID}/timeline**`, route =>
     timelineFailures-- > 0 ? json(route, { error: 'offline' }, 503) : json(route, []));
   await page.route(`**/api/tasks/${TASK_ID}/details/history**`, route =>
@@ -269,7 +269,7 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   await clickCard(page);
   await expect(page.getByTestId('task-pane-tab-overview')).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
   await expect(page.getByTestId('task-core')).toHaveCount(0);
-  expect(seen.filter(url => /\/timeline\?|\/details\/history|\/files\/review.md|\/artifacts|\/screenshots/.test(url))).toEqual([]);
+  expect(seen.filter(url => /\/timeline\?|\/details\/history|\/files\/review.md|\/artifacts/.test(url))).toEqual([]);
   expect(seen.some(url => url.includes('/details/review') && url.includes('evidence=true'))).toBe(false);
 
   await openPaneTab(page, 'timeline');
@@ -293,16 +293,16 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   expect(seen.filter(url => url.includes('/details/history')).length).toBe(historyReads);
 
   await openPane(page, 'pictures');
-  await expect.poll(() => seen.filter(url => url.includes('/screenshots')).length).toBe(1);
-  await expect(page.getByRole('alert').filter({ hasText: 'Screenshots could not load' })).toBeVisible();
+  expect(seen.filter(url => url.includes('/pictures?')).length).toBe(1);
+  await expect(page.getByRole('alert').filter({ hasText: 'The pictures could not be read' })).toBeVisible();
   if (process.env.JOB_RESULTS_DIR) {
     await page.screenshot({ path: path.join(process.env.JOB_RESULTS_DIR, 'evidence-screenshots-error-dark.png') });
     await setTheme(page, 'light');
     await page.screenshot({ path: path.join(process.env.JOB_RESULTS_DIR, 'evidence-screenshots-error-light.png') });
     await setTheme(page, 'dark');
   }
-  await page.getByRole('alert').filter({ hasText: 'Screenshots could not load' }).getByRole('button', { name: 'Retry' }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'Screenshots could not load' })).toHaveCount(0);
+  await page.getByRole('alert').filter({ hasText: 'The pictures could not be read' }).getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'The pictures could not be read' })).toHaveCount(0);
   await openPaneTab(page, 'evidence');
   await expect(page.getByTestId('evidence-load-error')).toBeVisible();
   if (process.env.JOB_RESULTS_DIR) {
@@ -323,7 +323,7 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   await openPaneTab(page, 'evidence');
   expect(seen.filter(url => url.includes('/details/review') && url.includes('evidence=true')).length).toBe(evidenceReads);
   expect(seen.filter(url => url.includes('/quality-studio')).length).toBe(qualityReads);
-  expect(seen.filter(url => url.includes('/screenshots')).length).toBe(2);
+  expect(seen.filter(url => url.includes('/pictures?')).length).toBe(2);
 
   await openPaneTab(page, 'code-review');
   await expect(page.getByTestId('code-review-error')).toBeVisible();

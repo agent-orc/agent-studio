@@ -1,0 +1,16 @@
+@if (failed()) {
+  <p class="failed" data-testid="picture-failed">This picture could not be loaded: {{ picture().path }}</p>
+} @else {
+  <!-- A new element for each picture: the old one never stands under the new name while the new one loads. -->
+  @for (shown of [picture()]; track shown.url) {
+    <img class="picture" draggable="false" [src]="shown.url" [alt]="label()"
+         [attr.width]="shown.width" [attr.height]="shown.height" (error)="markFailed()" />
+  }
+  @for (mark of marks(); track mark.number) {
+    <span class="mark" aria-hidden="true" data-testid="picture-mark"
+          [style.left.%]="mark.rect.x" [style.top.%]="mark.rect.y"
+          [style.width.%]="mark.rect.width" [style.height.%]="mark.rect.height"></span>
+    <span class="number" aria-hidden="true"
+          [style.left]="numberOffset(mark.rect.x)" [style.top]="numberOffset(mark.rect.y)">{{ mark.number }}</span>
+  }
+}

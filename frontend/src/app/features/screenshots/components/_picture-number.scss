@@ -1,0 +1,15 @@
+/* The number of a mark, on the picture and beside its text. */
+@mixin number {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: var(--studio-accent);
+  color: var(--studio-on-accent);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}

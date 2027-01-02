@@ -35,16 +35,22 @@ public sealed class PicturePairService(
     /// <summary>The pairs of a card the caller already holds.</summary>
     internal PicturePairsResponse Read(TaskInfo task)
     {
-        var pictures = screenshots.ListScreenshots(task);
-        var file = ReadFile(task.FolderPath, pictures)?.Result;
-        var pairs = file is { IsValid: true }
-            ? file.Pairs
-            : PicturePairing.Pair(pictures.Select(picture => new DeliveredPicture(picture.RelativePath, picture.Width)));
+        var (pictures, pairs) = Delivered(task);
         var byPath = pictures.ToDictionary(picture => picture.RelativePath, StringComparer.Ordinal);
         return new PicturePairsResponse(task.Id, pairs
             .Select(pair => new PicturePairView(pair.View, pair.Width, pair.Theme,
                 Picture(byPath[pair.Before]), Picture(byPath[pair.After]), pair.Marks))
             .ToArray());
+    }
+
+    /// <summary>Every picture of a card and the pairs among them.</summary>
+    internal (IReadOnlyList<TaskScreenshot> Pictures, IReadOnlyList<PicturePair> Pairs) Delivered(TaskInfo task)
+    {
+        var pictures = screenshots.ListScreenshots(task);
+        var file = ReadFile(task.FolderPath, pictures)?.Result;
+        return (pictures, file is { IsValid: true }
+            ? file.Pairs
+            : PicturePairing.Pair(pictures.Select(picture => new DeliveredPicture(picture.RelativePath, picture.Width))));
     }
 
     /// <summary>

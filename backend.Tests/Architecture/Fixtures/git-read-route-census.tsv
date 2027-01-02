@@ -621,6 +621,7 @@
 /api/tasks/{jobId}/git/withheld-candidates	free	-	-	-
 /api/tasks/{jobId}/output	free	-	-	-
 /api/tasks/{jobId}/picture-pairs	free	-	-	-
+/api/tasks/{jobId}/pictures	free	-	-	-
 /api/tasks/{jobId}/pipeline	free	-	-	-
 /api/tasks/{jobId}/plan	free	-	-	-
 /api/tasks/{jobId}/promote-concept	free	-	-	-

@@ -261,14 +261,12 @@ export async function installCardChat(page: Page, options: CardChatOptions = {})
       return json(route, { sha: COMMITS[1], files: changed.map((file, index) => ({ status: 'M', path: file, added: 12 - index * 3, removed: 2 })) });
     }
     if (rest === '/commit') return json(route, { commit: entry.info.commit, files: [{ status: 'M', path: FILES[0], added: 4, removed: 1 }] });
-    if (rest === '/screenshots') {
+    if (rest === '/pictures') {
       const shots = [PICTURE, { path: 'results/team-page.png', caption: 'Team page' }];
-      return json(route, { jobId: entry.card.id, screenshots: shots.map(shot => ({
-        jobId: entry.card.id, jobTitle: entry.info.title, projectName: PROJECT, watchPath: WATCH_PATH, fileName: shot.path.split('/')[1],
-        relativePath: shot.path, url: `/api/fixture-picture?label=${encodeURIComponent(shot.caption)}`, caption: shot.caption, width: 640, height: 400,
-        status: 'passed', source: 'mocked', capturedAt: DONE, modifiedAt: DONE })) });
+      return json(route, { scenes: shots.map(shot => ({ id: shot.path.slice(8, -4), title: shot.caption, description: null, pictures: [{
+        path: shot.path, url: `/api/fixture-picture?label=${encodeURIComponent(shot.caption)}`, stage: 'after', device: 'desktop', viewWidth: 640,
+        theme: 'light', width: 640, height: 400, sizeBytes: 9, seen: 'yes', takenAt: DONE, attempt: 1, source: 'mocked', marks: [] }] })) });
     }
-    if (rest === '/picture-pairs') return json(route, { pairs: [] });
     return route.fallback();
   });
   await installStreamedTurnBridge(page);

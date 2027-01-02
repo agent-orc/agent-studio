@@ -42,7 +42,6 @@ import { CliOutputPollService } from '../../../../polling/services/cli-output-po
 import { SessionEventsPollService } from '../../../../polling/services/session-events-poll.service';
 import { RunTimelinePollService } from '../../../../polling/services/run-timeline-poll.service';
 import { TaskPipelinePollService } from '../../../../polling/services/task-pipeline-poll.service';
-import { ScreenshotsPollService } from '../../../../polling/services/screenshots-poll.service';
 import { PlanPollService } from '../../../../polling/services/plan-poll.service';
 import { PlanStripComponent } from '../../../../plan-strip';
 import { NowTickService } from '../../../../../services/now-tick.service';
@@ -209,7 +208,6 @@ export class ProtocolPaneComponent implements OnDestroy {
   private readonly sessionEventsPoll = inject(SessionEventsPollService);
   private readonly runTimelinePoll = inject(RunTimelinePollService);
   private readonly pipelinePoll = inject(TaskPipelinePollService);
-  private readonly screenshotsPoll = inject(ScreenshotsPollService);
   private readonly planPoll = inject(PlanPollService);
   private readonly nowTick = inject(NowTickService).now;
   private readonly jobs = inject(TaskService);
@@ -285,7 +283,6 @@ export class ProtocolPaneComponent implements OnDestroy {
     ...this.filteredCliOutput(),
     ...this.runnerReplay().diagnosticLines,
   ].sort((a, b) => a.timestamp.localeCompare(b.timestamp)));
-  readonly screenshots = this.screenshotsPoll.screenshots;
   readonly plan = this.planPoll.plan;
 
   /** Next-gen chat flag and the "i" toggle for the header telemetry chips. */
@@ -848,17 +845,10 @@ export class ProtocolPaneComponent implements OnDestroy {
   readonly baseNextGenChatEvents = computed<ConversationEvent[]>(() => {
     if (!this.featureFlags.nextGenChat()) return [];
     const filtered = this.filteredCliOutput();
-    if (filtered.length === 0 && !this.runTimeline() && !this.screenshots().length) {
+    if (filtered.length === 0 && !this.runTimeline()) {
       return [];
     }
     const info = this.detail().info;
-    const screenshots = this.screenshots().map((s) => ({
-      caption: s.caption || s.fileName,
-      sourcePath: s.localPath || s.relativePath,
-      durablePath: s.relativePath,
-      sourceTool: 'screenshot',
-      timestamp: s.timestampUtc,
-    }));
     const replay = this.runnerReplay();
     const typedLifecycle = this.runnerEvents().some(event => event.kind === 'turn.completed');
     const structured = projectStructuredActivityContent(filtered, info.id);
@@ -869,7 +859,6 @@ export class ProtocolPaneComponent implements OnDestroy {
       task: info,
       runTimeline: this.runTimeline(),
       tokenSummary: info.tokenSummary ?? null,
-      screenshots,
       emitRunMarkers: replay.timelineEvents.length === 0,
       emitWorkbenchSummary: false,
       emitWorkbenchPreviews: false,

@@ -65,17 +65,41 @@ export function taskPanePath(reference: string, pane: TaskDetailPane | null): st
   return pane ? `${base}/${pane}` : base;
 }
 
-/** Only the Code pane has addresses below its own: `files[/<path>]`, `structure` and `commits` (AGT-5861). */
+/**
+ * Two panes have addresses below their own: Code with `files[/<path>]`, `structure` and `commits`
+ * (AGT-5861), and Pictures with the scene it shows (AGT-5869).
+ */
 export function isTaskPaneTail(pane: string, tail: readonly string[]): boolean {
   if (!tail.length) return true;
+  if (pane === 'pictures') return tail.length === 1 && tail[0] !== '';
   return pane === 'code' && (tail[0] === 'files' || ((tail[0] === 'commits' || tail[0] === 'structure') && tail.length === 1));
+}
+
+/** What an address of this task says after its pane, query included; null when it names no place below a pane. */
+export function paneTailOfTask(route: string, reference: string): { pane: 'code' | 'pictures'; tail: string } | null {
+  const match = /^\/tasks\/([^/?]+)\/(?:(code)(\/(?:files(?=[/?]|$)|(?:commits|structure)(?=\?|$)).*)|(pictures)(\/[^/?]+(?=\?|$).*))$/.exec(route);
+  if (!match || decoded(match[1]).toLowerCase() !== reference.toLowerCase()) return null;
+  return match[2] ? { pane: 'code', tail: match[3] } : { pane: 'pictures', tail: match[5] };
 }
 
 /** What a Code address of this task says after its pane, query included, or an empty text. */
 export function codeTailOfTask(route: string, reference: string): string {
-  const match = /^\/tasks\/([^/?]+)\/code(\/(?:files(?=[/?]|$)|(?:commits|structure)(?=\?|$)).*)$/.exec(route);
-  if (!match) return '';
-  let key = match[1];
-  try { key = decodeURIComponent(key); } catch { /* keep the raw reference */ }
-  return key.toLowerCase() === reference.toLowerCase() ? match[2] : '';
+  const place = paneTailOfTask(route, reference);
+  return place?.pane === 'code' ? place.tail : '';
+}
+
+/** The scene a Pictures address of this task names, or null. */
+export function pictureSceneOfTask(route: string, reference: string): string | null {
+  const place = paneTailOfTask(route, reference);
+  return place?.pane === 'pictures' ? decoded(place.tail.slice(1).split('?', 1)[0]) : null;
+}
+
+/** Canonical hash path of one scene in the gallery of a task. */
+export function pictureScenePath(reference: string, scene: string): string {
+  return `${taskPanePath(reference, 'pictures')}/${encodeURIComponent(scene)}`;
+}
+
+/** An address part as written when its escapes are broken. */
+function decoded(value: string): string {
+  try { return decodeURIComponent(value); } catch { return value; }
 }
