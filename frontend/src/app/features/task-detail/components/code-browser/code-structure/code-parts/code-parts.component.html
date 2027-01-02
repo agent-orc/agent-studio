@@ -1,0 +1,61 @@
+<section class="tests-panel" aria-labelledby="code-parts-title" data-testid="code-parts">
+  <header class="tests-panel__head">
+    <h2 class="tests-panel__title" id="code-parts-title">Parts this change touches <span class="note" data-testid="code-parts-note">{{ note() }}</span></h2>
+  </header>
+  <div #body class="body">
+    @if (map(); as map) {
+      <svg class="map" role="group" aria-labelledby="code-parts-title" aria-describedby="code-parts-links" data-testid="code-parts-map"
+        [attr.width]="map.width" [attr.height]="map.height">
+        @for (area of map.areas; track area.label) {
+          <text class="area" data-map-label [attr.x]="map.boxes[0].x" [attr.y]="area.y">{{ area.label }}</text>
+        }
+        @for (arrow of map.arrows; track arrow.link.from + arrow.link.to) {
+          <g class="arrow" aria-hidden="true" data-testid="code-part-arrow" [class.arrow--quiet]="quiet(arrow)"
+            [attr.data-from]="arrow.link.from" [attr.data-to]="arrow.link.to">
+            <path class="arrow__line" [attr.d]="arrow.path" />
+            <path class="arrow__head" [attr.d]="arrow.head" />
+            <rect class="arrow__ground" [attr.x]="arrow.label.x - arrow.label.width / 2" [attr.y]="arrow.label.y - arrow.label.height / 2"
+              [attr.width]="arrow.label.width" [attr.height]="arrow.label.height" />
+            <text class="arrow__number" data-map-label [attr.x]="arrow.label.x" [attr.y]="arrow.label.y + 4">{{ arrow.label.text }}</text>
+          </g>
+        }
+        @for (box of map.boxes; track box.part.id) {
+          <g class="part" role="button" tabindex="0" data-testid="code-part" [attr.data-part]="box.part.id" [attr.aria-label]="label(box.part)"
+            [attr.transform]="'translate(' + box.x + ' ' + box.y + ')'" (click)="state.openPart(box.part.id)"
+            (keydown.enter)="onKey($event, state.openPart.bind(state, box.part.id))" (keydown.space)="onKey($event, state.openPart.bind(state, box.part.id))"
+            (mouseenter)="active.set(box.part.id)" (mouseleave)="active.set(null)" (focus)="active.set(box.part.id)" (blur)="active.set(null)">
+            <title>{{ box.part.name }}</title>
+            <rect class="part__box" rx="6" [attr.width]="box.width" [attr.height]="box.height" />
+            <text class="part__name" data-map-label x="12" y="24">{{ box.name }}</text>
+            <text class="part__fact" data-map-label x="12" y="44">{{ box.change }}</text>
+            @if (view().coverage) {
+              <text class="part__fact" data-map-label x="12" y="62">{{ box.tested }}</text>
+              @if (box.share !== null) {
+                <rect class="part__track" x="12" y="72" height="8" rx="4" [attr.width]="box.width - 24" />
+                <rect class="part__bar" x="12" y="72" height="8" rx="4" [attr.width]="(box.width - 24) * box.share / 100" />
+              }
+            }
+          </g>
+        }
+        @if (more(); as more) {
+          <g class="part" role="button" tabindex="0" data-testid="code-parts-more" aria-controls="code-parts-rest" [attr.aria-expanded]="moreOpen()"
+            [attr.transform]="'translate(' + more.x + ' ' + more.y + ')'" (click)="toggleMore()"
+            (keydown.enter)="onKey($event, toggleMore)" (keydown.space)="onKey($event, toggleMore)">
+            <rect class="part__box" rx="6" [attr.width]="more.width" [attr.height]="more.height" />
+            <svg:foreignObject x="12" y="14" width="16" height="16"><app-disclosure-marker [open]="moreOpen()" /></svg:foreignObject>
+            <text class="part__name" data-map-label x="34" y="27">{{ more.label }}</text>
+          </g>
+        }
+      </svg>
+      <div id="code-parts-rest">
+        @if (moreOpen() && more(); as more) { <app-code-part-list [parts]="more.parts" [view]="view()" /> }
+      </div>
+      <ul class="visually-hidden" id="code-parts-links" data-testid="code-parts-links">
+        @for (sentence of sentences(); track sentence) { <li>{{ sentence }}</li> }
+      </ul>
+    } @else if (list()) {
+      <app-code-part-list [parts]="view().parts" [view]="view()" />
+    }
+  </div>
+  <p class="hints" data-testid="code-parts-hints">{{ hints() }}</p>
+</section>

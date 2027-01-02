@@ -196,6 +196,23 @@ public sealed class CodeQualityStore(string root, TimeProvider clock)
         }
     }
 
+    /// <summary>
+    /// Names the reports <see cref="Latest(string)"/> and <see cref="Coverage"/> answer from, without reading them.
+    /// Reports never change once written, so equal keys mean equal reports.
+    /// </summary>
+    internal string ReportKey(string project)
+    {
+        lock (_writer)
+        {
+            var dir = ProjectDir(project);
+            var pointer = PointerPath(dir);
+            var measurement = File.Exists(pointer) ? File.ReadAllText(pointer) : "";
+            var coverage = CoverageDir(project);
+            var runs = Directory.Exists(coverage) ? Directory.GetFiles(coverage, "*.json") : [];
+            return $"{measurement}\n{runs.Length}\n{Path.GetFileName(runs.Max(StringComparer.Ordinal))}";
+        }
+    }
+
     private static CoverageUpload? ReadCoverage(string path) =>
         ReadReport<CoverageUpload>(path, Json) is { Commit: not null, Files: not null, IncompleteSuites: not null } upload
             ? upload : null;
