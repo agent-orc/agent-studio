@@ -1,0 +1,88 @@
+@use '../../../../../../styles/lane-tone' as lane-tone;
+@use '../../delivery/delivery-panel' as d;
+@include d.panel;
+
+// The arrows are drawn from the boxes: every box of a side has a short line to one shared line, and
+// one line leads from there to this card. So they follow the boxes at every height and need no measuring.
+$gap: 40px;
+$columns: $gap * 2;
+$rise: 56px;
+$ink: var(--studio-chart-quiet);
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.delivery-panel { container-type: inline-size; }
+.empty { margin: 0; padding: 0 var(--studio-spacing-4) var(--studio-spacing-4); color: var(--studio-fg-muted); }
+
+.map { display: flex; flex-direction: column; gap: var(--studio-spacing-4); padding: 0 var(--studio-spacing-4) var(--studio-spacing-4); }
+ul { display: flex; flex-direction: column; gap: var(--studio-spacing-3); margin: 0; padding: 0; list-style: none; }
+.side__title { margin: 0 0 var(--studio-spacing-2); color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.box, .self__card {
+  position: relative; display: flex; flex-direction: column; gap: var(--studio-spacing-1); box-sizing: border-box; width: 100%; min-width: 0; margin: 0;
+  padding: var(--studio-spacing-2) var(--studio-spacing-3); border: 1px solid var(--studio-border-strong); border-radius: var(--studio-radius-sm);
+  background: var(--studio-card-bg); color: var(--studio-fg); font: inherit; font-size: var(--studio-font-size-sm); line-height: 16px; text-align: left; text-decoration: none;
+}
+a.box:hover, button.box:hover { background: var(--studio-bg-hover); }
+.box:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+.box--unknown { border-style: dashed; color: var(--studio-fg-muted); }
+.box--more { align-items: center; color: var(--studio-link-ink); font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+.self__card { border-color: var(--studio-accent); background: linear-gradient(var(--studio-accent-soft), var(--studio-accent-soft)), var(--studio-card-bg); color: var(--studio-fg-strong); }
+.self__word { margin-left: auto; color: var(--studio-fg-muted); font-weight: 400; }
+.box__head { display: flex; align-items: center; gap: var(--studio-spacing-2); min-width: 0; }
+.box__key { color: var(--studio-fg-strong); font-weight: 600; white-space: nowrap; }
+.box__relation { color: var(--studio-fg-muted); }
+.box__title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow-wrap: anywhere; }
+// Arrow heads exist only beside the lines of the wide drawing.
+.tip { display: none; }
+.lane { @include lane-tone.vars; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--lane-tone-fg); }
+.repairs__label { display: block; margin-bottom: var(--studio-spacing-2); color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 600; }
+
+@container (width >= 600px) {
+  .map { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto; column-gap: $columns; row-gap: 0; }
+
+  // Title and list of a side take the two first rows, so both lists and this card share one middle line.
+  .side { display: grid; grid-row: 1 / 3; grid-template-rows: subgrid; }
+  .side--needed { grid-column: 1; }
+  .side--builds { grid-column: 3; }
+  .side__list { justify-content: center; gap: 0; }
+  .self { display: flex; grid-area: 2 / 2; flex-direction: column; align-items: stretch; position: relative; }
+  .self::before, .self::after { content: ''; flex: 1 1 0; min-height: var(--studio-spacing-2); }
+  .self--repaired::after { width: 2px; margin-inline: auto; background: $ink; }
+
+  .side .link { position: relative; padding-block: var(--studio-spacing-2); }
+  .side .link::before, .side .link::after { content: ''; position: absolute; background: $ink; }
+  // The line of one box, and its part of the shared line.
+  .side .link::before { top: calc(50% - 1px); width: $gap; height: 2px; }
+  .side .link::after { top: 0; bottom: 0; width: 2px; }
+  .side .link:first-child::after { top: calc(50% - 1px); }
+  .side .link:last-child::after { bottom: calc(50% - 1px); }
+  .side--needed .link::before { left: 100%; }
+  .side--needed .link::after { left: calc(100% + #{$gap - 2px}); }
+  .side--builds .link::before { right: 100%; }
+  .side--builds .link::after { right: calc(100% + #{$gap - 2px}); }
+
+  // From the shared line to this card, and from this card to the shared line.
+  .self--needs .self__card::before, .self--feeds .self__card::after { content: ''; position: absolute; top: calc(50% - 1px); width: $gap; height: 2px; background: $ink; }
+  .self--needs .self__card::before { right: calc(100% + 1px); }
+  .self--feeds .self__card::after { left: calc(100% + 1px); }
+
+  // Arrow heads point at the card that comes later.
+  .tip, .side--builds .box::before { content: ''; display: block; position: absolute; width: 9px; height: 10px; background: $ink; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+  .tip--in, .side--builds .box::before { top: calc(50% - 5px); right: 100%; }
+  .tip--up { top: 100%; left: calc(50% - 5px); transform: rotate(-90deg); }
+
+  // Repair cards stand below this card, each with a line up to it.
+  .repairs { grid-column: 1 / -1; flex-direction: row; justify-content: center; gap: 0; }
+  .repairs .link { position: relative; flex: 0 1 260px; min-width: 0; padding: $rise var(--studio-spacing-2) 0; }
+  .repairs .link::before { content: ''; position: absolute; top: 0; left: calc(50% - 1px); width: 2px; height: $rise; background: $ink; }
+  .repairs .link::after { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: $ink; }
+  .repairs .link:first-child::after { left: calc(50% - 1px); }
+  .repairs .link:last-child::after { right: calc(50% - 1px); }
+  .repairs__label { position: absolute; top: 6px; left: calc(50% + 8px); right: 4px; margin: 0; line-height: 14px; }
+
+  .row { grid-column: 1 / -1; padding-top: var(--studio-spacing-4); }
+  .row__list { flex-direction: row; }
+  .row__list > li { flex: 1 1 0; min-width: 0; max-width: 300px; }
+}
+
+@media (forced-colors: active) { .lane { forced-color-adjust: none; } }

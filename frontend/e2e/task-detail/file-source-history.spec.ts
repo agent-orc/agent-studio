@@ -2,7 +2,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTheme } from '../helpers/theme';
-import { openPane } from '../helpers/task-panes';
+import { openPane, openPaneTab } from '../helpers/task-panes';
 
 const EVIDENCE_DIR = process.env.JOB_RESULTS_DIR
   ? join(process.env.JOB_RESULTS_DIR, 'review-file-history')
@@ -29,6 +29,7 @@ function text(route: Route, body: string): Promise<void> {
 }
 
 async function selectDocsTab(page: Page): Promise<void> {
+  await openPaneTab(page, 'description');
   const body = page.getByTestId('pane-prompt-body');
   const inline = page.getByTestId('prompt-tab-description');
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -327,7 +328,7 @@ test.describe('File source history viewer', () => {
 
     const promptCard = page.getByTestId('file-card-prompt.md');
     await expect(promptCard).toBeVisible();
-    await promptCard.getByTestId('file-card-expand-prompt.md').click();
+    await promptCard.getByRole('button', { name: /^Toggle document/ }).click();
     await expect(promptCard.getByTestId('file-card-details-prompt.md')).toBeVisible();
     await expect(promptCard).toContainText('The current task prompt.');
     await expect(promptCard.getByTestId('file-source-history-timeline')).toHaveCount(0);

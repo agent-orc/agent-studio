@@ -1,1 +1,10 @@
 :host { display: contents; }
+
+.pictures-error {
+  display: grid;
+  justify-items: start;
+  gap: var(--studio-spacing-2);
+
+  p,
+  .studio-button { margin: 0; }
+}

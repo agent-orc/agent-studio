@@ -233,13 +233,25 @@ describe('ReferencesSectionComponent (render — both dependency directions)', (
     expect(openDetail.mock.calls[0][0]).toMatchObject({ id: 'web-update', key: 'WEB-UPDATE' });
   });
 
-  it('renders nothing when the task has neither outgoing refs nor dependents', async () => {
+  it('still offers to add a relation when the task has neither outgoing refs nor dependents', async () => {
     const info = makeTask({
       references: { dependsOn: [], relatedTo: [], blockedBy: [], supersedes: [] },
     });
     const { fixture } = await mount(info, []);
     const host: HTMLElement = fixture.nativeElement;
-    expect(host.querySelector('[data-testid="references-section"]')).toBeNull();
+    expect(host.querySelector('[data-testid="references-row-dependsOn"]')).toBeNull();
+    host.querySelector<HTMLButtonElement>('[data-testid="references-add-toggle"]')!.click();
+    await fixture.whenStable();
+    expect(host.querySelector('[data-testid="reference-add-dependsOn"]')).not.toBeNull();
+  });
+
+  it('lists the cards that link to this one with the relation in words', async () => {
+    const { fixture } = await mount(makeTask({}), []);
+    fixture.componentRef.setInput('linkedBy', [{ key: 'CAR-9', title: 'Follow-up', word: 'Follow-up of this card' }]);
+    await fixture.whenStable();
+    const link = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="linked-by-CAR-9"] a')!;
+    expect(link.textContent?.trim()).toBe('CAR-9 · Follow-up of this card');
+    expect(link.getAttribute('href')).toBe('#/tasks/CAR-9');
   });
 
   it('ignores the slim board summary and seeds once the full reference set arrives', async () => {

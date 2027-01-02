@@ -72,7 +72,7 @@ test.describe('Task inspector tab', () => {
 
         await openPaneTab(page, 'prompt');
         const taskTab = page.getByTestId('prompt-tab-prompt');
-        await expect(taskTab.locator('xpath=..').getByRole('tab')).toHaveText(['Prompt', /^Docs\s*\d*$/]);
+        await expect(taskTab.locator('xpath=..').getByRole('tab')).toHaveText([/^Docs\s*\d*$/, 'Prompt']);
         await expect(taskTab).toHaveClass(/pane-tab--active/);
         await expect(page.getByTestId('task-tab-prompt')).toContainText('Refined operator task');
         await expect(page.getByTestId('task-tab-prompt').locator('strong')).toHaveText('Markdown');

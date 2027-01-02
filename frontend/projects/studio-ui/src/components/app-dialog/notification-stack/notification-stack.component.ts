@@ -111,7 +111,6 @@ const DOCK_TOAST_ROOM_PX = 200;
 /** Surfaces under the tab bar that a below-toolbar toast must not cover. */
 const DOCK_BELOW = [
   '[data-testid="task-move-refusal"]',
-  'app-mobile-lane-primary [data-testid="acceptance-refusal"]',
   '[data-testid="acceptance-refusal-form"]',
 ];
 

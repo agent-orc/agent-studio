@@ -65,6 +65,7 @@ export class TriageController {
   private readonly studioTabs = inject(StudioTabStateService);
   private readonly refusalActions = inject(AcceptanceRefusalActions);
   private readonly archiveAnyway = inject(ArchiveAnywayActions);
+  readonly phone = this.refusalActions.phone;
   readonly moveRefusal = signal<TaskMoveRefusal | null>(null);
 
   /**
@@ -310,8 +311,9 @@ export class TriageController {
           // AGT-3096: checked before the integration match below, whose
           // pattern also hits this refusal's "delivery evidence" wording.
           // The reopened core-first detail reads the gap from its overview
-          // and offers the override; the toast names the refusal meanwhile.
-          this.notifications.notify({
+          // and offers the override; the toast names the refusal meanwhile. The
+          // phone shows the banner only: a toast would cover the tab row.
+          if (!this.phone()) this.notifications.notify({
             kind: 'warning',
             title: 'Acceptance needs an operator override',
             message: typeof err.error.error === 'string' && err.error.error.trim()

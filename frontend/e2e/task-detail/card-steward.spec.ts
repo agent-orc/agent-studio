@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { openPane } from '../helpers/task-panes';
 import { setTheme } from '../helpers/theme';
 
 const ID = 'card-steward-fixture';
@@ -74,6 +75,7 @@ test('the owner can read a sourced objection and disagree with a reason', async 
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/?job=${ID}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+  await openPane(page, 'brief');
   const panel = page.getByTestId('brief-check-panel');
   const disagree = panel.getByRole('button', { name: 'Disagree and release' });
   await expect(panel).toContainText(finding.reason);
@@ -91,7 +93,7 @@ test('the owner can read a sourced objection and disagree with a reason', async 
 
   await panel.getByRole('textbox', { name: 'Reason' }).fill(REASON);
   await disagree.click();
-  await expect(panel).toContainText('Disagreement recorded');
+  await expect(page.getByTestId('brief-head')).toContainText('Disagreement recorded');
   await expect(panel).toContainText(REASON);
   await expect(disagree).toHaveCount(0);
 });

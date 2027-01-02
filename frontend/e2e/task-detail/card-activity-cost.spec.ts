@@ -145,7 +145,7 @@ test('Both tabs say why they are empty', async ({ page }) => {
   await expect(page.getByTestId('card-cost-empty')).toContainText('has not started');
   await expect(page.getByTestId('card-model-change')).toBeEnabled();
   await page.getByTestId('card-model-change').click();
-  await expect(page.getByTestId('task-pane-tab-related')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('chat-model-picker')).toBeVisible();
 
   await installCard(page, 'no-usage');
   await page.reload();

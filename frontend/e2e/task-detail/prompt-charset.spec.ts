@@ -302,6 +302,7 @@ test.describe('Task prompt charset rendering', () => {
     await openPaneTab(page, 'description');
     const promptCard = page.getByTestId('file-card-prompt.md');
     await expect(promptCard).toBeVisible();
+    await promptCard.getByRole('button', { name: /^Toggle document/ }).click();
     await assertNoMojibake(promptCard);
 
     const noteCard = page.getByTestId(`file-card-${NOTE_FILE}`);

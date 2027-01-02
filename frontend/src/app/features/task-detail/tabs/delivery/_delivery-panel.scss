@@ -1,0 +1,21 @@
+@use '../../../../../styles/mixins' as m;
+
+// The shared shape of the four delivery panels: head inset, body flush to the edges.
+@mixin panel {
+  :host { display: block; min-width: 0; }
+  .delivery-panel { @include m.deck-panel(0); min-width: 0; overflow: hidden; color: var(--studio-fg); font-size: var(--studio-font-size-md); }
+  .delivery-panel__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--studio-spacing-1) var(--studio-spacing-3); padding: var(--studio-spacing-3) var(--studio-spacing-4); }
+  .delivery-panel__title { margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-lg); font-weight: 600; }
+  .delivery-panel__note { margin: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+}
+
+@mixin table {
+  .scroll { overflow-x: auto; }
+  .scroll:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+  .table { width: 100%; border-collapse: collapse; font-size: var(--studio-font-size-md); overflow-wrap: normal; }
+  .table th, .table td { padding: var(--studio-spacing-2) var(--studio-spacing-4); border-top: 1px solid var(--studio-border); text-align: left; vertical-align: baseline; }
+  .table thead th { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 500; white-space: nowrap; }
+  .table .number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .table .time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .table a { color: var(--studio-link-ink); }
+}

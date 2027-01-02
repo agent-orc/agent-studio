@@ -1,0 +1,32 @@
+<section class="delivery-panel" aria-labelledby="same-files-title" data-testid="same-files">
+  <header class="delivery-panel__head">
+    <h2 class="delivery-panel__title" id="same-files-title">Cards that changed the same files</h2>
+    @if (cards().length && busy()) {
+      <p class="delivery-panel__note" data-testid="same-files-busy">without {{ busy() }} {{ busy() === 1 ? 'file' : 'files' }} that more than 40 cards changed in 60 days</p>
+    }
+    @if (cards().length > limit) {
+      <button type="button" class="btn btn--ghost all" data-testid="same-files-all" (click)="all.set(!all())">{{ all() ? 'Show ' + limit : 'Show all ' + cards().length }}</button>
+    }
+  </header>
+  @if (cards().length) {
+    <div class="scroll" tabindex="0" role="group" aria-labelledby="same-files-title">
+      <table class="table">
+        <thead><tr><th scope="col">Card</th><th scope="col">Title</th><th scope="col" data-testid="same-files-column">{{ column() }}</th></tr></thead>
+        <tbody>
+          @for (card of rows(); track card.key) {
+            <tr data-testid="same-files-row">
+              <td class="key">@if (card.lane) { <a [href]="cardHref(card.key)">{{ card.key }}</a> } @else { {{ card.key }} }</td>
+              <td>{{ card.title ?? missing }}</td>
+              <td>
+                <span class="measure"><span class="track" aria-hidden="true">@if (card.files; as files) { <span class="bar" [style.width.%]="width(files)"></span> }</span>
+                  <span class="number" data-testid="same-files-count">{{ card.files ?? missing }}</span></span>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="empty" data-testid="same-files-empty">{{ reason() }}</p>
+  }
+</section>

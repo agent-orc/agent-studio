@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, signal, viewChild } from '@angular/core';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import type { TaskDetailComponent } from '../../task-detail';
 import type { CardCost } from '../../../../domain/tokens/card-cost.model';
 import { TaskState } from '../../../../models/task.model';
+import { AgentSettingsComponent } from '../../components/agent-settings/agent-settings.component';
 import { CardCostCompareComponent } from '../../components/card-insights/card-cost-compare/card-cost-compare';
 import { CardCostPanelComponent } from '../../components/card-insights/card-cost-panel/card-cost-panel';
 import { CardCostRecordsComponent } from '../../components/card-insights/card-cost-records/card-cost-records';
@@ -16,7 +17,7 @@ import { cardRead } from '../../services/card-read';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CardCostCompareComponent, CardCostPanelComponent, CardCostRecordsComponent, CardModelPanelComponent,
+    AgentSettingsComponent, CardCostCompareComponent, CardCostPanelComponent, CardCostRecordsComponent, CardModelPanelComponent,
     DisclosureMarkerComponent, OverviewPaneComponent,
   ],
   templateUrl: './cost.html',
@@ -37,4 +38,6 @@ export class TaskCostTabComponent {
     const state = this.card().detail().info.state;
     return this.card().mutationsBlocked() || state === TaskState.Completed || state === TaskState.Archive;
   });
+  /** The selector that Change model opens, here and in the page menu. */
+  readonly agent = viewChild.required(AgentSettingsComponent);
 }

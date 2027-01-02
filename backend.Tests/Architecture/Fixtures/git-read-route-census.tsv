@@ -601,6 +601,8 @@
 /api/tasks/{jobId}/core	free	-	-	-
 /api/tasks/{jobId}/delivery-claim	free	-	-	-
 /api/tasks/{jobId}/dependents	free	-	-	-
+/api/tasks/{jobId}/details/connections	free	-	-	-
+/api/tasks/{jobId}/details/delivery	free	-	-	-
 /api/tasks/{jobId}/details/documents	free	-	-	-
 /api/tasks/{jobId}/details/git	free	-	-	-
 /api/tasks/{jobId}/details/history	free	-	-	-
@@ -636,9 +638,11 @@
 /api/tasks/{jobId}/screenshot	free	-	-	-
 /api/tasks/{jobId}/screenshots	free	-	-	-
 /api/tasks/{jobId}/session-events	free	-	-	-
+/api/tasks/{jobId}/short-brief	free	-	-	-
 /api/tasks/{jobId}/steering-feedback	free	-	-	-
 /api/tasks/{jobId}/step-prompts	free	-	-	-
 /api/tasks/{jobId}/stop/{commandId}	free	-	-	-
+/api/tasks/{jobId}/tests	reachable	measured-zero	-	-
 /api/tasks/{jobId}/timeline	free	-	-	-
 /api/tasks/{primaryId}/merge/candidates	free	-	-	-
 /api/team-members/installation/assignments/	free	-	-	-

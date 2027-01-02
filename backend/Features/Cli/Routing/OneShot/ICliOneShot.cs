@@ -433,11 +433,11 @@ public sealed class CliOneShotRegistry
     }
 
     /// <summary>
-    /// The provider whose health this result describes. Short card versions are optional
+    /// The provider whose health this result describes. Short card versions and short briefs are optional
     /// background text: they reach the ledger, but never open or lift the provider circuit.
     /// </summary>
     private static string? HealthProvider(CliOneShotRequest request)
-        => request.TemplateRef == RuntimePromptService.CardShortVersion ? null : request.CliType;
+        => request.TemplateRef is RuntimePromptService.CardShortVersion or RuntimePromptService.CardShortBrief ? null : request.CliType;
 
     /// <summary>
     /// The selection question of one one-shot. Review aspects and the grade

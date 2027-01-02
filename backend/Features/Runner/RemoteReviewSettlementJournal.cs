@@ -78,6 +78,15 @@ public static class RemoteReviewSettlementJournal
     private const string Prefix = "remote-review-settlement-";
     internal static bool IsJournalFileName(string name)
         => name.StartsWith(Prefix, StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal);
+
+    /// <summary>The attempt ids with a journal in this card folder, in no order.</summary>
+    internal static IReadOnlyList<string> AttemptIds(string folder)
+    {
+        var logs = TaskPaths.LogsDir(folder);
+        return !Directory.Exists(logs) ? [] : Directory.EnumerateFiles(logs, Prefix + "*.json")
+            .Select(path => Path.GetFileNameWithoutExtension(path)[Prefix.Length..]).Where(IsAttemptId).ToList();
+    }
+
     private const string IdempotencyConflictMessage = "idempotency-conflict";
 
     /// <summary>
@@ -89,9 +98,12 @@ public static class RemoteReviewSettlementJournal
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private static readonly JsonSerializerOptions HashJson = new(JsonSerializerDefaults.Web);
 
+    private static bool IsAttemptId(string? value)
+        => !string.IsNullOrWhiteSpace(value) && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
     public static string PathFor(string folder, string attemptId)
     {
-        if (string.IsNullOrWhiteSpace(attemptId) || attemptId.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_'))
+        if (!IsAttemptId(attemptId))
             throw new ArgumentException("Invalid review attempt id.", nameof(attemptId));
         return Path.Combine(TaskPaths.LogsDir(folder), Prefix + attemptId + ".json");
     }

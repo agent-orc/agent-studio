@@ -3,6 +3,9 @@
 <app-card-cost-records [cost]="costs.value()" />
 <app-card-model-panel [model]="modelName()" [level]="card().thinkingLevelDraft() ?? card().defaultThinkingLevel()"
   [disabled]="modelFixed()" (changeModel)="card().changeModel()" />
+<app-agent-settings [job]="card().detail().info" [cliTypeDraft]="card().cliTypeDraft()" [modelDraft]="card().modelDraft()"
+  [thinkingLevelDraft]="card().thinkingLevelDraft()" [availableModels]="card().availableModels()"
+  [isRunning]="card().effectiveRunActive()" (agentConfigCommit)="card().onAgentConfigCommit($event)" />
 <section class="cost-more" data-testid="card-cost-more">
   <button type="button" class="cost-more__toggle" data-testid="card-cost-more-toggle" [attr.aria-expanded]="moreOpen()" (click)="moreOpen.set(!moreOpen())">
     <app-disclosure-marker [open]="moreOpen()" />

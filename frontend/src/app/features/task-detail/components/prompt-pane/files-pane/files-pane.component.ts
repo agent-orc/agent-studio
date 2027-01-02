@@ -33,6 +33,8 @@ import { IconComponent } from '../../../../../components/icon/icon.component';
  * Expand / collapse rules (F48):
  *   - Result documents start expanded so their rendered conclusions are
  *     immediately visible; prompts and raw artifacts start as previews.
+ *     Below the full brief the prompt shows only its header, because its
+ *     text already stands in the panels above.
  *   - Polling may replace the artifact objects or add files without changing
  *     expansion state. State resets only when a different task is opened.
  *
@@ -137,7 +139,7 @@ export class FilesPaneComponent {
       for (const file of this.orderedArtifacts()) {
         if (this.initialized.has(file.name)) continue;
         this.initialized.add(file.name);
-        if (isResultDocument(file) || (this.briefFirst() && file.kind === 'prompt')) {
+        if (isResultDocument(file)) {
           nextExpanded.add(file.name);
           changed = true;
         }
@@ -349,9 +351,10 @@ export class FilesPaneComponent {
 
   isEditing(): boolean { return this.editingPrompt(); }
 
-  beginEditPrompt(event: Event): void {
+  beginEditPrompt(name: string, event: Event): void {
     event.stopPropagation();
     if (this.isRunning()) return;
+    if (!this.isExpanded(name)) this.toggleExpanded(name);
     this.editingPrompt.set(true);
   }
 

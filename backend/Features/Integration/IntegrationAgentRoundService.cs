@@ -236,6 +236,10 @@ public sealed class IntegrationAgentRoundService
         if (result.Outcome is not (MergeIntoIntegrationOutcome.AgentRoundRequired or MergeIntoIntegrationOutcome.Conflict))
             return Task.FromResult(Failed("The integration result does not require an agent continuation."));
 
+        // The queued-delivery precheck and the batch gate end here without the merge runner.
+        MergeStopLog.Record(_timeline, _git, job, request.IntegrationBranch,
+            request.ReviewedResultSha ?? ReviewSubjectStore.Read(job.FolderPath)?.ResultSha, result, _logger);
+
         if (IntegrationConflictRecovery.HasActiveConflictRound(job, _timeline))
             return Task.FromResult(Failed(IntegrationConflictOwnership.ActiveSourceRecoveryReason(job)));
 

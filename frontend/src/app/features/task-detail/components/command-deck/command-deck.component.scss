@@ -2,11 +2,10 @@
 @use '../../../../../styles/work-panel' as work;
 
 // Increment 3 deck (AGT-5021, prototype `.td-deck-bar` and `.td-command-deck`):
-// a quiet bar with the deck toggle and two actions, and below it, when open,
-// one flat bordered row of the run settings. Tokens only (R5), no edge (R1).
+// one panel with a title row and the run settings. Tokens only (R5), no edge (R1).
 :host { display: block; min-width: 0; }
 
-.td-deck { display: flex; flex-direction: column; gap: var(--studio-spacing-2); }
+.td-deck { @include m.deck-panel; display: flex; flex-direction: column; gap: var(--studio-spacing-2); }
 
 .td-deck__bar {
   display: flex;
@@ -15,23 +14,7 @@
   gap: var(--studio-spacing-2);
 }
 
-.td-deck__toggle {
-  @include m.disclosure-control;
-  width: auto;
-  color: var(--studio-fg-strong);
-  font-size: var(--studio-font-size-sm);
-  font-weight: 600;
-}
-
-.td-deck__summary {
-  overflow: hidden;
-  color: var(--studio-fg-muted);
-  font-family: var(--font-mono);
-  font-size: var(--studio-compat-type-4);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+.td-deck__title { @include work.panel-title; }
 .td-deck__spacer { flex: 1; }
 
 .td-deck__action {
@@ -44,10 +27,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--studio-spacing-2) var(--studio-spacing-5);
-  padding: var(--studio-spacing-2) var(--studio-spacing-3);
-  border: 1px solid var(--studio-border);
-  border-radius: var(--studio-compat-radius-3);
-  background: var(--studio-bg-surface);
 }
 
 .td-deck__field {
@@ -70,11 +49,6 @@
   font-size: var(--studio-font-size-sm);
 
   &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
-}
-
-.td-deck__cli {
-  color: var(--studio-fg-dim);
-  font-size: var(--studio-font-size-sm);
 }
 
 .td-deck__code {

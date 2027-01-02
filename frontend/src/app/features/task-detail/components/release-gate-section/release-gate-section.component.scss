@@ -1,17 +1,19 @@
-// Rendered inside the References section's `.refs__body` flex column, so the
-// host stays out of that flow and the rows inherit the section's rhythm.
+@use '../../../../../styles/mixins' as m;
+
+// On the Delivery tab. The host stays out of the tab's grid, so a card without
+// a release gate leaves no gap; with one, the rows are a panel of their own.
 :host {
   display: contents;
 }
 
 .rel {
+  @include m.deck-panel;
   display: flex;
   flex-direction: column;
   gap: var(--studio-spacing-1);
 }
 
-// Mirrors `.refs__row`: a fixed label gutter plus a free content column, so the
-// release rows line up with the reference rows above them.
+// A fixed label gutter plus a free content column, like the rows of References.
 .rel__row {
   display: grid;
   grid-template-columns: 92px 1fr;

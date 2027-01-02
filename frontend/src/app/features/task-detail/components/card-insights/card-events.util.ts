@@ -43,7 +43,7 @@ const IMPORTANT: ReadonlySet<string> = new Set([
   ...BRIEF_CHECK, TIMELINE_KIND.promptCreated,
   TIMELINE_KIND.agentRunFinished, TIMELINE_KIND.runLostAcrossRestart,
   TIMELINE_KIND.orchestratorVerdictAccepted, TIMELINE_KIND.qualityLoopReopened, TIMELINE_KIND.postAcceptanceReviewReportRecorded,
-  TIMELINE_KIND.orchestratorEscalated, TIMELINE_KIND.readOnlyContainmentViolation, TIMELINE_KIND.integrationWithdrawn,
+  TIMELINE_KIND.orchestratorEscalated, TIMELINE_KIND.readOnlyContainmentViolation, TIMELINE_KIND.mergeStopped, TIMELINE_KIND.integrationWithdrawn,
   TIMELINE_KIND.humanReviewDecided, TIMELINE_KIND.operatorRequeued,
   TIMELINE_KIND.completionContentRefused, TIMELINE_KIND.completionContentOverridden, TIMELINE_KIND.externalCompletion,
   TIMELINE_KIND.mergedIn, TIMELINE_KIND.taskReleased,

@@ -599,6 +599,9 @@ public static class RoutePermissionCatalog
 
         // --- Cards ---------------------------------------------------------
         Add("POST", IamPermissions.ProjectRead, "/api/tasks/reference-status");
+        // AGT-5865: a person who may read a finished card may ask for the short form of its brief.
+        // It writes no field of the card, and a card gets one call however often it is opened.
+        Add("POST", IamPermissions.ProjectRead, "/api/tasks/{}/short-brief");
         // A dry run of the completion checks; the handler checks read access to every card.
         AddProjectChecked("POST", IamPermissions.ProjectRead, "/api/tasks/acceptance-readiness");
         // Creation, reorder, and batch-move check every affected project in

@@ -86,7 +86,8 @@
       "features/bench-board/index.ts"
     ],
     "progress-story": [
-      "features/progress-story/index.ts"
+      "features/progress-story/index.ts",
+      "features/progress-story/lazy.ts"
     ],
     "journal": [
       "features/journal/index.ts"

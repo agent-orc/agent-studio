@@ -1,0 +1,55 @@
+<section class="tests-panel" aria-labelledby="card-test-coverage-title" data-testid="card-test-coverage">
+  <header class="tests-panel__head">
+    <h2 class="tests-panel__title" id="card-test-coverage-title">Coverage of each changed file
+      @if (!empty()) {
+        <span class="note">most lines without a test first
+          @if (coverage().olderThanChange) {
+            <span data-testid="card-coverage-older">· measured at {{ coverage().commit?.slice(0, 8) }} on
+              {{ coverage().measuredAt | date: 'd MMM, HH:mm' }}, without this change</span>
+          }
+        </span>
+      }
+    </h2>
+  </header>
+
+  @if (empty(); as reason) {
+    <p class="empty" data-testid="card-test-coverage-empty">{{ reason }}</p>
+  } @else {
+    <div class="scroll">
+      <table id="card-test-coverage-files">
+        <thead>
+          <tr>
+            <th scope="col">File</th>
+            <th scope="col">Lines with a test</th>
+            <th scope="col" class="number">Without</th>
+            <th scope="col" class="number">Branches</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (file of rows(); track file.path) {
+            <tr data-testid="card-coverage-file">
+              <td class="file"><span class="folder">{{ file.folder }}</span>
+                @if (codeHref(); as href) { <a [href]="href">{{ file.name }}</a> } @else { {{ file.name }} }
+              </td>
+              <td>
+                <span class="share"><span class="track" aria-hidden="true"><span class="bar" [style.width.%]="file.share"></span></span>
+                  <span class="number">{{ file.share | number: '1.0-1' }} %</span></span>
+              </td>
+              <td class="number">{{ file.without | number }}</td>
+              <td class="number">{{ file.branches }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    @if (coverage().files.length > firstRows) {
+      <div class="more">
+        <button type="button" [attr.aria-expanded]="all()" aria-controls="card-test-coverage-files"
+          data-testid="card-coverage-more" (click)="all.set(!all())">
+          <app-disclosure-marker [open]="all()" />
+          {{ all() ? 'Show the first ' + firstRows : 'Show all ' + coverage().files.length }}
+        </button>
+      </div>
+    }
+  }
+</section>

@@ -11,7 +11,7 @@ namespace AgentStudio.Tests;
 /// <summary>
 /// AGT-5412: the search for empty object files runs at every call, the full
 /// <c>git fsck</c> only for a reason (process start, empty file, Git error,
-/// remaining damage, six hours).
+/// remaining damage, six hours). After a failed repair the next one waits.
 /// </summary>
 public sealed class CheckoutIntegrityScheduleTests : IDisposable
 {
@@ -279,6 +279,7 @@ public sealed class CheckoutIntegrityScheduleTests : IDisposable
             broken = true;
             Assert.True(GitService.IsCheckoutDamage(git.RepairCheckoutIntegrity(repo)));
             broken = false;
+            _clock.Advance(CheckoutIntegritySchedule.RepairPause(1));
         }
         Assert.Null(git.RepairCheckoutIntegrity(repo));
         var before = FullChecks;
@@ -370,7 +371,7 @@ public sealed class CheckoutIntegrityScheduleTests : IDisposable
     }
 
     [Fact]
-    public void Remaining_damage_is_checked_and_reported_at_every_call()
+    public void Remaining_damage_is_checked_and_reported_after_every_pause()
     {
         var repo = _builder.CreateRepository();
         var broken = true;
@@ -382,6 +383,7 @@ public sealed class CheckoutIntegrityScheduleTests : IDisposable
         {
             Assert.True(GitService.IsCheckoutDamage(git.RepairCheckoutIntegrity(repo)));
             Assert.Equal(call * 2, FullChecks);
+            _clock.Advance(CheckoutIntegritySchedule.RepairPause(call));
         }
         Assert.Equal("remaining-damage", _log.Reasons[^2]);
 
@@ -389,6 +391,155 @@ public sealed class CheckoutIntegrityScheduleTests : IDisposable
         Assert.Null(git.RepairCheckoutIntegrity(repo));
         Assert.Null(git.RepairCheckoutIntegrity(repo));
         Assert.Equal(7, FullChecks);
+    }
+
+    [Theory]
+    [InlineData(0, 0, false, false)]
+    [InlineData(1, null, false, false)]
+    [InlineData(1, 299, false, true)]
+    [InlineData(1, 300, false, false)]
+    [InlineData(2, 899, false, true)]
+    [InlineData(2, 900, false, false)]
+    [InlineData(3, 3_599, false, true)]
+    [InlineData(3, 3_600, false, false)]
+    [InlineData(50, 3_599, false, true)]
+    [InlineData(50, 3_600, false, false)]
+    [InlineData(1, 0, true, false)]
+    [InlineData(3, 0, true, false)]
+    public void Repair_pause_follows_from_the_failures_in_a_row(
+        int failedRepairs, int? secondsSinceFailure, bool newDamage, bool expected)
+        => Assert.Equal(expected, CheckoutIntegritySchedule.RepairPaused(failedRepairs,
+            secondsSinceFailure is { } seconds ? TimeSpan.FromSeconds(seconds) : null, newDamage));
+
+    [Fact]
+    public void Ten_calls_in_one_minute_on_an_unrepairable_repository_fetch_once()
+    {
+        var (git, repo, commit, _) = UnrepairableRepository();
+
+        var first = git.RepairCheckoutIntegrity(repo);
+        Assert.Contains(commit, first);
+        for (var call = 2; call <= 10; call++)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(6));
+            // A server command that fails on the recorded damage is no news.
+            AskForMissing(repo, commit);
+            Assert.Equal(first, git.RepairCheckoutIntegrity(repo));
+        }
+        Assert.Equal((1, 1, 2), (Fetches, _builder.Transport.CallsOf("ls-remote").Count, FullChecks));
+    }
+
+    [Fact]
+    public void Unrepairable_repository_is_fetched_again_after_five_fifteen_and_sixty_minutes()
+    {
+        var (git, repo, commit, content) = UnrepairableRepository();
+        Assert.NotNull(git.RepairCheckoutIntegrity(repo));
+
+        int[] pauses = [5, 15, 60, 60];
+        for (var failure = 1; failure <= pauses.Length; failure++)
+        {
+            _clock.Advance(TimeSpan.FromMinutes(pauses[failure - 1]) - TimeSpan.FromSeconds(1));
+            Assert.NotNull(git.RepairCheckoutIntegrity(repo));
+            Assert.Equal(failure, Fetches);
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.NotNull(git.RepairCheckoutIntegrity(repo));
+            Assert.Equal(failure + 1, Fetches);
+        }
+
+        // Repaired by hand: it passes at the next allowed check, not before.
+        File.WriteAllBytes(ObjectFile(repo, commit), content);
+        Assert.NotNull(git.RepairCheckoutIntegrity(repo));
+        _clock.Advance(TimeSpan.FromMinutes(60));
+        Assert.Null(git.RepairCheckoutIntegrity(repo));
+        Assert.Equal(5, Fetches);
+
+        // The success cleared the counter, so the next failure waits 5 minutes again.
+        File.Delete(ObjectFile(repo, commit));
+        AskForMissing(repo, commit);
+        Assert.NotNull(git.RepairCheckoutIntegrity(repo));
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.NotNull(git.RepairCheckoutIntegrity(repo));
+        Assert.Equal(7, Fetches);
+    }
+
+    [Theory]
+    [InlineData("empty-object")]
+    [InlineData("report-with-id")]
+    [InlineData("report-without-id")]
+    public void New_empty_object_or_new_damage_report_ends_the_pause_once(string news)
+    {
+        var (git, repo, _, _) = UnrepairableRepository();
+        Assert.NotNull(git.RepairCheckoutIntegrity(repo));
+        Assert.NotNull(git.RepairCheckoutIntegrity(repo));
+        Assert.Equal(1, Fetches);
+
+        var unknown = new string('a', 40);
+        if (news == "empty-object")
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(ObjectFile(repo, unknown))!);
+            File.WriteAllBytes(ObjectFile(repo, unknown), []);
+        }
+        else Report();
+
+        Assert.NotNull(git.RepairCheckoutIntegrity(repo));
+        Assert.Equal(2, Fetches);
+        if (news != "empty-object") Report();
+        _clock.Advance(TimeSpan.FromMinutes(15) - TimeSpan.FromSeconds(1));
+        Assert.NotNull(git.RepairCheckoutIntegrity(repo));
+        Assert.Equal(2, Fetches);
+
+        void Report()
+        {
+            if (news == "report-with-id") AskForMissing(repo, unknown);
+            else Assert.Contains("bad object needed", Assert.Throws<InvalidOperationException>(() =>
+                GitServiceTestBuilder.RunFixtureGit(repo, "log", "needed")).Message);
+        }
+    }
+
+    [Fact]
+    public void Failed_quarantine_of_an_empty_object_waits_too()
+    {
+        var repo = _builder.CreateRepository();
+        var git = Build(_ => ScriptedGitCommandTransport.Ok());
+        Assert.Null(git.RepairCheckoutIntegrity(repo));
+        var empty = ObjectFile(repo, new string('a', 40));
+        Directory.CreateDirectory(Path.GetDirectoryName(empty)!);
+        File.WriteAllBytes(empty, []);
+        // A file in the place of the quarantine directory makes the move fail.
+        var quarantine = Path.Combine(repo, ".git", "studio-damaged-objects");
+        File.WriteAllText(quarantine, "");
+
+        for (var failure = 1; failure <= 2; failure++)
+        {
+            var damage = git.RepairCheckoutIntegrity(repo);
+            Assert.Contains("Repair failed", damage);
+            Assert.Equal(damage, git.RepairCheckoutIntegrity(repo));
+            Assert.Equal(1 + failure, FullChecks);
+            _clock.Advance(CheckoutIntegritySchedule.RepairPause(failure));
+        }
+
+        File.Delete(quarantine);
+        Assert.Null(git.RepairCheckoutIntegrity(repo));
+        Assert.False(File.Exists(empty));
+    }
+
+    [Fact]
+    public void Repair_cancelled_after_a_failed_one_does_not_wait()
+    {
+        var repo = _builder.CreateRepository();
+        using var cancellation = new CancellationTokenSource();
+        var checks = 0;
+        var git = Build(_ =>
+        {
+            if (++checks == 4) cancellation.Cancel();
+            return checks <= 4 ? ScriptedGitCommandTransport.Exit(2, "missing blob 1234") : ScriptedGitCommandTransport.Ok();
+        });
+        Assert.NotNull(git.RepairCheckoutIntegrity(repo));
+        AskForMissing(repo, new string('1', 40));
+
+        Assert.Throws<OperationCanceledException>(() => git.RepairCheckoutIntegrity(repo, cancellation.Token));
+
+        Assert.Null(git.RepairCheckoutIntegrity(repo));
+        Assert.Equal(5, FullChecks);
     }
 
     [Fact]
@@ -483,6 +634,19 @@ public sealed class CheckoutIntegrityScheduleTests : IDisposable
         => Assert.Equal(damage, GitObjectDamageReports.IsObjectDamage(error));
 
     private int FullChecks => _builder.Transport.CallsOf("fsck").Count;
+
+    private int Fetches => _builder.Transport.CallsOf("fetch").Count;
+
+    /// <summary>A branch with an unpublished commit whose object is lost, so origin cannot repair it.</summary>
+    private (GitService Git, string Repo, string Commit, byte[] Content) UnrepairableRepository()
+    {
+        var repo = RepositoryWithOrigin("unrepairable");
+        var git = Build();
+        var commit = CommitOnBranch(repo);
+        var content = File.ReadAllBytes(ObjectFile(repo, commit));
+        File.Delete(ObjectFile(repo, commit));
+        return (git, repo, commit, content);
+    }
 
     private GitService Build(Func<GitCommandCall, GitProcessResult>? fsck = null)
     {

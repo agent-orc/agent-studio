@@ -1,0 +1,27 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../card-tests-panel' as tests;
+
+@include tests.panel;
+
+table { min-width: 620px; }
+.file { width: 50%; overflow-wrap: anywhere; }
+.share {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) 56px;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+}
+.track {
+  height: var(--studio-spacing-2);
+  border-radius: var(--studio-radius-pill);
+  background: var(--studio-chart-track);
+  overflow: hidden;
+}
+.bar { display: block; height: 100%; background: var(--studio-chart-data); }
+.more {
+  padding: var(--studio-spacing-2);
+  border-top: 1px solid var(--studio-border);
+  font-size: var(--studio-font-size-sm);
+
+  button { @include m.disclosure-control; }
+}

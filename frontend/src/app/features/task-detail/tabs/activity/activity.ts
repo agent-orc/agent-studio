@@ -10,8 +10,8 @@ import { CardAttemptsPanelComponent } from '../../components/card-insights/card-
 import { CardEventsPanelComponent } from '../../components/card-insights/card-events-panel/card-events-panel';
 import { CardTimePanelComponent } from '../../components/card-insights/card-time-panel/card-time-panel';
 import { LogOverlayComponent } from '../../components/log-overlay/log-overlay.component';
-import { ProtocolPaneComponent } from '../../components/protocol-pane/protocol-pane/protocol-pane.component';
 import { cardRead } from '../../services/card-read';
+import { TaskProtocolSectionComponent } from '../protocol/protocol';
 import { TaskPromptSectionComponent } from '../prompt/prompt';
 
 /** Where the time of the card went, its attempts and its history; the live log leads while a run is active. */
@@ -21,7 +21,7 @@ import { TaskPromptSectionComponent } from '../prompt/prompt';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     NgTemplateOutlet, CardAttemptsPanelComponent, CardEventsPanelComponent, CardTimePanelComponent, LogOverlayComponent,
-    ProtocolPaneComponent, TaskPromptSectionComponent,
+    TaskProtocolSectionComponent, TaskPromptSectionComponent,
   ],
   templateUrl: './activity.html',
   styleUrl: './activity.scss',

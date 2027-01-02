@@ -15,7 +15,8 @@ public partial class GitService
     /// <summary>
     /// Checks the shared object store, including the unpublished integration refs.
     /// Every call searches for empty loose objects. The full <c>git fsck</c> runs
-    /// only when <see cref="CheckoutIntegritySchedule"/> names a reason.
+    /// only when <see cref="CheckoutIntegritySchedule"/> names a reason. After a
+    /// failed repair, calls return the recorded damage until its pause ends.
     /// Repair only quarantines empty loose objects and imports objects from origin.
     /// No local ref or working file is changed.
     /// </summary>
@@ -27,25 +28,38 @@ public partial class GitService
             ct.ThrowIfCancellationRequested();
             var detail = $"{CheckoutDamagePrefix} at {common}";
             var state = _checkoutIntegrity.GetOrAdd(common, _ => new CheckoutIntegrityState());
+            string[] empty = [];
+            var repairing = false;
             try
             {
                 var objects = Path.Combine(common, "objects");
-                var empty = Directory.EnumerateDirectories(objects)
+                empty = Directory.EnumerateDirectories(objects)
                     .Where(directory => Path.GetFileName(directory) is { Length: 2 } prefix && prefix.All(Uri.IsHexDigit))
                     .SelectMany(directory => Directory.EnumerateFiles(directory))
                     .Where(file => Path.GetFileName(file) is { Length: 38 or 62 } suffix
                         && suffix.All(Uri.IsHexDigit) && new FileInfo(file).Length == 0)
                     .ToArray();
+                if (CheckoutIntegritySchedule.RepairPaused(
+                        state.FailedRepairs,
+                        state.LastRepairFailure is { } failed ? _integrityClock.GetElapsedTime(failed) : null,
+                        state.HasNewDamage(common, empty)))
+                    return state.RecordedDamage;
                 var reason = CheckoutIntegritySchedule.FullCheckReason(
                     empty.Length > 0, state.Damaged,
                     state.LastSuccess is { } last ? _integrityClock.GetElapsedTime(last) : null,
                     GitObjectDamageReports.Count(common) != state.CoveredReports);
                 if (reason is null) return null;
+                state.RepairStarted();
                 var (output, error, code) = RunFullCheck(root, common, reason, state, ct);
-                if (code == 0 && empty.Length == 0) return null;
-                // Until a full check succeeds again, every call repeats it, also
-                // when the repair below is cancelled or fails half way.
+                if (code == 0 && empty.Length == 0)
+                {
+                    state.Healthy();
+                    return null;
+                }
+                // Until a full check succeeds again, the next call repeats it when
+                // the repair below is cancelled, and waits for a pause when it fails.
                 state.Damaged = true;
+                repairing = true;
                 detail += $": {output.Trim()} {error.Trim()}";
                 if (empty.Length > 0)
                     detail += " Empty objects: " + string.Join(", ", empty.Select(file =>
@@ -89,15 +103,27 @@ public partial class GitService
                 var (remaining, remainingError, verified) = RunFullCheck(root, common, "after-repair", state, ct);
                 if (verified == 0)
                 {
+                    state.Healthy();
                     _logger.LogWarning("{Damage}; repaired from origin", detail);
                     return null;
                 }
-                return detail + " Remaining damage: " + remaining.Trim() + " " + remainingError.Trim();
+                return RepairFailed(" Remaining damage: " + remaining.Trim() + " " + remainingError.Trim());
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 state.Damaged = true;
-                return detail + " Repair failed: " + ex.Message;
+                // An unreadable object store stops the call before any check or fetch.
+                return repairing ? RepairFailed(" Repair failed: " + ex.Message) : detail + " Repair failed: " + ex.Message;
+            }
+
+            string RepairFailed(string cause)
+            {
+                detail += cause;
+                state.RepairFailed(common, detail, empty.Where(File.Exists), _integrityClock.GetTimestamp());
+                _logger.LogWarning(
+                    "checkout-repair-failed repository={Repository} failures={Failures} nextAttemptInMinutes={Minutes}",
+                    common, state.FailedRepairs, CheckoutIntegritySchedule.RepairPause(state.FailedRepairs).TotalMinutes);
+                return detail;
             }
         }
     }
@@ -119,6 +145,7 @@ public partial class GitService
             var result = RunGitArgs(root, ct, "fsck", "--connectivity-only", "--no-dangling");
             outcome = ct.IsCancellationRequested ? "cancelled" : result.Code == 0 ? "passed" : "failed";
             ct.ThrowIfCancellationRequested();
+            state.CheckedReports = reports;
             if (result.Code != 0)
                 GitObjectDamageReports.ForgetUnknown(common);
             else
