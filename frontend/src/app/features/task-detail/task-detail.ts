@@ -130,7 +130,7 @@ export class TaskDetailComponent implements OnDestroy {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
   private readonly overview = viewChild(TaskOverviewTabComponent);
-  private readonly related = viewChild(TaskRelatedTabComponent);
+  private readonly cost = viewChild(TaskCostTabComponent);
   readonly chatToggle = output<void>();
   readonly phone = taskPhoneLayout();
   private jobService = inject(TaskService);
@@ -224,8 +224,8 @@ export class TaskDetailComponent implements OnDestroy {
     const code = allFilesLoaded ? this.git.commitFiles().length : commitFiles ?? worktreeFiles;
     return buildTaskPaneTabs(this.availablePanes(), {
       code,
-      // All tests in the changed test files, once they are read.
-      tests: this.cardTests.view()?.totals.tests ?? (commitFiles === 0 ? 0 : undefined),
+      // All tests in the changed test files. No count until they are read.
+      tests: this.cardTests.view()?.totals.tests,
       team: this.detail().reviewEvidence?.length || undefined,
       pictures: this.screenshotsPoll.count(),
     });
@@ -269,13 +269,8 @@ export class TaskDetailComponent implements OnDestroy {
   });
 
   changeModel(): void {
-    this.selectPane('related');
-    afterNextRender(() => {
-      const trigger = this.related()?.deck().selector().triggerEl();
-      // The model stands below the drawing: bring it into view before its list opens.
-      trigger?.scrollIntoView?.({ block: 'center' });
-      trigger?.click();
-    }, { injector: this.injector });
+    this.selectPane('cost');
+    afterNextRender(() => this.cost()?.agent().selector().triggerEl()?.click(), { injector: this.injector });
   }
 
   selectPane(pane: TaskDetailPane): void {

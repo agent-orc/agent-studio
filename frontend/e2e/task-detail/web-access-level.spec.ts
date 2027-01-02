@@ -102,7 +102,10 @@ async function openCard(page: Page, mode: string, allowWebAccess: boolean, model
   await installRoutes(page, mode, allowWebAccess, model);
   await page.goto(`/?job=${JOB_ID}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await dismissDevErrorDialog(page);
-  await expect(page.getByTestId('task-header-telemetry')).toBeVisible({ timeout: 15_000 });
+  // The run details wait behind More actions (AGT-5859).
+  await page.getByTestId('studio-triage-overflow-btn').click({ timeout: 15_000 });
+  await page.getByRole('menuitem', { name: 'Show card details' }).click();
+  await expect(page.getByTestId('task-header-telemetry')).toBeVisible();
 }
 
 /** Writes one picture per theme when a runner asks for evidence. */

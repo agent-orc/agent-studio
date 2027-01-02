@@ -72,6 +72,15 @@
 
   &::-webkit-scrollbar { display: none; }
 
+  // The space before a count belongs to the count, so a count that arrives
+  // later moves the next tabs by its own width and nothing more.
+  .pane-tab { gap: 0; }
+  .pane-tab__icon,
+  .pane-tab__emoji { margin-inline-end: var(--studio-spacing-1); }
+  .pane-tab__count { padding-inline-start: var(--studio-spacing-1); }
+  .pane-tab__spinner,
+  .pane-tab__livedot { margin-inline-start: var(--studio-spacing-1); }
+
   > .pane-tab { flex: 0 0 auto; }
 }
 

@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild,
 } from '@angular/core';
@@ -43,7 +44,7 @@ function isVisible(el: HTMLElement): boolean {
   selector: 'app-acceptance-refusal',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [StatusIndicatorComponent, ConnectedOverlayDirective, TooltipDirective, AcceptanceRoundDialogComponent],
+  imports: [NgTemplateOutlet, StatusIndicatorComponent, ConnectedOverlayDirective, TooltipDirective, AcceptanceRoundDialogComponent],
   templateUrl: './acceptance-refusal.component.html',
   styleUrl: './acceptance-refusal.component.scss',
 })
@@ -53,6 +54,8 @@ export class AcceptanceRefusalComponent {
   readonly disabled = input(false);
   /** `inline`: a toolbar item. `stacked`: the phone's full-width block. */
   readonly layout = input<'inline' | 'stacked'>('inline');
+  /** The head is short of room and lists the secondary action in "More actions". */
+  readonly secondaryInMenu = input(false);
   private readonly reasonEl = viewChild<ElementRef<HTMLElement>>('reasonEl');
   private readonly actionButton = viewChild<ElementRef<HTMLButtonElement>>('actionButton');
   private readonly secondaryButton = viewChild<ElementRef<HTMLButtonElement>>('secondaryButton');
@@ -65,11 +68,17 @@ export class AcceptanceRefusalComponent {
   readonly reason = signal('');
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
+  /** The review's concern, unless the reason already quotes it. */
+  readonly unnamedConcern = computed(() => {
+    const { concern, reason } = this.refusal();
+    return concern && !reason.includes(concern) ? concern : null;
+  });
   /** The ranked readiness reason and other gaps, also exposed to assistive technology. */
   readonly detail = computed(() => {
     const refusal = this.refusal();
     return [
       refusal.headline ? `${refusal.headline}: ${refusal.reason}` : refusal.reason,
+      this.unnamedConcern() ? `The review's concern: ${this.unnamedConcern()}` : null,
       refusal.nextStep ? `Next step: ${refusal.nextStep}` : null,
       ...(refusal.secondary ?? []).map(gap => `Also: ${gap}`),
     ].filter(Boolean).join(' ');
@@ -121,7 +130,7 @@ export class AcceptanceRefusalComponent {
     const requested = this.refusals.overrideRequest();
     const refusal = this.refusal();
     const button = (refusal.action === 'override' ? this.actionButton() :
-      refusal.secondaryAction?.action === 'override' ? this.secondaryButton() : null)?.nativeElement;
+      refusal.secondaryAction?.action === 'override' ? this.secondaryButton() ?? this.actionButton() : null)?.nativeElement;
     if (!requested || requested !== this.job().taskKey || !button) return;
     untracked(() => {
       if (!this.refusals.takeOverrideRequest(requested) || this.disabled()) return;
@@ -166,23 +175,29 @@ export class AcceptanceRefusalComponent {
       this.readiness.openRound(this.job(), 'toolbar');
       return;
     }
-    this.toggleOverride(event);
+    this.toggleOverride(event.currentTarget as HTMLElement);
   }
 
   onSecondary(event: MouseEvent): void {
+    this.runSecondary(event.currentTarget as HTMLElement);
+  }
+
+  /** The secondary action, also from "More actions": its form opens under `anchor`. */
+  runSecondary(anchor: HTMLElement | null): void {
     if (this.disabled() || this.busy()) return;
     if (this.refusal().secondaryAction?.action === 'send-round') {
       this.readiness.openRound(this.job(), 'toolbar');
       return;
     }
-    this.toggleOverride(event);
+    this.toggleOverride(anchor);
   }
 
-  toggleOverride(event: MouseEvent): void {
+  private toggleOverride(anchor: HTMLElement | null): void {
     if (this.disabled() || this.busy()) return;
     this.error.set(null);
-    this.overrideAnchor.set(event.currentTarget as HTMLElement);
+    this.overrideAnchor.set(anchor);
     this.overrideOpen.update(open => !open);
+    this.focusOverrideInput.set(this.overrideOpen());
   }
 
   onReasonInput(event: Event): void {
@@ -194,6 +209,9 @@ export class AcceptanceRefusalComponent {
     this.overrideOpen.set(false);
     this.reason.set('');
     this.error.set(null);
+    // The form stood in place of the buttons: hand the focus back to the one that opened it.
+    if (this.layout() === 'stacked') afterNextRender(() =>
+      (this.secondaryButton() ?? this.actionButton())?.nativeElement.focus(), { injector: this.injector });
   }
 
   acceptWithOverride(): void {

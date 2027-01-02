@@ -37,8 +37,8 @@ Imports via `from './features/job-detail'`. See [`index.ts`](./index.ts).
 
 ## Sub-folders
 
-- `components/` holds the header, summary, review, documents, protocol, Git and relations panels. The project, agent, pin and worktree controls sit in Related.
-- `tabs/` owns one component per destination and a shared prompt section for local controls.
+- `components/` holds the header, summary, review, documents, protocol, Git and relations panels. The project, pin and worktree controls sit in Related, the model and thinking level in Cost, and the release gate in Delivery.
+- `tabs/` owns one component per destination and two shared sections, `prompt` and `protocol`, that bind one pane for several tabs.
 - `services/` — `git-pane.service`, `layout-panes.service` (job-detail-private, not exported via barrel).
 - `state/` — the two cross-shell state services exported above.
 
@@ -75,7 +75,7 @@ Imports via `from './features/job-detail'`. See [`index.ts`](./index.ts).
   - *Connections*: this card in the middle, "Needed first" left, "Builds on this card" right, repair cards below, then other relations and the cards that changed the same files. Every box is a link. A side shows four cards; "3 more" moves the focus to the relations list below. HTML boxes with CSS lines; below 600 px of panel width the lines go and the groups stack in the same order.
   - *Cards that changed the same files*: the same list as the last row of the drawing. The column heading names the rule of the read. Six rows, then "Show all".
   - *Belongs to* and *Technical details*: goal, concept, sub-cards; and the run settings, branch and commits, each value with a copy button. Branch, creation time and concept come from the connections read when the card itself has none, as on a cold link.
-  - Version pins and dependencies (the relations editor), Model and worktree, and Skills delivered follow below. `references-section` always renders, so a first relation can be added; its "Linked by" row lists incoming relations.
+  - Version pins and dependencies (the relations editor), Project and worktree, and Skills delivered follow below. `references-section` always renders, so a first relation can be added; its "Linked by" row lists incoming relations.
   - Read contract: [Card connections](../../../../../docs/system/domains/tasks.md#card-connections).
 - **Goal link (AGT-5275)**: `components/task-goal-link` sits in the task header identity row after the project. It shows the card's `goal` from the core read (AGT-5274 `goal: { key, milestone }`), the goal title from `GET /api/projects/{project}/goals` and the milestone id; the key links to `#/workspace/team/goals:<project>?focus=<key>`. A card without a goal renders nothing and requests no goal list. The board card shows only the key in its meta line.
 - **Below-fold and disclosure reads**: Activity mounts its decision-receipt chain when the pipeline footer enters the viewport, so its three receipt reads do not compete with the first detail paint. Overview requests the previous-result list when the operator opens Previous results, reuses it on return, and shows a Retry control if the list read fails.

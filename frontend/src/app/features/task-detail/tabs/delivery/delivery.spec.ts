@@ -1,11 +1,12 @@
 import { CUSTOM_ELEMENTS_SCHEMA, provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
+import { Subject, of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import type { CardDelivery } from '../../../../models/card-delivery.model';
 import { TaskService } from '../../../../services/task.service';
 import { BatchDetailComponent } from '../../../batch-gate/batch-detail/batch-detail';
 import { QuickChangePanelComponent } from '../../components/quick-change-panel/quick-change-panel.component';
+import { ReleaseGateSectionComponent } from '../../components/release-gate-section/release-gate-section.component';
 import { GitPaneService } from '../../services/git-pane.service';
 import { LayoutPanesService } from '../../services/layout-panes.service';
 import { TaskDeliveryTabComponent } from './delivery';
@@ -16,16 +17,17 @@ import { deliveryFixture } from './testing/delivery.fixture';
 async function setup() {
   const replies: Subject<CardDelivery>[] = [];
   const getCardDelivery = vi.fn(() => { const reply = new Subject<CardDelivery>(); replies.push(reply); return reply; });
+  const getTaskDependents = vi.fn((id: string) => of([{ id: `waits-on-${id}` }]));
   const git = { commitFiles: signal([{ path: 'src/a.cs' }]), selectedDiffPath: signal<string | null>(null), selectDiffPath: vi.fn() };
   const layout = { openPane: vi.fn() };
-  TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), { provide: TaskService, useValue: { getCardDelivery } },
+  TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), { provide: TaskService, useValue: { getCardDelivery, getTaskDependents } },
     { provide: GitPaneService, useValue: git }, { provide: LayoutPanesService, useValue: layout }] });
-  TestBed.overrideComponent(TaskDeliveryTabComponent, { remove: { imports: [BatchDetailComponent, QuickChangePanelComponent] },
+  TestBed.overrideComponent(TaskDeliveryTabComponent, { remove: { imports: [BatchDetailComponent, QuickChangePanelComponent, ReleaseGateSectionComponent] },
     add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] } });
   await TestBed.compileComponents();
-  const info = signal({ id: 'a', projectName: 'P', state: '5-human-review' });
+  const info = signal<{ id: string; projectName: string; state: string; key?: string }>({ id: 'a', projectName: 'P', state: '5-human-review' });
   vi.stubGlobal('ResizeObserver', class { observe = vi.fn(); disconnect = vi.fn(); });
-  return { replies, getCardDelivery, git, layout, info };
+  return { replies, getCardDelivery, getTaskDependents, git, layout, info };
 }
 
 describe('TaskDeliveryTabComponent', () => {
@@ -69,6 +71,25 @@ describe('TaskDeliveryTabComponent', () => {
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('[data-testid="delivery-failed"]')).not.toBeNull();
     expect(host.querySelector('app-quick-change-panel')).not.toBeNull();
+  });
+
+  it('gives the release gate the cards that wait on this one, and reads them once per card', async () => {
+    const { getTaskDependents, info } = await setup();
+    info.set({ id: 'a', key: 'AGT-1', projectName: 'P', state: '5-human-review' });
+    const fixture = TestBed.createComponent(TaskDeliveryTabComponent);
+    fixture.componentRef.setInput('card', { detail: () => ({ info: info() }) });
+    await fixture.whenStable();
+    const gate = () => (fixture.nativeElement as HTMLElement)
+      .querySelector('app-release-gate-section') as HTMLElement & { dependents: { id: string }[] };
+    expect(gate().dependents).toEqual([{ id: 'waits-on-a' }]);
+
+    info.update(value => ({ ...value, state: '6-completed' }));
+    await fixture.whenStable();
+    expect(getTaskDependents).toHaveBeenCalledTimes(1);
+
+    info.set({ id: 'b', key: 'AGT-2', projectName: 'P', state: '5-human-review' });
+    await fixture.whenStable();
+    expect(gate().dependents).toEqual([{ id: 'waits-on-b' }]);
   });
 });
 

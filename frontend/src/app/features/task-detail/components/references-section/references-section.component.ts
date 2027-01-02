@@ -26,7 +26,6 @@ import { TaskSelectionService } from '../../state/task-selection.service';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import type { WorkbenchListItem } from '../../../../models/project-docs.model';
-import { ReleaseGateSectionComponent } from '../release-gate-section/release-gate-section.component';
 import { stateLabel } from '../../../../services/format.util';
 import { isCompleteReferences } from './references-completeness';
 
@@ -45,7 +44,7 @@ import { isCompleteReferences } from './references-completeness';
   selector: 'app-references-section',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, TooltipDirective, ReleaseGateSectionComponent],
+  imports: [FormsModule, TooltipDirective],
   templateUrl: './references-section.component.html',
   styleUrl: './references-section.component.scss',
 })

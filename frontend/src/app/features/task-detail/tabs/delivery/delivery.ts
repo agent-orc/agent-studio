@@ -1,8 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import type { CardDelivery } from '../../../../models/card-delivery.model';
+import type { TaskReferenceLink } from '../../../../models/task.model';
 import { TaskService } from '../../../../services/task.service';
 import type { TaskDetailComponent } from '../../task-detail';
+import { ReleaseGateSectionComponent } from '../../components/release-gate-section/release-gate-section.component';
 import { TaskPreviewComponent } from '../../../../components/task-preview/task-preview.component';
 import { QuickChangePanelComponent } from '../../components/quick-change-panel/quick-change-panel.component';
 import { BatchDetailComponent } from '../../../batch-gate/batch-detail/batch-detail';
@@ -17,13 +19,29 @@ import { DeliveryStopsComponent } from './delivery-stops/delivery-stops';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [TaskPreviewComponent, QuickChangePanelComponent, BatchDetailComponent, LoadingSurfaceComponent,
-    DeliveryStepsComponent, DeliveryChartComponent, DeliveryStopsComponent, DeliveryDeploysComponent],
+    DeliveryStepsComponent, DeliveryChartComponent, DeliveryStopsComponent, DeliveryDeploysComponent, ReleaseGateSectionComponent],
   templateUrl: './delivery.html',
   styleUrl: './delivery.scss',
 })
 export class TaskDeliveryTabComponent {
   private readonly tasks = inject(TaskService);
   readonly card = input.required<TaskDetailComponent>();
+  /** Cards that wait on this one: the release gate names them and frees them. */
+  readonly dependents = signal<readonly TaskReferenceLink[]>([]);
+  private readonly dependentsOf = computed(() => {
+    const { id, key, watchPath } = this.card().detail().info;
+    return key ? { id, watchPath } : null;
+  }, { equal: (a, b) => a?.id === b?.id && a?.watchPath === b?.watchPath });
+  private readonly loadDependents = effect(onCleanup => {
+    const target = this.dependentsOf();
+    this.dependents.set([]);
+    if (!target) return;
+    const request = this.tasks.getTaskDependents(target.id, 'dependsOn', target.watchPath).subscribe({
+      next: links => this.dependents.set(links ?? []),
+      error: () => this.dependents.set([]),
+    });
+    onCleanup(() => request.unsubscribe());
+  });
 
   protected readonly read = signal<{ data: CardDelivery; at: number } | null>(null);
   protected readonly failed = signal(false);

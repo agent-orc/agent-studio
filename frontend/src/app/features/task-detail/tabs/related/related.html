@@ -16,13 +16,9 @@
 <app-command-deck
     [job]="info()"
     [watchPaths]="card().watchPaths()"
-    [cliTypeDraft]="card().cliTypeDraft()"
     [modelDraft]="card().modelDraft()"
-    [thinkingLevelDraft]="card().thinkingLevelDraft()"
-    [availableModels]="card().availableModels()"
     [isRunning]="card().effectiveRunActive()"
     (projectChange)="card().onProjectChange($event)"
-    (agentConfigCommit)="card().onAgentConfigCommit($event)"
     (pinSaved)="card().fileSaved.emit()"
     (openInVsCode)="card().openInVsCode()" />
 <app-skill-receipts-panel [task]="info()" />

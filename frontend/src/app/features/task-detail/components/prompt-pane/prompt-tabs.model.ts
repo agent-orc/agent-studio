@@ -35,14 +35,11 @@ const TAB_DEFS: Readonly<Record<PromptPaneTabId, PaneTabDef>> = {
 };
 
 /**
- * Tab definitions for the tabs one pane shows, in the given order. Evidence
- * counts its screenshots; Docs counts its documents when there is more than
- * the prompt.
+ * Tab definitions for the tabs one pane shows, in the given order. Docs counts its
+ * documents when there is more than the prompt.
  */
-export function buildPromptTabs(tabIds: readonly PromptPaneTabId[], filesCount: number,
-  visualEvidenceCount: number): readonly PaneTabDef[] {
+export function buildPromptTabs(tabIds: readonly PromptPaneTabId[], filesCount: number): readonly PaneTabDef[] {
   return tabIds.map(id => {
-    if (id === 'evidence') return { ...TAB_DEFS.evidence, badge: visualEvidenceCount > 0 ? visualEvidenceCount : null };
     if (id === 'description') return { ...TAB_DEFS.description, badge: filesCount > 1 ? filesCount : null };
     return TAB_DEFS[id];
   });

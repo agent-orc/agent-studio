@@ -14,3 +14,4 @@
 @defer (when !!card().detail().info.preview) { <app-task-preview [preview]="card().detail().info.preview" variant="detail" /> }
 <app-batch-detail [task]="card().detail().info" />
 <app-quick-change-panel [task]="card().detail().info" />
+<app-release-gate-section [info]="card().detail().info" [dependents]="dependents()" (changed)="card().fileSaved.emit()" />
